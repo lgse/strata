@@ -72,7 +72,6 @@ static NEXT_SERVICE_ID: AtomicU64 = AtomicU64::new(1);
 static NEXT_WINDOW_ID: AtomicU64 = AtomicU64::new(1);
 
 thread_local! {
-    /// Process-wide shared `PluginService` on the UI thread.
     static SHARED_SERVICE: RefCell<Weak<PluginService>> = const { RefCell::new(Weak::new()) };
     /// Optional strong handle kept alive across windows until explicit shutdown or test teardown.
     static PINNED_SERVICE: RefCell<Option<Rc<PluginService>>> = const { RefCell::new(None) };
@@ -80,7 +79,6 @@ thread_local! {
     static SERVICES: RefCell<HashMap<u64, Weak<PluginService>>> = RefCell::new(HashMap::new());
 }
 
-/// Service-level change event delivered to UI observers across windows.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum PluginChange {
     ReloadedAll,
@@ -103,7 +101,6 @@ pub(crate) enum PluginChange {
     },
 }
 
-/// Result of attempting to open a file preview with a plugin.
 pub(crate) enum PluginOpenOutcome {
     Simple {
         plugin_name: String,
@@ -124,7 +121,6 @@ pub(crate) enum PluginOpenOutcome {
     },
 }
 
-/// Interactive update emitted by an open plugin preview session.
 pub(crate) enum PluginSessionEvent {
     PanelUpdated {
         panel: Box<PanelPreview>,
@@ -145,7 +141,6 @@ type SessionCallback = Rc<dyn Fn(PluginSessionEvent)>;
 #[cfg(test)]
 type ClipboardSink = Rc<dyn Fn(String)>;
 
-/// Configuration specifying plugin discovery roots and persistence path.
 #[derive(Clone, Debug)]
 struct ServicePaths {
     user_dir: PathBuf,
@@ -182,7 +177,6 @@ impl ServicePaths {
     }
 }
 
-/// Process-wide Luau plugin service shared across all Strata windows and portal choosers.
 pub(crate) struct PluginService {
     id: u64,
     paths: ServicePaths,
@@ -464,14 +458,12 @@ impl PluginService {
         let _ = self.worker_tx.send(WorkerCmd::PollWatcher);
     }
 
-    /// Snapshot of all discovered plugins (active, disabled, and errored).
     pub(crate) fn descriptors(&self) -> Arc<Vec<PluginDescriptor>> {
         self.descriptors.snapshot()
     }
 
-    /// Snapshot of discovered plugins overlaid with the UI thread's latest saved `plugins.toml`
-    /// overrides (`enabled`, `override_builtin`, and merged `manifest.defaults` + `settings`),
-    /// avoiding stale reads while worker updates are still in flight.
+    /// Descriptors with the UI thread's own `plugins.toml` edits applied; the workers' snapshot lags
+    /// behind an edit until they have processed it.
     pub(crate) fn effective_descriptors(&self) -> Vec<PluginDescriptor> {
         let base = self.descriptors();
         let cfg = self.config.borrow();
@@ -504,7 +496,6 @@ impl PluginService {
             .collect()
     }
 
-    /// Monotonic revision counter bumped on every discovery, reload, health, or config change.
     pub(crate) fn revision(&self) -> u64 {
         self.descriptors.revision()
     }
@@ -520,17 +511,14 @@ impl PluginService {
         self.ui_config_revision.set(next);
     }
 
-    /// User plugins directory (`$XDG_CONFIG_HOME/strata/plugins`).
     pub(crate) fn plugins_dir(&self) -> PathBuf {
         self.paths.user_dir.clone()
     }
 
-    /// Returns a snapshot of the UI thread's latest `plugins.toml` configuration.
     pub(crate) fn plugins_config_snapshot(&self) -> PluginsConfig {
         self.config.borrow().clone()
     }
 
-    /// Returns any persisted List column override for `(plugin_id, col_key)`.
     pub(crate) fn column_override(
         &self,
         plugin_id: &str,
@@ -542,7 +530,6 @@ impl PluginService {
             .cloned()
     }
 
-    /// Updates a List column override for `(plugin_id, col_key)` in `plugins.toml`.
     pub(crate) fn set_column_override(
         &self,
         plugin_id: &str,
@@ -557,7 +544,6 @@ impl PluginService {
         self.save_config_async();
     }
 
-    /// Clears persisted List column overrides for each `(plugin_id, col_key)` pair.
     pub(crate) fn clear_column_overrides_for(&self, columns: &[(String, String)]) {
         if columns.is_empty() {
             return;
@@ -579,7 +565,6 @@ impl PluginService {
         }
     }
 
-    /// Returns whether plugin `id` has any saved setting overrides in `plugins.toml`.
     pub(crate) fn has_setting_overrides(&self, id: &str) -> bool {
         self.config
             .borrow()
@@ -588,7 +573,6 @@ impl PluginService {
             .is_some_and(|entry| !entry.settings.is_empty())
     }
 
-    /// Subscribes to service-level plugin changes until the returned guard is dropped.
     pub(crate) fn observe(&self, cb: ChangeCallback) -> ListenerGuard<ChangeCallback> {
         self.listeners.add(cb)
     }
@@ -620,12 +604,10 @@ impl PluginService {
         });
     }
 
-    /// Returns the global monotonic revision counter for composed sidebar plugin sections.
     pub(crate) fn global_sidebar_rev(&self) -> u64 {
         self.global_sidebar_rev.load(Ordering::Acquire)
     }
 
-    /// Returns the current ordered, globally capped sidebar plugin sections.
     pub(crate) fn composed_sidebar_sections(&self) -> Arc<Vec<ComposedSidebarSection>> {
         if !self.globally_enabled() {
             return Arc::new(Vec::new());
@@ -633,7 +615,6 @@ impl PluginService {
         self.sidebar_store.borrow().sections()
     }
 
-    /// Persists the collapsed state for a sidebar plugin section and updates all live windows.
     pub(crate) fn set_sidebar_section_collapsed(
         &self,
         plugin_id: &str,
@@ -652,7 +633,6 @@ impl PluginService {
         }
     }
 
-    /// Requests an immediate sidebar refresh for `plugin_id`.
     pub(crate) fn refresh_sidebar_plugin(&self, plugin_id: &str, trigger: SidebarRefreshTrigger) {
         if !self.globally_enabled() {
             return;
@@ -664,7 +644,6 @@ impl PluginService {
         });
     }
 
-    /// Dispatches a user-initiated `M.on_sidebar_action` hook on the sidebar worker.
     pub(crate) fn invoke_sidebar_action(
         &self,
         plugin_id: &str,
@@ -686,11 +665,8 @@ impl PluginService {
         });
     }
 
-    /// Sets the global `Preferences::plugins_enabled` gate mirrored from settings.
-    ///
-    /// When toggled `false`, cancels in-flight annotator and sidebar jobs, clears cached stores,
-    /// drops active `ScopeWatcher` watches, and notifies registered windows. When toggled `true`,
-    /// re-syncs all live windows' visible directories and sidebar plugins.
+    /// Mirrors `Preferences::plugins_enabled`. Only the annotator and sidebar workers are told;
+    /// preview callers check the preference themselves.
     pub(crate) fn set_globally_enabled(&self, enabled: bool) {
         let prev = self.globally_enabled.swap(enabled, Ordering::AcqRel);
         if prev == enabled {
@@ -737,7 +713,6 @@ impl PluginService {
         }
     }
 
-    /// Returns whether plugins are globally enabled.
     pub(crate) fn globally_enabled(&self) -> bool {
         self.globally_enabled.load(Ordering::Acquire)
     }
@@ -757,7 +732,6 @@ impl PluginService {
         }
     }
 
-    /// Reports working-tree mutations in `loc` (debounced 150ms on the annotator thread).
     pub(crate) fn on_dir_changed(&self, loc: Location) {
         if self.globally_enabled() && loc.native_path().is_some() {
             let _ = self
@@ -766,7 +740,6 @@ impl PluginService {
         }
     }
 
-    /// Forces immediate cache invalidation and re-annotation for `loc` (`F5` / manual refresh).
     pub(crate) fn on_refresh(&self, loc: Location) {
         if self.globally_enabled() && loc.native_path().is_some() {
             let _ = self
@@ -775,8 +748,6 @@ impl PluginService {
         }
     }
 
-    /// Signals that a Strata window regained focus (1s per-root cooldown on annotator,
-    /// 10s cooldown on sidebar worker).
     pub(crate) fn on_window_focused(&self) {
         if self.globally_enabled() {
             let _ = self.annotator_tx.send(AnnotatorCmd::WindowFocused);
@@ -786,7 +757,6 @@ impl PluginService {
         }
     }
 
-    /// Returns a cheap `Arc` snapshot of the composed annotation cached for `loc`, if any.
     #[cfg(test)]
     pub(crate) fn annotation_for(
         &self,
@@ -798,7 +768,6 @@ impl PluginService {
         self.annotations.borrow().get_arc(loc)
     }
 
-    /// Returns the per-directory monotonic annotation revision for `loc` (`0` when absent/disabled).
     #[cfg(test)]
     pub(crate) fn annotation_rev(&self, loc: &Location) -> u64 {
         if !self.globally_enabled() {
@@ -807,7 +776,6 @@ impl PluginService {
         self.annotations.borrow().rev_for(loc)
     }
 
-    /// Returns the global monotonic annotation revision across all directories.
     pub(crate) fn global_annotation_rev(&self) -> u64 {
         self.global_annotation_rev.load(Ordering::Acquire)
     }
@@ -817,7 +785,6 @@ impl PluginService {
         self.window_visible_dirs.borrow().len()
     }
 
-    /// Enables or disables plugin `id`, persisting to `plugins.toml` and updating all workers.
     pub(crate) fn set_enabled(&self, id: &str, enabled: bool) {
         {
             let mut cfg = self.config.borrow_mut();
@@ -848,7 +815,6 @@ impl PluginService {
         });
     }
 
-    /// Updates `override_builtin` for plugin `id`, persisting to `plugins.toml`.
     pub(crate) fn set_override_builtin(&self, id: &str, override_builtin: bool) {
         {
             let mut cfg = self.config.borrow_mut();
@@ -862,7 +828,6 @@ impl PluginService {
         });
     }
 
-    /// Updates a single schema setting for plugin `id`, persisting to `plugins.toml`.
     pub(crate) fn set_setting(&self, id: &str, key: String, value: serde_json::Value) {
         let overrides = {
             let mut cfg = self.config.borrow_mut();
@@ -886,7 +851,6 @@ impl PluginService {
         });
     }
 
-    /// Resets all user setting overrides for plugin `id` back to manifest defaults.
     pub(crate) fn reset_settings(&self, id: &str) {
         {
             let mut cfg = self.config.borrow_mut();
@@ -906,7 +870,6 @@ impl PluginService {
         });
     }
 
-    /// Re-discovers all plugins and reloads every enabled VM on all worker threads.
     pub(crate) fn reload_all(&self) {
         let cfg = self.config.borrow().clone();
         let roots = self.paths.roots();
@@ -934,7 +897,6 @@ impl PluginService {
         });
     }
 
-    /// Reloads a single plugin's `manifest.toml` and entry script in a fresh sandboxed VM.
     pub(crate) fn reload_plugin(&self, id: &str) {
         let sidebar_epoch = self.bump_sidebar_epoch();
         self.sidebar_cancel.cancel_plugin(id);
@@ -954,7 +916,6 @@ impl PluginService {
         });
     }
 
-    /// Re-reads `plugins.toml` and re-discovers manifests from disk (used when a portal chooser opens).
     pub(crate) fn reload_from_disk(&self) {
         let fresh = load_plugins_config(&self.paths.config_path).unwrap_or_else(|err| {
             tracing::warn!(
@@ -1012,7 +973,6 @@ impl PluginService {
         }
     }
 
-    /// Syncs semantic `strata.theme` palette tokens from `look`, returning whether they changed.
     #[cfg_attr(
         not(test),
         expect(
@@ -1024,7 +984,6 @@ impl PluginService {
         self.sync_theme_named(look, "strata")
     }
 
-    /// Syncs semantic `strata.theme` palette tokens and theme name from `look`, returning whether they changed.
     pub(crate) fn sync_theme_named(&self, look: &Look, theme_name: &str) -> bool {
         let next = theme_info_from_look(look, theme_name);
         let mut slot = self.theme.write().unwrap_or_else(PoisonError::into_inner);
@@ -1088,7 +1047,6 @@ impl PluginService {
         )
     }
 
-    /// Dispatches an async `OpenPreview` job to the Luau worker, returning its monotonic `session_id`.
     pub(crate) fn start_preview(
         &self,
         plugin_id: &str,
@@ -1110,7 +1068,6 @@ impl PluginService {
         session_id
     }
 
-    /// Attaches a UI callback to receive live updates for an active plugin preview session.
     pub(crate) fn attach_session(&self, session_id: u64, on_event: SessionCallback) {
         self.sessions.borrow_mut().insert(session_id, on_event);
     }
@@ -1657,7 +1614,6 @@ pub(crate) fn ensure_loaded() {
     let _ = shared();
 }
 
-/// Reloads `plugins.toml` and manifests from disk on the active shared service (for portal choosers).
 pub(crate) fn reload_from_disk() {
     let existing = SHARED_SERVICE.with(|slot| slot.borrow().upgrade());
     match existing {
@@ -1668,7 +1624,6 @@ pub(crate) fn reload_from_disk() {
     }
 }
 
-/// Returns whether any enabled, active preview plugin matches `entry`.
 pub(crate) fn has_matching_preview_plugin(entry: &FileEntry, mime: Option<&str>) -> bool {
     let Some(svc) = SHARED_SERVICE.with(|slot| slot.borrow().upgrade()) else {
         return false;
@@ -1680,7 +1635,7 @@ pub(crate) fn has_matching_preview_plugin(entry: &FileEntry, mime: Option<&str>)
     !pre.is_empty() || !post.is_empty()
 }
 
-/// Shuts down the pinned process-wide plugin worker before exit.
+/// Drops the process-wide pin; the workers stop when the last holder of the service goes.
 pub(crate) fn shutdown() {
     let _ = PINNED_SERVICE.try_with(|pinned| {
         let _ = pinned.borrow_mut().take();
@@ -1703,7 +1658,6 @@ impl Drop for TestServiceGuard {
     }
 }
 
-/// Installs an isolated test [`PluginService`] as the thread-local shared service until dropped.
 #[cfg(test)]
 pub(crate) fn install_test_service(service: Rc<PluginService>) -> TestServiceGuard {
     let prev_weak = SHARED_SERVICE

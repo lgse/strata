@@ -58,7 +58,6 @@ pub(crate) fn resolve_git_scope(root_canon: &Path) -> Option<ResolvedGitScope> {
     resolve_gitfile_scope(root_canon, &dot_git)
 }
 
-/// Returns `true` when a manifest `watch_root_paths` entry targets `.git` or a path inside `.git/`.
 pub(crate) fn is_git_watch_path(rel_entry: &str) -> bool {
     rel_entry == ".git" || rel_entry.starts_with(".git/")
 }
@@ -94,8 +93,6 @@ pub(crate) fn resolve_watch_root_path(
     Some(primary)
 }
 
-/// Builds a generic [`ScopeWatchSpec`] for `scope_root` given optional [`ResolvedGitScope`]
-/// and aggregated manifest `watch_root_paths`.
 pub(crate) fn build_scope_watch_spec(
     scope_root: &Path,
     git_scope: Option<&ResolvedGitScope>,
@@ -416,7 +413,6 @@ fn push_unique(list: &mut Vec<PathBuf>, path: PathBuf) {
     }
 }
 
-/// Collects unique relative watch paths across an iterator of slices, preserving order.
 pub(crate) fn merge_watch_root_paths<'a>(
     sources: impl IntoIterator<Item = &'a [String]>,
 ) -> Vec<String> {

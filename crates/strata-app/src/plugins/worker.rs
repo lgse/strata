@@ -1,11 +1,9 @@
 // SPDX-License-Identifier: MIT
 
-//! Dedicated off-UI-thread Luau worker owning [`PluginManager`] and [`PluginWatcher`].
+//! Preview worker thread: owns the preview [`PluginManager`] and the [`PluginWatcher`].
 //!
-//! All Luau VM execution, file sniffing, sandboxed `bwrap` subprocess calls, and
-//! scoped `ImageSource::Path` image decoding run on this background thread. Results are
-//! posted back to the UI thread exclusively via `glib::MainContext::default().invoke(...)`
-//! so Rune wakes via `AppHandle::update_if`.
+//! Results reach the UI thread only through `glib::MainContext::default().invoke(...)`; the
+//! handler there wakes Rune with `AppHandle::update_if`.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::os::unix::fs::MetadataExt;
@@ -28,12 +26,10 @@ use super::bridge::{ProcessPolicyContext, StrataHostBridge, TimerRegistry};
 use super::images::{ImageDecodeScope, decode_panel_path_images, decode_simple_image};
 use super::{DescriptorStore, PluginChange, PluginOpenOutcome, PluginSessionEvent};
 
-/// Maximum wait before polling the filesystem watcher when no timers are sooner.
 const WATCHER_POLL_INTERVAL: Duration = Duration::from_millis(120);
 /// Short debounce window coalescing bursty `notify` events during atomic saves.
 const WATCHER_DEBOUNCE: Duration = Duration::from_millis(40);
 
-/// Commands sent from the UI-thread [`super::PluginService`] to the Luau worker thread.
 pub(crate) enum WorkerCmd {
     ReloadAll {
         roots: Vec<(PathBuf, PluginSource)>,
@@ -109,7 +105,6 @@ pub(crate) enum WorkerCmd {
     Shutdown,
 }
 
-/// Events sent from the Luau worker thread back to the UI-thread [`super::PluginService`].
 pub(crate) enum WorkerEvent {
     Change(PluginChange),
     /// Change originated from `PluginWatcher` on disk; `PluginService` forwards reload to
@@ -134,7 +129,6 @@ pub(crate) enum WorkerEvent {
     },
 }
 
-/// Converts persisted `PluginsConfig` entries into `strata_luau::PluginLoadOptions`.
 pub(crate) fn load_options_from_config(
     config: &PluginsConfig,
 ) -> BTreeMap<String, PluginLoadOptions> {

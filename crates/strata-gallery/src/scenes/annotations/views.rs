@@ -26,7 +26,6 @@ pub const LIST_SCOPE: &str = "ann-list";
 pub const ICONS_SCOPE: &str = "ann-icons";
 pub const COLUMNS_KEY: &str = "ann-columns";
 
-/// Builds the live browser `Header` bar containing interactive and semantic `header_pill` previews.
 pub fn build_header_bar(g: &Gallery) -> El {
     let look = g.look();
     let kit = &look.kit;
@@ -66,7 +65,6 @@ pub fn build_header_bar(g: &Gallery) -> El {
     Header::new("ann-header", look).center(breadcrumb).build()
 }
 
-/// Builds the live `Footer` bar with `Footer::sort_indicator` (`Sorted by <Column>`).
 pub fn build_footer_bar(g: &Gallery) -> Option<El> {
     let d = &g.annotations;
     let total = d.list_source.len();
@@ -93,7 +91,6 @@ pub fn build_footer_bar(g: &Gallery) -> Option<El> {
         .build(g, g.look())
 }
 
-/// Builds the `ListTable` with semantic `Git status` cells, `CornerBadge::Chip`, and `RowMarks.dimmed`.
 pub fn list_table() -> ListTable<Gallery> {
     let columns = vec![
         Column::primary("name", "Name").width(180.0).sortable(),
@@ -131,7 +128,6 @@ pub fn list_table() -> ListTable<Gallery> {
     })
 }
 
-/// Builds the base `Collection` for `list_table`, wiring `icon_slot().corner_badge()` and `dimmed`.
 pub fn list_collection(g: &Gallery) -> Collection<Gallery> {
     let look = g.look();
     let icon_points = strata_kit::slots::list::icon_size(look);
@@ -155,12 +151,10 @@ pub fn list_collection(g: &Gallery) -> Collection<Gallery> {
     .marks(|_: &Gallery, id: EntryId| row_marks_for(id))
 }
 
-/// Renders the live `ListTable`.
 pub fn build_list_table(g: &Gallery, layer: &mut Vec<El>) -> El {
     list_table().build(g, list_collection(g).name("strata"), layer)
 }
 
-/// Builds the `IconsGrid` with `corner_badge(...)` and `RowMarks.dimmed`.
 pub fn icons_grid() -> IconsGrid<Gallery> {
     IconsGrid::new(
         ICONS_SCOPE,
@@ -205,12 +199,10 @@ pub fn icons_grid() -> IconsGrid<Gallery> {
     )
 }
 
-/// Renders the live `IconsGrid`.
 pub fn build_icons_grid(g: &Gallery, cx: &mut Cx<Gallery>) -> El {
     icons_grid().scale(cx.env().scale).build(g)
 }
 
-/// Builds the 2-column `ColumnsView` with `name_color`, `subtle_badge`, and `RowMarks.dimmed`.
 pub fn columns_view() -> ColumnsView<Gallery> {
     ColumnsView::new(
         |g: &Gallery| ColumnsParts {
@@ -242,7 +234,6 @@ pub fn columns_view() -> ColumnsView<Gallery> {
     )
 }
 
-/// Renders the live `ColumnsView`.
 pub fn build_columns_view(g: &Gallery, cx: &mut Cx<Gallery>) -> El {
     columns_view().build(g, cx)
 }

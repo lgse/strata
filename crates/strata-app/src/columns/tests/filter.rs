@@ -252,7 +252,6 @@ fn recursive_filter_hits_do_not_inherit_root_plugin_sort_or_annotations() {
             wait(&mut host, "root listed", |s| s.panes[0].names().len() >= 3);
             idle(&mut host);
 
-            // Inject a root-directory annotation that dims and high-ranks `z.rs`.
             let col_id = "plugin:strata.git-status:status";
             let col_def = ComposedColumn {
                 column_id: col_id.to_owned(),
@@ -311,13 +310,11 @@ fn recursive_filter_hits_do_not_inherit_root_plugin_sort_or_annotations() {
             });
             idle(&mut host);
 
-            // Sanity: unfiltered root column has `z.rs` ranked first and dimmed.
             let root_col = host.app().columns.shown(0).expect("root col");
             assert_eq!(root_col.entry(0).name, "z.rs");
             let z_root_id = root_col.entry(0).id;
             assert!(crate::columns::row_marks(host.app(), 0, z_root_id).dimmed);
 
-            // Recursive hits: neither plugin sort nor root-directory annotations apply to hits.
             let make_hit = |app: &crate::App, rel: &str, name: &str| -> Row {
                 let loc = Location::local(root.path().join(rel));
                 let entry = strata_core::model::FileEntry {
@@ -378,7 +375,6 @@ fn recursive_filter_hits_do_not_inherit_root_plugin_sort_or_annotations() {
             assert!(host.app().columns.annotatable_shown(0).is_none());
             assert!(!crate::columns::row_marks(host.app(), 0, nested_z_id).dimmed);
 
-            // Non-recursive hits: keep root-directory plugin sort and annotations.
             host.runtime().update({
                 let root_loc = root_loc.clone();
                 move |app, tx| {

@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: MIT
 
-//! Hardened, read-only HTTP/1.1 `GET` client over manifest-allowlisted Unix domain sockets.
+//! Read-only HTTP/1.1 `GET` client over manifest-allowlisted Unix domain sockets.
 //!
-//! Enforces fail-closed policy matching, TOCTOU-free Linux socket connection via
-//! `O_PATH | O_NOFOLLOW` + `/proc/self/fd/<fd>`, a single monotonic deadline covering connect,
-//! write, and read, cooperative cancellation via 50 ms `poll(2)` slices, byte-bounded headers,
-//! HTTP smuggling defenses, and strict chunked transfer decoding capped at 4 MiB.
+//! Fails closed without a bound policy. The leaf is opened with `O_PATH | O_NOFOLLOW` and
+//! connected through `/proc/self/fd/<fd>`, so the inode that was checked is the one connected
+//! to. One monotonic deadline covers connect, write and read; cancellation is polled in 50 ms
+//! `poll(2)` slices. Headers, trailers and the body (4 MiB) are byte-capped.
 
 use std::ffi::CString;
 use std::fs;
@@ -38,7 +38,6 @@ const MAX_INTERIM_RESPONSES: usize = 2;
 const POLL_SLICE_MS: i32 = 50;
 const READ_CHUNK_SIZE: usize = 16 * 1024;
 
-/// Executes a hardened read-only HTTP/1.1 `GET` over an allowlisted Unix domain socket.
 pub(crate) fn execute_get(
     policy: Option<&UnixHttpPolicyContext>,
     req: &UnixHttpGetRequest,

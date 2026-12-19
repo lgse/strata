@@ -16,7 +16,6 @@ pub(crate) const MODULE_KEY: &str = "__strata_plugin_module";
 pub(crate) const SESSION_STATE_KEY: &str = "__strata_plugin_session_state";
 const LOADED_MODULES_KEY: &str = "__strata_plugin_loaded_modules";
 
-/// Detailed outcome of a Luau VM failure before conversion to [`LuauError`].
 #[derive(Debug)]
 pub(crate) enum VmFailure {
     Cancelled,
@@ -99,8 +98,6 @@ pub(crate) fn classify_lua_error(
     }
 }
 
-/// Instantiates a fresh sandboxed Luau VM, registers `ui`, `strata`, and safe `require`,
-/// evaluates the plugin entry script, and stores the returned module table in the VM registry.
 pub(crate) fn spawn_plugin_vm(
     manifest: &PluginManifest,
     dir: &Path,
@@ -122,7 +119,6 @@ pub(crate) fn spawn_plugin_vm(
         .map_err(|e| classify_lua_error(&e, AbortReason::None, load_budget))?;
 
     let globals = lua.globals();
-    // Explicitly strip debug/io/package globals before freezing the sandbox.
     for blocked in ["debug", "io", "package", "dofile", "loadfile"] {
         globals
             .set(blocked, Value::Nil)
@@ -140,7 +136,6 @@ pub(crate) fn spawn_plugin_vm(
         .set("require", require_fn)
         .map_err(|e| classify_lua_error(&e, AbortReason::None, load_budget))?;
 
-    // Freeze globals and stdlib tables before running untrusted plugin code.
     lua.sandbox(true)
         .map_err(|e| classify_lua_error(&e, AbortReason::None, load_budget))?;
 

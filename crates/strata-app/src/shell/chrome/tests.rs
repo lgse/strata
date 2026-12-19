@@ -857,15 +857,12 @@ fn header_plugin_pills_render_follow_active_depth_and_copy_with_notice() {
             });
             idle(&mut host);
 
-            // Pill renders in header when active depth is the annotated repo column,
-            // and header_last() stays unchanged.
             let has_pill = |h: &Offscreen| {
                 !crate::test_support::view::all(&h.tree(), &|n| n["key"] == PILL_KEY).is_empty()
             };
             assert!(has_pill(&host));
             assert_ne!(super::header_last(host.app()), PILL_KEY);
 
-            // Clicking the interactive pill copies `copy_text` and posts the localized dock notice.
             let at = center(&mut host, PILL_KEY);
             click(&mut host, at, PointerButton::Primary);
             let notices = crate::transfer::dock_notices(host.app());
@@ -875,7 +872,6 @@ fn header_plugin_pills_render_follow_active_depth_and_copy_with_notice() {
                 notices.iter().map(|n| &n.text).collect::<Vec<_>>()
             );
 
-            // Moving focus left to the non-Git parent column hides the pill immediately.
             host.runtime().update(|_, tx| {
                 tx.focus(crate::columns::VIEW, false);
             });

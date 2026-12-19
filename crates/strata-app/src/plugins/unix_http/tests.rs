@@ -512,7 +512,6 @@ fn bridge_push_unix_http_policy_restores_previous_policy_on_drop() {
     );
     let req = request_for(&sock, "/status");
 
-    // Unbound plugin fails closed.
     assert!(matches!(
         bridge.unix_http_get("acme.sb", req.clone()),
         Err(HostError::Denied(_))
@@ -527,7 +526,6 @@ fn bridge_push_unix_http_policy_restores_previous_policy_on_drop() {
         assert_eq!(resp.body, "ok");
     }
 
-    // After guard drops, plugin returns to unbound (fail-closed).
     assert!(matches!(
         bridge.unix_http_get("acme.sb", req),
         Err(HostError::Denied(_))

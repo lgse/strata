@@ -1036,7 +1036,6 @@ fn dress_hides_claimed_network_shares_but_preserves_local_drives_and_disconnect_
     };
     let labels = HashMap::new();
 
-    // Claiming matches only network shares (never local drives even if predicate returns true).
     devices.dress(&labels, |loc| {
         loc == &Location::uri("sftp://alice@box.tail1.ts.net/")
             || loc == &Location::local("/mnt/usb")
@@ -1049,7 +1048,6 @@ fn dress_hides_claimed_network_shares_but_preserves_local_drives_and_disconnect_
     );
     let row_ids: Vec<&str> = devices.rows().iter().map(|r| r.item.id()).collect();
     assert_eq!(row_ids, vec!["usb", "nas"]);
-    // Claimed share remains known to disconnectable_network_shares() and menu_info() for Disconnect.
     let disconnectable: Vec<String> = devices
         .disconnectable_network_shares()
         .into_iter()
@@ -1058,7 +1056,6 @@ fn dress_hides_claimed_network_shares_but_preserves_local_drives_and_disconnect_
     assert_eq!(disconnectable, vec!["ts-box", "nas"]);
     assert!(devices.menu_info("ts-box").is_some());
 
-    // When the share is no longer claimed (e.g. plugin disabled), it immediately reappears.
     devices.dress(&labels, |_| false);
     let restored_ids: Vec<&str> = devices.shown().iter().map(|d| d.id.as_str()).collect();
     assert_eq!(restored_ids, vec!["usb", "ts-box", "nas"]);

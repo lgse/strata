@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: MIT
 
-//! Luau `ui` / `ui.draw` module registration and lowering into `strata-plugin-ir` types.
-
 mod budget;
 mod canvas;
 mod constructors;
@@ -17,7 +15,6 @@ use crate::error::LuauError;
 pub use constructors::register_ui_module;
 pub use preview::{parse_panel_output, parse_simple_preview};
 
-/// Lowers a Luau table produced by `ui.*` into a [`ViewNode`].
 pub fn parse_view_node(table: &Table) -> Result<ViewNode, LuauError> {
     let _lowering = budget::Lowering::begin();
     nodes::parse_node_at(table, "root")

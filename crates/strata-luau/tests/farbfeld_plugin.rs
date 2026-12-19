@@ -203,7 +203,6 @@ fn farbfeld_uses_sandboxed_magick_thumbnail_with_binary_stdout_and_alpha_option(
             .any(|r| r.label == "DECODER" && r.value == "magick (sandboxed)")
     );
 
-    // Opaque alpha mode passes `-alpha off` and respects `max_preview_edge` & `show_metadata = false`.
     let mut opaque_cfg = Map::new();
     opaque_cfg.insert("alpha_mode".into(), json!("opaque"));
     opaque_cfg.insert("max_preview_edge".into(), json!(512));
@@ -242,7 +241,6 @@ fn farbfeld_falls_back_to_ff2png_metadata_only_and_rejects_invalid_magic() {
     let png_for_mock = fake_png.clone();
     let expected_stdin = bytes.clone();
 
-    // magick/convert unavailable -> falls back to ff2png with binary stdin
     let host = Arc::new(FarbfeldHost::new(bytes.clone()).with_process(move |req| {
         if req.program == "ff2png" {
             assert!(req.binary);
@@ -273,7 +271,6 @@ fn farbfeld_falls_back_to_ff2png_metadata_only_and_rejects_invalid_magic() {
     );
     assert!(ff2png_out.badges.iter().any(|b| b.label == "ff2png"));
 
-    // No external decoder available -> clean metadata-only card with notice
     let no_tool_host = Arc::new(FarbfeldHost::new(bytes.clone()));
     let mut no_tool_mgr = load_farbfeld_manager(no_tool_host);
     let meta_only = expect_simple(
@@ -293,7 +290,6 @@ fn farbfeld_falls_back_to_ff2png_metadata_only_and_rejects_invalid_magic() {
             .any(|n| n.contains("ImageMagick") && n.contains("ff2png"))
     );
 
-    // Invalid magic falls through cleanly to Strata's next handler
     let bad_host = Arc::new(FarbfeldHost::new(b"not farbfeld data".to_vec()));
     let mut bad_mgr = load_farbfeld_manager(bad_host);
     let bad_ctx = ff_ctx("wrong.ff", 17, Map::new());

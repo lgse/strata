@@ -58,7 +58,6 @@ fn watches_atomic_renames_ignores_lock_files_and_catches_nested_recursive_dirs()
     assert_eq!(watcher.active_scope_count(), 1);
     assert!(!watcher.is_degraded());
 
-    // Writing a transient .lock file alone should NOT trigger invalidation.
     let lock_file = meta_dir.join("index.lock");
     fs::write(&lock_file, b"tmp").expect("write lock");
     thread::sleep(Duration::from_millis(90));
@@ -67,20 +66,18 @@ fn watches_atomic_renames_ignores_lock_files_and_catches_nested_recursive_dirs()
         "transient .lock file must not invalidate"
     );
 
-    // Atomic rename from index.lock -> index MUST trigger invalidation.
     fs::rename(&lock_file, meta_dir.join("index")).expect("atomic rename");
     let ready = wait_for_ready(&mut watcher, Duration::from_secs(2));
     assert_eq!(ready, vec![root.clone()]);
     assert!(wake_hits.load(Ordering::Relaxed) >= 1);
 
-    // Creating a nested subdirectory (e.g., slash-named branch) and updating inside it triggers invalidation.
+    // A slash-named branch creates a nested directory under refs.
     let nested = refs_dir.join("feat");
     fs::create_dir_all(&nested).expect("nested dir");
     fs::write(nested.join("my-branch"), b"abc123").expect("write branch");
     let ready2 = wait_for_ready(&mut watcher, Duration::from_secs(2));
     assert_eq!(ready2, vec![root.clone()]);
 
-    // Subsequent writes inside the newly created nested subdir are also watched dynamically.
     thread::sleep(Duration::from_millis(60));
     let _ = watcher.drain_ready();
     fs::write(nested.join("my-branch"), b"def456").expect("update branch");
@@ -118,7 +115,6 @@ fn enforces_lru_root_cap_recursive_dir_cap_and_shared_dir_refcounting() {
     });
     assert_eq!(watcher.active_scope_count(), 2);
 
-    // Adding r3 evicts LRU r1 (while keeping shared_dir watched for r2).
     watcher.watch_scope(ScopeWatchSpec {
         scope_root: r3.clone(),
         non_recursive_dirs: vec![r3.clone()],
@@ -132,12 +128,10 @@ fn enforces_lru_root_cap_recursive_dir_cap_and_shared_dir_refcounting() {
     assert!(watcher.is_watching(&r3));
     assert!(watcher.is_degraded());
 
-    // shared_dir is still watched via r2 even after r1 was evicted.
     fs::write(shared_dir.join("HEAD"), b"ref: refs/heads/main").expect("write head");
     let ready = wait_for_ready(&mut watcher, Duration::from_secs(2));
     assert_eq!(ready, vec![r2.clone()]);
 
-    // Recursive directory cap marks degraded without erroring.
     let deep_root = tmp.path().join("deep");
     let tree = deep_root.join("tree");
     for name in ["a", "b", "c", "d"] {
@@ -155,7 +149,6 @@ fn enforces_lru_root_cap_recursive_dir_cap_and_shared_dir_refcounting() {
     assert!(capped.is_watching(&deep_root));
     assert!(capped.is_degraded());
 
-    // sync_scopes removes stale scopes immediately.
     capped.sync_scopes(Vec::new());
     assert_eq!(capped.active_scope_count(), 0);
 }
@@ -203,7 +196,6 @@ fn explicit_lock_match_path_triggers_while_prefix_sibling_lock_files_stay_ignore
         max_recursive_dirs: 8,
     });
 
-    // Transient sibling .lock file matched only via directory prefix must be ignored.
     fs::write(watched_dir.join("temp.lock"), b"tmp").expect("write transient lock");
     thread::sleep(Duration::from_millis(90));
     assert!(
@@ -211,7 +203,6 @@ fn explicit_lock_match_path_triggers_while_prefix_sibling_lock_files_stay_ignore
         "prefix-matched transient .lock file must remain ignored"
     );
 
-    // Explicit exact .lock path in match_paths must trigger on direct write.
     fs::write(&exact_lock, b"version = 4\n").expect("write Cargo.lock");
     let ready = wait_for_ready(&mut watcher, Duration::from_secs(2));
     assert_eq!(ready, vec![root]);

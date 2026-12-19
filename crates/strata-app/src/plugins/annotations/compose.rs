@@ -14,17 +14,14 @@ use strata_plugin_ir::{
     MAX_HEADER_BADGES_GLOBAL, MAX_HEADER_BADGES_PER_PLUGIN, PluginManifest, PluginSource,
 };
 
-/// Maximum UTF-8 byte length of a composed per-item accessible description.
 pub(crate) const MAX_COMPOSED_A11Y_BYTES: usize = 256;
 
-/// Single active plugin's contribution into [`compose_directory_annotations`].
 pub(crate) struct PluginAnnotationInput<'a> {
     pub(crate) manifest: &'a PluginManifest,
     pub(crate) source: PluginSource,
     pub(crate) annotation: &'a DirectoryAnnotation,
 }
 
-/// Composed annotation state for a single direct child entry in a directory.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct ComposedItemAnnotation {
     pub(crate) badge: Option<ItemBadge>,
@@ -40,15 +37,12 @@ pub(crate) struct ComposedItemAnnotation {
 }
 
 impl ComposedItemAnnotation {
-    /// Returns `true` when this item has a plugin badge that takes precedence over external
-    /// `file_providers` raster badges (`priority >= 0`).
     #[must_use]
     pub(crate) fn badge_beats_file_providers(&self) -> bool {
         self.badge.is_some() && self.badge_priority >= 0
     }
 }
 
-/// Declarative List view column contributed by an active annotation plugin.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct ComposedColumn {
     pub(crate) column_id: String,
@@ -66,7 +60,6 @@ pub(crate) struct ComposedColumn {
     pub(crate) plugin_priority: i32,
 }
 
-/// Directory-level header bar pill contributed by an active annotation plugin.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ComposedHeaderBadge {
     pub(crate) plugin_id: String,
@@ -74,7 +67,6 @@ pub(crate) struct ComposedHeaderBadge {
     pub(crate) badge: HeaderBadge,
 }
 
-/// Complete composed annotations for a directory, ready for zero-I/O UI rendering.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct ComposedDirectoryAnnotation {
     pub(crate) columns: Vec<ComposedColumn>,
@@ -83,7 +75,6 @@ pub(crate) struct ComposedDirectoryAnnotation {
 }
 
 impl ComposedDirectoryAnnotation {
-    /// Returns `true` when no columns, header pills, or item decorations were contributed.
     #[cfg_attr(not(test), expect(dead_code, reason = "Wave 3A UI integration API"))]
     #[must_use]
     pub(crate) fn is_empty(&self) -> bool {
@@ -91,7 +82,6 @@ impl ComposedDirectoryAnnotation {
     }
 }
 
-/// Builds the canonical namespaced column ID `"plugin:<plugin_id>:<col_id>"`.
 #[must_use]
 pub(crate) fn plugin_column_id(plugin_id: &str, col_key: &str) -> String {
     format!("plugin:{plugin_id}:{col_key}")

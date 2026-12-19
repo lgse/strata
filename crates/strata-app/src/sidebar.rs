@@ -125,7 +125,6 @@ pub(crate) struct Sidebar {
     foreign_pins: drops::ForeignPinCache,
     /// DEVICES ([`devices`]).
     devices: devices::Devices,
-    /// Plugin-contributed custom sidebar sections ([`plugins`]).
     plugins: plugins::PluginSections,
     /// Mirrors `app.browser.is_chooser_mode()` for keyboard focus and custom section visibility.
     local_only: bool,
@@ -305,7 +304,6 @@ pub(crate) fn sync_preferences(app: &mut App, tx: &mut Tx) {
     devices::redress(app, Some(tx));
 }
 
-/// Syncs plugin-contributed custom sidebar sections and collapse state from [`crate::plugins::PluginService`].
 pub(crate) fn sync_plugin_sections(app: &mut App, mut tx: Option<&mut Tx>) -> bool {
     let local_only = app.browser.is_chooser_mode();
     app.sidebar.local_only = local_only;

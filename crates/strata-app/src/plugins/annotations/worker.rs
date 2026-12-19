@@ -41,13 +41,9 @@ use crate::plugins::bridge::StrataHostBridge;
 use crate::plugins::worker::load_options_from_config;
 use crate::plugins::{DescriptorStore, PluginChange};
 
-/// Navigation coalescing window before invoking annotation plugins on a newly visible directory.
 const NAV_COALESCE: Duration = Duration::from_millis(30);
-/// Debounce window for working-tree edits reported via `DirChanged`.
 const DIR_CHANGE_DEBOUNCE: Duration = Duration::from_millis(150);
-/// Per-scope-root cooldown for unconditional `WindowFocused` epoch bumps.
 const FOCUS_COOLDOWN: Duration = Duration::from_secs(1);
-/// Maximum worker sleep interval while idle.
 const IDLE_POLL_INTERVAL: Duration = Duration::from_millis(250);
 
 /// Shared lock-protected cancellation state allowing the UI thread to immediately abort an
@@ -144,7 +140,6 @@ impl Drop for JobCancelGuard {
     }
 }
 
-/// Commands sent from `PluginService` to the `strata-luau-annotator` worker thread.
 pub(crate) enum AnnotatorCmd {
     SyncVisibleDirs {
         targets: Vec<Location>,
@@ -180,7 +175,6 @@ pub(crate) enum AnnotatorCmd {
     Shutdown,
 }
 
-/// Events delivered from `strata-luau-annotator` back to the UI-thread `PluginService`.
 pub(crate) enum AnnotatorEvent {
     AnnotationReady {
         location: Location,
@@ -191,7 +185,6 @@ pub(crate) enum AnnotatorEvent {
     Wake,
 }
 
-/// Startup bundle passed to [`spawn_annotator`].
 pub(crate) struct AnnotatorInit {
     pub(crate) service_id: u64,
     pub(crate) manager: PluginManager,
@@ -204,7 +197,6 @@ pub(crate) struct AnnotatorInit {
     pub(crate) deliver: Arc<dyn Fn(u64, AnnotatorEvent) + Send + Sync>,
 }
 
-/// Spawns the dedicated `strata-luau-annotator` background thread.
 pub(crate) fn spawn_annotator(
     init: AnnotatorInit,
 ) -> (Sender<AnnotatorCmd>, Option<JoinHandle<()>>) {
@@ -1163,7 +1155,6 @@ enum PluginEvalOutcome {
     Failed,
 }
 
-/// Creates a `PluginManager` configured with the annotation CPU and wall-clock budgets.
 pub(crate) fn build_annotation_manager(bridge: &Arc<StrataHostBridge>) -> PluginManager {
     PluginManager::new(Arc::clone(bridge) as Arc<dyn strata_luau::PluginHostBridge>)
         .with_annotate_budget(ANNOTATE_INTERRUPT_BUDGET)

@@ -197,7 +197,7 @@ impl<S: 'static> Describe<S> {
     }
 }
 
-/// Optional semantic foreground colour for a row's default label when unselected.
+/// A colour for a row's default label, kept on selected and active-path rows.
 pub struct NameColorSlot<S> {
     pub(super) build: NameColorFn<S>,
     pub(super) version: Option<VersionFn<S>>,

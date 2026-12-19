@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: MIT
 
-//! Keyed native color picker controls for `type = "color"` plugin settings.
-
 use std::collections::HashSet;
 use std::rc::Rc;
 
@@ -86,8 +84,7 @@ fn resolved_display_srgba(
     resolved_default_srgba(look, default_tone, alpha)
 }
 
-/// Keeps a keyed `PluginColorState` aligned with saved plugin settings without disturbing an
-/// open popover or focused hex edit.
+/// Leaves an entry alone while its popover is open, its hex field is focused or it is held.
 pub(super) fn sync_color_entry(
     state: &mut PluginsPageState,
     active: &mut HashSet<String>,
@@ -133,7 +130,6 @@ pub(super) fn sync_color_entry(
     }
 }
 
-/// Refreshes closed theme-default color swatches when Strata's active theme changes live.
 pub(super) fn sync_theme_defaults(state: &mut PluginsPageState, look: &Look) -> bool {
     let mut changed = false;
     for entry in state.color_pickers.values_mut() {
@@ -293,8 +289,6 @@ fn theme_swatches(look: &Look, recent: &[Srgba], alpha: bool) -> Vec<SwatchRow> 
     rows
 }
 
-/// Renders a schema `color` control: status/hex text, optional reset-to-theme button, and swatch
-/// trigger that opens Strata's native HSV/hex color picker popover.
 pub(super) fn keyed_color_picker(
     app: &App,
     spec: ColorControlSpec,
@@ -357,7 +351,7 @@ pub(super) fn keyed_color_picker(
     controls.child(button)
 }
 
-/// Polls every active plugin color picker so hex-input blur commits cleanly.
+/// A hex field commits on blur, and only `poll` sees the blur.
 pub(super) fn poll_pickers(app: &mut App, tx: &mut Tx) -> bool {
     let entries: Vec<(String, String, bool, TextChangeFn)> = app
         .settings_dialog
@@ -381,7 +375,6 @@ pub(super) fn poll_pickers(app: &mut App, tx: &mut Tx) -> bool {
     changed
 }
 
-/// Closes any open plugin color picker popover, returning `true` if one was open.
 pub(super) fn close_open_picker(app: &mut App, cancel: bool, tx: &mut Tx) -> bool {
     let open = app
         .settings_dialog

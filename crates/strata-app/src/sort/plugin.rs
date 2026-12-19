@@ -12,7 +12,6 @@ use crate::{App, listing::PluginSortPlan, plugins::ComposedColumn, shell};
 
 const MAX_HISTORY_ENTRIES: usize = 128;
 
-/// Active plugin-column sort applied to a directory listing.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ActivePluginSort {
     pub(crate) column_id: ColumnId,
@@ -91,7 +90,6 @@ fn deferral_active(app: &App) -> bool {
     app.rename.state.is_open() || crate::dnd::is_dragging(app) || crate::dnd::has_incoming_drag(app)
 }
 
-/// Returns all currently active sortable plugin columns for the directory at `depth`.
 pub(crate) fn sortable_columns_for(app: &App, depth: usize) -> Vec<ComposedColumn> {
     let Some(loc) = app.browser.location_at(depth) else {
         return Vec::new();
@@ -103,7 +101,6 @@ pub(crate) fn sortable_columns_for(app: &App, depth: usize) -> Vec<ComposedColum
         .collect()
 }
 
-/// Returns the active plugin sort for `depth` if one is currently in effect for its directory.
 pub(crate) fn active_for(app: &App, depth: usize) -> Option<&ActivePluginSort> {
     if !app.plugins.service().globally_enabled() {
         return None;
@@ -127,7 +124,6 @@ pub(crate) fn active_for(app: &App, depth: usize) -> Option<&ActivePluginSort> {
     col_active.then_some(&slot.1)
 }
 
-/// Activates a plugin-column sort on `depth`, recording it in per-tab navigation history.
 pub(crate) fn activate(
     app: &mut App,
     depth: usize,
@@ -155,7 +151,6 @@ pub(crate) fn activate(
     sync_all(app, false, tx);
 }
 
-/// Flips the direction of an active plugin sort on `depth`, returning `true` if handled.
 pub(crate) fn flip_direction(app: &mut App, depth: usize, tx: &mut Tx) -> bool {
     let Some(loc) = app.browser.location_at(depth) else {
         return false;
@@ -211,7 +206,6 @@ pub(crate) fn set_name_comparison(
     true
 }
 
-/// Explicitly clears any active plugin sort on `depth` and removes its location from history.
 pub(crate) fn clear_at(app: &mut App, depth: usize, tx: &mut Tx) {
     let loc = app.browser.location_at(depth);
     if in_columns_view(app) {
@@ -225,7 +219,6 @@ pub(crate) fn clear_at(app: &mut App, depth: usize, tx: &mut Tx) {
     sync_all(app, false, tx);
 }
 
-/// Transfers `ActivePluginSort` deterministically when switching between Columns and List/Icons.
 pub(crate) fn transfer_on_view_switch(app: &mut App, tx: &mut Tx) {
     let active_depth = app.browser.active_depth();
     let active_loc = active_depth.and_then(|depth| app.browser.location_at(depth));
@@ -248,7 +241,6 @@ pub(crate) fn transfer_on_view_switch(app: &mut App, tx: &mut Tx) {
     sync_all(app, false, tx);
 }
 
-/// Clears any active or remembered plugin sorts belonging to `plugin_id` across active and parked tabs.
 pub(crate) fn clear_plugin(app: &mut App, plugin_id: &str, tx: &mut Tx) {
     crate::shell::tabs::clear_parked_plugin_sort_for(app, plugin_id);
     let mut changed = app.sort.plugin.remove_plugin(plugin_id);
@@ -269,7 +261,6 @@ pub(crate) fn clear_plugin(app: &mut App, plugin_id: &str, tx: &mut Tx) {
     }
 }
 
-/// Clears every active and remembered plugin sort across the active tab and all parked tabs.
 pub(crate) fn clear_all(app: &mut App, tx: &mut Tx) {
     app.sort.plugin.clear_all();
     app.list.single.pane.clear_plugin_sorts(tx);
@@ -278,7 +269,6 @@ pub(crate) fn clear_all(app: &mut App, tx: &mut Tx) {
     crate::shell::tabs::clear_parked_plugin_sorts(app);
 }
 
-/// Flushes any deferred plugin-sort updates once rename, drag, and marquee gestures end.
 pub(crate) fn flush_deferred(app: &mut App, tx: &mut Tx) -> bool {
     let defer = deferral_active(app);
     let mut changed = false;
@@ -288,7 +278,6 @@ pub(crate) fn flush_deferred(app: &mut App, tx: &mut Tx) -> bool {
     changed
 }
 
-/// Synchronizes all open listings with active (or history-restored) plugin sorts and latest annotations.
 pub(crate) fn sync_all(app: &mut App, allow_defer: bool, tx: &mut Tx) -> bool {
     let mut changed = app.list.single.pane.sync_if_plugin_sort_dirty(tx);
     changed |= app.icons.single.pane.sync_if_plugin_sort_dirty(tx);

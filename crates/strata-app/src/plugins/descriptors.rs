@@ -19,9 +19,6 @@ struct DescriptorSnapshots {
     sidebar: Vec<PluginDescriptor>,
 }
 
-/// Thread-safe multi-worker descriptor store maintaining separate `preview`, `annotations`,
-/// and `sidebar` snapshots and recomputing a deterministically sorted merged snapshot on
-/// every publication.
 pub(crate) struct DescriptorStore {
     inner: Mutex<DescriptorSnapshots>,
     merged: RwLock<Arc<Vec<PluginDescriptor>>>,

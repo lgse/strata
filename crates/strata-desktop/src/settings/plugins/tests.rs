@@ -60,7 +60,6 @@ fn roundtrips_all_setting_types_and_missing_file_defaults() {
             { "name": "Poster", "size": 48, "scale": 1.5, "bold": true }
         ]),
     );
-    // Null settings are omitted rather than failing TOML serialization.
     config.set_setting("strata.font-preview", "ignored_null".into(), json!(null));
 
     save_plugins_config(&path, &config).expect("save plugins.toml");
@@ -156,7 +155,6 @@ fn preserves_unknown_top_level_keys_salvages_bad_entries_and_protects_corrupt_fi
         Some(&json!(500))
     );
 
-    // Corrupt TOML fails load and is never clobbered on save.
     let broken = "[plugins\nbroken = [1, 2\n";
     fs::write(&path, broken).expect("write broken");
     assert_eq!(
@@ -191,7 +189,6 @@ fn symlink_safe_atomic_and_queued_saves() {
     config.set_enabled("strata.cert-preview", true);
     save_plugins_config(&link_path, &config).expect("save through user symlink");
 
-    // Symlink itself remains a symlink, while target gets the atomic update and keeps 0o640.
     assert!(
         fs::symlink_metadata(&link_path)
             .expect("lstat")
@@ -210,7 +207,6 @@ fn symlink_safe_atomic_and_queued_saves() {
             .effective_enabled("strata.cert-preview", true, false)
     );
 
-    // Dangling symlink must be refused without creating the missing target.
     let missing_target = target_dir.join("missing.toml");
     let dangling = config_dir.join("dangling.toml");
     symlink(&missing_target, &dangling).expect("dangling link");
@@ -222,7 +218,6 @@ fn symlink_safe_atomic_and_queued_saves() {
     );
     assert!(!missing_target.exists());
 
-    // Queued save via background settings writer persists atomically.
     let queued_path = config_dir.join("queued-plugins.toml");
     config.set_setting("strata.cert-preview", "fingerprint".into(), json!("sha256"));
     settled(queue_save_plugins_config(
@@ -240,7 +235,6 @@ fn symlink_safe_atomic_and_queued_saves() {
 fn effective_defaults_overrides_merged_settings_and_reset() {
     let mut config = PluginsConfig::default();
 
-    // Bundled plugins follow manifest_default_enabled; user plugins default enabled.
     assert!(!config.effective_enabled("strata.hex-inspector", true, false));
     assert!(config.effective_enabled("strata.git-status", true, true));
     assert!(config.effective_enabled("user.custom", false, false));
@@ -253,13 +247,11 @@ fn effective_defaults_overrides_merged_settings_and_reset() {
     assert!(!config.effective_enabled("strata.git-status", true, true));
     assert!(!config.effective_enabled("user.custom", false, true));
 
-    // override_builtin falls back to manifest default until explicitly set.
     assert!(!config.effective_override_builtin("strata.hex-inspector", false));
     assert!(config.effective_override_builtin("strata.hex-inspector", true));
     config.set_override_builtin("strata.hex-inspector", true);
     assert!(config.effective_override_builtin("strata.hex-inspector", false));
 
-    // Merged settings apply user overrides on top of defaults.
     let defaults = BTreeMap::from([
         ("bytes_per_row".into(), json!(16)),
         ("uppercase_hex".into(), json!(true)),
@@ -269,7 +261,6 @@ fn effective_defaults_overrides_merged_settings_and_reset() {
     assert_eq!(merged.get("bytes_per_row"), Some(&json!(32)));
     assert_eq!(merged.get("uppercase_hex"), Some(&json!(true)));
 
-    // Resetting clears settings while keeping enabled / override_builtin flags.
     config.reset_plugin_settings("strata.hex-inspector");
     assert!(config.effective_enabled("strata.hex-inspector", true, false));
     assert!(config.effective_override_builtin("strata.hex-inspector", false));
@@ -278,7 +269,6 @@ fn effective_defaults_overrides_merged_settings_and_reset() {
         defaults
     );
 
-    // Resetting an entry that only held settings removes the empty plugin entry.
     config.set_setting("user.only-settings", "k".into(), json!("v"));
     assert!(config.plugins.contains_key("user.only-settings"));
     config.reset_plugin_settings("user.only-settings");
@@ -311,7 +301,6 @@ fn column_overrides_roundtrip_salvage_and_survive_reset_plugin_settings() {
         },
     );
 
-    // Resetting plugin settings preserves saved column overrides even when no enabled/override flag is set.
     config.reset_plugin_settings("strata.git-status");
     assert!(config.plugins.contains_key("strata.git-status"));
     assert!(
@@ -331,7 +320,6 @@ fn column_overrides_roundtrip_salvage_and_survive_reset_plugin_settings() {
     let loaded = load_plugins_config(&path).expect("reload column overrides");
     assert_eq!(loaded, config);
 
-    // Setting an empty column override removes it; clearing all prunes empty plugin entry.
     let mut pruned = loaded;
     pruned.set_column_override(
         "strata.git-status",
@@ -342,7 +330,6 @@ fn column_overrides_roundtrip_salvage_and_survive_reset_plugin_settings() {
     pruned.clear_column_overrides("strata.git-status");
     assert!(!pruned.plugins.contains_key("strata.git-status"));
 
-    // Malformed column fields are salvaged cleanly.
     let partial = parse_plugins_config(
         r#"
         [plugins."acme.ann".columns.status]
@@ -372,7 +359,6 @@ fn sidebar_sections_roundtrip_fallback_and_salvage_malformed_fields() {
     let path = dir.path().join("plugins.toml");
 
     let mut config = PluginsConfig::default();
-    // Unsaved section falls back to manifest default_collapsed.
     assert!(!config.sidebar_section_collapsed("strata.tailscale-sftp", "tailscale", false));
     assert!(config.sidebar_section_collapsed("strata.tailscale-sftp", "tailscale", true));
 
@@ -383,7 +369,6 @@ fn sidebar_sections_roundtrip_fallback_and_salvage_malformed_fields() {
     assert!(config.sidebar_section_collapsed("strata.tailscale-sftp", "tailscale", false));
     assert!(!config.sidebar_section_collapsed("strata.tailscale-sftp", "exit_nodes", true));
 
-    // Resetting plugin settings preserves saved sidebar_sections even when no other fields remain.
     config.reset_plugin_settings("strata.tailscale-sftp");
     assert!(config.plugins.contains_key("strata.tailscale-sftp"));
     assert!(config.plugins["strata.tailscale-sftp"].settings.is_empty());
@@ -395,7 +380,6 @@ fn sidebar_sections_roundtrip_fallback_and_salvage_malformed_fields() {
     assert!(loaded.sidebar_section_collapsed("strata.tailscale-sftp", "tailscale", false));
     assert!(!loaded.sidebar_section_collapsed("strata.tailscale-sftp", "exit_nodes", true));
 
-    // Malformed sidebar_sections table or non-bool entries are salvaged without dropping siblings.
     let salvaged = parse_plugins_config(
         r#"
         [plugins."acme.good"]

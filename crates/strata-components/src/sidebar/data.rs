@@ -13,7 +13,7 @@ pub enum ItemId {
     Pin(String),
     /// A volume, mount or network share under DEVICES.
     Device(String),
-    /// An entry inside a custom section.
+    /// A row of a host-contributed [`CustomSection`].
     Custom { section: String, id: String },
 }
 
@@ -356,7 +356,6 @@ pub struct CustomBadge {
 }
 
 impl CustomBadge {
-    /// A badge carrying a semantic color with no dot or text yet.
     pub fn new(color: Color) -> Self {
         Self {
             text: None,
@@ -365,7 +364,6 @@ impl CustomBadge {
         }
     }
 
-    /// A badge showing a circular status dot in `color`.
     pub fn dot(color: Color) -> Self {
         Self {
             text: None,
@@ -385,7 +383,6 @@ impl CustomBadge {
     }
 }
 
-/// A row inside a [`CustomSection`].
 #[derive(Clone, Debug, PartialEq)]
 pub struct CustomItem {
     pub id: String,
@@ -482,7 +479,6 @@ impl CustomSection {
         self
     }
 
-    /// Whether this section renders in the sidebar.
     pub fn is_visible(&self) -> bool {
         !self.hide_when_empty || !self.items.is_empty() || self.error_text.is_some()
     }

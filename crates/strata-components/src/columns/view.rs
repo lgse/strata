@@ -292,7 +292,7 @@ impl<S: 'static> ColumnsView<S> {
         self.with(|sh| sh.extra_description = Some((Rc::new(version), Rc::new(text))))
     }
 
-    /// Optional semantic foreground colour for unselected item names in column `depth`.
+    /// Tints item names in column `depth`, selected rows included; re-read when `version` changes.
     pub fn name_color(
         self,
         version: impl Fn(&S, usize, &RowCx<'_>) -> u64 + 'static,

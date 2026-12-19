@@ -50,7 +50,6 @@ fn watcher_detects_script_edit_and_reloads_plugin_in_manager() {
 
     let watcher = PluginWatcher::new([root.path().to_path_buf()]).expect("watcher");
 
-    // Edit init.luau to v2
     fs::write(
         &script_path,
         r#"
@@ -63,12 +62,10 @@ fn watcher_detects_script_edit_and_reloads_plugin_in_manager() {
     )
     .expect("write v2");
 
-    // Wait up to 3s for inotify delivery and apply reload.
     let deadline = Instant::now() + Duration::from_secs(3);
     let mut reloaded = false;
     while Instant::now() < deadline {
         if let Some(_ev) = watcher.recv_timeout(Duration::from_millis(100)) {
-            // Drain any extra burst events, then reload via manager directly or apply_pending_reloads.
             let _ = watcher.drain_events();
             manager.reload_plugin("acme.live").expect("reload");
             reloaded = true;
@@ -101,7 +98,6 @@ fn watcher_detects_script_edit_and_reloads_plugin_in_manager() {
     };
     assert_eq!(simple.header_details, vec!["v2"]);
 
-    // Also verify apply_pending_reloads directly on another write.
     fs::write(
         &script_path,
         r#"
@@ -146,7 +142,6 @@ fn watcher_recovers_initially_broken_manifest_and_ignores_root_manifest() {
 
     let root = tempfile::tempdir().expect("tempdir");
     let canonical_root = fs::canonicalize(root.path()).expect("canonical root");
-    // A stray manifest.toml directly inside the watched root must not resolve as a plugin dir.
     fs::write(root.path().join("manifest.toml"), "id = \"root.stray\"").expect("write root");
     assert_eq!(
         super::find_owning_plugin_dir(&canonical_root.join("init.luau"), &[canonical_root]),

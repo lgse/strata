@@ -1,7 +1,5 @@
 --!strict
--- Bundled Strata Farbfeld (.ff) Image Preview plugin (Tier 1 Simple Preview).
--- Reads the 16-byte farbfeld header in Luau for instant validation/metadata, and delegates
--- image decoding + thumbnailing to a bwrap-sandboxed external decoder (`magick`/`convert` or `ff2png`).
+-- Only the 16-byte header is parsed in Luau; pixel decoding runs in a sandboxed external tool.
 
 local M = {}
 

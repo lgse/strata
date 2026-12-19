@@ -2,18 +2,15 @@
 
 use serde::{Deserialize, Serialize};
 
-/// Declarative action reference attached to interactive `ViewNode` events.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ActionRef {
     /// Action handler identifier passed to `M.on_action(state, action_id, payload)`.
     pub handler: String,
-    /// Optional structured JSON payload forwarded with the action.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub payload: Option<serde_json::Value>,
 }
 
 impl ActionRef {
-    /// Creates an [`ActionRef`] with no payload.
     #[must_use]
     pub fn new(handler: impl Into<String>) -> Self {
         Self {
@@ -22,7 +19,6 @@ impl ActionRef {
         }
     }
 
-    /// Creates an [`ActionRef`] with a structured payload.
     #[must_use]
     pub fn with_payload(handler: impl Into<String>, payload: serde_json::Value) -> Self {
         Self {
@@ -35,7 +31,6 @@ impl ActionRef {
 /// Interactive event bindings and reconciliation metadata shared across `ViewNode` variants.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct ActionBinding {
-    /// Optional stable reconciliation key.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key: Option<String>,
     /// Optional tooltip string (rendered only on icon-only controls per Strata policy).
@@ -67,7 +62,6 @@ pub struct EdgeInsets {
 }
 
 impl EdgeInsets {
-    /// Uniform insets on all four sides.
     #[must_use]
     pub const fn all(value: f32) -> Self {
         Self {
@@ -78,7 +72,6 @@ impl EdgeInsets {
         }
     }
 
-    /// Symmetric vertical and horizontal insets.
     #[must_use]
     pub const fn symmetric(vertical: f32, horizontal: f32) -> Self {
         Self {
@@ -114,7 +107,6 @@ pub enum Justify {
     SpaceEvenly,
 }
 
-/// Scroll direction for [`ViewNode::Scroll`].
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ScrollAxis {
@@ -124,7 +116,6 @@ pub enum ScrollAxis {
     Both,
 }
 
-/// Font weight hint.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum FontWeight {
@@ -138,7 +129,6 @@ pub enum FontWeight {
     ExtraBold,
 }
 
-/// Horizontal text alignment.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum TextAlign {
@@ -148,7 +138,6 @@ pub enum TextAlign {
     Right,
 }
 
-/// Image scaling fit mode.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ImageFit {
@@ -160,7 +149,6 @@ pub enum ImageFit {
     None,
 }
 
-/// Visual button emphasis variant.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ButtonVariant {
@@ -172,7 +160,6 @@ pub enum ButtonVariant {
     Pill,
 }
 
-/// Semantic visual tone for badges and status pills.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum BadgeTone {
@@ -185,15 +172,12 @@ pub enum BadgeTone {
     Danger,
 }
 
-/// Icon content source.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "value", rename_all = "kebab-case")]
 pub enum IconSource {
     /// Named Lucide or Catppuccin icon resolved through `strata_kit::Look`.
     Named(String),
-    /// Unicode glyph rendered with a font.
     Glyph(String),
-    /// Raw SVG markup.
     Svg(String),
 }
 
@@ -201,7 +185,6 @@ pub enum IconSource {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "value", rename_all = "snake_case")]
 pub enum ImageSource {
-    /// Local filesystem path.
     Path(String),
     /// Encoded image bytes (PNG, JPEG, WebP, etc.).
     PngBytes(Vec<u8>),
@@ -224,7 +207,6 @@ pub struct ChoiceOption {
     pub disabled: bool,
 }
 
-/// Tick mark rendered along a [`ViewNode::Slider`] track.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SliderTick {
     pub value: f64,
@@ -232,14 +214,12 @@ pub struct SliderTick {
     pub label: Option<String>,
 }
 
-/// 2D point for vector canvas primitives.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct CanvasPoint {
     pub x: f32,
     pub y: f32,
 }
 
-/// 2D drawing operations for [`ViewNode::Canvas`].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum CanvasOp {
@@ -432,7 +412,6 @@ const fn default_flex() -> f32 {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "node", rename_all = "snake_case")]
 pub enum ViewNode {
-    // --- Core Layout ---
     Row {
         #[serde(default)]
         props: NodeProps,
@@ -483,7 +462,6 @@ pub enum ViewNode {
         flex: f32,
     },
 
-    // --- Display & Strata Preview Primitives ---
     Text {
         #[serde(default)]
         props: NodeProps,
@@ -588,7 +566,6 @@ pub enum ViewNode {
         label: Option<String>,
     },
 
-    // --- Interactive Controls ---
     Button {
         #[serde(default)]
         props: NodeProps,

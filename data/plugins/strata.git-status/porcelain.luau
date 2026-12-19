@@ -1,5 +1,4 @@
 --!strict
--- Pure-Luau Git `status --porcelain=v2 --branch -z` parser and worst-child folder roll-up.
 
 export type BranchInfo = {
 	oid: string?,

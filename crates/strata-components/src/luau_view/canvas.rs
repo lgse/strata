@@ -11,7 +11,6 @@ use strata_plugin_ir::{CanvasOp, NodeProps, TextAlign};
 use super::state::{MAX_CANVAS_PIXELS_BYTES, MAX_CANVAS_PIXELS_DIM, validate_rgba_buffer};
 use super::style::{resolve_color, resolve_font_family};
 
-/// Painter's-order layer partition produced from a [`strata_plugin_ir::ViewNode::Canvas`] op list.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CanvasLayer {
     VectorBatch { start: usize, end: usize },
@@ -56,7 +55,6 @@ pub fn partition_canvas_layers(ops: &[CanvasOp]) -> Vec<CanvasLayer> {
     layers
 }
 
-/// Lowers a slice of vector [`CanvasOp`]s into a Rune [`Shape`].
 #[must_use]
 pub fn build_vector_shape(w: f32, h: f32, ops: &[CanvasOp], look: &Look) -> Shape {
     let mut shape = Shape::new().view_box(w.max(1.0), h.max(1.0));
@@ -74,7 +72,6 @@ pub fn build_vector_shape(w: f32, h: f32, ops: &[CanvasOp], look: &Look) -> Shap
     shape
 }
 
-/// Lowers a [`strata_plugin_ir::ViewNode::Canvas`] node onto a Rune [`El`].
 #[must_use]
 pub fn render_canvas(
     props: &NodeProps,

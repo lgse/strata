@@ -314,8 +314,6 @@ pub(super) fn layout(settings: &Preferences) -> ColumnLayout {
     )
 }
 
-/// Computes the effective List layout by merging built-in preferences with active plugin columns
-/// and their `plugins.toml` overrides (`visible` and `after` anchor).
 pub(super) fn effective_layout(
     settings: &Preferences,
     plugin_columns: &[ComposedColumn],

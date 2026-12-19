@@ -383,20 +383,17 @@ fn header_pill_press_consumes_window_drag_activates_on_return_and_only_tips_when
         pill.rect[1] + pill.rect[3] * 0.5,
     );
 
-    // Hovering an untruncated pill produces NO always-on tooltip.
     rt.pointer_move(x, y);
     rt.frame(1.0 / 60.0);
     rt.frame(2.0);
     assert_eq!(rt.help_tooltip(), None);
 
-    // Primary click invokes on_press and does NOT initiate a window drag.
     rt.pointer_down(x, y);
     assert_eq!(rt.take_titlebar_action(), None);
     rt.pointer_up(x, y);
     rt.frame(1.0 / 60.0);
     assert_eq!(rt.state.clicks, 1);
 
-    // Keyboard Return activates the focused pill.
     rt.update(|_, tx| tx.focus("branch-pill", true));
     rt.frame(0.0);
     rt.key(KeyEvent {
@@ -406,7 +403,6 @@ fn header_pill_press_consumes_window_drag_activates_on_return_and_only_tips_when
     rt.frame(1.0 / 60.0);
     assert_eq!(rt.state.clicks, 2);
 
-    // Long label truncates at max_w(180.0) and shows full text on hover.
     let long_branch =
         "feat/very-long-git-branch-name-that-exceeds-the-header-pill-max-width".to_owned();
     rt.update({

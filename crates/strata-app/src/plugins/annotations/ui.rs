@@ -2,8 +2,8 @@
 
 //! Theme token resolution, icon lookup, and badge composition for directory item annotations.
 //!
-//! Every colour reads strictly from [`strata_kit::look::Look`] semantic tokens so built-in,
-//! custom, Omarchy, and transparency changes update live with zero hardcoded colours.
+//! Tone colours come from [`strata_kit::look::Look`] semantic tokens so theme changes apply
+//! live; an explicit plugin hex override is the only colour that does not follow the theme.
 
 use rune::{Color, Icon, Pixels};
 use strata_components::{
@@ -19,7 +19,6 @@ use strata_plugin_ir::{AnnotationTone, HeaderBadge, ItemBadge, ItemBadgeStyle};
 use super::compose::ComposedItemAnnotation;
 use crate::{App, listing::Column};
 
-/// Resolves an unselected foreground colour for `tone` from `look`.
 #[must_use]
 pub(crate) fn tone_fg(look: &Look, tone: AnnotationTone) -> Color {
     let c = &look.kit.c;
@@ -34,7 +33,6 @@ pub(crate) fn tone_fg(look: &Look, tone: AnnotationTone) -> Color {
     }
 }
 
-/// Resolves a circular chip or dot fill colour for `tone` from `look`.
 #[must_use]
 pub(crate) fn chip_fill(look: &Look, tone: AnnotationTone) -> Color {
     let c = &look.kit.c;
@@ -55,7 +53,6 @@ pub(crate) fn parse_hex_color(raw: &str) -> Option<Color> {
     Srgba::parse_hex(raw).map(Srgba::to_color)
 }
 
-/// Resolves an explicit custom hex override when present, falling back to the semantic `tone` token.
 #[must_use]
 pub(crate) fn resolve_tone_or_color(
     look: &Look,
@@ -67,9 +64,7 @@ pub(crate) fn resolve_tone_or_color(
         .or_else(|| tone.map(|t| tone_fg(look, t)))
 }
 
-/// Resolves an [`ItemBadge`] into a component-ready [`ResolvedChip`].
-///
-/// Unknown icon keys gracefully degrade to dot style so third-party plugins never break rendering.
+/// Unknown icon keys degrade to dot style so a third-party plugin cannot break rendering.
 #[must_use]
 pub(crate) fn resolve_chip(look: &Look, badge: &ItemBadge) -> ResolvedChip {
     let fill = badge
@@ -89,7 +84,6 @@ pub(crate) fn resolve_chip(look: &Look, badge: &ItemBadge) -> ResolvedChip {
     }
 }
 
-/// Resolves header pill styling for `badge`, honoring an explicit hex `color` override if present.
 #[must_use]
 pub(crate) fn header_pill_style_for(look: &Look, badge: &HeaderBadge) -> HeaderPillStyle {
     if let Some(custom) = badge.color.as_deref().and_then(parse_hex_color) {
@@ -102,7 +96,6 @@ pub(crate) fn header_pill_style_for(look: &Look, badge: &HeaderBadge) -> HeaderP
     header_pill_style(look, badge.tone)
 }
 
-/// Resolves semantic fill, border, and foreground tokens for a header pill.
 #[must_use]
 pub(crate) fn header_pill_style(look: &Look, tone: AnnotationTone) -> HeaderPillStyle {
     let kit = &look.kit;
@@ -146,7 +139,6 @@ pub(crate) fn header_pill_style(look: &Look, tone: AnnotationTone) -> HeaderPill
     }
 }
 
-/// Resolves an optional leading icon for a [`HeaderBadge`], omitting unknown icon keys.
 #[must_use]
 pub(crate) fn resolve_header_icon(look: &Look, badge: &HeaderBadge) -> Option<&'static Icon> {
     badge.icon.as_deref().and_then(|key| look.icon_named(key))
@@ -194,7 +186,6 @@ pub(crate) fn resolve_corner_badge(
         .map(|badge| CornerBadge::Chip(resolve_chip(look, badge)))
 }
 
-/// Looks up the composed item annotation for the row shown at `index` in `listing`.
 #[must_use]
 pub(crate) fn item_at<'a>(
     app: &'a App,
@@ -208,7 +199,6 @@ pub(crate) fn item_at<'a>(
         .get(row.native_name())
 }
 
-/// Looks up the composed item annotation for entry `id` in `listing`.
 #[must_use]
 pub(crate) fn item_for_id<'a>(
     app: &'a App,
@@ -222,8 +212,6 @@ pub(crate) fn item_for_id<'a>(
         .get(row.native_name())
 }
 
-/// Combines base entry description, optional `file_providers` badge description, and optional
-/// composed plugin `a11y_label`.
 #[must_use]
 pub(crate) fn combine_a11y(
     base: Option<String>,

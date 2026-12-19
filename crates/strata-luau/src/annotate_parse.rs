@@ -1,8 +1,5 @@
 // SPDX-License-Identifier: MIT
 
-//! Lowering and strict sanitization of Luau `M.annotate_directory` return tables into
-//! [`strata_plugin_ir::DirectoryAnnotation`].
-
 use std::collections::{BTreeMap, HashSet};
 
 use mlua::{Table, Value};
@@ -16,8 +13,6 @@ use strata_plugin_ir::{
 
 use crate::error::LuauError;
 
-/// Lowers a Luau `M.annotate_directory(ctx)` return value into [`DirectoryAnnotation`],
-/// enforcing every sanitization rule and hard resource cap.
 pub fn parse_directory_annotation(
     value: &Value,
     declared_columns: &HashSet<&str>,

@@ -499,7 +499,6 @@ fn plugin_sort_menu_controls_footer_history_and_global_toggle() {
             }));
             idle(&mut host);
 
-            // Set underlying browser sort to Unsorted, inject Git status annotation.
             host.runtime().update({
                 let repo_loc = repo_loc.clone();
                 let root_path = repo.clone();
@@ -520,7 +519,6 @@ fn plugin_sort_menu_controls_footer_history_and_global_toggle() {
             assert!(!super::direction_enabled(host.app(), 0));
             assert!(!drawn(&host, "footer-sort"));
 
-            // Open Sort menu and activate the plugin sort row.
             click(&mut host, "list-sort");
             assert!(drawn(&host, PLUGIN_ROW));
             assert!(
@@ -543,7 +541,6 @@ fn plugin_sort_menu_controls_footer_history_and_global_toggle() {
             assert!(!is_checked(&host, NAME));
             assert!(!drawn(&host, "sort-make-default"));
 
-            // Close menu, flip direction via sort direction control -> Ascending.
             press(&mut host, Key::Escape, Mods::default());
             click(&mut host, "list-sort-direction");
             assert_eq!(
@@ -555,7 +552,6 @@ fn plugin_sort_menu_controls_footer_history_and_global_toggle() {
                 vec!["clean.rs", "modified.rs", "conflict.rs"]
             );
 
-            // Navigate to plain (non-Git) directory: plugin sort suspends.
             host.app().open(plain_loc.clone());
             assert!(host.run_until(PATIENCE, |h| {
                 h.app().browser().active_location().as_ref() == Some(&plain_loc)
@@ -565,7 +561,6 @@ fn plugin_sort_menu_controls_footer_history_and_global_toggle() {
             assert!(super::active_plugin_sort(host.app(), 0).is_none());
             assert!(!drawn(&host, "footer-sort"));
 
-            // Navigate Back: per-tab history restores ActivePluginSort (still Ascending).
             host.runtime().update(|app, tx| {
                 let _ = run(app, "history-back", On::Focus, tx);
             });
@@ -580,7 +575,6 @@ fn plugin_sort_menu_controls_footer_history_and_global_toggle() {
             );
             assert!(drawn(&host, "footer-sort"));
 
-            // Toggling plugins_enabled = false clears ActivePluginSort live.
             host.runtime().update(|app, tx| {
                 shell::saved(app).change(|p| p.plugins_enabled = false);
                 shell::sync_live_preferences(app, tx);
@@ -633,7 +627,6 @@ fn columns_multi_column_plugin_sort_hits_transfer_and_active_depth_chrome() {
             });
             idle(&mut host);
 
-            // Activate plugin sort on column depth 1 via its Sort menu.
             click(&mut host, "columns-sort-1");
             assert!(drawn(&host, PLUGIN_ROW));
             click(&mut host, PLUGIN_ROW);
@@ -648,7 +641,6 @@ fn columns_multi_column_plugin_sort_hits_transfer_and_active_depth_chrome() {
             assert_eq!(col1_names(&host), vec!["z_conflict.rs", "a_clean.rs"]);
             assert!(drawn(&host, "footer-sort"));
 
-            // Deferral on Columns::sync_plugin_sort queues and flushes cleanly.
             host.runtime().update(|app, tx| {
                 let plan = app
                     .columns
@@ -661,8 +653,6 @@ fn columns_multi_column_plugin_sort_hits_transfer_and_active_depth_chrome() {
                 assert!(!app.columns.has_pending_plugin_sort(1));
             });
 
-            // Moving focus left to non-Git parent column 0 hides footer-sort immediately,
-            // while column 1 stays sorted by Git status.
             host.runtime().update(|_, tx| {
                 tx.focus(crate::columns::VIEW, false);
             });
@@ -674,7 +664,6 @@ fn columns_multi_column_plugin_sort_hits_transfer_and_active_depth_chrome() {
             assert!(!drawn(&host, "footer-sort"));
             assert!(super::active_plugin_sort(host.app(), 1).is_some());
 
-            // Focus back on column 1: footer-sort reappears; view switch transfers ActivePluginSort to List!
             press(&mut host, Key::Right, Mods::default());
             assert!(host.run_until(PATIENCE, |h| h.app().browser().active_depth() == Some(1)));
             idle(&mut host);
@@ -734,7 +723,6 @@ fn plugin_sort_updates_live_for_name_order_and_folders_first_including_unsorted(
             assert!(host.run_until(PATIENCE, |h| sorted_by(h, 0) == Some(SortKey::Unsorted)));
             idle(&mut host);
 
-            // Activate plugin sort while underlying sort_key is Unsorted.
             click(&mut host, "list-sort");
             click(&mut host, PLUGIN_ROW);
             assert!(is_checked(&host, "sort-folders-first"));
@@ -746,7 +734,6 @@ fn plugin_sort_updates_live_for_name_order_and_folders_first_including_unsorted(
                     < names.iter().position(|n| n == "item10.rs")
             );
 
-            // Toggle Folders first off: checkmark and row order update immediately.
             click(&mut host, "sort-folders-first");
             assert!(!is_checked(&host, "sort-folders-first"));
             assert_eq!(
@@ -754,7 +741,6 @@ fn plugin_sort_updates_live_for_name_order_and_folders_first_including_unsorted(
                 Some("z_dir")
             );
 
-            // Switch Name order to Alphabetical even while underlying sort_key == Unsorted.
             click(&mut host, "sort-alphabetical");
             assert!(is_checked(&host, "sort-alphabetical"));
             let names = list_shown_names(&host);
@@ -764,7 +750,6 @@ fn plugin_sort_updates_live_for_name_order_and_folders_first_including_unsorted(
                 "alphabetical order must put item10.rs before item2.rs: {names:?}"
             );
 
-            // Enable Case-sensitive names: A_item.rs sorts before a_item.rs immediately.
             click(&mut host, "sort-case-sensitive");
             assert!(is_checked(&host, "sort-case-sensitive"));
             let names = list_shown_names(&host);
@@ -774,7 +759,6 @@ fn plugin_sort_updates_live_for_name_order_and_folders_first_including_unsorted(
                 "case-sensitive order must put A_item.rs before a_item.rs: {names:?}"
             );
 
-            // Toggle Folders first back on and verify SortingFinished preserves it.
             click(&mut host, "sort-folders-first");
             assert!(is_checked(&host, "sort-folders-first"));
             idle(&mut host);
@@ -821,7 +805,6 @@ fn parked_tab_restores_collection_and_list_groups_when_plugins_disabled() {
                 "grouped List should render group headings"
             );
 
-            // Inject Git status ranking `zebra.rs` above everything and activate plugin sort on tab 1.
             host.runtime().update({
                 let repo_loc = repo_loc.clone();
                 let root_path = repo.path().to_path_buf();
@@ -851,7 +834,6 @@ fn parked_tab_restores_collection_and_list_groups_when_plugins_disabled() {
                 "group headings are hidden while plugin sort is active"
             );
 
-            // Part A: park tab 1 by opening tab 2, disable just `strata.git-status`, return to tab 1.
             host.runtime().update(|app, tx| {
                 let _ = run(app, "tab-new", On::Focus, tx);
             });
@@ -887,7 +869,6 @@ fn parked_tab_restores_collection_and_list_groups_when_plugins_disabled() {
             );
             assert_eq!(list_shown_names(&host)[0], "dir_a");
 
-            // Part B: re-activate plugin sort on tab 1, park it, disable `plugins_enabled = false`, return.
             click(&mut host, "list-sort");
             click(&mut host, PLUGIN_ROW);
             press(&mut host, Key::Escape, Mods::default());

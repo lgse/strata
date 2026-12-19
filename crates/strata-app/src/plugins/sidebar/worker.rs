@@ -28,9 +28,7 @@ use crate::plugins::bridge::{StrataHostBridge, UnixHttpPolicyContext};
 use crate::plugins::worker::load_options_from_config;
 use crate::plugins::{DescriptorStore, PluginChange};
 
-/// Cooldown between `WindowFocused`-triggered refreshes across sidebar plugins.
 const FOCUS_COOLDOWN: Duration = Duration::from_secs(10);
-/// Maximum worker sleep interval while idle.
 const IDLE_POLL_INTERVAL: Duration = Duration::from_millis(250);
 
 /// Shared cancellation handle allowing the UI thread to abort in-flight sidebar plugin hooks
@@ -143,7 +141,6 @@ impl Drop for SidebarJobGuard {
     }
 }
 
-/// Commands sent from `PluginService` to the `strata-luau-sidebar` worker thread.
 pub(crate) enum SidebarCmd {
     SetGloballyEnabled {
         enabled: bool,
@@ -196,7 +193,6 @@ pub(crate) enum SidebarCmd {
     Shutdown,
 }
 
-/// Events delivered from `strata-luau-sidebar` back to the UI-thread `PluginService`.
 pub(crate) enum SidebarEvent {
     SnapshotUpdated {
         plugin_id: String,
@@ -218,7 +214,6 @@ pub(crate) enum SidebarEvent {
     Wake,
 }
 
-/// Startup bundle passed to [`spawn_sidebar_worker`].
 pub(crate) struct SidebarInit {
     pub(crate) service_id: u64,
     pub(crate) manager: PluginManager,
@@ -232,7 +227,6 @@ pub(crate) struct SidebarInit {
     pub(crate) deliver: Arc<dyn Fn(u64, SidebarEvent) + Send + Sync>,
 }
 
-/// Spawns the dedicated `strata-luau-sidebar` background thread.
 pub(crate) fn spawn_sidebar_worker(
     init: SidebarInit,
 ) -> (Sender<SidebarCmd>, Option<JoinHandle<()>>) {
@@ -248,7 +242,6 @@ pub(crate) fn spawn_sidebar_worker(
     (tx, handle)
 }
 
-/// Creates a `PluginManager` configured with the sidebar CPU and wall-clock budgets.
 pub(crate) fn build_sidebar_manager(bridge: &Arc<StrataHostBridge>) -> PluginManager {
     PluginManager::new(Arc::clone(bridge) as Arc<dyn strata_luau::PluginHostBridge>)
         .with_sidebar_budget(SIDEBAR_INTERRUPT_BUDGET)

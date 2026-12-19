@@ -64,7 +64,6 @@ fn effective_layout_and_widths_anchor_tie_break_and_honor_overrides() {
     let leading = plugin_col("p.lead", "lead", "Lead", 5, "size");
 
     let mut plugins_cfg = PluginsConfig::default();
-    // Override `leading` to sit before the first column (`after = Some("")`) with custom width.
     plugins_cfg.set_column_override(
         "p.lead",
         "lead",
@@ -74,7 +73,6 @@ fn effective_layout_and_widths_anchor_tie_break_and_honor_overrides() {
             after: Some(String::new()),
         },
     );
-    // Hide `low_b` explicitly.
     plugins_cfg.set_column_override(
         "b.low",
         "col2",
@@ -166,7 +164,6 @@ fn keep_layout_widths_reset_and_cell_texts_partition_settings_vs_plugins_toml() 
             });
             idle(&mut host);
 
-            // Drag ghost `cell_texts` includes the visible plugin column text.
             let ghost_cells = {
                 let app = host.app();
                 let listing = app.list.single.pane.listing().expect("listing");
@@ -182,8 +179,6 @@ fn keep_layout_widths_reset_and_cell_texts_partition_settings_vs_plugins_toml() 
                 "ghost cells missing plugin column: {ghost_cells:?}"
             );
 
-            // Built-in-only layout and width changes must not write unchanged plugin overrides
-            // or bump `ui_revision` in `PluginService`.
             let rev_before_builtin = host.app().plugins.service().ui_revision();
             host.runtime().update(|app, _| {
                 let size_id = ColumnId::new("size");
@@ -214,7 +209,6 @@ fn keep_layout_widths_reset_and_cell_texts_partition_settings_vs_plugins_toml() 
                 "built-in column edits must not materialize plugin overrides"
             );
 
-            // Resizing and hiding the plugin column saves only to plugins.toml, not settings.toml.
             let plugin_col_id = ColumnId::new(&git_col.column_id);
             host.runtime().update({
                 let plugin_col_id = plugin_col_id.clone();
@@ -241,7 +235,6 @@ fn keep_layout_widths_reset_and_cell_texts_partition_settings_vs_plugins_toml() 
                 .expect("override stored in plugins.toml");
             assert_eq!(ov.width, Some(172));
             assert_eq!(ov.visible, Some(false));
-            // Built-in-only edits while a plugin override already exists also keep ui_revision stable.
             let rev_after_plugin_edit = host.app().plugins.service().ui_revision();
             host.runtime().update(|app, _| {
                 let size_id = ColumnId::new("size");
@@ -265,12 +258,10 @@ fn keep_layout_widths_reset_and_cell_texts_partition_settings_vs_plugins_toml() 
                 rev_after_plugin_edit,
                 "built-in edits must not rewrite unchanged existing plugin overrides"
             );
-            // Built-in settings remain free of plugin columns.
             let prefs = shell::preferences(host.app());
             assert_eq!(prefs.list_column_order.len(), ListColumnId::ALL.len());
             assert!(prefs.list_hidden_columns.is_empty());
 
-            // LayoutWhy::Reset clears active plugin overrides and restores defaults.
             host.runtime().update(|app, _| {
                 let layout = app.list.layout.clone();
                 keep_layout(
@@ -291,8 +282,6 @@ fn keep_layout_widths_reset_and_cell_texts_partition_settings_vs_plugins_toml() 
             );
             assert!(host.app().list.layout.is_visible(&plugin_col_id));
 
-            // Anti-flicker: navigating to a same-scope_root subdirectory retains the column
-            // before that subdirectory's own annotation arrives.
             let sub_loc = Location::local(&sub);
             let hint_cols = host.app().plugins.columns_for_location(&sub_loc);
             assert_eq!(hint_cols.len(), 1);

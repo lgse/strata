@@ -1,6 +1,4 @@
 --!strict
--- Specimen visual renderer: tries bwrap-sandboxed ImageMagick (magick/convert)
--- and falls back cleanly to a pure-Luau RGBA typographic specimen/metrics banner.
 
 local M = {}
 
@@ -56,7 +54,7 @@ local function decode_base64(input: string): buffer?
 	return out
 end
 
--- Compact 5x7 uppercase/symbol bitmap glyphs for pure-Luau RGBA fallback rendering.
+-- 5x7 glyphs: seven row masks per glyph, top row first; bit 4 is the leftmost pixel.
 local GLYPHS: { [string]: { number } } = {
 	["A"] = { 0x0E, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11 },
 	["B"] = { 0x1E, 0x11, 0x11, 0x1E, 0x11, 0x11, 0x1E },
@@ -366,7 +364,6 @@ function M.render_fallback_rgba(
 	fill_rect(buf, width, height, 0, 0, width, height, bg_r, bg_g, bg_b, 255)
 	fill_rect(buf, width, height, 0, 0, width, 4, accent_r, accent_g, accent_b, 255)
 
-	-- Draw typographic metric guide lines (ascender, baseline, descender) scaled to band.
 	local band_top = 48
 	local band_height = 52
 	local upm = if units_per_em and units_per_em > 0 then units_per_em else 1000

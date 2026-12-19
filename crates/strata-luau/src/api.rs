@@ -1,8 +1,5 @@
 // SPDX-License-Identifier: MIT
 
-//! Registers the `strata` global Luau API (`log`, `config`, `theme`, `json`, scoped `file`,
-//! and capability-gated `clipboard`, `fs`, `process`, `timer`, `unix_http`).
-
 use std::collections::HashSet;
 use std::path::{Component, Path};
 use std::sync::{Arc, Mutex};
@@ -19,9 +16,7 @@ use crate::json_decode::{MAX_JSON_INPUT_BYTES, decode_json_to_lua};
 use crate::runtime::InterruptBudget;
 use crate::runtime::budget::AbortReason;
 
-/// Maximum `strata.process.run` invocations permitted within a single `annotate_directory` call.
 pub const MAX_PROCESS_RUNS_PER_ANNOTATE: usize = strata_plugin_ir::MAX_PROCESS_RUNS_PER_ANNOTATE;
-/// Maximum `strata.unix_http.get` invocations permitted within a single sidebar hook call.
 pub const MAX_UNIX_HTTP_CALLS_PER_HOOK: usize = strata_plugin_ir::MAX_UNIX_HTTP_CALLS_PER_HOOK;
 
 const DEFAULT_TEXT_LIMIT: usize = 1024 * 1024;
@@ -32,7 +27,6 @@ const DEFAULT_UNIX_HTTP_TIMEOUT_MS: u64 = 2_000;
 const MIN_UNIX_HTTP_TIMEOUT_MS: u64 = 100;
 const MAX_UNIX_HTTP_TIMEOUT_MS: u64 = 5_000;
 
-/// Per-invocation counter enforcing `MAX_PROCESS_RUNS_PER_ANNOTATE` during `annotate_directory`.
 #[derive(Debug, Default)]
 pub(crate) struct ProcessRunLimiter {
     state: Mutex<Option<(usize, usize)>>,
@@ -87,7 +81,6 @@ impl Drop for ProcessRunLimitGuard {
     }
 }
 
-/// Per-invocation counter enforcing `MAX_UNIX_HTTP_CALLS_PER_HOOK` during sidebar hooks.
 #[derive(Debug, Default)]
 pub(crate) struct UnixHttpLimiter {
     state: Mutex<Option<(usize, usize)>>,
@@ -142,7 +135,6 @@ impl Drop for UnixHttpLimitGuard {
     }
 }
 
-/// Shared context captured by `strata.*` Luau closures inside a single plugin VM.
 #[derive(Clone)]
 pub(crate) struct ApiContext {
     pub plugin_id: Arc<str>,
@@ -236,7 +228,6 @@ pub fn to_lua_value<T: Serialize + ?Sized>(lua: &Lua, value: &T) -> mlua::Result
     lua.to_value_with(value, opts)
 }
 
-/// Merges manifest `defaults` under user configuration `overrides`.
 #[must_use]
 pub fn merge_config(
     defaults: &serde_json::Map<String, serde_json::Value>,
@@ -249,7 +240,6 @@ pub fn merge_config(
     merged
 }
 
-/// Registers the `strata` global table on `lua`.
 pub(crate) fn register_strata_module(lua: &Lua, ctx: ApiContext) -> mlua::Result<Table> {
     let strata = lua.create_table()?;
     strata.set("api_version", CURRENT_PLUGIN_API_VERSION)?;

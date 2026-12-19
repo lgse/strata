@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-//! Data types and resource limits for directory & item annotation plugins (`api_version = 2`).
+//! Data types and resource limits for directory & item annotation plugins (`api_version >= 2`).
 
 use std::collections::BTreeMap;
 
@@ -10,55 +10,31 @@ use serde::{Deserialize, Serialize};
 pub const MAX_CHILD_MARKER_PROBES: usize = 128;
 /// Maximum directory entries passed to `M.annotate_directory(ctx)` before setting `entries_truncated`.
 pub const MAX_ANNOTATE_INPUT_ENTRIES: usize = 10_000;
-/// Maximum item annotations retained from a single `M.annotate_directory` return table.
 pub const MAX_ANNOTATED_ITEMS: usize = 10_000;
-/// Maximum declarative columns a single plugin may declare in `[[annotations.columns]]`.
 pub const MAX_COLUMNS_PER_PLUGIN: usize = 4;
-/// Maximum active plugin columns composed simultaneously in List view.
 pub const MAX_ACTIVE_PLUGIN_COLUMNS: usize = 8;
-/// Maximum header pills retained from a single plugin.
 pub const MAX_HEADER_BADGES_PER_PLUGIN: usize = 2;
-/// Maximum header pills composed simultaneously across all active plugins.
 pub const MAX_HEADER_BADGES_GLOBAL: usize = 3;
-/// Maximum byte length for sanitized [`ColumnCell::text`].
 pub const MAX_CELL_TEXT_BYTES: usize = 64;
-/// Maximum byte length for sanitized [`ColumnCell::sort_text`].
 pub const MAX_SORT_TEXT_BYTES: usize = 128;
-/// Maximum byte length for sanitized [`HeaderBadge::text`].
 pub const MAX_HEADER_TEXT_BYTES: usize = 80;
-/// Maximum byte length for sanitized [`ItemAnnotation::a11y_label`].
 pub const MAX_A11Y_LABEL_BYTES: usize = 128;
 /// Maximum byte length for [`HeaderBadge::copy_text`].
 pub const MAX_COPY_TEXT_BYTES: usize = 256;
-/// Maximum byte length for sanitized [`ItemBadge::icon`] / [`HeaderBadge::icon`].
 pub const MAX_BADGE_ICON_BYTES: usize = 64;
-/// Maximum byte length for sanitized [`ItemBadge::label`].
 pub const MAX_BADGE_LABEL_BYTES: usize = 64;
-/// Maximum byte length for sanitized [`HeaderBadge::id`].
 pub const MAX_HEADER_ID_BYTES: usize = 64;
-/// Minimum clamped `ttl_ms` accepted from an annotation plugin.
 pub const MIN_ANNOTATION_TTL_MS: u64 = 500;
-/// Maximum clamped `ttl_ms` accepted from an annotation plugin.
 pub const MAX_ANNOTATION_TTL_MS: u64 = 60_000;
-/// Maximum `strata.process.run` invocations allowed within a single `annotate_directory` call.
 pub const MAX_PROCESS_RUNS_PER_ANNOTATE: usize = 4;
-/// Maximum entries allowed in `[annotations].ancestor_markers`.
 pub const MAX_ANCESTOR_MARKERS: usize = 8;
-/// Maximum entries allowed in `[annotations].child_markers`.
 pub const MAX_CHILD_MARKERS: usize = 8;
-/// Maximum entries allowed in `[annotations].watch_root_paths`.
 pub const MAX_WATCH_ROOT_PATHS: usize = 16;
-/// Maximum entries allowed in `[process].allowed_programs`.
 pub const MAX_ALLOWED_PROGRAMS: usize = 8;
-/// Minimum width in points for a declarative plugin column.
 pub const MIN_COLUMN_WIDTH: i32 = 48;
-/// Maximum width in points for a declarative plugin column.
 pub const MAX_COLUMN_WIDTH: i32 = 600;
-/// Default width in points for a declarative plugin column.
 pub const DEFAULT_COLUMN_WIDTH: i32 = 120;
-/// Maximum length in bytes for a declarative column `id`.
 pub const MAX_COLUMN_ID_BYTES: usize = 32;
-/// Maximum length in bytes for a declarative column `title`.
 pub const MAX_COLUMN_TITLE_BYTES: usize = 48;
 
 /// Closed semantic tone vocabulary resolved dynamically against the active theme.
@@ -75,7 +51,6 @@ pub enum AnnotationTone {
 }
 
 impl AnnotationTone {
-    /// Parses a kebab-case tone name emitted by Luau plugins.
     #[must_use]
     pub fn from_name(name: &str) -> Option<Self> {
         match name {
@@ -90,7 +65,6 @@ impl AnnotationTone {
         }
     }
 
-    /// Canonical kebab-case string representation.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -105,7 +79,6 @@ impl AnnotationTone {
     }
 }
 
-/// Visual style of a per-item corner badge overlay.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ItemBadgeStyle {
@@ -115,7 +88,6 @@ pub enum ItemBadgeStyle {
 }
 
 impl ItemBadgeStyle {
-    /// Parses a kebab-case badge style name emitted by Luau plugins.
     #[must_use]
     pub fn from_name(name: &str) -> Option<Self> {
         match name {
@@ -139,14 +111,11 @@ pub fn normalize_hex_color(raw: &str, allow_alpha: bool) -> Option<String> {
     Some(trimmed.to_ascii_lowercase())
 }
 
-/// Returns `true` when `raw` is a valid `#RRGGBB` (or `#RRGGBBAA` when `allow_alpha` is `true`)
-/// hex colour string.
 #[must_use]
 pub fn is_valid_hex_color(raw: &str, allow_alpha: bool) -> bool {
     normalize_hex_color(raw, allow_alpha).is_some()
 }
 
-/// Per-item corner chip or dot overlay.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct ItemBadge {
     pub tone: AnnotationTone,
@@ -160,7 +129,6 @@ pub struct ItemBadge {
     pub label: Option<String>,
 }
 
-/// Per-item cell rendered in a plugin-contributed List view column.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ColumnCell {
     pub text: String,
@@ -178,7 +146,6 @@ pub struct ColumnCell {
     pub sort_text: Option<String>,
 }
 
-/// Complete visual and sorting annotation for a single direct child entry.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct ItemAnnotation {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -230,7 +197,6 @@ pub struct DirectoryAnnotation {
     pub ttl_ms: Option<u64>,
 }
 
-/// Reason a directory annotation pass was triggered.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AnnotateTrigger {

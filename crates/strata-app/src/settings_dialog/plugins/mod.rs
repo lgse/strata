@@ -1,8 +1,5 @@
 // SPDX-License-Identifier: MIT
 
-//! Settings → Plugins page: global toggle, discovered plugin list, error diagnostics,
-//! and schema-driven generated settings controls.
-
 mod color_field;
 mod fields;
 mod list;
@@ -58,7 +55,6 @@ pub(super) fn setting_target_id(plugin_id: &str, key: &str) -> String {
     format!("plugin-setting:{plugin_id}:{key}")
 }
 
-/// Extracts the plugin ID from a `plugin:<id>` or `plugin-setting:<id>:<key>` search target.
 pub(super) fn plugin_id_from_target(target: &str) -> Option<&str> {
     if let Some(id) = target.strip_prefix("plugin:") {
         return (!id.is_empty()).then_some(id);

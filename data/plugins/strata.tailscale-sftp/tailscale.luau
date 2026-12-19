@@ -1,6 +1,4 @@
 --!strict
--- Pure-Luau Tailscale LocalAPI status parser, peer filter, sorter, and RFC 3986
--- SFTP URI builder for the bundled `strata.tailscale-sftp` sidebar plugin.
 
 local M = {}
 

@@ -154,16 +154,12 @@ const HEADER_PILL_MAX_LABEL_W: f32 = 180.0;
 /// Style tokens for a [`HeaderPill`] (resolved from `strata_kit::Look` by the host).
 #[derive(Clone, Copy, Debug)]
 pub struct HeaderPillStyle {
-    /// Pill background fill.
     pub fill: Color,
-    /// Pill 1 px border colour.
     pub border: Color,
-    /// Label and optional leading icon foreground colour.
     pub fg: Color,
 }
 
 impl HeaderPillStyle {
-    /// Neutral header pill style (`layer_01` fill, `border_base` border, `text_muted` foreground).
     pub fn neutral(look: &Look) -> Self {
         let c = &look.kit.c;
         Self {
@@ -184,7 +180,6 @@ pub struct HeaderPill<'a> {
     accessible: Option<String>,
 }
 
-/// Starts building a compact indicator pill for [`Header`].
 pub fn header_pill<'a>(
     look: &'a Look,
     key: impl Into<String>,
@@ -201,13 +196,11 @@ pub fn header_pill<'a>(
 }
 
 impl<'a> HeaderPill<'a> {
-    /// Optional leading `14pt` vector icon.
     pub fn icon(mut self, icon: Option<&'static Icon>) -> Self {
         self.icon = icon;
         self
     }
 
-    /// Semantic fill, border, and foreground colours.
     pub fn style(mut self, style: HeaderPillStyle) -> Self {
         self.style = style;
         self
@@ -254,7 +247,6 @@ impl<'a> HeaderPill<'a> {
         pill.child(label)
     }
 
-    /// Builds a non-interactive status pill.
     pub fn build(self) -> El {
         self.build_base().role("status")
     }

@@ -888,18 +888,15 @@ fn hardens_unsafe_usernames_malformed_ipv6_special_paths_and_overlong_uris() {
     );
 
     let section = refresh_section(&mut mgr);
-    // Peer with only malformed IPv6 and blank DNS is skipped cleanly.
     assert!(section.items.iter().all(|i| i.id != "nBadV6Only"));
 
-    // Malformed IPv6 entries are ignored in favor of the valid IPv6 address;
-    // special path chars (\, ?, #, UTF-8, //, leading ../) normalize & percent-encode safely.
     let expected_path = "/dir/caf%C3%A9%5Ca%3Fb%23c";
     assert_eq!(
         find_item(&section, "nBadV6Fallback").uri.as_deref(),
         Some(format!("sftp://[fd7a:115c::2]{expected_path}").as_str())
     );
 
-    // Usernames with ':', ';', '/', or '@' omit userinfo so URI remains valid & consistent.
+    // A username containing ':', ';', '/' or '@' is dropped, not encoded.
     for (id, ip) in [
         ("nColon", "100.64.0.41"),
         ("nSemi", "100.64.0.42"),
@@ -912,7 +909,6 @@ fn hardens_unsafe_usernames_malformed_ipv6_special_paths_and_overlong_uris() {
         );
     }
 
-    // Overlong (> MAX_SIDEBAR_URI_BYTES) remote path rejects URI cleanly (skips peer).
     let huge_path = format!("/{}", "a".repeat(MAX_SIDEBAR_URI_BYTES));
     mgr.update_config(PLUGIN_ID, config_map(json!({ "default_path": huge_path })))
         .expect("update overlong path");

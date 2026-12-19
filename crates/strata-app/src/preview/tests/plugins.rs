@@ -47,7 +47,6 @@ hosted_test!(
         let (_root, _svc, _guard) = mount_test_plugins(
             &mut h,
             |user| {
-                // High priority pre-builtin plugin that declines files starting with "pass"
                 write_plugin(
                     user,
                     "pre.sniffer",
@@ -76,7 +75,6 @@ end
 return M
 "#,
                 );
-                // Post-builtin plugin for unknown extension `.custom`
                 write_plugin(
                     user,
                     "post.custom",
@@ -118,7 +116,6 @@ return M
         let p = Recorded::default();
         install(&mut h, &p);
 
-        // 1. Pre-builtin override intercepts BEFORE LocalPreviewProvider runs.
         select(&mut h, &Location::local(dir.path().join("override.txt")));
         focus_view(&mut h);
         space(&mut h);
@@ -134,7 +131,6 @@ return M
             "built-in provider must not run on pre-builtin match"
         );
 
-        // 2. Pre-builtin returning nil (Fallback) falls through cleanly to LocalPreviewProvider.
         select(&mut h, &Location::local(dir.path().join("pass.txt")));
         p.wait_for(&mut h, 0);
         p.answer_as(
@@ -147,7 +143,6 @@ return M
         );
         wait_for_code_preview(&mut h);
 
-        // 3. Post-builtin plugin runs when LocalPreviewProvider yields Unsupported.
         select(&mut h, &Location::local(dir.path().join("item.custom")));
         p.wait_for(&mut h, 1);
         p.answer(1, PreviewContent::Unsupported);
@@ -158,7 +153,6 @@ return M
             )
         });
 
-        // 4. Disabling plugins_enabled globally skips all plugins cleanly.
         set_prefs(&mut h, |prefs| prefs.plugins_enabled = false);
         upd(&mut h, |app, tx| {
             shell::sync_live_preferences(app, tx);
@@ -230,14 +224,12 @@ return M
             vec!["512 x 512".to_owned(), "Asset v2".to_owned()]
         );
 
-        // Press the copyable info row button -> clipboard receives "deadbeef".
         let copy_key = format!("{PLUGIN_SIMPLE_KEY}-info-0-copy");
         assert!(has_element_key(&h, &copy_key));
         focus_key(&mut h, &copy_key);
         key(&mut h, Key::Enter);
         assert_eq!(crate::clipboard::fallback_text(h.app()), Some("deadbeef"));
 
-        // Press the quick action button -> Luau on_action copies "summary:ok".
         let action_key = format!("{PLUGIN_SIMPLE_KEY}-action-0");
         assert!(has_element_key(&h, &action_key));
         focus_key(&mut h, &action_key);
@@ -335,12 +327,10 @@ return M
         wait_until(&mut h, |h| has_element_key(h, PLUGIN_PANEL_KEY));
         assert!(h.app().preview.viewer.searchable());
 
-        // Trigger on_action via panel button press.
         focus_key(&mut h, "inc-btn");
         key(&mut h, Key::Enter);
         wait_until(&mut h, |h| tree_has_name(&h.tree(), "Count: 1"));
 
-        // HostedPreview find -> find_step -> find_end roundtrip.
         upd(&mut h, |app, _| app.preview.viewer.find("needle"));
         wait_until(&mut h, |h| {
             h.app().preview.viewer.find_status()
@@ -360,19 +350,16 @@ return M
         upd(&mut h, |app, _| app.preview.viewer.find_end());
         assert_eq!(h.app().preview.viewer.find_status(), None);
 
-        // Focus panel TextField -> leaves_on_left() is false and Left stays inside the text field!
         focus_key(&mut h, "note-field-input");
         wait_until(&mut h, |h| !h.app().preview.viewer.leaves_on_left());
         key(&mut h, Key::Left);
         assert_eq!(focused_key(&h).as_deref(), Some("note-field-input"));
 
-        // Focusing a non-text control lets Left return to the file view.
         focus_key(&mut h, "inc-btn");
         wait_until(&mut h, |h| h.app().preview.viewer.leaves_on_left());
         key(&mut h, Key::Left);
         assert_eq!(focused_key(&h).as_deref(), Some("columns"));
 
-        // Focusing suffixed non-text controls (-seg-0, -copy) also owns focus and returns Left.
         focus_key(&mut h, "mode-seg-seg-0");
         wait_until(&mut h, |h| h.app().preview.viewer.leaves_on_left());
         key(&mut h, Key::Left);
@@ -432,7 +419,6 @@ return M
         focus_view(&mut h);
         space(&mut h);
 
-        // Immediately switch to second.slow before first.slow finishes.
         select(&mut h, &Location::local(dir.path().join("second.slow")));
         wait_until(&mut h, |h| {
             matches!(
@@ -494,7 +480,6 @@ return M
         assert!(has_element_key(&h, PLUGIN_SETTINGS_BTN_KEY));
         assert!(tree_has_name(&h.tree(), "Plugin error"));
 
-        // Clicking "Show built-in preview" bypasses the broken plugin cleanly.
         focus_key(&mut h, PLUGIN_FALLBACK_BTN_KEY);
         key(&mut h, Key::Enter);
         p.wait_for(&mut h, 0);
@@ -556,7 +541,6 @@ return M
 
     wait_until(&mut h, |h| tree_has_name(&h.tree(), "v1:hello"));
 
-    // Live setting change updates open panel without closing it.
     svc.set_setting(
         "acme.reloadable",
         "greeting".to_owned(),
@@ -564,7 +548,6 @@ return M
     );
     wait_until(&mut h, |h| tree_has_name(&h.tree(), "v1:bonjour"));
 
-    // Editing init.luau on disk auto-reloads and refreshes the open preview live.
     let script_v2 = r#"
 local M = {}
 function M.preview(ctx)
@@ -687,7 +670,6 @@ return M
     );
     wait_for_code_preview(&mut h);
 
-    // Reloading plugins while globally disabled must NOT trigger a reload of the open builtin view.
     let before = p.count();
     let rev_before = svc.revision();
     svc.reload_plugin("acme.txt");

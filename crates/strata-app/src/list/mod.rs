@@ -45,7 +45,6 @@ pub(crate) fn use_chooser_widths(app: &mut App) {
         columns::effective_widths(settings, true, &app.list.plugin_columns, &plugins_config);
 }
 
-/// Refreshes active plugin columns, effective layout, and effective widths for the List view.
 pub(crate) fn sync_plugin_columns(app: &mut App) -> bool {
     let loc = app
         .list

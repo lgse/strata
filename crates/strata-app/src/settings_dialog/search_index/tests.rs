@@ -362,7 +362,6 @@ type = "bool"
         ("en", "folder annotations", "plugins-enabled"),
         ("ja", "フォルダーの注釈", "plugins-enabled"),
         ("fr", "annotations de dossiers", "plugins-enabled"),
-        // Japanese localized & English fallback for bundled annotations plugin.
         ("ja", "Git ステータス", git_row.as_str()),
         ("ja", "Git Status", git_row.as_str()),
         ("ja", "Git status", git_row.as_str()),
@@ -376,14 +375,12 @@ type = "bool"
         ("ja", "Excluded paths", exclude_row.as_str()),
         ("ja", "Git タイムアウト", timeout_row.as_str()),
         ("ja", "Git timeout", timeout_row.as_str()),
-        // French localized & English fallback for bundled annotations plugin.
         ("fr", "État Git", git_row.as_str()),
         ("fr", "Git status", git_row.as_str()),
         ("fr", "Style des pastilles", chip_row.as_str()),
         ("fr", "Chip style", chip_row.as_str()),
         ("fr", "Points", chip_row.as_str()),
         ("fr", "Chemins exclus", exclude_row.as_str()),
-        // User plugin keeps raw manifest strings & column titles verbatim.
         ("ja", "Workspace Tag", user_row.as_str()),
         ("fr", "Workspace Tag", user_row.as_str()),
     ] {
@@ -393,7 +390,6 @@ type = "bool"
         assert!(s.shows_row(&h, expected_row), "{loc}:{q} -> {expected_row}");
     }
 
-    // User plugin strings must never be translated even when colliding with catalog keys.
     let fr_idx = build_index_in("fr", 1, all_avail(), &keymap, None, Some(&descriptors));
     let user_entry = fr_idx
         .rows

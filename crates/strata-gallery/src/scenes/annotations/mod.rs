@@ -30,7 +30,6 @@ use views::{
     build_icons_grid, build_list_table, columns_view, icons_grid, list_collection, list_table,
 };
 
-/// Active showcase layout on the Annotations page.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Mode {
     #[default]
@@ -55,7 +54,6 @@ const THEME_PRESETS: [(&str, Option<k1::Shown>, bool); 4] = [
     ),
 ];
 
-/// State owned by the Item Annotations showcase page.
 pub struct Demo {
     pub mode: Mode,
     pub chip_style: ItemBadgeStyle,

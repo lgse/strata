@@ -106,7 +106,6 @@ impl PluginsConfig {
             })
     }
 
-    /// Returns whether plugin `id` overrides built-in previews, falling back to `manifest_default`.
     pub fn effective_override_builtin(&self, id: &str, manifest_default: bool) -> bool {
         self.plugins
             .get(id)
@@ -185,8 +184,6 @@ impl PluginsConfig {
         }
     }
 
-    /// Returns whether sidebar section `section_id` of plugin `id` is collapsed,
-    /// falling back to `default_collapsed` when no explicit state is stored.
     pub fn sidebar_section_collapsed(
         &self,
         id: &str,
@@ -200,7 +197,6 @@ impl PluginsConfig {
             .unwrap_or(default_collapsed)
     }
 
-    /// Persists the collapsed state for sidebar section `section_id` of plugin `id`.
     pub fn set_sidebar_section_collapsed(&mut self, id: &str, section_id: String, collapsed: bool) {
         self.plugins
             .entry(id.to_owned())
@@ -209,7 +205,6 @@ impl PluginsConfig {
             .insert(section_id, collapsed);
     }
 
-    /// Merges saved setting overrides on top of `defaults` for plugin `id`.
     pub fn merged_settings(
         &self,
         id: &str,
@@ -236,7 +231,6 @@ pub fn plugins_dir() -> PathBuf {
     config_root().join(PLUGINS_DIR_NAME)
 }
 
-/// Path to the plugin configuration file (`$XDG_CONFIG_HOME/strata/plugins.toml`).
 pub fn plugins_config_path() -> PathBuf {
     config_root().join(PLUGINS_CONFIG_FILE)
 }
@@ -324,7 +318,6 @@ pub fn load_plugins_config(path: &Path) -> io::Result<PluginsConfig> {
     parse_plugins_config(&contents)
 }
 
-/// Parses TOML text into [`PluginsConfig`], salvaging valid plugin entries.
 pub fn parse_plugins_config(contents: &str) -> io::Result<PluginsConfig> {
     let table: toml::Table = toml::from_str(contents)
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
@@ -664,7 +657,6 @@ pub fn save_plugins_config(path: &Path, config: &PluginsConfig) -> io::Result<()
     Ok(())
 }
 
-/// Queues a symlink-safe atomic save of `config` on Strata's background settings writer.
 pub fn queue_save_plugins_config(
     path: PathBuf,
     config: PluginsConfig,

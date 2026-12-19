@@ -292,7 +292,6 @@ pub(crate) fn parked_outran(app: &App, key: TabKey) -> bool {
         .is_some_and(|(_, parked)| parked.held.outran())
 }
 
-/// Clears all active and remembered plugin sorts across every parked tab in this window.
 pub(crate) fn clear_parked_plugin_sorts(app: &mut App) {
     for (_, parked) in &mut app.window.tabs.parked {
         if let Some(sort) = parked.parts.sort.as_mut() {
@@ -310,7 +309,6 @@ pub(crate) fn clear_parked_plugin_sorts(app: &mut App) {
     }
 }
 
-/// Clears active and remembered plugin sorts belonging to `plugin_id` across every parked tab.
 pub(crate) fn clear_parked_plugin_sort_for(app: &mut App, plugin_id: &str) {
     for (_, parked) in &mut app.window.tabs.parked {
         if let Some(sort) = parked.parts.sort.as_mut() {

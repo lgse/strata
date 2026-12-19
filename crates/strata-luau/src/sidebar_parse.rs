@@ -1,9 +1,5 @@
 // SPDX-License-Identifier: MIT
 
-//! Lowering and strict sanitization of Luau `M.sidebar_items` and `M.on_sidebar_action`
-//! return tables into [`strata_plugin_ir::SidebarSnapshot`] and
-//! [`strata_plugin_ir::SidebarActionResult`].
-
 use std::collections::HashSet;
 
 use mlua::{Table, Value};
@@ -19,9 +15,6 @@ use strata_plugin_ir::{
 
 use crate::error::LuauError;
 
-/// Lowers a Luau `M.sidebar_items(ctx)` return value into [`SidebarSnapshot`],
-/// enforcing all caps, text sanitization, URI validation, section allowlisting,
-/// duplicate dropping, and clipboard capability gating.
 pub fn parse_sidebar_snapshot(
     value: &Value,
     declared_sections: &HashSet<&str>,
@@ -44,8 +37,6 @@ pub fn parse_sidebar_snapshot(
     }
 }
 
-/// Lowers a Luau `M.on_sidebar_action(ctx)` return value into [`SidebarActionResult`],
-/// enforcing clipboard capability gating, copy-text sanitization, and URI validation.
 pub fn parse_sidebar_action_result(
     value: &Value,
     has_clipboard_cap: bool,

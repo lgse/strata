@@ -1,7 +1,4 @@
 --!strict
--- Bundled Strata Tailscale SFTP sidebar plugin (`api_version = 3`).
--- Queries tailscaled's read-only LocalAPI over an allowlisted Unix domain socket
--- and builds navigable `sftp://` sidebar rows with OS icons and status badges.
 
 local tailscale = require("./tailscale")
 

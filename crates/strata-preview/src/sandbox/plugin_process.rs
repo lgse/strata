@@ -29,13 +29,10 @@ use super::{
 pub const SANDBOX_INPUT_DIR: &str = "/input";
 /// Fixed read-only mount directory inside the sandbox where a workspace directory is bound.
 pub const SANDBOX_WORKSPACE_DIR: &str = "/workspace";
-/// Default wall-clock timeout applied when a request does not specify one.
 pub const DEFAULT_PLUGIN_PROCESS_TIMEOUT: Duration = Duration::from_secs(5);
-/// Hard upper bound on wall-clock execution time for any plugin subprocess.
 pub const MAX_PLUGIN_PROCESS_TIMEOUT: Duration = Duration::from_secs(10);
-/// Default per-stream stdout/stderr capture limit (8 MiB).
+/// Applies to stdout and stderr separately.
 pub const DEFAULT_PLUGIN_OUTPUT_BYTES: usize = 8 * 1024 * 1024;
-/// Hard upper bound on per-stream stdout/stderr capture size (16 MiB).
 pub const MAX_PLUGIN_OUTPUT_BYTES: usize = 16 * 1024 * 1024;
 
 const PLUGIN_TMPFS_LIMIT_BYTES: u64 = 64 * 1024 * 1024;
@@ -108,10 +105,8 @@ const BLOCKED_ENV_NAMES: &[&str] = &[
     "GDK_PIXBUF_MODULE_FILE",
 ];
 
-/// Read-only host mount scope exposed inside the `bwrap` sandbox.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum ProcessMountScope {
-    /// No host files or workspace directories are mounted.
     #[default]
     None,
     /// Mounts a single canonical preview file read-only at `/input/<sanitized_name>`.
@@ -119,7 +114,6 @@ pub enum ProcessMountScope {
     /// Mounts a canonical host directory read-only at `/workspace`, sets `--chdir`,
     /// and optionally binds additional host-validated read-only paths.
     WorkspaceDir {
-        /// Canonical host directory mounted read-only at `/workspace`.
         root: PathBuf,
         /// Validated relative path inside `root` passed to `bwrap --chdir`.
         cwd_rel: PathBuf,
@@ -128,7 +122,6 @@ pub enum ProcessMountScope {
     },
 }
 
-/// Request describing one sandboxed subprocess invocation from a plugin.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PluginProcessRequest {
     pub program: String,
@@ -143,7 +136,6 @@ pub struct PluginProcessRequest {
 }
 
 impl PluginProcessRequest {
-    /// Creates a request with default timeout (5s) and output cap (8 MiB).
     pub fn new(program: impl Into<String>, args: Vec<String>) -> Self {
         Self {
             program: program.into(),
@@ -174,7 +166,6 @@ impl PluginProcessRequest {
     }
 }
 
-/// Captured result of a completed sandboxed plugin subprocess.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PluginProcessOutput {
     pub status: i32,
@@ -184,7 +175,6 @@ pub struct PluginProcessOutput {
     pub truncated: bool,
 }
 
-/// Failure modes of [`run_sandboxed`].
 #[derive(Debug)]
 pub enum PluginProcessError {
     SandboxUnavailable(String),
@@ -246,7 +236,6 @@ enum ResolvedMountScope {
     WorkspaceDir(BoundWorkspaceDir),
 }
 
-/// Computes the deterministic, sanitized read-only mount path inside the sandbox for `host_file`.
 pub fn sandbox_input_path(host_file: &Path) -> PathBuf {
     Path::new(SANDBOX_INPUT_DIR).join(safe_input_filename(host_file))
 }

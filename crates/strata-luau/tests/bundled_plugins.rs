@@ -950,7 +950,6 @@ fn hex_inspector_pages_and_switches_views_and_handles_empty_files() {
         find_selectable_text_by_key(&ascii_only.node, "hex-col-ascii-text").expect("ascii only");
     assert!(ascii_only_text.contains("STRATA_MAGIC"));
 
-    // Empty file renders gracefully with clear notice
     let mut empty_mgr = load_bundled_manager(Arc::new(FixtureHost::new(Vec::new())));
     let PluginPreviewOutput::Panel(empty_panel) = empty_mgr
         .open_preview(
@@ -1234,7 +1233,7 @@ fn sqlite_preview_pagination_exact_boundary_cli_separator_and_utf8_truncation() 
     let long_utf8 = "日本語テスト文字列".repeat(8); // 72 chars (> 40)
 
     let host = Arc::new(FixtureHost::new(header).with_process(move |req| {
-        // Verify "--" terminates CLI flags before the database path.
+        // `--` must precede the database path so a leading `-` is not read as a flag.
         assert_eq!(req.args.first().map(String::as_str), Some("-readonly"));
         assert_eq!(req.args.get(1).map(String::as_str), Some("-json"));
         assert_eq!(req.args.get(2).map(String::as_str), Some("--"));
@@ -1247,7 +1246,6 @@ fn sqlite_preview_pagination_exact_boundary_cli_separator_and_utf8_truncation() 
                 sql.contains("\"audit\"\"log\""),
                 "special table name must be double-quote escaped, got: {sql}"
             );
-            // Return exactly max_rows (10) rows including long multi-byte UTF-8 and an unpaired surrogate.
             let mut rows = Vec::new();
             rows.push(format!(r#"{{"note":"{long_utf8}"}}"#));
             rows.push(r#"{"note":"bad\uD800surrogate"}"#.to_owned());
@@ -1288,11 +1286,7 @@ fn sqlite_preview_pagination_exact_boundary_cli_separator_and_utf8_truncation() 
 
 #[test]
 fn font_preview_utf8_sanitization_head_version_theme_tokens_and_magick_hardening() {
-    // Build a font with:
-    // - no nameID 5 (should preserve head version "2.000")
-    // - long multi-byte UTF-8 license (> 140 chars)
-    // - unpaired UTF-16BE surrogate in family name
-    // - MacRoman raw high byte 0xA9 in subfamily
+    // No nameID 5 record, so the version must come from the head table.
     let long_license = "許可ライセンス文言".repeat(25);
     let mut name_table = Vec::new();
     let entries_count: u16 = 3;
@@ -1369,7 +1363,6 @@ fn font_preview_utf8_sanitization_head_version_theme_tokens_and_magick_hardening
         FixtureHost::new(ttf.clone())
             .with_theme(custom_theme.clone())
             .with_process(|req| {
-                // Verify ImageMagick hardening & theme token colors
                 assert!(req.args.iter().any(|a| a == "#123456"));
                 assert!(req.args.iter().any(|a| a == "#abcdef"));
                 assert!(req.args.iter().any(|a| a == "./-evil.ttf"));
@@ -1414,7 +1407,6 @@ fn font_preview_utf8_sanitization_head_version_theme_tokens_and_magick_hardening
     assert!(lic_row.value.ends_with('…'));
     assert_eq!(lic_row.value.chars().count(), 141);
 
-    // Verify RGBA fallback pixel banner used the custom theme tokens (#fedcba top bar, #123456 bg)
     match simple.image.expect("rgba fallback").source {
         ImageSource::Rgba { width, bytes, .. } => {
             assert_eq!(&bytes[0..4], &[0xFE, 0xDC, 0xBA, 0xFF]);
@@ -1427,8 +1419,7 @@ fn font_preview_utf8_sanitization_head_version_theme_tokens_and_magick_hardening
 
 #[test]
 fn cert_preview_rejects_zero_prefixed_plain_text_and_hardens_dash_paths() {
-    // Plain text starting with '0' (0x30) + valid single-byte length (e.g. '0\x05hello' or all '0's)
-    // must NOT be misclassified as ASN.1 DER X.509.
+    // '0' is 0x30, the DER SEQUENCE tag: plain text starting with it is not a certificate.
     for payload in [
         b"0\x05hello world".as_slice(),
         b"0000000000000000000000000000000000000000000000000000".as_slice(),
@@ -1451,7 +1442,6 @@ fn cert_preview_rejects_zero_prefixed_plain_text_and_hardens_dash_paths() {
         assert_eq!(out, PluginPreviewOutput::Fallback);
     }
 
-    // Relative path starting with "-" must be prefixed with "./" before passing to openssl -in.
     let pem_bytes = build_synthetic_pem_cert();
     let host = Arc::new(FixtureHost::new(pem_bytes.clone()).with_process(|req| {
         assert_eq!(req.program, "openssl");

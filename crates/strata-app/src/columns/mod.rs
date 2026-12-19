@@ -794,7 +794,6 @@ impl Columns {
         changed
     }
 
-    /// Flushes any deferred per-depth plugin-sort updates once rename, drag, and band end.
     pub(crate) fn flush_pending_plugin_sort(&mut self, defer: bool, tx: &mut Tx) -> bool {
         if defer || self.pending_plugin_sort.is_empty() {
             return false;
@@ -819,7 +818,6 @@ impl Columns {
         changed
     }
 
-    /// Clears plugin sorting on every open column (and active hits) immediately.
     pub(crate) fn clear_plugin_sorts(&mut self, tx: &mut Tx) -> bool {
         self.pending_plugin_sort.clear();
         let mut changed = false;
@@ -830,7 +828,6 @@ impl Columns {
         changed
     }
 
-    /// Clears plugin sorting on a parked tab without requiring a live `Tx`.
     pub(crate) fn clear_plugin_sorts_parked(&mut self) {
         self.pending_plugin_sort.clear();
         for (depth, column) in self.listings.columns.iter_mut().enumerate() {
@@ -851,7 +848,6 @@ impl Columns {
         }
     }
 
-    /// Clears plugin sorting belonging to `plugin_id` on a parked tab without requiring a live `Tx`.
     pub(crate) fn clear_plugin_sorts_for_parked(&mut self, plugin_id: &str) {
         self.pending_plugin_sort.retain(|_, plan| {
             !plan
@@ -883,7 +879,6 @@ impl Columns {
         }
     }
 
-    /// Synchronizes any column depths whose plugin sort was cleared while this tab was parked.
     pub(crate) fn sync_if_plugin_sort_dirty(&mut self, tx: &mut Tx) -> bool {
         if self.plugin_sort_dirty_depths.is_empty() {
             return false;

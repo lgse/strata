@@ -19,7 +19,6 @@ const CHIP_GLYPH: f32 = 7.0;
 const DOT_DIAMETER: f32 = 7.0;
 const CHIP_RING: f32 = 1.0;
 
-/// Builds the default Matrix & Contrast showcase body (all 8 states, dot palette, and live split preview).
 pub fn build_matrix_body(g: &Gallery, cx: &mut Cx<Gallery>, layer: &mut Vec<El>) -> El {
     let look = g.look();
     let style = g.annotations.chip_style;

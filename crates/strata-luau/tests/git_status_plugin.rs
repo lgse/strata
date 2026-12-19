@@ -359,7 +359,6 @@ fn all_seven_states_and_folder_rollup() {
         assert!(!cell.muted);
     }
 
-    // Ignored file: dimmed, no badge, muted cell, no name_tone.
     let ignored = ann.items.get("ignored.log").expect("ignored.log");
     assert!(ignored.dimmed);
     assert!(ignored.badge.is_none());
@@ -370,7 +369,7 @@ fn all_seven_states_and_folder_rollup() {
     assert!(ign_cell.muted);
     assert_eq!(ign_cell.sort_rank, Some(10.0));
 
-    // Folder worst-child roll-up (Modified 60 beats New 40) renders as a dot.
+    // Worst child wins the roll-up: Modified (60) beats New (40).
     let rollup = ann.items.get("rollup_dir").expect("rollup_dir");
     assert_eq!(rollup.name_tone, Some(AnnotationTone::Warning));
     let rbadge = rollup.badge.as_ref().expect("rollup badge");
@@ -379,7 +378,6 @@ fn all_seven_states_and_folder_rollup() {
     assert_eq!(rollup.cells["status"].text, "Modified");
     assert_eq!(rollup.cells["status"].sort_rank, Some(60.0));
 
-    // Verify hardened git flags were passed.
     let req = host.last_request().expect("recorded git request");
     assert!(req.args.iter().any(|a| a == "--no-optional-locks"));
     assert!(req.args.iter().any(|a| a == "core.fsmonitor=false"));
@@ -463,7 +461,6 @@ fn deleted_files_and_cross_dir_rename_dual_nul() {
         .expect("after_rename.txt");
     assert_eq!(after.cells["status"].sort_rank, Some(60.0));
 
-    // Inside `new_dir`, `moved.txt` is Renamed; inside `unstaged_del`, deleted `a.txt` is not emitted.
     let new_dir_ann = mgr
         .annotate_directory(
             PLUGIN_ID,
@@ -514,7 +511,6 @@ fn untracked_and_ignored_subdir_inheritance() {
     assert!(root.items["target"].dimmed);
     assert_eq!(root.items["target"].cells["status"].text, "Ignored");
 
-    // Navigating inside untracked `plugins/` and `plugins/nested/` marks all children New (40).
     let plugins_ann = mgr
         .annotate_directory(
             PLUGIN_ID,
@@ -558,7 +554,6 @@ fn untracked_and_ignored_subdir_inheritance() {
         .expect("plugins2 ann");
     assert!(!sibling_ann.items.contains_key("tracked.txt"));
 
-    // Navigating inside ignored `target/debug` marks all children Ignored (10, dimmed).
     let target_ann = mgr
         .annotate_directory(
             PLUGIN_ID,
@@ -609,7 +604,7 @@ fn dirty_and_clean_submodules() {
     );
     git_ok(&repo, &["commit", "-m", "add submodules"]);
 
-    // Make `dirty_sub` dirty with an untracked file (`S..U`).
+    // An untracked file inside the submodule reports as `S..U`.
     write_text(&repo.join("vendor/dirty_sub/extra.rs"), "// dirty\n");
 
     let host = Arc::new(GitTestHost::real_git(repo.clone()));
@@ -657,7 +652,6 @@ fn dirty_and_clean_submodules() {
     assert_eq!(clean_badge.icon.as_deref(), Some("strata-git-branch"));
     assert_eq!(clean.a11y_label.as_deref(), Some("Git repository"));
 
-    // Verify staged submodule commit pointer change (`1 M. SC..`) classifies as Staged (50).
     let staged_sub_host = Arc::new(GitTestHost::mocked(|_| {
         Ok(ProcessRunOutput {
             exit_code: 0,
@@ -690,7 +684,6 @@ fn detached_head_unborn_repo_and_watch_path_states() {
     let host = Arc::new(GitTestHost::real_git(repo.clone()));
     let mut mgr = load_git_manager(Arc::clone(&host) as Arc<dyn PluginHostBridge>);
 
-    // Verify manifest never requires `Capability::Fs`.
     let desc = mgr
         .descriptors()
         .into_iter()
@@ -699,7 +692,6 @@ fn detached_head_unborn_repo_and_watch_path_states() {
     assert!(!desc.manifest.has_capability(Capability::Fs));
     assert!(desc.manifest.has_capability(Capability::Process));
 
-    // Unborn repository (0 commits): shows branch name in neutral tone.
     let unborn = mgr
         .annotate_directory(PLUGIN_ID, &repo_ctx(&repo, "", 1, vec![]), no_cancel())
         .expect("unborn")
@@ -708,7 +700,7 @@ fn detached_head_unborn_repo_and_watch_path_states() {
     assert_eq!(unborn.header_badges[0].text, "strata-next");
     assert_eq!(unborn.header_badges[0].tone, AnnotationTone::Neutral);
 
-    // Watch-path operation states without any `Capability::Fs`.
+    // Operation state comes from host-reported watch paths, so no `fs` capability is needed.
     for (watch_path, expected_suffix) in [
         (".git/MERGE_HEAD", "merge"),
         (".git/REBASE_HEAD", "rebase"),
@@ -734,7 +726,6 @@ fn detached_head_unborn_repo_and_watch_path_states() {
         );
     }
 
-    // Commit and detach HEAD: shows 7-char OID in warning tone.
     write_text(&repo.join("a.txt"), "hello\n");
     git_ok(&repo, &["add", "."]);
     git_ok(&repo, &["commit", "-m", "first"]);
@@ -792,7 +783,6 @@ fn parent_directory_emits_clean_repo_badges_with_zero_git_spawns() {
         assert_eq!(badge.icon.as_deref(), Some("strata-git-branch"));
     }
 
-    // `chip_style = "dots"` switches clean-repo badge style to Dot.
     ctx.config.insert("chip_style".into(), json!("dots"));
     let dots = mgr
         .annotate_directory(PLUGIN_ID, &ctx, no_cancel())
@@ -808,7 +798,6 @@ fn parent_directory_emits_clean_repo_badges_with_zero_git_spawns() {
     );
     assert_eq!(host.call_count(), 0);
 
-    // `show_clean_repo_badges = false` suppresses badges cleanly.
     ctx.config
         .insert("show_clean_repo_badges".into(), json!(false));
     let hidden = mgr
@@ -878,7 +867,6 @@ fn repo_epoch_caching_and_invalidation() {
     let host = Arc::new(GitTestHost::real_git(repo.clone()));
     let mut mgr = load_git_manager(Arc::clone(&host) as Arc<dyn PluginHostBridge>);
 
-    // 1st call spawns git once.
     let root = mgr
         .annotate_directory(PLUGIN_ID, &repo_ctx(&repo, "", 1, vec![]), no_cancel())
         .expect("call 1")
@@ -886,7 +874,7 @@ fn repo_epoch_caching_and_invalidation() {
     assert_eq!(root.items["src"].cells["status"].text, "Modified");
     assert_eq!(host.call_count(), 1);
 
-    // 2nd & 3rd calls on subdirs with same (scope_root, scope_epoch) hit VM LRU cache (0 spawns).
+    // Same (scope_root, scope_epoch): served from the cache.
     let src = mgr
         .annotate_directory(PLUGIN_ID, &repo_ctx(&repo, "src", 1, vec![]), no_cancel())
         .expect("call 2")
@@ -899,7 +887,6 @@ fn repo_epoch_caching_and_invalidation() {
     assert!(tests.items.is_empty());
     assert_eq!(host.call_count(), 1);
 
-    // Mutate repo and bump `scope_epoch` -> refreshes and picks up new change.
     write_text(&repo.join("tests/t.rs"), "v2\n");
     let tests_refreshed = mgr
         .annotate_directory(PLUGIN_ID, &repo_ctx(&repo, "tests", 2, vec![]), no_cancel())
@@ -937,7 +924,6 @@ fn lru_cache_bounds_to_four_repos_and_preserves_spaced_filenames() {
     }));
     let mut mgr = load_git_manager(Arc::clone(&host) as Arc<dyn PluginHostBridge>);
 
-    // Fill all 4 LRU slots.
     for i in 1..=4 {
         let p = PathBuf::from(format!("/repo-{i}"));
         let ann = mgr
@@ -962,7 +948,6 @@ fn lru_cache_bounds_to_four_repos_and_preserves_spaced_filenames() {
         .expect("hit repo-1");
     assert_eq!(host.call_count(), 4);
 
-    // Inserting repo-5 evicts repo-2 while keeping repo-1 cached.
     let _ = mgr
         .annotate_directory(
             PLUGIN_ID,
@@ -995,7 +980,6 @@ fn lru_cache_bounds_to_four_repos_and_preserves_spaced_filenames() {
 fn missing_git_timeout_and_cancellation_behavior() {
     let ctx = repo_ctx(Path::new("/fake/repo"), "", 1, vec![]);
 
-    // Missing git / sandbox unavailable: returns None and stays Active.
     let missing_host = Arc::new(GitTestHost::mocked(|_| {
         Err(HostError::Denied("bwrap unavailable".into()))
     }));
@@ -1006,7 +990,6 @@ fn missing_git_timeout_and_cancellation_behavior() {
     assert!(out.is_none());
     assert_eq!(plugin_health(&mgr_missing), PluginHealth::Active);
 
-    // Timeout: returns None, stays Active, and does not cache the failure.
     let timeout_host = Arc::new(GitTestHost::mocked(|_| {
         Ok(ProcessRunOutput {
             exit_code: -1,
@@ -1032,7 +1015,6 @@ fn missing_git_timeout_and_cancellation_behavior() {
     assert_eq!(timeout_host.call_count(), 2);
     assert_eq!(plugin_health(&mgr_timeout), PluginHealth::Active);
 
-    // Non-zero exit code: returns None and stays Active.
     let err_exit_host = Arc::new(GitTestHost::mocked(|_| {
         Ok(ProcessRunOutput {
             exit_code: 128,
@@ -1051,8 +1033,6 @@ fn missing_git_timeout_and_cancellation_behavior() {
     );
     assert_eq!(plugin_health(&mgr_exit), PluginHealth::Active);
 
-    // HostError::Cancelled MUST propagate out of `pcall` as LuauError::Cancelled (never cached)
-    // while keeping PluginHealth::Active.
     let cancel_host = Arc::new(GitTestHost::mocked(|_| Err(HostError::Cancelled)));
     let mut mgr_cancel = load_git_manager(cancel_host);
     let err = mgr_cancel

@@ -15,7 +15,6 @@ use strata_plugin_ir::{
 use super::git_scope::{ResolvedGitScope, resolve_watch_root_path};
 use crate::plugins::bridge::{ProcessPolicyContext, WorkspaceProcessContext};
 
-/// Maximum parent directories walked when probing `[annotations].ancestor_markers`.
 const MAX_ANCESTOR_DEPTH: usize = 64;
 
 pub(crate) struct DirSnapshot {

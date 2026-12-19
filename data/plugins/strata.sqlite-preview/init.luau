@@ -1,5 +1,4 @@
 --!strict
--- Bundled Strata SQLite Database Preview plugin (Tier 2 Interactive Panel Preview).
 
 local json = require("./json")
 

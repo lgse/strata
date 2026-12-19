@@ -24,7 +24,6 @@ use crate::{
     slots::{Frame, Later, Listener, Part, Place, Scope, Setup},
 };
 
-/// Window-scoped [`Part`] connecting a window to the process-wide [`PluginService`].
 pub(crate) struct Plugins {
     window_id: u64,
     service: Rc<PluginService>,
@@ -162,7 +161,6 @@ impl Plugins {
         Rc::clone(&self.service)
     }
 
-    /// Syncs this window's visible directory list (1 for List/Icons; all open columns for Columns).
     pub(crate) fn sync_visible_dirs(&self, targets: Vec<Location>) {
         {
             let mut last = self.last_synced_dirs.borrow_mut();
@@ -175,22 +173,18 @@ impl Plugins {
             .sync_window_visible_dirs(self.window_id, targets);
     }
 
-    /// Notifies the annotator that working-tree entries changed in `loc` (150ms debounce).
     pub(crate) fn on_dir_changed(&self, loc: Location) {
         self.service.on_dir_changed(loc);
     }
 
-    /// Forces immediate cache invalidation and re-annotation for `loc` (`F5` / manual refresh).
     pub(crate) fn on_refresh(&self, loc: Location) {
         self.service.on_refresh(loc);
     }
 
-    /// Notifies the annotator that this window regained focus (1s per-root cooldown).
     pub(crate) fn on_window_focused(&self) {
         self.service.on_window_focused();
     }
 
-    /// Returns the composed directory annotation for `loc` with zero UI-thread FS I/O.
     pub(crate) fn annotation_for(&self, loc: &Location) -> Option<&ComposedDirectoryAnnotation> {
         if !self.service.globally_enabled() {
             return None;
@@ -198,7 +192,6 @@ impl Plugins {
         self.store.get(loc)
     }
 
-    /// Returns a cheap `Arc` clone of the composed directory annotation for `loc`, if cached.
     pub(crate) fn annotation_arc_for(
         &self,
         loc: &Location,
@@ -227,7 +220,6 @@ impl Plugins {
         Vec::new()
     }
 
-    /// Returns the worker-reported canonical `scope_root` associated with `loc`, if known.
     #[cfg(test)]
     pub(crate) fn scope_root_for(&self, loc: &Location) -> Option<&Path> {
         if !self.service.globally_enabled() {
@@ -236,7 +228,6 @@ impl Plugins {
         self.store.scope_root_for(loc)
     }
 
-    /// Returns the most recently active `scope_root` hint to avoid List column flicker.
     #[cfg(test)]
     pub(crate) fn last_active_scope_root(&self) -> Option<&Path> {
         if !self.service.globally_enabled() {
@@ -245,7 +236,6 @@ impl Plugins {
         self.store.last_active_scope_root()
     }
 
-    /// Returns last-active columns if `scope_root` matches the active scope hint.
     #[cfg(test)]
     pub(crate) fn last_active_columns_for_scope(
         &self,
@@ -257,7 +247,6 @@ impl Plugins {
         self.store.last_active_columns_for_scope(scope_root)
     }
 
-    /// Returns the monotonic revision for `loc` (`0` when absent or globally disabled).
     pub(crate) fn annotation_rev(&self, loc: &Location) -> u64 {
         if !self.service.globally_enabled() {
             return 0;
@@ -265,12 +254,10 @@ impl Plugins {
         self.store.rev_for(loc)
     }
 
-    /// Returns the global monotonic annotation revision across all directories.
     pub(crate) fn global_annotation_rev(&self) -> u64 {
         self.service.global_annotation_rev()
     }
 
-    /// Toggles `Preferences::plugins_enabled` across the service and immediately syncs local state.
     pub(crate) fn set_globally_enabled(&mut self, enabled: bool) {
         if !enabled {
             self.store.clear();
@@ -377,10 +364,6 @@ fn on_visible_dirs_changed(app: &mut App, tx: &mut Tx) -> bool {
     cols | sort
 }
 
-/// Centralized live sync for `Preferences::plugins_enabled`.
-///
-/// Clears active plugin sorts and List plugin columns immediately when disabled, and
-/// re-syncs visible directories when re-enabled.
 pub(crate) fn sync_globally_enabled(app: &mut App, enabled: bool, tx: &mut Tx) -> bool {
     let was = app.plugins.service.globally_enabled();
     if was == enabled {
@@ -399,13 +382,10 @@ pub(crate) fn sync_globally_enabled(app: &mut App, enabled: bool, tx: &mut Tx) -
     true
 }
 
-/// Returns the [`PluginService`] attached to `app`.
 pub(crate) fn service(app: &App) -> Rc<PluginService> {
     app.plugins.service()
 }
 
-/// Syncs `strata.theme` tokens in the active [`PluginService`] from `app.look`,
-/// returning `true` when the palette or theme identity changed.
 pub(crate) fn sync_theme(app: &App) -> bool {
     let prefs = crate::shell::preferences(app);
     let theme_name = if prefs.mode == "omarchy" {

@@ -8,14 +8,12 @@ use rune::Color;
 use strata_kit::look::Look;
 use strata_luau::ThemeInfo;
 
-/// Whether `look`'s base background has light luminance.
 pub(crate) fn is_light_look(look: &Look) -> bool {
     let bg = look.kit.c.bg_base;
     let luma = 0.2126 * bg.r + 0.7152 * bg.g + 0.0722 * bg.b;
     luma >= 0.5
 }
 
-/// Converts a [`Look`] and active theme name into a read-only [`ThemeInfo`] snapshot.
 pub(crate) fn theme_info_from_look(look: &Look, name: impl Into<String>) -> ThemeInfo {
     let kit = &look.kit;
     let c = &kit.c;

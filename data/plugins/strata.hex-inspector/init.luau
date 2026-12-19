@@ -1,5 +1,4 @@
 --!strict
--- Bundled Strata Hex Inspector plugin (Tier 2 Interactive Panel Preview).
 
 type ViewMode = "hex" | "ascii" | "both"
 type ExtraColumn = "none" | "decimal" | "octal" | "binary"
@@ -162,7 +161,6 @@ local function compute_find_matches(buf: buffer, query: string): { number }
 		end
 	end
 
-	-- 1. Hex byte pattern search
 	local hex_bytes = try_parse_hex_pattern(query)
 	if hex_bytes and #hex_bytes > 0 then
 		local pos = 1
@@ -176,7 +174,6 @@ local function compute_find_matches(buf: buffer, query: string): { number }
 		end
 	end
 
-	-- 2. Case-insensitive ASCII substring search
 	local lower_raw = string.lower(raw)
 	local lower_q = string.lower(query)
 	local pos = 1

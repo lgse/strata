@@ -206,7 +206,6 @@ fn unix_http_enforces_capability_host_validation_call_limit_and_wall_clock_clamp
     let tmp = tempfile::tempdir().expect("tempdir");
     let host = Arc::new(SidebarMockHost::default());
 
-    // Plugin without unix_http capability must be denied.
     write_plugin(
         &tmp.path().join("acme.nocap"),
         r#"
@@ -236,7 +235,6 @@ fn unix_http_enforces_capability_host_validation_call_limit_and_wall_clock_clamp
         "#,
     );
 
-    // Plugin testing invalid host, timeout clamping, wall-clock clamping, and 4-call cap.
     write_plugin(
         &tmp.path().join("acme.limits"),
         r#"
@@ -320,14 +318,12 @@ fn unix_http_enforces_capability_host_validation_call_limit_and_wall_clock_clamp
     assert_eq!(reqs.len(), 4);
     assert_eq!(reqs[0].timeout_ms, Some(100));
     let clamped = reqs[1].timeout_ms.expect("clamped timeout_ms");
-    // Remaining wall clock is <= 750ms, so 99999ms (clamped to 5000ms) is further clamped to <= 750ms.
     assert!(
         (1..=750).contains(&clamped),
         "expected timeout clamped to wall clock <= 750ms, got {clamped}"
     );
     drop(reqs);
 
-    // Per-hook limiter resets cleanly on the next invocation.
     mgr.sidebar_items(
         "acme.limits",
         &SidebarRefreshCtx::default(),
@@ -378,7 +374,7 @@ fn unix_http_pauses_cpu_budget_and_propagates_cancellation_out_of_pcall() {
         "#,
     );
 
-    // CPU budget (25ms) < host sleep (60ms) < wall-clock budget (1000ms): must succeed because CPU pauses during I/O.
+    // 25 ms CPU < 60 ms host sleep < 1 s wall clock: passes only if host I/O pauses the CPU budget.
     let mut mgr = PluginManager::new(host.clone())
         .with_sidebar_budget(Duration::from_millis(25))
         .with_sidebar_wall_clock_budget(Duration::from_millis(1_000));
@@ -400,7 +396,6 @@ fn unix_http_pauses_cpu_budget_and_propagates_cancellation_out_of_pcall() {
         .expect("snapshot");
     assert_eq!(snap.sections[0].items[0].id, "ok");
 
-    // HostError::Cancelled must escape pcall and leave plugin health Active.
     *host.sleep_duration.lock().expect("lock") = Duration::ZERO;
     host.cancel_next.store(true, Ordering::Relaxed);
     let err = mgr

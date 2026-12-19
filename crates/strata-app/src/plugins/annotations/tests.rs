@@ -160,12 +160,10 @@ fn git_scope_resolves_worktree_commondir_and_watch_path_mapping() {
         "Case 1 worktree should not need GIT_COMMON_DIR"
     );
 
-    // Worktree-local paths resolve on gitdir; shared packed-refs & refs/heads fall back to commondir.
     assert_eq!(
         resolve_watch_root_path(&wt_canon, Some(&resolved), ".git/HEAD"),
         Some(wt_gitdir_canon.join("HEAD"))
     );
-    // MERGE_HEAD in main repo must NOT leak into worktree's resolution!
     assert_eq!(
         resolve_watch_root_path(&wt_canon, Some(&resolved), ".git/MERGE_HEAD"),
         Some(wt_gitdir_canon.join("MERGE_HEAD"))
@@ -208,7 +206,6 @@ fn git_scope_resolves_worktree_commondir_and_watch_path_mapping() {
 fn git_scope_resolves_external_gitdir_case2_and_standalone_submodule() {
     let tmp = tempfile::tempdir().expect("tempdir");
 
-    // Case 2: external gitdir outside common_canon.
     let common = tmp.path().join("common-git");
     create_full_git_dir(&common);
     let ext_gitdir = tmp.path().join("external-gitdir");
@@ -236,7 +233,6 @@ fn git_scope_resolves_external_gitdir_case2_and_standalone_submodule() {
             .contains(&("GIT_COMMON_DIR".to_owned(), "/git-common".to_owned()))
     );
 
-    // Standalone submodule (no commondir file).
     let sub_gitdir = tmp.path().join("main/.git/modules/sub");
     create_full_git_dir(&sub_gitdir);
     let sub_checkout = tmp.path().join("sub-work");
@@ -263,7 +259,6 @@ fn git_scope_resolves_external_gitdir_case2_and_standalone_submodule() {
 fn git_scope_rejects_malicious_symlinks_denied_roots_partial_commondir_and_bad_subpaths() {
     let tmp = tempfile::tempdir().expect("tempdir");
 
-    // 1. Malicious symlink .git -> real gitdir (must fail O_NOFOLLOW) and must NOT be watched/probed.
     let target_git = tmp.path().join("real-git");
     create_full_git_dir(&target_git);
     let sym_repo = tmp.path().join("sym-repo");
@@ -305,7 +300,6 @@ fn git_scope_rejects_malicious_symlinks_denied_roots_partial_commondir_and_bad_s
         "rejected symlink .git must not report present_watch_paths"
     );
 
-    // 2. Malicious symlink commondir inside gitdir.
     let fake_commondir_target = tmp.path().join("commondir-target.txt");
     fs::write(
         &fake_commondir_target,
@@ -328,7 +322,6 @@ fn git_scope_rejects_malicious_symlinks_denied_roots_partial_commondir_and_bad_s
         "symlink commondir must be rejected"
     );
 
-    // 3. Denied roots: /etc, /tmp, and $HOME.
     for denied in ["/etc", "/tmp"] {
         let r = tmp
             .path()
@@ -354,7 +347,6 @@ fn git_scope_rejects_malicious_symlinks_denied_roots_partial_commondir_and_bad_s
         );
     }
 
-    // 4. Partial commondir (only HEAD + config, missing objects/ and refs/) must be rejected!
     let partial_common = tmp.path().join("partial-common");
     fs::create_dir_all(&partial_common).expect("mkdir partial");
     fs::write(partial_common.join("HEAD"), "ref: refs/heads/main\n").expect("write HEAD");
@@ -375,7 +367,6 @@ fn git_scope_rejects_malicious_symlinks_denied_roots_partial_commondir_and_bad_s
         "partial commondir lacking objects/ or refs/ must be rejected"
     );
 
-    // 5. Arbitrary non-worktrees/ non-modules/ subdir under common_canon must be rejected!
     let common = tmp.path().join("good-common");
     create_full_git_dir(&common);
     let evil_sub = common.join("evil/nested");
@@ -394,7 +385,6 @@ fn git_scope_rejects_malicious_symlinks_denied_roots_partial_commondir_and_bad_s
         "subdir outside worktrees/ or modules/ under common_canon must be rejected"
     );
 
-    // 6. NUL byte & oversized > 4096 bytes .git file.
     let nul_repo = tmp.path().join("nul-repo");
     fs::create_dir_all(&nul_repo).expect("mkdir");
     fs::write(nul_repo.join(".git"), b"gitdir: /tmp/foo\0bar\n").expect("write nul .git");
@@ -679,7 +669,6 @@ fn compose_enforces_priority_precedence_dimming_or_caps_and_a11y_limits() {
         .collect();
     assert_eq!(header_texts, vec!["h1", "h2", "m1"]);
 
-    // Item "a.rs": high wins badge & name_tone; dimming is logical OR; cells merge; a11y dedups.
     let a = composed.items.get("a.rs").expect("a.rs present");
     assert_eq!(a.badge.as_ref().unwrap().tone, AnnotationTone::Danger);
     assert_eq!(a.badge_priority, 100);
@@ -691,7 +680,6 @@ fn compose_enforces_priority_precedence_dimming_or_caps_and_a11y_limits() {
     assert!(a.cells.contains_key(&plugin_column_id("acme.mid", "m1")));
     assert_eq!(a.a11y_label.as_deref(), Some("Conflict, Extra label"));
 
-    // Negative priority badge yields to file_providers; long UTF-8 a11y caps safely at <= 256 bytes.
     let neg_item = composed
         .items
         .get("only_neg.txt")
@@ -746,7 +734,6 @@ fn cache_and_ui_store_respect_lru_epochs_ttl_and_scope_hint() {
         },
     );
 
-    // Hit on dir_a refreshes its LRU position; inserting dir_c evicts dir_b.
     assert!(
         cache
             .get(&CacheLookup {
@@ -784,7 +771,6 @@ fn cache_and_ui_store_respect_lru_epochs_ttl_and_scope_hint() {
             .is_none()
     );
 
-    // TTL expiration & epoch mismatch invalidate dir_a.
     assert!(
         cache
             .get(&CacheLookup {
@@ -824,7 +810,6 @@ fn cache_and_ui_store_respect_lru_epochs_ttl_and_scope_hint() {
     cache.invalidate_scope_root(&root);
     assert_eq!(cache.len(), 0);
 
-    // UI AnnotationStore tracks monotonic revs and last-active scope hint without FS I/O.
     let mut store = AnnotationStore::default();
     let loc = Location::local(PathBuf::from("/nonexistent/raw/location"));
     let composed = Arc::new(compose_directory_annotations(&[PluginAnnotationInput {
@@ -845,7 +830,6 @@ fn cache_and_ui_store_respect_lru_epochs_ttl_and_scope_hint() {
         store.last_active_columns_for_scope(&root).map(<[_]>::len),
         Some(1)
     );
-    // Identical re-upsert is a no-op.
     assert!(!store.upsert(loc.clone(), Some(root.clone()), composed));
     assert_eq!(store.rev_for(&loc), 1);
 
@@ -887,7 +871,6 @@ fn exclude_paths_expands_tilde_and_ancestor_probe_computes_rel_dir() {
         &canon_nested,
         Some(&canon_repo)
     ));
-    // Relative exclude_paths entries must be rejected (never resolved against process CWD).
     for rel in [".", "crates", "crates/app", "../huge/monorepo"] {
         assert!(
             !matches_excluded_prefix(rel, Some(&home), &canon_nested, Some(&canon_repo)),
@@ -906,7 +889,6 @@ fn ui_tone_resolution_icon_fallbacks_and_badge_precedence() {
     let look = Look::default();
     let c = &look.kit.c;
 
-    // 1. Tone foreground, chip fill, and header pill tokens match Look semantic palette.
     assert_eq!(ui::tone_fg(&look, AnnotationTone::Danger), c.danger.fg);
     assert_eq!(ui::tone_fg(&look, AnnotationTone::Warning), c.warning.fg);
     assert_eq!(ui::tone_fg(&look, AnnotationTone::Info), c.info.fg);
@@ -928,8 +910,6 @@ fn ui_tone_resolution_icon_fallbacks_and_badge_precedence() {
     assert_eq!(accent_pill.fill, look.kit.alpha(c.bg_accent, 0.16));
     assert_eq!(accent_pill.border, look.kit.alpha(c.bg_accent, 0.42));
 
-    // 2. Unknown badge icon degrades gracefully to dot; unknown header icon omits icon;
-    // explicit hex colour overrides semantic tone.
     let known = ui::resolve_chip(
         &look,
         &ItemBadge {
@@ -990,7 +970,6 @@ fn ui_tone_resolution_icon_fallbacks_and_badge_precedence() {
     assert_eq!(custom_pill.fg, custom_hex);
     assert_eq!(custom_pill.fill, look.kit.alpha(custom_hex, 0.16));
 
-    // 3. Subtle badge shows only when badge is present and name_tone/name_color are None.
     let clean_repo = ComposedItemAnnotation {
         badge: Some(ItemBadge {
             tone: AnnotationTone::Neutral,
@@ -1013,7 +992,6 @@ fn ui_tone_resolution_icon_fallbacks_and_badge_precedence() {
     };
     assert!(ui::resolve_subtle_badge(&look, &dirty_item).is_none());
 
-    // 4. Corner badge precedence against file_providers raster pixels.
     let provider_px = rune::Pixels::new();
     let high_prio = ui::resolve_corner_badge(&look, Some(&clean_repo), Some(provider_px.clone()));
     assert!(matches!(high_prio, Some(CornerBadge::Chip(_))));

@@ -175,17 +175,14 @@ impl Listings {
         self.hits.as_ref().is_some_and(|(at, _)| *at == depth)
     }
 
-    /// Whether the active hit overlay comes from a recursive subfolder search.
     pub(super) fn is_recursive_hits(&self) -> bool {
         self.hit_details
     }
 
-    /// Whether column `depth` currently shows recursive subfolder search hits.
     pub(super) fn hits_are_recursive_at(&self, depth: usize) -> bool {
         self.hit_details && self.hits_at(depth)
     }
 
-    /// Mutable access to column `depth`'s filter hits, when active.
     pub(super) fn hits_mut(&mut self, depth: usize) -> Option<&mut Column> {
         self.hits
             .as_mut()

@@ -76,7 +76,6 @@ impl<'a, S: 'static> PlacesSidebar<'a, S> {
         self
     }
 
-    /// Custom collapsible sections rendered below DEVICES.
     pub fn custom_sections(mut self, sections: &'a [CustomSection]) -> Self {
         self.custom_sections = sections;
         self

@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: MIT
 
-//! Selected plugin error diagnostics, behavior controls, and schema-driven settings form.
-
 use std::rc::Rc;
 
 use rune::{Align, Color, El, KeyEvent, ScrollSpec, Tx, col, el, icon, row, text};

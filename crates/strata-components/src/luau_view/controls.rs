@@ -25,14 +25,10 @@ use super::style::{apply_node_style, resolve_named_icon};
 
 const POPUP_MIN_WIDTH: f32 = 160.0;
 
-/// Typed interactive intent emitted by [`super::LuauView`].
 #[derive(Clone, Debug, PartialEq)]
 pub enum LuauViewIntent {
-    /// Plugin action triggered by a control or event binding.
     Action { handler: String, payload: Value },
-    /// Request to copy a string (e.g. from a copyable `InfoRow`) to the clipboard.
     CopyText(String),
-    /// Key event dispatched from a focused node with an `on_key` binding.
     KeyPressed(PluginKeyEvent),
 }
 
@@ -1399,7 +1395,6 @@ fn build_menu_row_title(spec: &MenuRowSpec<'_>, look: &Look) -> El {
     title_col
 }
 
-/// Converts a Rune [`KeyEvent`] into a pure-data [`PluginKeyEvent`].
 #[must_use]
 pub fn key_event_to_plugin(ev: &KeyEvent) -> PluginKeyEvent {
     let key = match &ev.key {

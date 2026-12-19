@@ -468,7 +468,6 @@ mod bar_layout {
             s.sort_indicator = Some(indicator.clone());
             let rt = mount(s, (800.0, 320.0));
 
-            // Sibling footer-count stays intact alongside footer-sort.
             assert_eq!(
                 find(&rt, "footer-count").label.as_deref(),
                 Some("2 folders selected")

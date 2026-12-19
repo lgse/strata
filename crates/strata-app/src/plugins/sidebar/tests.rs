@@ -108,12 +108,10 @@ fn store_orders_by_priority_desc_then_id_and_caps_globally() {
     assert_eq!(composed[2].key, "acme.p0:a");
     assert!(composed[2].collapsed, "default_collapsed applies");
 
-    // Re-running with identical state does not bump revision.
     let rev = store.rev();
     assert!(!store.recompose(&descriptors, &cfg, true));
     assert_eq!(store.rev(), rev);
 
-    // Globally disabling clears all composed sections.
     assert!(store.recompose(&descriptors, &cfg, false));
     assert!(store.sections().is_empty());
 }
@@ -278,7 +276,6 @@ return M
         "background sidebar_items must never write to clipboard"
     );
 
-    // Disabling immediately clears composed sections synchronously.
     svc.set_enabled("acme.sb", false);
     assert!(svc.composed_sidebar_sections().is_empty());
 
@@ -385,7 +382,6 @@ return M
     let later = inbox.later();
     svc.register_window(42, later.downgrade());
 
-    // Initial startup refresh runs with clipboard denied.
     assert!(pump_glib_until(Duration::from_secs(3), || {
         svc.composed_sidebar_sections()
             .first()
@@ -394,8 +390,6 @@ return M
     }));
     assert!(copied.lock().unwrap().is_empty());
 
-    // User-initiated on_sidebar_action permits strata.clipboard.copy, delivers ActionCompleted
-    // copy_text, and triggers an immediate SidebarRefreshTrigger::Action refresh.
     svc.invoke_sidebar_action("acme.act", "nodes", "n1", "act", 42);
     assert!(pump_glib_until(Duration::from_secs(3), || {
         let clips = copied.lock().unwrap();
@@ -510,7 +504,6 @@ return M
     let cfg_path = tmp.path().join("plugins.toml");
     let svc = PluginService::new_for_test(user_dir, vec![bundled_dir], cfg_path, false);
 
-    // Starts disabled (Active/Disabled, not Error).
     let initial = svc
         .descriptors()
         .iter()
@@ -519,7 +512,6 @@ return M
         .expect("plugin discovered");
     assert!(matches!(initial.health, PluginHealth::Disabled));
 
-    // Enabling runs top-level init.luau without a bound [unix_http] policy -> fails closed.
     svc.set_enabled("acme.top-http", true);
     let errored = pump_glib_until(Duration::from_secs(3), || {
         svc.descriptors().iter().any(|d| {

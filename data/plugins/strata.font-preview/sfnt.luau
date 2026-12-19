@@ -1,5 +1,4 @@
 --!strict
--- Pure-Luau SFNT (TTF/OTF/TTC) and WOFF/WOFF2 binary header & table parser.
 
 export type TableRecord = {
 	tag: string,

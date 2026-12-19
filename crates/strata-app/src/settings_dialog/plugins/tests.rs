@@ -323,7 +323,6 @@ fn plugins_page_lists_discovered_plugins_global_toggle_and_open_folder() {
         String::new(),
         "plugins_page_lists_discovered_plugins_global_toggle_and_open_folder",
         |mut host| {
-            // 1. Empty state + Open plugins folder creates dir and closes Settings.
             let root = tempfile::tempdir().expect("temp empty root");
             let missing_dir = root.path().join("nested").join("plugins");
             let cfg_path = root.path().join("plugins.toml");
@@ -351,7 +350,6 @@ fn plugins_page_lists_discovered_plugins_global_toggle_and_open_folder() {
             );
             assert!(!host.app().settings_dialog.is_open());
 
-            // 2. Discovered Bundled + User plugins and live global plugins_enabled toggle.
             let env = mount_plugins(&mut host, |bundled, user| {
                 write_plugin(
                     bundled,
@@ -382,7 +380,6 @@ return M
                 );
             });
 
-            // Open a matching `.ucust` file preview first so we verify live disable/enable.
             let files = tempfile::tempdir().expect("files dir");
             let file_path = files.path().join("demo.ucust");
             fs::write(&file_path, b"\x00\x01\x02\x03\x04\xff").expect("write demo.ucust");
@@ -400,10 +397,8 @@ return M
             click(&mut host, "settings-nav-plugins");
             assert!(is_mounted(&host, "settings-plugin-row-strata.specimen"));
             assert!(is_mounted(&host, "settings-plugin-row-user.custom"));
-            // Icon-only reload button carries a tooltip.
             assert!(element_help(&host, "settings-plugin-reload-user.custom").is_some());
 
-            // Bundled plugin defaults to disabled; User plugin defaults to enabled.
             let tree = host.tree();
             let bundled_sw = view::all(&tree, &|n| {
                 n["key"] == "settings-plugin-enabled-strata.specimen"
@@ -414,7 +409,6 @@ return M
             assert!(!has_state(bundled_sw[0], "checked"));
             assert!(has_state(user_sw[0], "checked"));
 
-            // Toggling global Enable plugins off disables previews live!
             click(&mut host, "settings-switch-plugins-enabled");
             assert!(!shell::preferences(host.app()).plugins_enabled);
             assert!(!env.service.globally_enabled());
@@ -424,7 +418,6 @@ return M
                     .any(|e| !e.exiting && e.key.as_deref() == Some("preview-plugin-simple"))
             }));
 
-            // Toggling it back on restores plugin preview live!
             click(&mut host, "settings-switch-plugins-enabled");
             assert!(shell::preferences(host.app()).plugins_enabled);
             assert!(env.service.globally_enabled());
@@ -454,7 +447,6 @@ fn plugins_page_edits_all_seven_schema_kinds_persists_resets_and_updates_preview
                 );
             });
 
-            // Open Settings -> Plugins and enable the bundled plugin + toggle override_builtin.
             click(&mut host, "header-settings");
             click(&mut host, "settings-nav-plugins");
             click(&mut host, "settings-plugin-enabled-strata.specimen");
@@ -465,7 +457,6 @@ fn plugins_page_edits_all_seven_schema_kinds_persists_resets_and_updates_preview
                     .any(|d| d.manifest.id == "strata.specimen" && d.enabled)
             }));
 
-            // Open a `.fspec` preview while plugin is enabled so we observe live `on_config_change`.
             press(&mut host, Key::Escape, Mods::default());
             let files = tempfile::tempdir().expect("files dir");
             let fspec = files.path().join("sample.fspec");
@@ -481,7 +472,6 @@ fn plugins_page_edits_all_seven_schema_kinds_persists_resets_and_updates_preview
                     .is_some_and(|n| view::text(n, "name") == "Hello:24")
             }));
 
-            // Re-open Settings -> Plugins and exercise override_builtin + all 7 schema field kinds!
             open_drawer(&mut host, "strata.specimen");
             click(&mut host, "settings-plugin-override-strata.specimen");
             assert!(host.run_until(PATIENCE, |_| {
@@ -491,7 +481,6 @@ fn plugins_page_edits_all_seven_schema_kinds_persists_resets_and_updates_preview
                     .any(|d| d.manifest.id == "strata.specimen" && d.override_builtin)
             }));
 
-            // 1. Bool -> Switch
             click(
                 &mut host,
                 "settings-plugin-field-strata.specimen-show_metrics",
@@ -501,7 +490,6 @@ fn plugins_page_edits_all_seven_schema_kinds_persists_resets_and_updates_preview
                     == Some(Value::Bool(true))
             }));
 
-            // 2a. Int slider (paired field)
             set_number_text(
                 &mut host,
                 "settings-plugin-field-strata.specimen-font_size-field",
@@ -511,7 +499,6 @@ fn plugins_page_edits_all_seven_schema_kinds_persists_resets_and_updates_preview
                 descriptor_setting(&env.service, "strata.specimen", "font_size") == Some(json!(36))
             }));
 
-            // 2b. Int stepper (NumberField)
             set_number_text(
                 &mut host,
                 "settings-plugin-field-strata.specimen-max_glyphs",
@@ -522,7 +509,6 @@ fn plugins_page_edits_all_seven_schema_kinds_persists_resets_and_updates_preview
                     == Some(json!(8000))
             }));
 
-            // 3a. Float slider
             set_number_text(
                 &mut host,
                 "settings-plugin-field-strata.specimen-opacity-field",
@@ -534,7 +520,6 @@ fn plugins_page_edits_all_seven_schema_kinds_persists_resets_and_updates_preview
                     .is_some_and(|v| (v - 0.8).abs() < 1e-6)
             }));
 
-            // 3b. Float stepper
             set_number_text(
                 &mut host,
                 "settings-plugin-field-strata.specimen-gamma",
@@ -546,14 +531,12 @@ fn plugins_page_edits_all_seven_schema_kinds_persists_resets_and_updates_preview
                     .is_some_and(|v| (v - 1.8).abs() < 1e-6)
             }));
 
-            // 4a. Enum segmented (<= 3 options)
             click(&mut host, "settings-plugin-field-strata.specimen-layout-1");
             assert!(host.run_until(PATIENCE, |_| {
                 descriptor_setting(&env.service, "strata.specimen", "layout")
                     == Some(json!("waterfall"))
             }));
 
-            // 4b. Enum dropdown (> 3 options) rendered in menu_layer
             click(
                 &mut host,
                 "settings-plugin-choice-strata.specimen:theme_mode-toggle",
@@ -569,7 +552,6 @@ fn plugins_page_edits_all_seven_schema_kinds_persists_resets_and_updates_preview
                     == Some(json!("dark"))
             }));
 
-            // 5a. String text input -> live-updates open preview!
             set_input_text(
                 &mut host,
                 "settings-plugin-field-strata.specimen-sample_text",
@@ -580,7 +562,6 @@ fn plugins_page_edits_all_seven_schema_kinds_persists_resets_and_updates_preview
                     == Some(json!("Sphinx"))
             }));
 
-            // 5b. Secret String + reveal icon button (with tooltip)
             assert!(
                 element_help(
                     &host,
@@ -609,7 +590,6 @@ fn plugins_page_edits_all_seven_schema_kinds_persists_resets_and_updates_preview
                     == Some(json!("tok_999"))
             }));
 
-            // 6. StringList (add item, then remove original item)
             set_input_text(
                 &mut host,
                 "settings-plugin-field-strata.specimen-tags-draft",
@@ -629,7 +609,6 @@ fn plugins_page_edits_all_seven_schema_kinds_persists_resets_and_updates_preview
                     == Some(json!(["cyrillic"]))
             }));
 
-            // 7. ObjectList (add default entry, edit sub-field, remove first entry)
             click(&mut host, "settings-plugin-field-strata.specimen-rules-add");
             assert!(host.run_until(PATIENCE, |_| {
                 descriptor_setting(&env.service, "strata.specimen", "rules")
@@ -657,7 +636,6 @@ fn plugins_page_edits_all_seven_schema_kinds_persists_resets_and_updates_preview
                     == Some(1)
             }));
 
-            // Verify plugins.toml persisted all edits!
             strata_core::storage::writer::settle();
             let saved = load_plugins_config(&env.cfg_path).expect("load plugins.toml");
             let entry = saved.plugins.get("strata.specimen").expect("saved entry");
@@ -669,7 +647,6 @@ fn plugins_page_edits_all_seven_schema_kinds_persists_resets_and_updates_preview
             assert_eq!(entry.settings.get("layout"), Some(&json!("waterfall")));
             assert_eq!(entry.settings.get("theme_mode"), Some(&json!("dark")));
 
-            // Close Settings briefly to observe live-updated preview drawer text ("Sphinx:36").
             press(&mut host, Key::Escape, Mods::default());
             assert!(host.run_until(PATIENCE, |h| {
                 let tree = h.tree();
@@ -678,7 +655,6 @@ fn plugins_page_edits_all_seven_schema_kinds_persists_resets_and_updates_preview
                     .is_some_and(|n| view::text(n, "name") == "Sphinx:36")
             }));
 
-            // Re-open Settings -> Plugins and Reset to defaults -> live preview returns to "Hello:24"!
             open_drawer(&mut host, "strata.specimen");
             click(&mut host, "settings-plugin-reset-strata.specimen");
             assert!(host.run_until(PATIENCE, |_| {
@@ -739,7 +715,6 @@ return M
             press(&mut host, Key::Enter, Mods::default());
             assert!(host.app().settings_dialog.search.searching());
 
-            // Trigger runtime error in preview drawer -> click "Open Settings" on error card!
             let files = tempfile::tempdir().expect("files dir");
             let boom = files.path().join("crash.boom");
             fs::write(&boom, b"\x00\x01\x02\x03\x04\xff").expect("write crash.boom");
@@ -764,7 +739,6 @@ return M
             assert!(is_mounted(&host, ERROR_CARD_KEY));
             assert!(is_mounted(&host, COPY_TRACEBACK_KEY));
 
-            // Copy traceback writes to clipboard!
             click(&mut host, COPY_TRACEBACK_KEY);
             let copied = crate::clipboard::fallback_text(host.app()).unwrap_or_default();
             assert!(
@@ -817,7 +791,6 @@ fn settings_search_finds_plugin_by_name_and_schema_field_and_selects_plugin() {
             click(&mut host, "header-settings");
             assert_eq!(host.app().settings_dialog.page, PageId::General);
 
-            // 1. Search by schema field label ("Specimen size") -> navigates to Plugins & selects strata.specimen!
             focus_key(&mut host, "settings-search-field");
             type_text(&mut host, "Specimen size");
             let field = "settings-plugin-field-strata.specimen-font_size";
@@ -833,7 +806,6 @@ fn settings_search_finds_plugin_by_name_and_schema_field_and_selects_plugin() {
             );
             assert!(is_mounted(&host, field));
 
-            // 2. Search by plugin name ("Alpha Inspector") -> selects alpha.first!
             click(&mut host, "settings-search-clear");
             focus_key(&mut host, "settings-search-field");
             type_text(&mut host, "Alpha Inspector");
@@ -1009,7 +981,6 @@ fn live_search_syncs_newly_matched_plugin_controls_without_enter() {
             let edits = &host.app().settings_dialog.plugins.text_edits;
             assert_eq!(edits["alpha.first:alpha_note"].text, "alpha-default");
 
-            // Filter via live search without pressing Enter; the specimen plugin becomes active and synced.
             focus_key(&mut host, "settings-search-field");
             type_text(&mut host, "Sample text");
             assert!(host.run_until(PATIENCE, |h| {
@@ -1229,7 +1200,6 @@ options = [
             );
             assert!(host.app().settings_dialog.plugins.popover_open());
 
-            // Hot-reload manifest without the 4-option dropdown -> open popover must close.
             fs::write(
                 plugin_dir.join("manifest.toml"),
                 r#"
@@ -1329,7 +1299,6 @@ fn annotations_only_bundled_plugin_metadata_controls_and_reset_preserving_column
                     GIT_STATUS_MANIFEST,
                     "local M = {}\nfunction M.annotate_directory(_ctx) return nil end\nreturn M\n",
                 );
-                // Pre-seed a saved List column override to verify Reset to defaults preserves it.
                 let cfg = user.parent().expect("temp root").join("plugins.toml");
                 fs::write(
                     cfg,
@@ -1361,13 +1330,11 @@ after = "size"
             });
             assert!(has_state(enabled_sw[0], "checked"));
 
-            // Annotations-only plugin must not render the preview override toggle.
             assert!(!is_mounted(
                 &host,
                 "settings-plugin-override-strata.git-status"
             ));
 
-            // All strata.git-status settings controls (including native color pickers) mount cleanly.
             for key in [
                 "settings-plugin-field-strata.git-status-chip_style-0",
                 "settings-plugin-field-strata.git-status-chip_style-1",
@@ -1388,8 +1355,6 @@ after = "size"
                 assert!(is_mounted(&host, key), "expected control mounted: {key}");
             }
 
-            // Exercise native color picker: open popover, type custom hex + Enter, verify saved,
-            // then reset back to theme default ("") via per-field reset button.
             click_element(
                 &mut host,
                 "settings-plugin-field-strata.git-status-modified_color-button",
@@ -1427,7 +1392,6 @@ after = "size"
                 "settings-plugin-field-strata.git-status-modified_color-reset"
             ));
 
-            // Exercise segmented enum, switch, string_list, and numeric stepper controls.
             click_element(
                 &mut host,
                 "settings-plugin-field-strata.git-status-chip_style-1",
@@ -1461,7 +1425,6 @@ after = "size"
                         == Some(json!(4500))
             }));
 
-            // Reset to defaults restores all settings while preserving saved column overrides.
             click_element(&mut host, "settings-plugin-reset-strata.git-status");
             assert!(host.run_until(PATIENCE, |_| {
                 !env.service.has_setting_overrides("strata.git-status")

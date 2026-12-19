@@ -13,11 +13,8 @@ use strata_plugin_ir::{
 
 const MAX_INTERNED_FAMILIES: usize = 64;
 
-/// Resolves a semantic [`Look`] color token or CSS-style hex / `rgb()` / `rgba()` color string.
-///
-/// Semantic tokens follow live theme, Omarchy, and transparency changes automatically; hex and
-/// `rgb()`/`rgba()` strings are supported for plugin data-visualization elements such as canvas
-/// primitives.
+/// A semantic [`Look`] token, or a literal `#hex`, `rgb()` or `rgba()` colour for data-viz.
+/// Only tokens follow theme and transparency changes.
 #[must_use]
 pub fn resolve_color(token: &str, look: &Look) -> Option<Color> {
     let trimmed = token.trim();
@@ -79,7 +76,8 @@ fn resolve_semantic_token(token: &str, look: &Look) -> Option<Color> {
     }
 }
 
-/// Resolves a named vector icon from `strata_kit::icons` (active `Look`, Lucide, or Catppuccin).
+/// A `lucide:` or `catppuccin:` prefix picks that set. A bare name tries the look's own icons,
+/// then Lucide, then Catppuccin.
 #[must_use]
 pub fn resolve_named_icon(name: &str, look: &Look) -> Option<&'static Icon> {
     let trimmed = name.trim();
@@ -127,7 +125,8 @@ pub fn badge_colors(tone: BadgeTone, look: &Look) -> (Color, Color, Color) {
     }
 }
 
-/// Resolves a font family name into a Rune [`Family`] with bounded string interning.
+/// [`Family::Named`] takes a `&'static str`, so each new name is leaked once, up to
+/// [`MAX_INTERNED_FAMILIES`] for the whole process. Later names fall back to [`Family::Sans`].
 #[must_use]
 pub fn resolve_font_family(name: &str) -> Family {
     match name.trim() {
@@ -155,7 +154,6 @@ fn intern_font_family(name: &str) -> Family {
     Family::Named(leaked)
 }
 
-/// Maps a [`NodeStyle`]'s typography properties onto a Rune [`TextStyle`].
 #[must_use]
 pub fn text_style_for(style: &NodeStyle, look: &Look) -> TextStyle {
     let mut ts = if style.monospace == Some(true) {
@@ -191,7 +189,6 @@ const fn font_weight_value(weight: FontWeight) -> f32 {
     }
 }
 
-/// Converts a plugin [`ImageFit`] into Rune's [`SurfaceFit`].
 #[must_use]
 pub const fn surface_fit(fit: ImageFit) -> SurfaceFit {
     match fit {
@@ -200,7 +197,6 @@ pub const fn surface_fit(fit: ImageFit) -> SurfaceFit {
     }
 }
 
-/// Applies layout, visual, and transform [`NodeStyle`] properties onto a Rune [`El`].
 #[must_use]
 pub fn apply_node_style(mut el: El, style: &NodeStyle, look: &Look) -> El {
     el = apply_dimensions(el, style);
@@ -258,7 +254,6 @@ fn apply_margin(el: El, m: EdgeInsets) -> El {
     el.mt(s(m.top)).mr(s(m.right)).mb(s(m.bottom)).ml(s(m.left))
 }
 
-/// Applies cross-axis [`NodeAlign`] and main-axis [`Justify`] on flex containers.
 #[must_use]
 pub fn apply_alignment(mut el: El, align: Option<NodeAlign>, justify: Option<Justify>) -> El {
     if let Some(a) = align {

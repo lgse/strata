@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: MIT
 
-//! Per-plugin isolated Luau VM manager, discovery, precedence ranking, and preview lifecycle.
-
 pub(crate) mod budget;
 mod sandbox;
 mod session;
@@ -40,25 +38,19 @@ use session::{
     invoke_open_preview, invoke_render_panel, invoke_sidebar_items, set_active_file,
 };
 
-/// Default per-VM Luau memory limit (32 MiB).
 pub const MEMORY_LIMIT_BYTES: usize = 32 * 1024 * 1024;
-/// Default CPU interrupt budget for interactive render, action, key, and config hooks (50ms).
 pub const RENDER_INTERRUPT_BUDGET: Duration = Duration::from_millis(50);
-/// Default CPU interrupt budget for initial preview/open calls (2000ms).
 pub const OPEN_INTERRUPT_BUDGET: Duration = Duration::from_millis(2_000);
 
-/// Saved user overrides supplied when discovering or loading plugins.
 #[derive(Debug, Clone, Default)]
 pub struct PluginLoadOptions {
     /// Explicit enabled toggle (when `None`, follows `manifest.default_enabled` for `Bundled`, `true` for `User`).
     pub enabled: Option<bool>,
     /// Explicit `override_builtin` toggle (when `None`, falls back to manifest setting).
     pub override_builtin: Option<bool>,
-    /// User-customized schema settings overlaid on `manifest.defaults`.
     pub config_overrides: serde_json::Map<String, serde_json::Value>,
 }
 
-/// Ranked preview plugin match returned by [`PluginManager::matching_candidates`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PluginCandidate {
     pub id: String,
@@ -133,7 +125,6 @@ impl PluginInstance {
     }
 }
 
-/// Manages per-plugin isolated Luau VMs, discovery, lifecycle hooks, and error isolation.
 pub struct PluginManager {
     host: Arc<dyn PluginHostBridge>,
     memory_limit: usize,
@@ -147,7 +138,6 @@ pub struct PluginManager {
 }
 
 impl PluginManager {
-    /// Creates an empty [`PluginManager`] backed by `host`.
     #[must_use]
     pub fn new(host: Arc<dyn PluginHostBridge>) -> Self {
         Self {
@@ -163,58 +153,49 @@ impl PluginManager {
         }
     }
 
-    /// Overrides the per-VM memory cap (defaults to [`MEMORY_LIMIT_BYTES`]).
     #[must_use]
     pub fn with_memory_limit(mut self, bytes: usize) -> Self {
         self.memory_limit = bytes;
         self
     }
 
-    /// Overrides the render/action/key/config CPU interrupt budget (defaults to 50ms).
     #[must_use]
     pub fn with_render_budget(mut self, budget: Duration) -> Self {
         self.render_budget = budget;
         self
     }
 
-    /// Overrides the initial `preview`/`open` CPU interrupt budget (defaults to 2000ms).
     #[must_use]
     pub fn with_open_budget(mut self, budget: Duration) -> Self {
         self.open_budget = budget;
         self
     }
 
-    /// Overrides the `annotate_directory` CPU interrupt budget (defaults to 500ms).
     #[must_use]
     pub fn with_annotate_budget(mut self, budget: Duration) -> Self {
         self.annotate_budget = budget;
         self
     }
 
-    /// Overrides the `annotate_directory` hard wall-clock budget (defaults to 10s).
     #[must_use]
     pub fn with_annotate_wall_clock_budget(mut self, budget: Duration) -> Self {
         self.annotate_wall_clock_budget = budget;
         self
     }
 
-    /// Overrides the sidebar hook CPU interrupt budget (defaults to 500ms).
     #[must_use]
     pub fn with_sidebar_budget(mut self, budget: Duration) -> Self {
         self.sidebar_budget = budget;
         self
     }
 
-    /// Overrides the sidebar hook hard wall-clock budget (defaults to 8s).
     #[must_use]
     pub fn with_sidebar_wall_clock_budget(mut self, budget: Duration) -> Self {
         self.sidebar_wall_clock_budget = budget;
         self
     }
 
-    /// Loads (or replaces) a single plugin directory containing `manifest.toml`.
-    ///
-    /// If the manifest or entry script is invalid, the plugin is still recorded with
+    /// An invalid manifest or entry script still records the plugin with
     /// [`PluginHealth::Error`] so Settings UI and diagnostics can inspect and reload it.
     pub fn load_plugin_dir(
         &mut self,
@@ -234,8 +215,6 @@ impl PluginManager {
         )
     }
 
-    /// Discovers plugins across `roots` (subdirectories containing `manifest.toml`).
-    ///
     /// User plugins override bundled plugins when both share the same `manifest.id`.
     /// Invalid manifests and faulty scripts stay recorded in [`PluginHealth::Error`]
     /// and are collected in the returned error list without aborting discovery.
@@ -314,7 +293,6 @@ impl PluginManager {
         }
     }
 
-    /// Reloads a plugin's `manifest.toml` and entry script in a fresh sandboxed VM.
     pub fn reload_plugin(&mut self, id: &str) -> Result<(), LuauError> {
         self.close_preview(id);
         let Some(prev) = self.plugins.get(id) else {
@@ -368,7 +346,6 @@ impl PluginManager {
         res.map(|_| ())
     }
 
-    /// Enables or disables a plugin at runtime.
     pub fn set_enabled(&mut self, id: &str, enabled: bool) -> Result<(), LuauError> {
         if !self.plugins.contains_key(id) {
             return Err(LuauError::PluginNotFound(id.to_owned()));
@@ -389,7 +366,6 @@ impl PluginManager {
         self.reload_plugin(id)
     }
 
-    /// Updates the user `override_builtin` precedence override for `id`.
     pub fn set_override_builtin(
         &mut self,
         id: &str,
@@ -403,8 +379,6 @@ impl PluginManager {
         Ok(())
     }
 
-    /// Replaces user config overrides for `id`, updates `strata.config`, and notifies
-    /// `M.on_config_change(state, merged_config)` when an active session is open.
     pub fn update_config(
         &mut self,
         id: &str,
@@ -582,7 +556,6 @@ impl PluginManager {
         }
     }
 
-    /// Re-renders an open Tier 2 panel preview.
     pub fn render_panel(&mut self, id: &str, ctx: &PanelCtx) -> Result<PanelPreview, LuauError> {
         let budget = self.render_budget;
         let inst = self.session_instance_mut(id)?;
@@ -604,7 +577,6 @@ impl PluginManager {
         }
     }
 
-    /// Dispatches an interactive UI action (`M.on_action`) and re-renders when a panel is active.
     pub fn on_action(
         &mut self,
         id: &str,
@@ -642,7 +614,6 @@ impl PluginManager {
         }
     }
 
-    /// Dispatches a keyboard event (`M.on_key`) and re-renders if consumed.
     pub fn on_key(
         &mut self,
         id: &str,
@@ -669,7 +640,6 @@ impl PluginManager {
         }
     }
 
-    /// Runs `M.on_find(state, query)` and re-renders the active panel.
     pub fn on_find(
         &mut self,
         id: &str,
@@ -696,7 +666,6 @@ impl PluginManager {
         }
     }
 
-    /// Runs `M.on_find_step(state, forward)` and re-renders the active panel.
     pub fn on_find_step(
         &mut self,
         id: &str,
@@ -723,7 +692,6 @@ impl PluginManager {
         }
     }
 
-    /// Runs `M.on_find_end(state)` and re-renders the active panel.
     pub fn on_find_end(
         &mut self,
         id: &str,
@@ -749,8 +717,6 @@ impl PluginManager {
         }
     }
 
-    /// Invokes `M.annotate_directory(ctx)` on an active [`PluginKind::Annotations`] plugin,
-    /// enforcing CPU (`500ms`), wall-clock (`10s`), and per-call process-spawn (`4`) caps.
     pub fn annotate_directory(
         &mut self,
         id: &str,
@@ -804,8 +770,6 @@ impl PluginManager {
         }
     }
 
-    /// Invokes `M.sidebar_items(ctx)` on an active [`PluginKind::Sidebar`] plugin,
-    /// enforcing CPU (`500ms`), wall-clock (`8s`), and per-hook `unix_http` (`4`) caps.
     pub fn sidebar_items(
         &mut self,
         id: &str,
@@ -860,8 +824,6 @@ impl PluginManager {
         }
     }
 
-    /// Invokes `M.on_sidebar_action(ctx)` on an active [`PluginKind::Sidebar`] plugin,
-    /// enforcing CPU (`500ms`), wall-clock (`8s`), and per-hook `unix_http` (`4`) caps.
     pub fn on_sidebar_action(
         &mut self,
         id: &str,
@@ -908,7 +870,6 @@ impl PluginManager {
         }
     }
 
-    /// Closes any active preview session on `id`, invoking `M.on_close(state)` if present.
     pub fn close_preview(&mut self, id: &str) {
         let budget = self.render_budget;
         let Some(inst) = self.plugins.get_mut(id) else {
@@ -933,13 +894,11 @@ impl PluginManager {
             .collect()
     }
 
-    /// Returns the descriptor for a single plugin ID, if known.
     #[must_use]
     pub fn descriptor(&self, id: &str) -> Option<PluginDescriptor> {
         self.plugins.get(id).map(PluginInstance::descriptor)
     }
 
-    /// Resolves which loaded plugin owns a filesystem path (for hot-reload mapping).
     #[must_use]
     pub fn plugin_id_for_path(&self, path: &Path) -> Option<String> {
         let canonical = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());

@@ -1,10 +1,7 @@
 // SPDX-License-Identifier: MIT
 
-//! Tier 1 native-layout viewer for [`strata_plugin_ir::SimplePreview`].
-//!
-//! Combines Strata's pan/zoom [`ImageView`] with a structured metadata footer (or full-body
-//! metadata card when no image is supplied): semantic pill badges, key-value info rows with
-//! optional copy buttons, notices, and quick action buttons.
+//! The viewer for a plugin's [`strata_plugin_ir::SimplePreview`]: an optional pan/zoom image over
+//! a metadata footer, or the metadata alone filling the body when there is no image.
 
 #[cfg(test)]
 mod tests;
@@ -26,12 +23,9 @@ use crate::scroll::{Bar, BarLook, overlay};
 use crate::viewers::image::{ImageLabels, ImageView};
 use crate::viewers::viewport::ViewportState;
 
-/// Default width reserved for metadata labels in [`PluginSimpleView`] rows.
 const LABEL_WIDTH: f32 = 112.0;
-/// Maximum height of the scrollable metadata footer when paired with an image.
 const FOOTER_MAX_HEIGHT: f32 = 260.0;
 
-/// Persistent UI state for a [`PluginSimpleView`].
 pub struct PluginSimpleState {
     pub viewport: ViewportState,
     pub pixels: Option<Pixels>,
@@ -69,7 +63,6 @@ impl PluginSimpleState {
         }
     }
 
-    /// Sets the decoded image buffer and informs the pan/zoom [`ViewportState`] of its size.
     pub fn set_image(&mut self, pixels: Pixels, size: [u32; 2], has_alpha: bool) {
         self.pixels = Some(pixels);
         self.size_px = Some(size);
@@ -78,7 +71,6 @@ impl PluginSimpleState {
             .set_content(Some([size[0] as f32, size[1] as f32]));
     }
 
-    /// Clears any loaded image buffer and resets the viewport content size.
     pub fn clear_image(&mut self) {
         self.pixels = None;
         self.size_px = None;
@@ -86,7 +78,6 @@ impl PluginSimpleState {
         self.viewport.set_content(None);
     }
 
-    /// Resets all viewport, pixel, and scrollbar state for a new file.
     pub fn reset(&mut self) {
         self.clear_image();
         self.viewport = ViewportState::default();
@@ -94,7 +85,6 @@ impl PluginSimpleState {
     }
 }
 
-/// Localized labels supplied by the host for [`PluginSimpleView`].
 #[derive(Clone, Debug)]
 #[non_exhaustive]
 pub struct PluginSimpleLabels {
@@ -102,7 +92,6 @@ pub struct PluginSimpleLabels {
     pub copy_value: String,
     /// Accessible fallback name when a [`SimpleImage`] has no caption.
     pub image_alt: String,
-    /// Dimensions formatter passed to [`ImageView`].
     pub image_labels: ImageLabels,
 }
 
@@ -116,12 +105,9 @@ impl Default for PluginSimpleLabels {
     }
 }
 
-/// Interactive intents emitted by [`PluginSimpleView`].
 #[derive(Clone, Debug, PartialEq)]
 pub enum PluginSimpleIntent {
-    /// Quick action button pressed in the metadata footer.
     Action { handler: String, payload: Value },
-    /// Copy button pressed on a copyable [`InfoEntry`].
     CopyValue(String),
 }
 
@@ -129,7 +115,6 @@ type GetState<S> = fn(&S) -> &PluginSimpleState;
 type GetStateMut<S> = fn(&mut S) -> &mut PluginSimpleState;
 type IntentFn<S> = Rc<dyn Fn(&mut S, PluginSimpleIntent, &mut Tx)>;
 
-/// Accessor-driven viewer for a Tier 1 [`SimplePreview`].
 pub struct PluginSimpleView<'a, S> {
     preview: &'a SimplePreview,
     get: GetState<S>,

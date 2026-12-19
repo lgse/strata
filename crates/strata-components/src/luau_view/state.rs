@@ -18,24 +18,16 @@ const WHEEL_STEP_THRESHOLD: f32 = 24.0;
 const MAX_SAFE_BOUND: f64 = 1.0e12;
 const MIN_SAFE_STEP: f64 = 1.0e-6;
 
-/// Maximum accepted encoded image payload size (16 MiB).
 pub const MAX_IMAGE_ENCODED_BYTES: usize = 16 * 1024 * 1024;
-/// Maximum accepted image width or height in pixels.
 pub const MAX_IMAGE_DIMENSION: u32 = 4096;
-/// Maximum accepted decoded pixel count (`width * height`).
 pub const MAX_IMAGE_PIXELS: u64 = 4096 * 4096;
-/// Maximum accepted decoded RGBA8 buffer size (64 MiB).
 pub const MAX_IMAGE_RGBA_BYTES: usize = 64 * 1024 * 1024;
-/// Maximum accepted inline SVG icon markup size (256 KiB).
 pub const MAX_SVG_BYTES: usize = 256 * 1024;
-/// Maximum side length for inline `CanvasOp::Pixels` overlays.
 pub const MAX_CANVAS_PIXELS_DIM: u32 = 2048;
-/// Maximum byte length for inline `CanvasOp::Pixels` overlays (16 MiB).
 pub const MAX_CANVAS_PIXELS_BYTES: usize = 16 * 1024 * 1024;
 /// A plugin's column count sizes an allocation on every view build.
 pub const MAX_GRID_COLUMNS: u32 = 64;
 
-/// Returns strict per-load [`ImageLimits`] enforced on plugin-supplied images and SVGs.
 #[must_use]
 pub const fn plugin_image_limits() -> ImageLimits {
     ImageLimits::new()
@@ -44,7 +36,8 @@ pub const fn plugin_image_limits() -> ImageLimits {
         .with_max_alloc(MAX_IMAGE_RGBA_BYTES as u64)
 }
 
-/// Validates encoded image bytes against size and PNG IHDR dimension limits before decoding.
+/// Rejects oversized payloads and PNGs whose IHDR dimensions exceed the limits, before decoding.
+/// Other formats pass here and are bounded by [`plugin_image_limits`] in the decoder.
 #[must_use]
 pub fn validate_encoded_image(bytes: &[u8]) -> bool {
     if bytes.is_empty() || bytes.len() > MAX_IMAGE_ENCODED_BYTES {
@@ -59,7 +52,6 @@ pub fn validate_encoded_image(bytes: &[u8]) -> bool {
     true
 }
 
-/// Validates raw RGBA8 buffer dimensions and byte count against plugin safety limits.
 #[must_use]
 pub fn validate_rgba_buffer(
     width: u32,
@@ -89,7 +81,6 @@ fn validate_dimensions(w: u32, h: u32, max_dim: u32, max_pixels: u64) -> bool {
     pixels <= max_pixels && pixels.saturating_mul(4) <= MAX_IMAGE_RGBA_BYTES as u64
 }
 
-/// Stateful interactive UI storage held across frames for a rendered [`ViewNode`] tree.
 pub struct LuauViewState {
     pub text_edits: HashMap<String, TextEdit>,
     pub number_fields: HashMap<String, NumberFieldState>,
@@ -163,7 +154,6 @@ impl LuauViewState {
         }
     }
 
-    /// Clears all per-file interactive widget state and cached pixels.
     pub fn reset(&mut self) {
         self.text_edits.clear();
         self.number_fields.clear();
@@ -182,8 +172,8 @@ impl LuauViewState {
         self.wheel_accum.clear();
     }
 
-    /// Returns `true` only when a text or number input owned by this [`LuauViewState`] holds
-    /// keyboard focus (ignoring unrelated text inputs elsewhere in the window).
+    /// Whether one of this view's own text or number inputs has the keyboard. Other fields in the
+    /// window do not count.
     #[must_use]
     pub fn has_focused_text_input(&self, tx: &Tx) -> bool {
         if self.text_edits.values().any(|edit| edit.focused) {
@@ -204,8 +194,7 @@ impl LuauViewState {
         self.focused_input.as_deref() == Some(focused_key)
     }
 
-    /// Registers decoded pixels for a host-resolved [`ImageSource::Path`] without performing I/O
-    /// inside `strata-components`.
+    /// Takes the pixels of an [`ImageSource::Path`] image the host decoded: components do no I/O.
     pub fn insert_resolved_image(
         &mut self,
         path: impl Into<String>,
@@ -217,8 +206,7 @@ impl LuauViewState {
             .insert(path.into(), (pixels, size, has_alpha));
     }
 
-    /// Synchronizes widget state, pixel/SVG caches, and ranges with `node`, pruning entries for
-    /// keys removed from the tree.
+    /// Reconciles per-key state and caches with `node`, dropping entries whose key left the tree.
     pub fn sync(
         &mut self,
         node: &ViewNode,
@@ -236,8 +224,8 @@ impl LuauViewState {
         self.prune_stale(&live);
     }
 
-    /// Polls asynchronous highlighters and propagates completed async image decodes into
-    /// `pixels_cache` and matching [`ViewportState`]s.
+    /// True when a code highlight or an image decode finished since the last call, so the view
+    /// needs a rebuild.
     pub fn poll(&mut self, _tx: &mut Tx) -> bool {
         let mut changed = false;
         if let Some(blocks) = &mut self.code_blocks {

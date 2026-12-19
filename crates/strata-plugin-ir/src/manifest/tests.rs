@@ -115,21 +115,18 @@ fn preview_matcher_handles_extensions_mimes_and_globs() {
         override_builtin: false,
     };
 
-    // Case-insensitive extension matching (single & compound)
     assert!(matcher.matches("Inter-Regular.ttf", "application/octet-stream"));
     assert!(matcher.matches("Inter-Regular.OTF", "application/octet-stream"));
     assert!(matcher.matches("archive.TAR.GZ", "application/octet-stream"));
     assert!(!matcher.matches(".ttf", "application/octet-stream"));
     assert!(!matcher.matches("tar.gz", "application/octet-stream"));
 
-    // MIME exact & wildcard matching
     assert!(matcher.matches("unknown", "font/woff2"));
     assert!(matcher.matches("unknown", "FONT/SFNT"));
     assert!(matcher.matches("unknown", "application/x-pkcs12"));
     assert!(!matcher.matches("unknown", "image/png"));
     assert!(!matcher.matches("unknown", "fonts/ttf"));
 
-    // Filename glob matching (* and ?)
     assert!(matcher.matches("Makefile", "text/plain"));
     assert!(matcher.matches("cert-prod-2026.pem", "application/octet-stream"));
     assert!(matcher.matches("img_01.raw", "application/octet-stream"));
@@ -262,7 +259,6 @@ fn rejects_invalid_settings_schema_bounds_duplicates_and_depth() {
     )
     .expect("base");
 
-    // Duplicate keys
     let mut dup = base.clone();
     dup.settings_schema = vec![
         SettingFieldSchema {
@@ -285,7 +281,6 @@ fn rejects_invalid_settings_schema_bounds_duplicates_and_depth() {
         Err(ManifestError::Validation { .. })
     ));
 
-    // Inverted int bounds
     let mut bad_int = base.clone();
     bad_int.settings_schema = vec![SettingFieldSchema {
         key: "n".into(),
@@ -304,7 +299,6 @@ fn rejects_invalid_settings_schema_bounds_duplicates_and_depth() {
         Err(ManifestError::Validation { .. })
     ));
 
-    // Non-finite float bound
     let mut bad_float = base.clone();
     bad_float.settings_schema = vec![SettingFieldSchema {
         key: "f".into(),
@@ -323,7 +317,6 @@ fn rejects_invalid_settings_schema_bounds_duplicates_and_depth() {
         Err(ManifestError::Validation { .. })
     ));
 
-    // Duplicate enum option values
     let mut bad_enum = base.clone();
     bad_enum.settings_schema = vec![SettingFieldSchema {
         key: "e".into(),
@@ -350,7 +343,6 @@ fn rejects_invalid_settings_schema_bounds_duplicates_and_depth() {
         Err(ManifestError::Validation { .. })
     ));
 
-    // Excessive object_list recursion depth
     let mut nested = SettingFieldSchema {
         key: "leaf".into(),
         label: "Leaf".into(),
@@ -424,14 +416,12 @@ alpha = true
         }
     );
 
-    // Rejects invalid hex default.
     let bad_hex = valid_toml.replace("#FF8800", "not-a-color");
     assert!(matches!(
         PluginManifest::from_toml_str(&bad_hex),
         Err(ManifestError::Validation { .. })
     ));
 
-    // Rejects 8-digit RGBA default when alpha = false.
     let bad_alpha = valid_toml.replace("#FF8800", "#FF880080");
     assert!(matches!(
         PluginManifest::from_toml_str(&bad_alpha),
@@ -507,7 +497,6 @@ type = "string_list"
     assert_eq!(proc_policy.scope, ProcessScope::AncestorRoot);
     assert_eq!(proc_policy.allowed_programs, vec!["git"]);
 
-    // Alias "Annotations" and default column values also parse cleanly.
     let alias_src = r#"
 id = "acme.dual"
 name = "Dual"

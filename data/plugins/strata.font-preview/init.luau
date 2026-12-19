@@ -1,5 +1,4 @@
 --!strict
--- Bundled Strata Font Preview plugin (Tier 1 Simple Preview).
 
 local sfnt = require("./sfnt")
 local specimen = require("./specimen")

@@ -1092,7 +1092,6 @@ fn custom_section_focus_order_tenxer_and_rail_tooltips() {
     r.press(Key::End, false);
     assert_eq!(r.foc().as_deref(), Some("places-heading-custom-plug:err"));
 
-    // 10xer keys on a disabled custom row: `l` is a no-op, `j`/`k` move focus, `h` leaves to files.
     r.0.state.intents.clear();
     r.focus("places-custom-plug:net/off");
     r.press(Key::Text("l".into()), false);

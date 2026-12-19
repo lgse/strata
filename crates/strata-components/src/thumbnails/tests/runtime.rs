@@ -480,11 +480,9 @@ fn corner_badge_chip_stays_vivid_outside_hidden_and_dimmed_opacity() {
     assert!((op_of(&rt, 1, GLYPH) - dimmed).abs() < 1e-4);
     assert!((op_of(&rt, 2, GLYPH) - both).abs() < 1e-4);
     assert!((op_of(&rt, 3, GLYPH) - hidden).abs() < 1e-4);
-    // Chips paint outside dim_hidden so both icon and dot chips stay at full opacity.
     assert!((op_of(&rt, 2, BADGE) - 1.0).abs() < 1e-4);
     assert!((op_of(&rt, 3, BADGE) - 1.0).abs() < 1e-4);
 
-    // Live override of collection.dimmed.opacity invalidates row memos.
     rt.update(|s, _| {
         strata_kit::tokens::set(
             &mut s.look,

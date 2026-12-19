@@ -17,13 +17,10 @@ use strata_components::luau_view::state::{
 };
 use strata_plugin_ir::{ImageSource, SimplePreview, ViewNode};
 
-/// Maximum number of distinct `ImageSource::Path` images decoded per panel render.
 const MAX_PANEL_PATH_IMAGES: usize = 32;
 
-/// Security scope governing which filesystem paths `ImageSource::Path` may decode.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct ImageDecodeScope {
-    /// Whether the plugin declared `Capability::Fs`.
     pub(crate) has_fs_cap: bool,
     /// Currently previewed file path (allowed even without `Capability::Fs`).
     pub(crate) active_file: Option<PathBuf>,
@@ -52,7 +49,6 @@ impl ImageDecodeScope {
     }
 }
 
-/// Decoded RGBA8 image produced on the Luau worker thread for UI-thread upload.
 #[derive(Clone, Debug)]
 pub(crate) struct DecodedPluginImage {
     pub(crate) width: u32,
@@ -61,7 +57,6 @@ pub(crate) struct DecodedPluginImage {
     pub(crate) has_alpha: bool,
 }
 
-/// Decodes a Tier 1 [`SimplePreview`] image source on the worker thread within `scope`.
 pub(crate) fn decode_simple_image(
     preview: &SimplePreview,
     scope: &ImageDecodeScope,
@@ -70,7 +65,6 @@ pub(crate) fn decode_simple_image(
     decode_image_source(&img.source, scope)
 }
 
-/// Collects and decodes every unique [`ImageSource::Path`] referenced by `node` within `scope`.
 pub(crate) fn decode_panel_path_images(
     node: &ViewNode,
     scope: &ImageDecodeScope,

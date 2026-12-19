@@ -1,11 +1,7 @@
 // SPDX-License-Identifier: MIT
 
-//! Generic, Git-agnostic directory-based filesystem watcher for annotation scopes.
-//!
-//! Watches parent directories (never individual files that break across atomic renames),
-//! filters incoming `notify` events against caller-supplied `match_paths`, debounces
-//! bursts, enforces hard inotify caps (`16` active scope roots LRU, `256` recursive
-//! subdirectories per root), and degrades gracefully with a single warning on cap or `ENOSPC`.
+//! Watches parent directories, never individual files: a file watch does not survive an
+//! atomic rename. Degrades with a single warning on a watch cap or `ENOSPC`.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs;
@@ -19,17 +15,13 @@ use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 
 use crate::error::LuauError;
 
-/// Default burst debounce window for scope invalidation events (150ms).
 pub const DEFAULT_SCOPE_DEBOUNCE: Duration = Duration::from_millis(150);
 /// Hard upper bound on simultaneously watched scope roots (LRU-evicted beyond this).
 pub const MAX_WATCHED_SCOPE_ROOTS: usize = 16;
-/// Default maximum number of recursive subdirectories watched per scope root.
 pub const DEFAULT_MAX_RECURSIVE_DIRS: usize = 256;
 
 const MAX_DEBOUNCE_LATENCY: Duration = Duration::from_millis(500);
 
-/// Caller-supplied, domain-agnostic specification describing what directories and paths
-/// invalidate a single annotation `scope_root`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ScopeWatchSpec {
     /// Canonical scope root identifier echoed back on invalidation.
@@ -78,7 +70,6 @@ struct PendingDirty {
     last_seen: Instant,
 }
 
-/// Generic debounced `notify` watcher managing bounded annotation scope roots.
 pub struct ScopeWatcher {
     watcher: RecommendedWatcher,
     raw_rx: Receiver<RawScopeSignal>,
@@ -96,12 +87,10 @@ pub struct ScopeWatcher {
 }
 
 impl ScopeWatcher {
-    /// Creates a [`ScopeWatcher`] with default 150ms debounce and 16-root LRU cap.
     pub fn new(wake: Option<Arc<dyn Fn() + Send + Sync>>) -> Result<Self, LuauError> {
         Self::with_config(DEFAULT_SCOPE_DEBOUNCE, MAX_WATCHED_SCOPE_ROOTS, wake)
     }
 
-    /// Creates a [`ScopeWatcher`] with explicit debounce duration, max scope roots, and waker.
     pub fn with_config(
         debounce: Duration,
         max_scope_roots: usize,
@@ -137,7 +126,6 @@ impl ScopeWatcher {
         })
     }
 
-    /// Synchronizes active watches to match `specs`, unwatching any scope roots no longer needed.
     pub fn sync_scopes(&mut self, specs: Vec<ScopeWatchSpec>) {
         let desired_roots: HashSet<PathBuf> = specs.iter().map(|s| s.scope_root.clone()).collect();
         let to_remove: Vec<PathBuf> = self
@@ -154,7 +142,6 @@ impl ScopeWatcher {
         }
     }
 
-    /// Registers or updates watches for a single [`ScopeWatchSpec`].
     pub fn watch_scope(&mut self, spec: ScopeWatchSpec) {
         self.touch_seq = self.touch_seq.saturating_add(1);
         let touch = self.touch_seq;
@@ -215,7 +202,6 @@ impl ScopeWatcher {
         );
     }
 
-    /// Immediately unwatches `scope_root` and releases any unshared OS watches.
     pub fn unwatch_scope(&mut self, scope_root: &Path) {
         self.pending.remove(scope_root);
         {
@@ -237,7 +223,6 @@ impl ScopeWatcher {
         }
     }
 
-    /// Drops all active scope watches and pending notifications.
     pub fn clear(&mut self) {
         let roots: Vec<PathBuf> = self.scopes.keys().cloned().collect();
         for root in roots {
@@ -246,13 +231,11 @@ impl ScopeWatcher {
         self.pending.clear();
     }
 
-    /// Returns the number of currently watched scope roots.
     #[must_use]
     pub fn active_scope_count(&self) -> usize {
         self.scopes.len()
     }
 
-    /// Returns `true` if `scope_root` is currently watched.
     #[must_use]
     pub fn is_watching(&self, scope_root: &Path) -> bool {
         self.scopes.contains_key(scope_root)

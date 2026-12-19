@@ -1001,15 +1001,12 @@ fn name_color_tints_labels_across_selection_and_active_path_and_preserves_matche
         .transparency
         .opaque(rt.state.look.kit.c.bg_base);
 
-    // Unselected row 1: carries BOTH name_matches highlighted span and warning.fg tint.
     let c1 = glyph_colors_in(&rt, 1);
     assert!(
         c1.iter().any(|&c| matches_color(c, warn))
             && c1.iter().any(|&c| matches_color(c, match_ink)),
         "unselected row must preserve match highlight alongside semantic name tint; got={c1:?} warn={warn:?} match_ink={match_ink:?}"
     );
-    // Selected row 2 and active_path row 3: keep semantic warning tint on Strata's translucent
-    // selection wash alongside match highlights.
     for row_id in [2, 3] {
         let cs = glyph_colors_in(&rt, row_id);
         assert!(
@@ -1019,7 +1016,6 @@ fn name_color_tints_labels_across_selection_and_active_path_and_preserves_matche
         );
     }
 
-    // Bumping name_color version invalidates row memo and restores base text color.
     rt.update(|s, tx| {
         tx.instant();
         s.tint_active = false;

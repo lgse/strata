@@ -954,7 +954,6 @@ fn custom_badge(look: &Look, badge: &CustomBadge) -> Option<El> {
     Some(r)
 }
 
-/// A row inside a custom section.
 pub(crate) fn custom_row<S: 'static>(
     ctx: &Ctx<'_, S>,
     section_id: &str,

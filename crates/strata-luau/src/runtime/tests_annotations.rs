@@ -119,7 +119,6 @@ fn kind_filtered_discovery_avoids_duplicate_vms_and_honors_default_enabled() {
 
     let roots = vec![(bundled, PluginSource::Bundled)];
 
-    // Preview-filtered manager owns invalid manifest reporting and skips annotations-only plugins.
     let mut prev_mgr = PluginManager::new(Arc::new(NoopHostBridge));
     let prev_errs =
         prev_mgr.discover_dirs_for_kind(Some(PluginKind::Preview), &roots, &BTreeMap::new());
@@ -133,7 +132,6 @@ fn kind_filtered_discovery_avoids_duplicate_vms_and_honors_default_enabled() {
     assert!(prev_mgr.descriptor("strata.ann").is_none());
     assert!(prev_mgr.descriptor("strata.broken").is_some());
 
-    // Annotations-filtered manager loads only annotations plugins and does NOT double-report invalid manifests.
     let mut ann_mgr = PluginManager::new(Arc::new(NoopHostBridge));
     let ann_errs =
         ann_mgr.discover_dirs_for_kind(Some(PluginKind::Annotations), &roots, &BTreeMap::new());
@@ -155,7 +153,6 @@ fn kind_filtered_discovery_avoids_duplicate_vms_and_honors_default_enabled() {
     );
     assert_eq!(dual_desc.health, PluginHealth::Disabled);
 
-    // Explicit user override disables a default_enabled = true bundled plugin.
     let mut override_mgr = PluginManager::new(Arc::new(NoopHostBridge));
     let opts = BTreeMap::from([(
         "strata.ann".to_owned(),
@@ -278,7 +275,6 @@ fn annotate_directory_passes_ctx_gates_i18n_by_source_and_caps_process_runs() {
         trigger: AnnotateTrigger::FsChange,
     };
 
-    // Bundled plugin delegates strata.i18n.tr to host.
     let bundled_out = mgr
         .annotate_directory("strata.ann", &ctx, Arc::new(AtomicBool::new(false)))
         .expect("bundled annotate")
@@ -295,17 +291,14 @@ fn annotate_directory_passes_ctx_gates_i18n_by_source_and_caps_process_runs() {
         1
     );
 
-    // Calling a second time resets the per-invocation process run counter cleanly.
     mgr.annotate_directory("strata.ann", &ctx, Arc::new(AtomicBool::new(false)))
         .expect("second annotate resets process counter");
 
-    // Verify cwd was passed through on ProcessRunRequest.
     let calls = host.process_calls.lock().expect("lock");
     assert_eq!(calls.len(), 8);
     assert_eq!(calls[0].cwd.as_deref(), Some("crates"));
     drop(calls);
 
-    // User plugin gets raw key from strata.i18n.tr without invoking host.i18n_tr.
     let before_user_i18n = host.i18n_calls.load(Ordering::Relaxed);
     let user_out = mgr
         .annotate_directory("user.ann", &ctx, Arc::new(AtomicBool::new(false)))

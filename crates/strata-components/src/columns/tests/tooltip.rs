@@ -457,11 +457,9 @@ fn columns_subtle_badge_name_color_dimming_and_truncation_tooltip_math() {
         rt.help_tooltip().map(|(t, _)| t.to_owned())
     };
 
-    // Without subtle badge: border_name fits, so no truncation tooltip and no subtle-badge element.
     assert!(find_in(&rt, 1, super::super::keys::SUBTLE_BADGE).is_none());
     assert_eq!(hover(&mut rt, "row-1"), None);
 
-    // Enabling subtle badge invalidates row memos, renders SUBTLE_BADGE before chevron, and triggers truncation tooltip.
     rt.pointer_move(0.0, 0.0);
     rt.update(|s, _| {
         s.show_subtle = true;
@@ -474,8 +472,6 @@ fn columns_subtle_badge_name_color_dimming_and_truncation_tooltip_math() {
         Some(crate::tooltip::wrappable(&border_name).into_owned())
     );
 
-    // Non-multiplicative hidden+dimmed opacity applies to both chevron and subtle-badge;
-    // selected row uses 0.75 opacity on subtle-badge.
     let hidden = strata_kit::slots::collection::hidden_opacity(&rt.state.look);
     let dimmed = strata_kit::slots::collection::dimmed_opacity(&rt.state.look);
     let both = hidden.min(dimmed).max(0.45);
@@ -500,13 +496,11 @@ fn columns_subtle_badge_name_color_dimming_and_truncation_tooltip_math() {
             < 1e-4
     );
 
-    // Inline rename hides subtle-badge on the renamed row.
     rt.update(|s, _| s.renaming = Some(EntryId::new(1)));
     rt.frame(1.0 / 60.0);
     assert!(find_in(&rt, 1, super::super::keys::SUBTLE_BADGE).is_none());
     assert!(find_in(&rt, 2, super::super::keys::SUBTLE_BADGE).is_some());
 
-    // Dot mode still renders SUBTLE_BADGE cleanly.
     rt.update(|s, _| {
         s.renaming = None;
         s.subtle_dot = true;
@@ -515,8 +509,6 @@ fn columns_subtle_badge_name_color_dimming_and_truncation_tooltip_math() {
     rt.frame(1.0 / 60.0);
     assert!(find_in(&rt, 1, super::super::keys::SUBTLE_BADGE).is_some());
 
-    // ColumnsView::name_color tints both unselected row 1 and selected row 3 via depth-bridging;
-    // bumping tint_ver invalidates the row memo and restores text_base.
     let to_srgb = |c: f32| {
         if c <= 0.003_130_8 {
             c * 12.92

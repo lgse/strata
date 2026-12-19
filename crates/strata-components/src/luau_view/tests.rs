@@ -253,7 +253,6 @@ fn interactive_controls_emit_typed_intents() {
         })
     );
 
-    // Dropdown opens on trigger click, selects option and closes.
     click_key(&mut rt, "dd-fmt-trigger");
     assert_eq!(rt.state.state.open_dropdown.as_deref(), Some("dd-fmt"));
     click_key(&mut rt, "dd-fmt-opt-1");
@@ -290,7 +289,6 @@ fn interactive_controls_emit_typed_intents() {
         })
     );
 
-    // Step slider via keyboard right arrow when focused.
     rt.update(|_, tx| tx.focus("sld-zoom", true));
     step(&mut rt);
     rt.key(KeyEvent {

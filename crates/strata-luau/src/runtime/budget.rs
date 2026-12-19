@@ -6,13 +6,9 @@ use std::time::{Duration, Instant};
 
 use mlua::{Lua, VmState};
 
-/// Default CPU interrupt budget for `M.annotate_directory` calls (500ms).
 pub const ANNOTATE_INTERRUPT_BUDGET: Duration = Duration::from_millis(500);
-/// Hard wall-clock budget for a single `M.annotate_directory` invocation (10s).
 pub const ANNOTATE_WALL_CLOCK_BUDGET: Duration = Duration::from_millis(10_000);
-/// Default CPU interrupt budget for `M.sidebar_items` and `M.on_sidebar_action` calls (500ms).
 pub const SIDEBAR_INTERRUPT_BUDGET: Duration = Duration::from_millis(500);
-/// Hard wall-clock budget for a single sidebar hook invocation (8s).
 pub const SIDEBAR_WALL_CLOCK_BUDGET: Duration = Duration::from_millis(8_000);
 
 #[derive(Debug, Default)]
@@ -27,8 +23,6 @@ struct BudgetState {
     aborted: AbortReason,
 }
 
-/// Shared CPU-time interrupt budget for a single Luau VM.
-///
 /// Pausing around synchronous [`crate::PluginHostBridge`] calls excludes host I/O wait
 /// time from Luau's execution budget while still aborting pure-Luau loops promptly.
 #[derive(Debug, Default)]
@@ -37,7 +31,6 @@ pub struct InterruptBudget {
 }
 
 impl InterruptBudget {
-    /// Creates a new shared [`InterruptBudget`].
     #[must_use]
     pub fn new() -> Arc<Self> {
         Arc::new(Self::default())
@@ -105,8 +98,6 @@ impl InterruptBudget {
         Instant::now().saturating_duration_since(started) >= wall
     }
 
-    /// Returns the remaining wall-clock budget for the active turn, or `None` if no
-    /// wall-clock cap is configured.
     #[must_use]
     pub fn remaining_wall_clock(&self) -> Option<Duration> {
         let s = self
@@ -118,8 +109,6 @@ impl InterruptBudget {
         Some(wall.saturating_sub(elapsed))
     }
 
-    /// Checks external cancellation, prior aborts, and CPU/wall-clock budget exhaustion,
-    /// marking the budget aborted and returning the uncatchable abort error if triggered.
     pub(crate) fn check_abort(&self) -> mlua::Result<()> {
         let cancelled = {
             let s = self
@@ -162,7 +151,6 @@ impl InterruptBudget {
         }
     }
 
-    /// Pauses CPU budget accounting while a synchronous host bridge call runs.
     #[must_use]
     pub fn pause(self: &Arc<Self>) -> HostPauseGuard {
         let mut s = self
@@ -213,7 +201,6 @@ impl InterruptBudget {
     }
 }
 
-/// RAII guard returned by [`InterruptBudget::pause`] that automatically resumes accounting.
 pub struct HostPauseGuard {
     budget: Arc<InterruptBudget>,
 }
@@ -224,7 +211,6 @@ impl Drop for HostPauseGuard {
     }
 }
 
-/// Outcome flags tracked by [`InterruptGuard`] during a single VM invocation.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum AbortReason {
     #[default]
@@ -233,7 +219,6 @@ pub(crate) enum AbortReason {
     Cancelled,
 }
 
-/// RAII guard installing an instruction-level interrupt hook enforcing CPU budget & cancellation.
 pub(crate) struct InterruptGuard<'a> {
     lua: &'a Lua,
     tracker: Arc<InterruptBudget>,

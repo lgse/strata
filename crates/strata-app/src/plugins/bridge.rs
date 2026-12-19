@@ -27,18 +27,12 @@ use strata_preview::sandbox::plugin_process::{
     PluginProcessRequest, ProcessMountScope, run_sandboxed,
 };
 
-/// Hard upper bound per host read operation (16 MiB).
 pub(crate) const MAX_HOST_READ_BYTES: usize = 16 * 1024 * 1024;
-/// Hard upper bound on text written to the clipboard by a plugin (1 MiB).
 pub(crate) const MAX_CLIPBOARD_BYTES: usize = 1024 * 1024;
-/// Hard upper bound on entries returned by `strata.fs.list_dir`.
 const MAX_LIST_DIR_ENTRIES: usize = 2_048;
-/// Maximum simultaneous pending timers across plugins.
 const MAX_PENDING_TIMERS: usize = 64;
-/// Maximum one-shot timer delay (5 minutes).
 const MAX_TIMER_DELAY_MS: u64 = 300_000;
 
-/// One-shot timer entry scheduled by a plugin via `strata.timer.after_ms`.
 #[derive(Clone, Debug)]
 pub(crate) struct ScheduledTimer {
     pub(crate) id: u64,
@@ -47,7 +41,6 @@ pub(crate) struct ScheduledTimer {
     pub(crate) fire_at: Instant,
 }
 
-/// Thread-safe bounded timer registry polled by the Luau worker loop.
 pub(crate) struct TimerRegistry {
     next_id: AtomicU64,
     entries: Mutex<Vec<ScheduledTimer>>,
@@ -131,7 +124,6 @@ impl TimerRegistry {
         list.clear();
     }
 
-    /// Pops all timers whose deadline has arrived by `now`.
     pub(crate) fn take_due(&self, now: Instant) -> Vec<ScheduledTimer> {
         let mut list = self.entries.lock().unwrap_or_else(PoisonError::into_inner);
         let split = list.partition_point(|entry| entry.fire_at <= now);
@@ -141,7 +133,6 @@ impl TimerRegistry {
         list.drain(..split).collect()
     }
 
-    /// Returns the duration until the earliest pending timer fires, if any.
     pub(crate) fn next_wait(&self, now: Instant) -> Option<Duration> {
         let list = self.entries.lock().unwrap_or_else(PoisonError::into_inner);
         let earliest = list.first()?.fire_at;
@@ -169,7 +160,6 @@ pub(crate) struct WorkspaceProcessContext {
     pub(crate) host_env: Vec<(String, String)>,
 }
 
-/// Active `[process]` policy bound to a plugin ID for `strata.process.run` enforcement.
 #[derive(Clone, Debug)]
 pub(crate) struct ProcessPolicyContext {
     pub(crate) scope: ProcessScope,
@@ -177,7 +167,6 @@ pub(crate) struct ProcessPolicyContext {
     pub(crate) workspace: Option<WorkspaceProcessContext>,
 }
 
-/// RAII guard restoring a plugin's previous [`ProcessPolicyContext`] on drop.
 pub(crate) struct ProcessPolicyGuard {
     map: Arc<Mutex<HashMap<String, ProcessPolicyContext>>>,
     plugin_id: String,
@@ -198,14 +187,12 @@ impl Drop for ProcessPolicyGuard {
     }
 }
 
-/// Active `[unix_http]` policy bound to a plugin ID for `strata.unix_http.get` enforcement.
 #[derive(Clone, Debug)]
 pub(crate) struct UnixHttpPolicyContext {
     pub(crate) allowed_sockets: Vec<String>,
     pub(crate) allowed_paths: Vec<String>,
 }
 
-/// RAII guard restoring a plugin's previous [`UnixHttpPolicyContext`] on drop.
 pub(crate) struct UnixHttpPolicyGuard {
     map: Arc<Mutex<HashMap<String, UnixHttpPolicyContext>>>,
     plugin_id: String,
@@ -238,7 +225,6 @@ impl Drop for ClipboardAllowedGuard {
     }
 }
 
-/// RAII guard restoring the bridge's active preview cancellation handle on drop.
 pub(crate) struct ActiveCancelGuard {
     slot: Arc<Mutex<Option<Cancellation>>>,
     prev: Option<Cancellation>,
@@ -251,7 +237,6 @@ impl Drop for ActiveCancelGuard {
     }
 }
 
-/// Production [`PluginHostBridge`] connecting sandboxed Luau VMs to Strata services.
 pub(crate) struct StrataHostBridge {
     theme: Arc<RwLock<ThemeInfo>>,
     active_cancel: Arc<Mutex<Option<Cancellation>>>,
@@ -281,12 +266,10 @@ impl StrataHostBridge {
         }
     }
 
-    /// Configures whether `strata.clipboard.copy` is permitted by default on this bridge.
     pub(crate) fn set_clipboard_allowed(&self, allowed: bool) {
         self.clipboard_allowed.store(allowed, Ordering::Release);
     }
 
-    /// Temporarily permits `strata.clipboard.copy` until the returned guard is dropped.
     pub(crate) fn allow_clipboard_scoped(&self) -> ClipboardAllowedGuard {
         let prev = self.clipboard_allowed.swap(true, Ordering::AcqRel);
         ClipboardAllowedGuard {
@@ -295,7 +278,6 @@ impl StrataHostBridge {
         }
     }
 
-    /// Temporarily binds a `[unix_http]` policy for `plugin_id` until the returned guard drops.
     pub(crate) fn push_unix_http_policy(
         &self,
         plugin_id: &str,
@@ -313,7 +295,6 @@ impl StrataHostBridge {
         }
     }
 
-    /// Sets or clears the persistent `[process]` policy for `plugin_id`.
     pub(crate) fn set_process_policy(&self, plugin_id: &str, policy: Option<ProcessPolicyContext>) {
         let mut policies = self
             .process_policies
@@ -329,7 +310,6 @@ impl StrataHostBridge {
         }
     }
 
-    /// Clears all bound `[process]` policies across plugins.
     pub(crate) fn clear_all_process_policies(&self) {
         self.process_policies
             .lock()
@@ -337,7 +317,6 @@ impl StrataHostBridge {
             .clear();
     }
 
-    /// Temporarily binds a `[process]` policy for `plugin_id` until the returned guard drops.
     pub(crate) fn push_process_policy(
         &self,
         plugin_id: &str,
@@ -355,7 +334,6 @@ impl StrataHostBridge {
         }
     }
 
-    /// Records (or clears) the canonical active preview target file for `plugin_id`.
     pub(crate) fn set_active_file(&self, plugin_id: &str, path: Option<&Path>) {
         let mut files = self
             .active_files
@@ -372,7 +350,6 @@ impl StrataHostBridge {
         }
     }
 
-    /// Clears all tracked active preview target files across plugins.
     pub(crate) fn clear_all_active_files(&self) {
         self.active_files
             .lock()
@@ -380,7 +357,6 @@ impl StrataHostBridge {
             .clear();
     }
 
-    /// Binds `cancel` as the active preview cancellation flag while a Luau hook executes.
     pub(crate) fn push_cancel(&self, cancel: Cancellation) -> ActiveCancelGuard {
         let mut guard = self
             .active_cancel

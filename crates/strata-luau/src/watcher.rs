@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: MIT
 
-//! Recursive `notify` watcher for live hot-reloading of `manifest.toml` and `*.luau` plugin files.
-
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver};
@@ -12,18 +10,13 @@ use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use crate::error::LuauError;
 use crate::runtime::{PluginManager, load_manifest_file};
 
-/// Notification emitted when a plugin's `manifest.toml` or `.luau` file changes on disk.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReloadEvent {
-    /// Specific changed `.luau` or `manifest.toml` file path.
     pub path: PathBuf,
-    /// Owning plugin directory containing `manifest.toml`, if discoverable.
     pub plugin_dir: Option<PathBuf>,
-    /// Plugin ID parsed from the owning `manifest.toml`, if readable.
     pub plugin_id: Option<String>,
 }
 
-/// Watches plugin root directories recursively for `manifest.toml` and `*.luau` changes.
 pub struct PluginWatcher {
     _watcher: RecommendedWatcher,
     rx: Receiver<ReloadEvent>,
@@ -31,7 +24,6 @@ pub struct PluginWatcher {
 }
 
 impl PluginWatcher {
-    /// Starts watching all existing directories in `roots` recursively.
     pub fn new(roots: impl IntoIterator<Item = PathBuf>) -> Result<Self, LuauError> {
         let (tx, rx) = mpsc::channel();
         let mut watched_roots = Vec::new();
@@ -80,25 +72,21 @@ impl PluginWatcher {
         })
     }
 
-    /// Returns the canonical root directories currently being watched.
     #[must_use]
     pub fn watched_roots(&self) -> &[PathBuf] {
         &self.watched_roots
     }
 
-    /// Non-blocking poll for the next pending reload event.
     #[must_use]
     pub fn try_recv(&self) -> Option<ReloadEvent> {
         self.rx.try_recv().ok()
     }
 
-    /// Blocks up to `timeout` waiting for the next reload event.
     #[must_use]
     pub fn recv_timeout(&self, timeout: Duration) -> Option<ReloadEvent> {
         self.rx.recv_timeout(timeout).ok()
     }
 
-    /// Drains all queued reload events, deduplicating rapid write bursts per plugin.
     #[must_use]
     pub fn drain_events(&self) -> Vec<ReloadEvent> {
         let mut events = Vec::new();
@@ -120,7 +108,6 @@ impl PluginWatcher {
         events
     }
 
-    /// Drains pending reload events and hot-reloads each affected plugin in `manager`.
     pub fn apply_pending_reloads(
         &self,
         manager: &mut PluginManager,

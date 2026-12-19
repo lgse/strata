@@ -355,7 +355,6 @@ fn plugin_sort_orders_by_rank_default_rank_text_folders_and_preserves_index_on_a
         assert_eq!(c.index_of(c.id_at(i)), Some(i));
     }
 
-    // Appending new rows maintains sorted order and valid reverse index.
     let ann_with_staged = ranked_annotation(
         col_id,
         &[
@@ -388,7 +387,6 @@ fn plugin_sort_orders_by_rank_default_rank_text_folders_and_preserves_index_on_a
         assert_eq!(c.index_of(c.id_at(i)), Some(i));
     }
 
-    // Refill updating native_name (even with same display_name) re-indexes into its new rank slot.
     let clean_pos = c.position_of(ids.of(&entry("clean.rs").location)).unwrap();
     let renamed_native = FileEntry {
         native_name: "conflict.rs".into(),
@@ -403,7 +401,6 @@ fn plugin_sort_orders_by_rank_default_rank_text_folders_and_preserves_index_on_a
     assert_eq!(shown(&c)[0], "clean.rs");
     assert_eq!(shown(&c)[1], "conflict.rs");
 
-    // Unranked (None) items always sort after ranked items in both Ascending and Descending.
     let mut unranked = col(&ids, &["unranked.txt", "b.txt", "a.txt"]);
     let sparse_ann = ranked_annotation(
         col_id,
@@ -433,7 +430,6 @@ fn plugin_sort_orders_by_rank_default_rank_text_folders_and_preserves_index_on_a
         assert_eq!(shown(&unranked), expected, "{dir:?}");
     }
 
-    // Clearing plugin sort restores grouping immediately.
     assert!(c.set_plugin_sort(None));
     assert!(c.is_grouped());
     assert!(!c.group_runs().is_empty());
@@ -458,7 +454,6 @@ fn refill_file_to_folder_resorts_under_plugin_sort_folders_first() {
     assert!(c.set_plugin_sort(Some(plan)));
     assert_eq!(shown(&c), vec!["alpha.txt", "z_target"]);
 
-    // Refilling `z_target` from File to Directory with same name and id re-sorts it first.
     let target_id = ids.of(&entry("z_target").location);
     let pos = c.position_of(target_id).expect("z_target position");
     let now_dir = FileEntry {

@@ -539,7 +539,6 @@ fn src_over_composites_translucent_selection_fills_over_opaque_background() {
     assert!((blended.g - (0.4 * 0.25 + 0.2 * 0.75)).abs() < 1e-6);
     assert!((blended.b - (0.5 * 0.25 + 0.3 * 0.75)).abs() < 1e-6);
 
-    // Opaque fg wins outright; transparent fg preserves bg; zero-alpha inputs avoid NaN.
     let opaque_fg = Color { a: 1.0, ..fg };
     assert_eq!(src_over(opaque_fg, bg), opaque_fg);
     assert_eq!(src_over(Color::TRANSPARENT, bg), bg);

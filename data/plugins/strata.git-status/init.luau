@@ -1,6 +1,4 @@
 --!strict
--- Bundled Strata Git Status annotations plugin (`api_version = 2`).
--- Requires only `capabilities = ["process"]` (no host `fs` capability).
 
 local porcelain = require("./porcelain")
 
@@ -378,7 +376,6 @@ local function populate_dir_items(
 	local rel_dir = porcelain.normalize_rel_dir(ctx.rel_dir)
 	local items: { [string]: ItemAnnotation } = {}
 
-	-- Direct dirty/ignored entries and rolled-up folders in this directory (O(dirty)).
 	local dir_map = status.by_dir[rel_dir]
 	if dir_map then
 		for name, entry_status in dir_map do
@@ -444,7 +441,6 @@ function M.annotate_directory(ctx: DirectoryAnnotateCtx): DirectoryAnnotation?
 
 	local items = populate_dir_items(status, ctx, show_ignored, style)
 
-	-- Clean nested repos / submodules inside this directory still receive subtle repo chips.
 	if show_clean_repo_badges then
 		add_clean_repo_badges(items, ctx.matched_children, style)
 	end

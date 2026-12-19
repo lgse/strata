@@ -13,7 +13,6 @@ use strata_kit::icons::IconName;
 use strata_kit::look::Look;
 use strata_plugin_ir::{AnnotationTone, ItemBadgeStyle};
 
-/// All 8 Sketch Page 2 annotation states demonstrated in the gallery.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum StateKind {
     Conflict,
@@ -27,7 +26,6 @@ pub enum StateKind {
     Clean,
 }
 
-/// Static specification of one of the 8 Sketch Page 2 chip states.
 #[derive(Clone, Copy, Debug)]
 pub struct StateSpec {
     pub kind: StateKind,
@@ -47,7 +45,6 @@ pub struct StateSpec {
     pub sort_rank: i32,
 }
 
-/// The 8 Sketch Page 2 chip states in display order.
 pub const MATRIX_STATES: [StateSpec; 8] = [
     StateSpec {
         kind: StateKind::Conflict,
@@ -187,7 +184,6 @@ pub const MATRIX_STATES: [StateSpec; 8] = [
     },
 ];
 
-/// The 5 semantic tones shown in the `DOT STYLE` palette comparison.
 pub const DOT_PALETTE: [(&str, &str, AnnotationTone); 5] = [
     ("danger", "Danger", AnnotationTone::Danger),
     ("warning", "Warning", AnnotationTone::Warning),
@@ -196,7 +192,6 @@ pub const DOT_PALETTE: [(&str, &str, AnnotationTone); 5] = [
     ("neutral", "Neutral", AnnotationTone::Neutral),
 ];
 
-/// An entry in the showcase listing along with its annotation metadata.
 #[derive(Clone, Debug)]
 pub struct AnnotatedItem {
     pub id: EntryId,
@@ -208,14 +203,10 @@ pub struct AnnotatedItem {
     pub state: StateKind,
 }
 
-/// Entry ID pre-selected in the List & Icons views to demonstrate selected-row contrast.
 pub const SELECTED_LIST_ID: EntryId = EntryId::new(2);
-/// Entry ID of the active-path repository folder in the parent column of Columns view.
 pub const OPEN_REPO_ID: EntryId = EntryId::new(102);
-/// Entry ID pre-selected in the child column of Columns view (Modified, tint suppressed).
 pub const SELECTED_COLUMN_ID: EntryId = EntryId::new(202);
 
-/// Entries for the main List and Icons views covering all 8 states plus hidden+dimmed & clean.
 pub const REPO_ITEMS: [AnnotatedItem; 10] = [
     AnnotatedItem {
         id: EntryId::new(1),
@@ -309,7 +300,6 @@ pub const REPO_ITEMS: [AnnotatedItem; 10] = [
     },
 ];
 
-/// Parent column entries (`projects/`) showing clean child repos (`SubtleBadge`) + active repo.
 pub const PARENT_COL_ITEMS: [AnnotatedItem; 4] = [
     AnnotatedItem {
         id: EntryId::new(101),
@@ -349,7 +339,6 @@ pub const PARENT_COL_ITEMS: [AnnotatedItem; 4] = [
     },
 ];
 
-/// Child column entries (`strata/`) showing semantic name tinting, selected-row suppression & dimming.
 pub const CHILD_COL_ITEMS: [AnnotatedItem; 7] = [
     AnnotatedItem {
         id: EntryId::new(201),
@@ -416,7 +405,6 @@ pub const CHILD_COL_ITEMS: [AnnotatedItem; 7] = [
     },
 ];
 
-/// Maps a semantic `AnnotationTone` to its unselected text/name foreground token in `Look`.
 pub fn tone_fg(look: &Look, tone: AnnotationTone) -> Color {
     let c = &look.kit.c;
     match tone {
@@ -430,7 +418,6 @@ pub fn tone_fg(look: &Look, tone: AnnotationTone) -> Color {
     }
 }
 
-/// Maps a semantic `AnnotationTone` to its chip/dot fill token in `Look`.
 pub fn tone_chip_fill(look: &Look, tone: AnnotationTone) -> Color {
     let c = &look.kit.c;
     match tone {
@@ -444,7 +431,6 @@ pub fn tone_chip_fill(look: &Look, tone: AnnotationTone) -> Color {
     }
 }
 
-/// Maps a semantic `AnnotationTone` to its `HeaderPillStyle` tokens in `Look`.
 pub fn tone_header_pill(look: &Look, tone: AnnotationTone) -> HeaderPillStyle {
     let kit = &look.kit;
     let c = &kit.c;
@@ -483,12 +469,11 @@ pub fn tone_header_pill(look: &Look, tone: AnnotationTone) -> HeaderPillStyle {
     }
 }
 
-/// Returns the static `StateSpec` for `kind`, or `None` for unannotated `Clean` entries.
+/// `None` for `Clean`, which carries no annotation.
 pub fn spec_of(kind: StateKind) -> Option<&'static StateSpec> {
     MATRIX_STATES.iter().find(|s| s.kind == kind)
 }
 
-/// Looks up an item's metadata across the List/Icons and Columns fixtures.
 pub fn item_by_id(id: EntryId) -> Option<&'static AnnotatedItem> {
     REPO_ITEMS
         .iter()
@@ -497,7 +482,6 @@ pub fn item_by_id(id: EntryId) -> Option<&'static AnnotatedItem> {
         .find(|item| item.id == id)
 }
 
-/// Resolves a `StateKind` into a `ResolvedChip` using `look` tokens and the active `ItemBadgeStyle`.
 pub fn resolve_chip(look: &Look, kind: StateKind, style: ItemBadgeStyle) -> Option<ResolvedChip> {
     let spec = spec_of(kind)?;
     if !spec.has_badge {
@@ -518,7 +502,6 @@ pub fn resolve_chip(look: &Look, kind: StateKind, style: ItemBadgeStyle) -> Opti
     })
 }
 
-/// Resolves a `StateKind` into a Columns-view `SubtleBadge` (for clean child repos without name tint).
 pub fn resolve_subtle_badge(
     look: &Look,
     kind: StateKind,
@@ -540,13 +523,11 @@ pub fn resolve_subtle_badge(
     })
 }
 
-/// Resolves a `StateKind` into a Columns-view semantic `name_color` token (when tinted).
 pub fn resolve_name_color(look: &Look, kind: StateKind) -> Option<Color> {
     let spec = spec_of(kind)?;
     spec.name_tinted.then(|| tone_fg(look, spec.tone))
 }
 
-/// Which column the List view is currently sorted by.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum SortField {
     #[default]
@@ -570,7 +551,6 @@ impl SortField {
     }
 }
 
-/// Builds a `ListSource` from `REPO_ITEMS`, sorted by `(field, dir)`.
 pub fn build_repo_source(field: SortField, dir: SortDir) -> ListSource {
     let mut items: Vec<&AnnotatedItem> = REPO_ITEMS.iter().collect();
     items.sort_by(|a, b| compare_items(a, b, field, dir));
@@ -607,7 +587,6 @@ fn to_list_entry(item: &AnnotatedItem) -> ListEntry {
     entry
 }
 
-/// Two-column Miller fixture (`projects/` -> `strata/`) for the Columns view showcase.
 #[derive(Debug)]
 pub struct DemoColumns {
     pub parent: ListSource,

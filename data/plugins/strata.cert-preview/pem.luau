@@ -1,5 +1,4 @@
 --!strict
--- Pure-Luau PEM block and ASN.1 DER structural inspector.
 
 export type PemBlock = {
 	label: string,
@@ -102,7 +101,6 @@ local function read_der_tlv(buf: buffer, offset: number): (number?, number?, num
 	return tag, content_off, length
 end
 
--- Validates outer X.509 Certificate SEQUENCE -> TBSCertificate SEQUENCE and extracts version.
 local function inspect_asn1_cert(der: buffer): (boolean, string?)
 	local outer_tag, outer_off, outer_len = read_der_tlv(der, 0)
 	if outer_tag ~= 0x30 or not outer_off or not outer_len then
@@ -207,7 +205,6 @@ function M.inspect(raw: buffer): CertStructure?
 		}
 	end
 
-	-- Otherwise check if this is a raw ASN.1 DER X.509 certificate.
 	local asn1_valid, x509_ver = inspect_asn1_cert(raw)
 	if not asn1_valid then
 		return nil

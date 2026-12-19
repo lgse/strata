@@ -1,5 +1,4 @@
 --!strict
--- Compact pure-Luau JSON decoder for parsing `sqlite3 -json` output.
 
 local M = {}
 
@@ -55,7 +54,7 @@ function M.decode(src: string): (any, string?)
 	local parse_value: (depth: number) -> (any, string?)
 
 	local function parse_string(): (string?, string?)
-		pos += 1 -- consume opening quote
+		pos += 1
 		local parts: { string } = {}
 		local chunk_start = pos
 		while pos <= len do
@@ -122,7 +121,7 @@ function M.decode(src: string): (any, string?)
 	end
 
 	local function parse_array(depth: number): ({ any }?, string?)
-		pos += 1 -- consume '['
+		pos += 1
 		local arr: { any } = {}
 		skip_ws()
 		if string.byte(src, pos) == 93 then -- ']'
@@ -151,7 +150,7 @@ function M.decode(src: string): (any, string?)
 	end
 
 	local function parse_object(depth: number): ({ [string]: any }?, string?)
-		pos += 1 -- consume '{'
+		pos += 1
 		local obj: { [string]: any } = {}
 		skip_ws()
 		if string.byte(src, pos) == 125 then -- '}'

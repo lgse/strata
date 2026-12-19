@@ -19,7 +19,6 @@ const DRAW_OPS: &[&str] = &[
     "rect", "circle", "arc", "line", "polyline", "polygon", "text", "pixels",
 ];
 
-/// Registers the `ui` and `ui.draw` constructor tables into a Luau VM.
 pub fn register_ui_module(lua: &Lua) -> mlua::Result<Table> {
     let ui = lua.create_table()?;
 

@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: MIT
 
-//! Keyed dynamic controls and state synchronization for schema-driven plugin settings.
-
 use std::collections::HashSet;
 use std::rc::Rc;
 
@@ -262,7 +260,8 @@ fn set_at_path(mut cursor: &mut Value, steps: &[SettingPathStep], value: Value) 
     }
 }
 
-/// Commits a value at any valid schema nesting depth against the latest effective UI state.
+/// Merges into the root value as it is now, not as it was when the row was built, so
+/// back-to-back edits to one list entry do not overwrite each other.
 pub(super) fn commit_setting_path(app: &mut App, path: &SettingPath, value: Value) {
     let service = crate::plugins::service(app);
     if path.steps.is_empty() {
@@ -283,7 +282,6 @@ pub(super) fn commit_setting_path(app: &mut App, path: &SettingPath, value: Valu
     }
 }
 
-/// Applies an in-place mutation to the latest effective array value at `path` and persists it.
 pub(super) fn mutate_array_at_path(
     app: &mut App,
     path: &SettingPath,
@@ -351,7 +349,8 @@ impl SyncTracker {
     }
 }
 
-/// Keeps all dynamic field states aligned with `desc.settings` while preserving focused edits.
+/// A focused, held or dragged field keeps what the user is editing; every other field takes
+/// the saved value.
 pub(super) fn sync_schema_fields(
     state: &mut PluginsPageState,
     look: &Look,
@@ -1057,7 +1056,6 @@ pub(super) struct IconActionSpec {
     pub(super) on_press: PressHandler,
 }
 
-/// Icon-only 28×28 action button (with tooltip, honoring Strata's tooltip policy).
 pub(super) fn icon_action_button(look: &Look, spec: IconActionSpec) -> El {
     let kit = &look.kit;
     let c = &kit.c;
@@ -1099,7 +1097,6 @@ pub(super) fn icon_action_button(look: &Look, spec: IconActionSpec) -> El {
     buttons::on_return(spec.key, btn)
 }
 
-/// Compact pill badge styled strictly with semantic `strata-kit::Look` tokens.
 pub(super) fn badge_pill(look: &Look, label: String, tone: BadgeTone) -> El {
     let kit = &look.kit;
     let c = &kit.c;

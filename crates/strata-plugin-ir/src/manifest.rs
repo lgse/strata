@@ -17,42 +17,33 @@ use crate::annotations::{
     AnnotationTone, DEFAULT_COLUMN_WIDTH, MIN_COLUMN_WIDTH, is_valid_hex_color,
 };
 
-/// Minimum plugin manifest `api_version` supported by this version of Strata.
 pub const MIN_SUPPORTED_PLUGIN_API_VERSION: u32 = 1;
 
-/// Current plugin manifest `api_version` exposed by Strata's Luau runtime.
 pub const CURRENT_PLUGIN_API_VERSION: u32 = 3;
 
-/// Maximum nesting depth permitted for recursive `object_list` settings schemas.
 pub const MAX_SCHEMA_DEPTH: usize = 4;
 
-/// Errors returned while parsing or validating a plugin's `manifest.toml`.
 #[derive(Debug, Error)]
 pub enum ManifestError {
-    /// Failed to deserialize TOML syntax or types.
     #[error("invalid manifest TOML: {message}")]
     Parse { message: String },
 
-    /// Manifest failed semantic validation.
     #[error("invalid manifest for plugin '{plugin_id}': {message}")]
     Validation { plugin_id: String, message: String },
 }
 
-/// Discovery source of a plugin.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum PluginSource {
-    /// First-party optional plugin shipped with Strata (disabled by default).
+    /// First-party plugin shipped with Strata; enabled only when its manifest sets `default_enabled`.
     Bundled,
     /// User-installed plugin under `$XDG_CONFIG_HOME/strata/plugins/` (enabled by default).
     User,
 }
 
-/// Extension points a plugin can participate in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum PluginKind {
-    /// Custom file previewer rendered in Strata's preview drawer.
     #[serde(alias = "Preview")]
     Preview,
     /// Directory & item annotation provider (badges, dimming, columns, header pills).
@@ -73,7 +64,7 @@ pub enum Capability {
     /// Write text to the system clipboard (`strata.clipboard`).
     #[serde(alias = "Clipboard")]
     Clipboard,
-    /// Read-only filesystem access to companion/sidecar files (`strata.fs`).
+    /// Read-only access to any path the user can read (`strata.fs`); the host applies no path scoping.
     #[serde(alias = "Fs")]
     Fs,
     /// Execute a `bwrap`-jailed subprocess (`strata.process`).
@@ -128,13 +119,11 @@ pub struct PreviewMatcher {
 }
 
 impl PreviewMatcher {
-    /// Returns `true` when no matcher rules are configured.
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.extensions.is_empty() && self.mime_types.is_empty() && self.filename_globs.is_empty()
     }
 
-    /// Returns `true` if a file with `name` and `mime` satisfies any rule in this matcher.
     #[must_use]
     pub fn matches(&self, name: &str, mime: &str) -> bool {
         self.matches_extension(name) || self.matches_mime(mime) || self.matches_glob(name)
@@ -172,7 +161,6 @@ impl PreviewMatcher {
     }
 }
 
-/// Horizontal text alignment for a plugin-contributed List view column.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ColumnAlign {
@@ -182,7 +170,6 @@ pub enum ColumnAlign {
     End,
 }
 
-/// Default sort direction when first clicking a sortable plugin column header.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ColumnSortDir {
@@ -216,13 +203,10 @@ pub struct ColumnDeclaration {
     /// Minimum column width in points (`48..=width`, default `48`).
     #[serde(default = "default_column_min_width")]
     pub min_width: i32,
-    /// Horizontal cell alignment.
     #[serde(default)]
     pub align: ColumnAlign,
-    /// Whether users can sort the listing by this column.
     #[serde(default)]
     pub sortable: bool,
-    /// Initial sort direction when first activating this column sort.
     #[serde(default)]
     pub default_sort_dir: ColumnSortDir,
     /// Optional fallback `sort_rank` assigned to unannotated entries during sort.
@@ -237,7 +221,6 @@ pub struct ColumnDeclaration {
 }
 
 impl ColumnDeclaration {
-    /// Returns the effective default anchor column ID (`"name"` when `default_after` is omitted).
     #[must_use]
     pub fn effective_default_after(&self) -> &str {
         self.default_after.as_deref().unwrap_or("name")
@@ -267,7 +250,6 @@ pub struct AnnotationMatcher {
     pub columns: Vec<ColumnDeclaration>,
 }
 
-/// Convenience alias for [`AnnotationMatcher`].
 pub type AnnotationsManifest = AnnotationMatcher;
 
 /// Filesystem mount scope granted to sandboxed `strata.process.run` subprocesses.
@@ -286,7 +268,6 @@ pub enum ProcessScope {
 /// Subprocess execution scope and allowlist policy declared under `[process]`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProcessPolicy {
-    /// Sandbox filesystem mount scope for `strata.process.run`.
     #[serde(default)]
     pub scope: ProcessScope,
     /// Optional explicit allowlist of single command names (empty = unrestricted within sandbox).
@@ -338,14 +319,11 @@ pub struct UnixHttpPolicy {
     pub allowed_paths: Vec<String>,
 }
 
-/// Option entry for [`SettingFieldKind::Enum`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EnumOption {
     /// Wire value stored in `plugins.toml` and passed to Luau `config`.
     pub value: String,
-    /// Human-readable label shown in Settings.
     pub label: String,
-    /// Optional explanatory subtitle.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
 }
@@ -401,15 +379,12 @@ pub enum SettingFieldKind {
 pub struct SettingFieldSchema {
     /// Key inside `defaults` and saved plugin settings.
     pub key: String,
-    /// Human-readable control label.
     pub label: String,
-    /// Optional helper description.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
     /// Optional Settings section heading grouping related fields.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub section: Option<String>,
-    /// Control type and constraints.
     #[serde(flatten)]
     pub kind: SettingFieldKind,
 }
@@ -418,16 +393,14 @@ fn default_entry() -> String {
     "init.luau".to_owned()
 }
 
-/// Validated metadata parsed from a plugin's `manifest.toml`.
+/// Metadata from a plugin's `manifest.toml`; only [`PluginManifest::from_toml_str`] and
+/// [`PluginManifest::validate`] enforce the rules, `Deserialize` alone does not.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PluginManifest {
     /// Unique reverse-DNS or kebab-case plugin identifier (ASCII `[A-Za-z0-9._-]`).
     pub id: String,
-    /// Human-readable plugin name.
     pub name: String,
-    /// Semantic or display version string.
     pub version: String,
-    /// Required Strata plugin API version targeted by this manifest.
     pub api_version: u32,
     /// Initial enable state for bundled first-party plugins when `plugins.toml` has no override.
     #[serde(default)]
@@ -438,19 +411,15 @@ pub struct PluginManifest {
     /// Relative Luau entry script path inside the plugin directory.
     #[serde(default = "default_entry")]
     pub entry: String,
-    /// Extension points implemented by this plugin.
     #[serde(default)]
     pub kinds: Vec<PluginKind>,
-    /// Host capabilities requested by this plugin.
     #[serde(default)]
     pub capabilities: Vec<Capability>,
     /// Preview matching rules (required when [`PluginKind::Preview`] is declared).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub preview: Option<PreviewMatcher>,
-    /// Directory & item annotation rules and declarative columns (`[annotations]`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub annotations: Option<AnnotationMatcher>,
-    /// Subprocess mount scope and command allowlist policy (`[process]`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub process: Option<ProcessPolicy>,
     /// Sidebar section declarations and refresh metadata (`[sidebar]`, `api_version >= 3`).
@@ -462,7 +431,6 @@ pub struct PluginManifest {
     /// Default configuration table merged beneath user overrides.
     #[serde(default)]
     pub defaults: serde_json::Map<String, serde_json::Value>,
-    /// Declarative schema generating per-plugin Settings UI controls.
     #[serde(default)]
     pub settings_schema: Vec<SettingFieldSchema>,
 }
@@ -477,8 +445,6 @@ impl PluginManifest {
         Ok(manifest)
     }
 
-    /// Validates identifier syntax, API version compatibility, entry path safety,
-    /// preview matchers, and settings schema.
     pub fn validate(&self) -> Result<(), ManifestError> {
         validate_id(&self.id)?;
         if self.name.trim().is_empty() {
@@ -515,13 +481,11 @@ impl PluginManifest {
         Ok(())
     }
 
-    /// Returns `true` if `kind` is declared in `self.kinds`.
     #[must_use]
     pub fn has_kind(&self, kind: PluginKind) -> bool {
         self.kinds.contains(&kind)
     }
 
-    /// Returns `true` if `cap` is declared in `self.capabilities`.
     #[must_use]
     pub fn has_capability(&self, cap: Capability) -> bool {
         self.capabilities.contains(&cap)

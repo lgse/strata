@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-//! Data types, resource limits, and URI validation for sidebar plugins (`api_version = 3`).
+//! Data types, resource limits, and URI validation for sidebar plugins (`api_version >= 3`).
 
 use std::net::Ipv6Addr;
 use std::str::FromStr;
@@ -9,58 +9,33 @@ use serde::{Deserialize, Serialize};
 
 use crate::annotations::AnnotationTone;
 
-/// Maximum sidebar sections a single plugin may declare in `[[sidebar.sections]]`.
 pub const MAX_SIDEBAR_SECTIONS_PER_PLUGIN: usize = 4;
-/// Maximum sidebar sections composed simultaneously across all active plugins.
 pub const MAX_SIDEBAR_SECTIONS_GLOBAL: usize = 8;
-/// Maximum items retained per sidebar section from a single `M.sidebar_items` snapshot.
 pub const MAX_SIDEBAR_ITEMS_PER_SECTION: usize = 64;
-/// Maximum context-menu actions retained per sidebar item.
 pub const MAX_SIDEBAR_ACTIONS_PER_ITEM: usize = 8;
-/// Maximum alternate network URIs retained per sidebar item for mounted-share matching.
 pub const MAX_SIDEBAR_MATCH_URIS_PER_ITEM: usize = 4;
-/// Maximum byte length for a declarative sidebar section `id`.
 pub const MAX_SIDEBAR_SECTION_ID_BYTES: usize = 32;
-/// Maximum byte length for a declarative sidebar section `title`.
 pub const MAX_SIDEBAR_SECTION_TITLE_BYTES: usize = 48;
-/// Maximum byte length for a [`SidebarItem::id`].
 pub const MAX_SIDEBAR_ITEM_ID_BYTES: usize = 64;
-/// Maximum byte length for sanitized [`SidebarItem::label`].
 pub const MAX_SIDEBAR_LABEL_BYTES: usize = 64;
-/// Maximum byte length for sanitized [`SidebarItem::subtitle`].
 pub const MAX_SIDEBAR_SUBTITLE_BYTES: usize = 128;
-/// Maximum byte length for sanitized [`SidebarBadge::text`].
 pub const MAX_SIDEBAR_BADGE_TEXT_BYTES: usize = 24;
-/// Maximum byte length for sanitized [`SidebarSectionUpdate::empty_text`] and `error_text`.
 pub const MAX_SIDEBAR_STATUS_TEXT_BYTES: usize = 96;
-/// Maximum byte length for a [`SidebarItemAction::id`].
 pub const MAX_SIDEBAR_ACTION_ID_BYTES: usize = 32;
-/// Maximum byte length for sanitized [`SidebarItemAction::label`].
 pub const MAX_SIDEBAR_ACTION_LABEL_BYTES: usize = 48;
-/// Maximum byte length for sanitized clipboard text in sidebar actions/results.
 pub const MAX_SIDEBAR_COPY_TEXT_BYTES: usize = 2_048;
-/// Maximum byte length for validated sidebar navigation URIs.
 pub const MAX_SIDEBAR_URI_BYTES: usize = 1_024;
-/// Minimum allowed `[sidebar].refresh_interval_ms` polling interval (5s).
 pub const MIN_SIDEBAR_REFRESH_INTERVAL_MS: u64 = 5_000;
-/// Maximum allowed `[sidebar].refresh_interval_ms` polling interval (1h).
 pub const MAX_SIDEBAR_REFRESH_INTERVAL_MS: u64 = 3_600_000;
-/// Maximum entries allowed in `[unix_http].allowed_sockets`.
 pub const MAX_ALLOWED_UNIX_SOCKETS: usize = 8;
-/// Maximum entries allowed in `[unix_http].allowed_paths`.
 pub const MAX_ALLOWED_UNIX_HTTP_PATHS: usize = 16;
 /// Maximum byte length for a Unix domain socket path (`sockaddr_un.sun_path` minus NUL).
 pub const MAX_UNIX_HTTP_SOCKET_BYTES: usize = 107;
-/// Maximum byte length for an allowlisted `[unix_http]` request path.
 pub const MAX_UNIX_HTTP_PATH_BYTES: usize = 256;
-/// Maximum byte length for an HTTP `Host` header in `strata.unix_http.get`.
 pub const MAX_UNIX_HTTP_HOST_BYTES: usize = 128;
-/// Maximum `strata.unix_http.get` invocations allowed per sidebar hook execution.
 pub const MAX_UNIX_HTTP_CALLS_PER_HOOK: usize = 4;
-/// Maximum decoded HTTP response body size returned by `strata.unix_http.get` (4 MiB).
 pub const MAX_UNIX_HTTP_BODY_BYTES: usize = 4 * 1024 * 1024;
 
-/// Reason a sidebar plugin refresh was triggered.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SidebarRefreshTrigger {
@@ -119,7 +94,6 @@ pub enum SidebarActionKind {
     Callback,
 }
 
-/// Context-menu action attached to a [`SidebarItem`].
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct SidebarItemAction {
     /// ASCII identifier (`[A-Za-z0-9._-]`, `1..=32` bytes), unique per item.
@@ -129,12 +103,10 @@ pub struct SidebarItemAction {
     /// Optional semantic icon name resolved via Strata's icon catalog.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub icon: Option<String>,
-    /// Dispatch kind and payload.
     #[serde(flatten)]
     pub kind: SidebarActionKind,
 }
 
-/// Single navigable or actionable entry inside a plugin sidebar section.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct SidebarItem {
     /// ASCII identifier (`[A-Za-z0-9._:-]`, `1..=64` bytes; forbids `/`), unique per section.
@@ -154,7 +126,6 @@ pub struct SidebarItem {
     /// used for mounted-share deduplication (`claim_mounted_shares`), `Disconnect`, and active-row matching.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub match_uris: Vec<String>,
-    /// Optional trailing status dot or badge pill.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub badge: Option<SidebarBadge>,
     /// When `true`, dims the row and disables primary activation while keeping context actions.

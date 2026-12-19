@@ -160,7 +160,6 @@ fn sanitizes_control_chars_truncates_utf8_clamps_ttl_and_rejects_non_finite_rank
     );
     assert!(item.a11y_label.as_ref().expect("a11y_label").len() <= MAX_A11Y_LABEL_BYTES);
 
-    // Upper ttl_ms clamp
     let (_lua2, val2) = eval_lua("return { ttl_ms = 9999999 }");
     let ann2 = parse_directory_annotation(&val2, &declared)
         .expect("ok")

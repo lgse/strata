@@ -387,13 +387,11 @@ fn plugin_sort_defers_while_gesture_active_and_preserves_cursor_by_entry_id() {
         })),
     };
 
-    // Deferring (e.g. inline rename or active drag) queues without re-ordering yet.
     let mut tx = rune::Tx::default();
     assert!(!f.pane.set_plugin_sort(0, Some(plan), true, &mut tx));
     assert!(f.pane.has_pending_plugin_sort(0));
     assert!(!f.pane.collection().groups().is_empty());
 
-    // Flushing once gesture ends applies sort, suppresses grouping, and keeps cursor on `c` (now index 0).
     assert!(f.pane.flush_pending_plugin_sort(false, &mut tx));
     assert!(!f.pane.has_pending_plugin_sort(0));
     assert!(f.pane.collection().groups().is_empty());

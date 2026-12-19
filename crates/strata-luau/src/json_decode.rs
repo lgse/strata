@@ -14,16 +14,12 @@ use serde::de::{DeserializeSeed, MapAccess, SeqAccess, Visitor};
 
 use crate::runtime::InterruptBudget;
 
-/// Maximum UTF-8 byte length accepted by `strata.json.decode` (4 MiB).
 pub const MAX_JSON_INPUT_BYTES: usize = 4 * 1024 * 1024;
-/// Maximum container nesting depth accepted by `strata.json.decode`.
 pub const MAX_JSON_DEPTH: usize = 32;
-/// Maximum decoded JSON values accepted in a single `strata.json.decode` call.
 pub const MAX_JSON_VALUES: usize = 200_000;
 
 const BUDGET_CHECK_INTERVAL: usize = 1_024;
 
-/// Decodes a JSON string directly into a Luau [`Value`] without intermediate DOM allocation.
 pub(crate) fn decode_json_to_lua(
     lua: &Lua,
     text: &str,

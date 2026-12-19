@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: MIT
 
-//! Global plugin controls card and installed plugins list for Settings → Plugins.
-
 use std::rc::Rc;
 
 use rune::{Color, Cursor, El, Tx, col, row, text};

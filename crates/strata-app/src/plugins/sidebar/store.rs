@@ -13,7 +13,6 @@ use strata_plugin_ir::{
     PluginSource, SidebarItem, SidebarSectionUpdate, SidebarSnapshot,
 };
 
-/// Single composed sidebar plugin section ready for UI rendering and context menus.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ComposedSidebarSection {
     /// Composite key `"{plugin_id}:{section_id}"` used as `CustomSection::id`.
@@ -62,8 +61,6 @@ impl SidebarPluginStore {
         self.snapshots.clear();
     }
 
-    /// Recomputes the composed sections list from `descriptors`, `config`, and cached snapshots.
-    ///
     /// Returns `true` and bumps [`Self::rev`] when the composed output changed.
     pub(crate) fn recompose(
         &mut self,

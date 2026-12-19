@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: MIT
 
-//! Pure, accessor-driven renderer lowering [`strata_plugin_ir::ViewNode`] trees to Rune [`El`].
-//!
-//! Styled exclusively via [`strata_kit::look::Look`] semantic tokens, with zero filesystem or
-//! network I/O and localized UI fallback strings supplied through [`LuauViewLabels`].
+//! Renders a plugin's [`strata_plugin_ir::ViewNode`] tree as Rune elements.
+//! The tree is untrusted input: every size, count and string in it is the plugin's.
 
 pub mod canvas;
 pub mod controls;
@@ -49,7 +47,7 @@ use state::{
 };
 use style::{apply_node_style, surface_fit, text_style_for};
 
-/// Localized UI labels used by [`LuauView`] for chrome controls (never hardcoded in renderers).
+/// The words [`LuauView`] adds of its own. The host supplies them localized.
 #[derive(Clone, Debug)]
 #[non_exhaustive]
 pub struct LuauViewLabels {
@@ -59,9 +57,7 @@ pub struct LuauViewLabels {
     pub dropdown_placeholder: String,
     /// Accessible fallback label when an image has no `alt` text.
     pub image_alt: String,
-    /// Dimensions label formatter for embedded [`ViewNode::ImageViewport`] nodes.
     pub image_labels: ImageLabels,
-    /// Assistive labels for embedded code views.
     pub code_labels: CodeLabels,
 }
 
@@ -77,7 +73,6 @@ impl Default for LuauViewLabels {
     }
 }
 
-/// Pure Rune component builder rendering a declarative [`ViewNode`] tree.
 pub struct LuauView<'a, S> {
     node: &'a ViewNode,
     get: GetState<S>,

@@ -616,7 +616,6 @@ fn discovery_handles_user_override_error_isolation_and_candidate_ranking() {
     let bundled = tmp.path().join("bundled");
     let user = tmp.path().join("user");
 
-    // Bundled plugin overridden by user plugin with same id
     write_plugin(
         &bundled.join("acme.shared"),
         r#"
@@ -646,7 +645,6 @@ fn discovery_handles_user_override_error_isolation_and_candidate_ranking() {
         "return { preview = function() return ui.simple_preview({ header_details = { 'user' } }) end }",
     );
 
-    // Higher-priority override plugin
     write_plugin(
         &user.join("acme.override"),
         r#"
@@ -663,7 +661,6 @@ fn discovery_handles_user_override_error_isolation_and_candidate_ranking() {
         "return { preview = function() return nil end }",
     );
 
-    // High-priority non-override plugin
     write_plugin(
         &user.join("acme.high"),
         r#"
@@ -679,12 +676,10 @@ fn discovery_handles_user_override_error_isolation_and_candidate_ranking() {
         "return { preview = function() return nil end }",
     );
 
-    // Broken manifest must be isolated without aborting discovery
     let bad_manifest_dir = user.join("acme.broken_manifest");
     fs::create_dir_all(&bad_manifest_dir).expect("mkdir bad");
     fs::write(bad_manifest_dir.join("manifest.toml"), "id = \"bad id\"\n").expect("write bad");
 
-    // Broken script with runtime traceback must be isolated
     write_plugin(
         &user.join("acme.crasher"),
         r#"
@@ -728,7 +723,6 @@ fn discovery_handles_user_override_error_isolation_and_candidate_ranking() {
         .expect("broken manifest recorded");
     assert!(matches!(broken_desc.health, PluginHealth::Error { .. }));
 
-    // Ranking: override_builtin desc -> priority desc -> id asc
     let file = sample_file("sample.dat", "application/octet-stream");
     let ranked = mgr.matching_plugins(&file);
     assert_eq!(
@@ -741,7 +735,6 @@ fn discovery_handles_user_override_error_isolation_and_candidate_ranking() {
         ]
     );
 
-    // Runtime crash records traceback and isolates only acme.crasher
     let ctx = PreviewCtx {
         file: file.clone(),
         ..PreviewCtx::default()
@@ -760,7 +753,6 @@ fn discovery_handles_user_override_error_isolation_and_candidate_ranking() {
         "expected traceback info: msg={message}, tb={traceback}"
     );
 
-    // Other plugins remain completely healthy and runnable
     let shared_out = mgr
         .open_preview("acme.shared", &ctx, Arc::new(AtomicBool::new(false)))
         .expect("shared still works");
@@ -781,7 +773,6 @@ fn assert_text(node: &ViewNode, expected: &str) {
 fn pcall_and_xpcall_cannot_trap_interrupt_timeout_or_cancellation() {
     let tmp = tempfile::tempdir().expect("tempdir");
 
-    // 1. pcall wrapping an infinite loop must still time out.
     let pcall_dir = tmp.path().join("acme.pcall_spin");
     write_plugin(
         &pcall_dir,
@@ -806,7 +797,6 @@ fn pcall_and_xpcall_cannot_trap_interrupt_timeout_or_cancellation() {
         "#,
     );
 
-    // 2. xpcall wrapping an infinite loop must still time out.
     let xpcall_dir = tmp.path().join("acme.xpcall_spin");
     write_plugin(
         &xpcall_dir,
@@ -860,7 +850,6 @@ fn pcall_and_xpcall_cannot_trap_interrupt_timeout_or_cancellation() {
         "expected InterruptTimeout, got {err2:?}"
     );
 
-    // 3. pcall wrapping a loop must still abort cleanly on cancellation without poisoning health.
     let cancel_dir = tmp.path().join("acme.pcall_cancel");
     write_plugin(
         &cancel_dir,
@@ -943,7 +932,6 @@ fn reload_plugin_transitions_in_place_on_broken_manifest_and_recovers_renamed_id
     mgr.set_override_builtin("acme.real", Some(true))
         .expect("set override");
 
-    // Break manifest.toml and reload -> must update acme.real in place with no duplicate dir entry.
     fs::write(plugin_dir.join("manifest.toml"), "id = [broken").expect("break manifest");
     let err = mgr
         .reload_plugin("acme.real")
@@ -975,14 +963,13 @@ fn reload_plugin_transitions_in_place_on_broken_manifest_and_recovers_renamed_id
         "stale VM must be dropped when manifest reload fails"
     );
 
-    // Fix manifest.toml -> reload recovers cleanly.
     fs::write(plugin_dir.join("manifest.toml"), valid_manifest).expect("restore manifest");
     mgr.reload_plugin("acme.real").expect("recover");
     let recovered = mgr.descriptor("acme.real").expect("recovered");
     assert_eq!(recovered.health, PluginHealth::Active);
     assert_eq!(recovered.metrics.reloads, 2);
 
-    // Initially broken manifest discovered under dir basename -> fixing with real id removes old key.
+    // A broken manifest registers under its directory name; a good reload must drop that key.
     let root = tmp.path().join("discover-root");
     let broken_dir = root.join("broken-dir");
     fs::create_dir_all(&broken_dir).expect("mkdir");
@@ -1029,7 +1016,6 @@ fn symlink_escapes_blocked_for_entry_and_require() {
     let outside = tmp.path().join("outside.luau");
     fs::write(&outside, "return { leaked = true }").expect("write outside");
 
-    // 1. manifest.entry symlink pointing outside plugin dir must be rejected on load.
     let entry_esc_dir = tmp.path().join("acme.entry_esc");
     fs::create_dir_all(&entry_esc_dir).expect("mkdir");
     fs::write(
@@ -1061,7 +1047,6 @@ fn symlink_escapes_blocked_for_entry_and_require() {
         PluginHealth::Error { .. }
     ));
 
-    // 2. require() targeting a symlink inside the plugin dir that resolves outside must be denied.
     let req_esc_dir = tmp.path().join("acme.req_esc");
     write_plugin(
         &req_esc_dir,

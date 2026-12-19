@@ -1,11 +1,6 @@
 // SPDX-License-Identifier: MIT
 
 //! Sandboxed Luau plugin runtime for Strata.
-//!
-//! Owns per-plugin isolated `mlua` Luau VMs (`StdLib::ALL_SAFE`, `sandbox(true)`,
-//! 32 MiB memory cap, wall-clock interrupt & cancellation budgets), capability-gated
-//! `strata.*` host APIs, `ui.*` / `ui.draw.*` declarative parsers, plugin discovery,
-//! and debounced live hot-reload watching.
 
 pub mod annotate_parse;
 pub mod api;

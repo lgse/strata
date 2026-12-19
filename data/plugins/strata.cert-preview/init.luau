@@ -1,5 +1,4 @@
 --!strict
--- Bundled Strata X.509 Certificate Preview plugin (Tier 1 Simple Preview).
 
 local pem = require("./pem")
 

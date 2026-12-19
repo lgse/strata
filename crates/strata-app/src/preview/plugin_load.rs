@@ -33,7 +33,6 @@ pub(super) enum PluginLoadPhase {
     PostBuiltin,
 }
 
-/// Active in-flight plugin preview candidate queue for a single preview request.
 pub(super) struct PluginLoadState {
     pub(super) request_id: PreviewRequestId,
     pub(super) entry: FileEntry,
@@ -134,8 +133,7 @@ pub(super) fn build_viewport_ctx(app: &App) -> PreviewViewportCtx {
     }
 }
 
-/// Attempts the pre-builtin (`override_builtin == true`) plugin pass for `req.entry`.
-/// Returns `true` if a plugin candidate was dispatched and now owns `req.request_id`.
+/// Returns `true` when a plugin candidate was dispatched and now owns `req.request_id`.
 pub(super) fn try_pre_builtin(app: &mut App, req: PreBuiltinRequest<'_>) -> bool {
     if !shell::preferences(app).plugins_enabled {
         return false;
@@ -165,8 +163,7 @@ pub(super) fn try_pre_builtin(app: &mut App, req: PreBuiltinRequest<'_>) -> bool
     dispatch_next_candidate(app, request_id)
 }
 
-/// Attempts the post-builtin plugin pass after `LocalPreviewProvider` yielded `Unsupported`.
-/// Returns `None` if a plugin candidate was dispatched, or `Some(loaded)` to fall back.
+/// Returns `None` when a plugin candidate was dispatched, or hands `loaded` back for the caller to render.
 pub(super) fn try_post_builtin(
     app: &mut App,
     request_id: PreviewRequestId,
@@ -528,7 +525,6 @@ fn on_plugin_session_event(
     changed
 }
 
-/// Syncs `strata.theme` into the window's `PluginService` and re-renders an active plugin panel.
 pub(super) fn sync_theme(app: &mut App) -> bool {
     if !crate::plugins::sync_theme(app) {
         return false;
@@ -558,7 +554,6 @@ fn service_matches_entry(app: &App, entry: &FileEntry, target_id: Option<&str>) 
     }
 }
 
-/// Refreshes an open preview drawer live when a plugin reloads, changes settings, or toggles state.
 pub(super) fn on_plugin_change(app: &mut App, change: &PluginChange, tx: &mut Tx) -> bool {
     if !app.preview.enabled || !app.preview.drawer.is_open() {
         return false;
@@ -636,7 +631,6 @@ fn trigger_reload(app: &mut App, entry: FileEntry, tx: &mut Tx) -> bool {
     true
 }
 
-/// Refreshes an open preview when the global `plugins_enabled` preference toggles.
 fn on_global_plugins_enabled_changed(app: &mut App, enabled: bool) -> bool {
     if !app.preview.enabled || !app.preview.drawer.is_open() {
         return false;

@@ -193,7 +193,6 @@ fn recursive_hits_suppress_root_annotations_while_non_recursive_preserves_them()
     ]));
     hits.set_load(Load::Listed);
 
-    // Recursive hits must not resolve against the root column's directory location.
     listings.describe_hits(HashMap::from([(id_nested, "sub/README.md".into())]), true);
     listings.show_hits(0, hits);
     assert!(listings.is_recursive_hits());
@@ -201,7 +200,6 @@ fn recursive_hits_suppress_root_annotations_while_non_recursive_preserves_them()
     assert!(listings.location_and_row_for_id(id_root).is_none());
     assert!(listings.location_and_row_for_id(id_nested).is_none());
 
-    // Non-recursive hits remain in the same directory and keep annotation lookup intact.
     listings.describe_hits(HashMap::new(), false);
     assert!(!listings.is_recursive_hits());
     assert!(!listings.hits_are_recursive_at(0));

@@ -42,7 +42,7 @@ impl PartialEq for ResolvedChip {
     }
 }
 
-/// Bottom-right corner badge on an entry icon or tile: raster [`Pixels`] or a vector [`ResolvedChip`].
+/// A bottom-right corner badge on an entry icon or tile.
 #[derive(Clone, Debug)]
 pub enum CornerBadge {
     /// A raster corner emblem (for example, from an external file provider).

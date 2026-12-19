@@ -8,7 +8,6 @@ const fn default_true() -> bool {
     true
 }
 
-/// Image specification for a Tier 1 [`SimplePreview`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SimpleImage {
     pub source: ImageSource,
@@ -21,7 +20,6 @@ pub struct SimpleImage {
     pub caption: Option<String>,
 }
 
-/// Pill badge rendered in a Tier 1 [`SimplePreview`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PreviewBadge {
     pub label: String,
@@ -31,7 +29,6 @@ pub struct PreviewBadge {
     pub icon: Option<String>,
 }
 
-/// Structured key-value metadata row rendered in a Tier 1 [`SimplePreview`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InfoEntry {
     pub label: String,
@@ -42,7 +39,6 @@ pub struct InfoEntry {
     pub copyable: bool,
 }
 
-/// Quick action button displayed in a Tier 1 [`SimplePreview`] footer.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SimpleAction {
     pub label: String,
@@ -87,7 +83,6 @@ pub struct PanelPreview {
 }
 
 impl PanelPreview {
-    /// Wraps a bare [`ViewNode`] in a [`PanelPreview`] with default drawer metadata.
     #[must_use]
     pub fn from_node(node: ViewNode) -> Self {
         Self {
@@ -101,19 +96,15 @@ impl PanelPreview {
     }
 }
 
-/// Result returned when opening a file preview through a plugin.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "tier", rename_all = "snake_case")]
 pub enum PluginPreviewOutput {
-    /// Tier 1 native-layout preview.
     Simple(SimplePreview),
-    /// Tier 2 interactive `ViewNode` panel.
     Panel(Box<PanelPreview>),
     /// Plugin declined this file; fall through to the next candidate or built-in viewer.
     Fallback,
 }
 
-/// Metadata describing the currently previewed file.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PreviewFileInfo {
     pub path: String,

@@ -15,7 +15,6 @@ use super::style::{
 };
 use super::{lower_err, opt_bool, opt_string, parse_string_list, raw_get_value, req_string};
 
-/// Lowers a Luau table produced by `ui.simple_preview(...)` (or plain table) into [`SimplePreview`].
 pub fn parse_simple_preview(table: &Table) -> Result<SimplePreview, LuauError> {
     let _lowering = Lowering::begin();
     let path = "simple_preview";
@@ -40,8 +39,6 @@ pub fn parse_simple_preview(table: &Table) -> Result<SimplePreview, LuauError> {
     })
 }
 
-/// Lowers a Luau `M.render` return value (either a bare `ViewNode` or a `{ node, ... }` panel result)
-/// into a [`PanelPreview`].
 pub fn parse_panel_output(value: &Value) -> Result<PanelPreview, LuauError> {
     let _lowering = Lowering::begin();
     let path = "panel_output";

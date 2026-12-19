@@ -108,7 +108,6 @@ fn bridge_reads_files_safely_and_syncs_semantic_theme_tokens() {
     let path_str = file_path.to_str().expect("utf8 path");
     let other_str = other_path.to_str().expect("utf8 other path");
 
-    // Without an active preview target bound, file_read_* must deny access.
     assert!(matches!(
         bridge.file_read_text("test.plugin", path_str, 8),
         Err(HostError::Denied(_))
@@ -118,10 +117,8 @@ fn bridge_reads_files_safely_and_syncs_semantic_theme_tokens() {
         Err(HostError::Denied(_))
     ));
 
-    // Bind active preview file for "test.plugin".
     bridge.set_active_file("test.plugin", Some(&file_path));
 
-    // Bounded UTF-8 read truncating mid-emoji does not panic or emit garbage tail bytes.
     let short = bridge
         .file_read_text("test.plugin", path_str, 8)
         .expect("read bounded text");
@@ -132,7 +129,6 @@ fn bridge_reads_files_safely_and_syncs_semantic_theme_tokens() {
         .expect("read bounded bytes");
     assert_eq!(slice, b"Hello");
 
-    // Reading a different file path through file_read_* is denied.
     assert!(matches!(
         bridge.file_read_text("test.plugin", other_str, 64),
         Err(HostError::Denied(_))
@@ -142,7 +138,6 @@ fn bridge_reads_files_safely_and_syncs_semantic_theme_tokens() {
         Err(HostError::Denied(_))
     ));
 
-    // Clearing the active preview file revokes file_read_* access immediately.
     bridge.set_active_file("test.plugin", None);
     assert!(matches!(
         bridge.file_read_text("test.plugin", path_str, 8),
@@ -174,7 +169,6 @@ fn bridge_reads_files_safely_and_syncs_semantic_theme_tokens() {
         .expect("clipboard copy");
     assert_eq!(copied.lock().expect("lock").as_slice(), ["copied-text"]);
 
-    // Oversized clipboard payloads are rejected cleanly without invoking the sink.
     let oversized = "x".repeat(MAX_CLIPBOARD_BYTES + 1);
     assert!(matches!(
         bridge.clipboard_copy("test.plugin", &oversized),
@@ -182,7 +176,6 @@ fn bridge_reads_files_safely_and_syncs_semantic_theme_tokens() {
     ));
     assert_eq!(copied.lock().expect("lock").len(), 1);
 
-    // FIFOs (named pipes) must be rejected immediately without blocking on open().
     let fifo_path = tmp.path().join("pipe.fifo");
     let status = std::process::Command::new("mkfifo")
         .arg(&fifo_path)
@@ -307,7 +300,6 @@ label = "default-label"
 
     let descs = svc.descriptors();
     assert_eq!(descs.len(), 2);
-    // Bundled starts disabled; user starts enabled.
     let bundled = descs
         .iter()
         .find(|d| d.manifest.id == "bundled.low")
@@ -325,7 +317,6 @@ label = "default-label"
     assert_eq!(pre, vec!["user.high"]);
     assert!(post.is_empty());
 
-    // Enable bundled plugin & demote user plugin to post-builtin.
     let changes = Rc::new(RefCell::new(Vec::<PluginChange>::new()));
     let changes_cb = Rc::clone(&changes);
     let _guard = svc.observe(Rc::new(move |ch| changes_cb.borrow_mut().push(ch)));
@@ -354,7 +345,6 @@ label = "default-label"
         Some(&serde_json::json!("custom-label"))
     );
 
-    // Explicit per-plugin reload and full reload bump revision and notify observers.
     let rev_before_reload = svc.revision();
     svc.reload_plugin("user.high");
     assert!(pump_until(Duration::from_secs(3), || {
@@ -373,7 +363,6 @@ label = "default-label"
                 .any(|c| matches!(c, PluginChange::ReloadedAll))
     }));
 
-    // Reset settings back to defaults.
     svc.reset_settings("user.high");
     assert!(pump_until(Duration::from_secs(3), || {
         svc.descriptors()
@@ -383,7 +372,6 @@ label = "default-label"
             == Some(&serde_json::json!("default-label"))
     }));
 
-    // External edit to plugins.toml (from another process/thread) is adopted by reload_from_disk().
     let mut external = PluginsConfig::default();
     external.set_enabled("bundled.low", false);
     external.set_override_builtin("user.high", true);
@@ -474,7 +462,6 @@ extensions = ["xyz"]
         &script_v1,
     );
 
-    // Second plugin WITH Capability::Fs can decode outside images.
     let fs_script = format!(
         r#"
 local M = {{}}
@@ -547,8 +534,6 @@ extensions = ["xyz"]
     assert!(pump_until(Duration::from_secs(3), || {
         opened.borrow().is_some()
     }));
-    // Verify off-thread ImageSource::Path enforces capability/plugin-dir scoping:
-    // image inside plugin dir decodes; arbitrary outside image and symlink escape are blocked.
     {
         let guard = opened.borrow();
         let (_, outcome) = guard.as_ref().unwrap();
@@ -570,7 +555,6 @@ extensions = ["xyz"]
         );
     }
 
-    // Plugin with Capability::Fs CAN decode outside host images.
     let fs_opened = Rc::new(RefCell::new(None::<PluginOpenOutcome>));
     let fs_opened_cb = Rc::clone(&fs_opened);
     svc.start_preview(
@@ -594,12 +578,10 @@ extensions = ["xyz"]
         _ => panic!("expected Simple outcome from fs-cap plugin"),
     }
 
-    // Verify timer fired on_action and delivered updated panel!
     assert!(pump_until(Duration::from_secs(3), || {
         session_updates.borrow().iter().any(|s| s.contains("v1:1"))
     }));
 
-    // Edit init.luau on disk and verify watcher triggers auto-reload!
     let reloaded = Rc::new(RefCell::new(false));
     let reloaded_cb = Rc::clone(&reloaded);
     let _obs = svc.observe(Rc::new(move |ch| {
@@ -624,7 +606,6 @@ return M
         *reloaded.borrow()
     }));
 
-    // Verify the reloaded VM produces the v2 preview.
     let reopened = Rc::new(RefCell::new(None::<PluginOpenOutcome>));
     let reopened_cb = Rc::clone(&reopened);
     svc.start_preview(
@@ -680,7 +661,6 @@ fn watcher_handles_delayed_user_dir_creation_deletion_and_recreation_inner() {
         _ => {}
     }));
 
-    // 1. Creating user_dir after startup starts watching and discovers plugins.
     write_plugin(
         &user_dir,
         "acme.late",
@@ -705,7 +685,6 @@ extensions = ["late"]
                 .any(|d| d.manifest.id == "acme.late")
     }));
 
-    // 2. Deleting user_dir clears descriptors and drops the stale watcher.
     let count_after_create = *reloaded_all_count.borrow();
     fs::remove_dir_all(&user_dir).expect("remove user_dir");
     assert!(pump_until(Duration::from_secs(4), || {
@@ -713,7 +692,6 @@ extensions = ["late"]
         *reloaded_all_count.borrow() > count_after_create && svc.descriptors().is_empty()
     }));
 
-    // 3. Recreating user_dir discovers new plugins and re-arms live edit watching.
     let count_after_delete = *reloaded_all_count.borrow();
     write_plugin(
         &user_dir,
@@ -905,7 +883,6 @@ fn bridge_enforces_allowed_programs_workspace_scope_git_hardening_and_i18n() {
         }),
     };
 
-    // Missing [process] policy (e.g. during init/reload) fails closed.
     let no_policy = build_sandbox_process_request(
         None,
         ProcessRunRequest {
@@ -921,7 +898,6 @@ fn bridge_enforces_allowed_programs_workspace_scope_git_hardening_and_i18n() {
     );
     assert!(matches!(no_policy, Err(HostError::Denied(_))));
 
-    // Disallowed program is denied cleanly.
     let denied = build_sandbox_process_request(
         Some(&policy),
         ProcessRunRequest {
@@ -937,7 +913,6 @@ fn bridge_enforces_allowed_programs_workspace_scope_git_hardening_and_i18n() {
     );
     assert!(matches!(denied, Err(HostError::Denied(_))));
 
-    // Allowed `git` receives WorkspaceDir + extra_ro_binds + hardened GIT_* host_env.
     let ok_req = build_sandbox_process_request(
         Some(&policy),
         ProcessRunRequest {
@@ -975,7 +950,7 @@ fn bridge_enforces_allowed_programs_workspace_scope_git_hardening_and_i18n() {
             .contains(&("GIT_DIR".to_owned(), "/git-common/worktrees/wt1".to_owned()))
     );
 
-    // Non-git wrapper/interpreter program ALSO receives HARDENED_GIT_ENV unconditionally.
+    // A wrapper or interpreter could itself run git, so every program gets the hardened env.
     let active_file_policy = ProcessPolicyContext {
         scope: ProcessScope::ActiveFile,
         allowed_programs: vec!["python3".to_owned()],
@@ -1002,7 +977,6 @@ fn bridge_enforces_allowed_programs_workspace_scope_git_hardening_and_i18n() {
         );
     }
 
-    // AncestorRoot scope without a matched workspace fails closed.
     let missing_ws = ProcessPolicyContext {
         scope: ProcessScope::AncestorRoot,
         allowed_programs: vec!["git".to_owned()],
@@ -1025,7 +999,6 @@ fn bridge_enforces_allowed_programs_workspace_scope_git_hardening_and_i18n() {
         Err(HostError::Denied(_))
     ));
 
-    // StrataHostBridge::i18n_tr resolves via strata_core::i18n::tr (falling back verbatim).
     let bridge = StrataHostBridge::new(
         Arc::new(RwLock::new(ThemeInfo::default())),
         Arc::new(TimerRegistry::new()),
@@ -1130,7 +1103,6 @@ return M
     assert!(descs.iter().any(|d| d.manifest.id == "acme.preview"));
     assert!(descs.iter().any(|d| d.manifest.id == "acme.ann"));
 
-    // 1. Open an interactive preview session on `acme.preview`.
     let opened = Rc::new(RefCell::new(false));
     let opened_cb = Rc::clone(&opened);
     let updates = Rc::new(RefCell::new(Vec::<String>::new()));
@@ -1169,7 +1141,6 @@ return M
     );
     assert!(pump_until(Duration::from_secs(3), || *opened.borrow()));
 
-    // Increment preview session state to clicks:1.
     let panel_ctx = strata_plugin_ir::PanelCtx {
         viewport: PreviewViewportCtx::default(),
         config: serde_json::Map::new(),
@@ -1187,7 +1158,6 @@ return M
         updates.borrow().iter().any(|s| s.contains("clicks:1"))
     }));
 
-    // 2. Sync a visible directory via `Plugins` part & verify annotations populate.
     let loc = Location::local(workspace.clone());
     let inbox = crate::slots::Inbox::<crate::App>::new();
     let mut part = Plugins::new_for_test(Rc::clone(&svc), inbox.later());
@@ -1212,8 +1182,6 @@ return M
         Some("v1-tag")
     );
 
-    // 3. Edit the annotations-only plugin on disk: must hot-reload `acme.ann` WITHOUT disrupting
-    // the open `acme.preview` session!
     let reloaded = Rc::new(RefCell::new(false));
     let reloaded_cb = Rc::clone(&reloaded);
     let _obs = svc.observe(Rc::new(move |ch| {
@@ -1249,8 +1217,6 @@ return M
             })
     }));
 
-    // Verify manual refresh (`on_refresh`), `on_dir_changed`, and `on_window_focused` re-run and
-    // bump revisions through the `Plugins` part API.
     let rev_before_refresh = part.global_annotation_rev();
     part.on_refresh(loc.clone());
     assert!(pump_until(Duration::from_secs(3), || {
@@ -1266,14 +1232,12 @@ return M
     assert!(pump_until(Duration::from_secs(3), || {
         part.global_annotation_rev() > rev_after_dir_change
     }));
-    // Exercise Plugins read helpers (zero UI-thread FS I/O).
     let _ = part.annotation_for(&loc);
     let _ = part.scope_root_for(&loc);
     let _ = part.last_active_scope_root();
     let _ = part.last_active_columns_for_scope(&workspace);
     let _ = part.annotation_rev(&loc);
 
-    // Verify `acme.preview` session was NOT closed or reset: next `inc` produces clicks:2!
     svc.send_action(
         "acme.preview",
         sid,
@@ -1285,7 +1249,6 @@ return M
         updates.borrow().iter().any(|s| s.contains("clicks:2"))
     }));
 
-    // 4. Toggle `plugins_enabled` off -> clears AnnotationStore immediately; toggle on -> re-syncs.
     part.set_globally_enabled(false);
     assert!(!svc.globally_enabled());
     assert!(svc.annotation_for(&loc).is_none());
@@ -1300,7 +1263,6 @@ return M
         })
     }));
 
-    // 5. Dropping `Plugins` unregisters the window's visible directories cleanly.
     drop(part);
     assert_eq!(svc.tracked_window_count(), 0);
 }

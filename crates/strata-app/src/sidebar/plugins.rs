@@ -26,7 +26,6 @@ use crate::plugins::annotations::ui::{chip_fill, parse_hex_color, tone_fg};
 #[cfg(test)]
 mod tests;
 
-/// Cached sidebar plugin sections and navigable rows owned by [`super::Sidebar`].
 #[derive(Default)]
 pub(super) struct PluginSections {
     composed: Arc<Vec<ComposedSidebarSection>>,
@@ -64,7 +63,6 @@ impl PluginSections {
         changed
     }
 
-    /// Builds `strata-components` [`CustomSection`] view models styled with `look`.
     pub(super) fn build_custom_sections(
         &self,
         look: &Look,
@@ -76,7 +74,6 @@ impl PluginSections {
             .collect()
     }
 
-    /// Returns the first visible custom section's heading key (`sidebar-heading-custom-<key>`), if any.
     pub(super) fn first_visible_heading_key(&self, local_only: bool) -> Option<String> {
         self.composed
             .iter()
@@ -84,7 +81,6 @@ impl PluginSections {
             .map(|sec| section_heading_key(&sec.key))
     }
 
-    /// Returns whether `key` refers to a currently visible custom heading or custom row.
     pub(super) fn shows_key(&self, key: &str, local_only: bool, state: &SidebarState) -> bool {
         for sec in self.composed.iter() {
             if !is_section_visible(sec, local_only) {
@@ -300,8 +296,6 @@ fn resolve_badge(badge: &SidebarBadge, look: &Look) -> CustomBadge {
     out
 }
 
-/// Maps a plugin action's optional icon string to a semantic [`IconName`] via normalized
-/// [`IconName::ALL`] lookup, falling back to an icon appropriate for the action kind.
 #[must_use]
 pub(super) fn resolve_action_icon(icon_name: Option<&str>, kind: &SidebarActionKind) -> IconName {
     if let Some(raw) = icon_name {

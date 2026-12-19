@@ -10,7 +10,6 @@ use strata_plugin_ir::ColumnCell;
 use super::Row;
 use crate::plugins::ComposedDirectoryAnnotation;
 
-/// Snapshot of everything [`super::Column`] needs to sort its rows by an active plugin column.
 #[derive(Clone, Debug)]
 pub(crate) struct PluginSortPlan {
     pub(crate) column_id: String,
@@ -22,7 +21,7 @@ pub(crate) struct PluginSortPlan {
 }
 
 impl PluginSortPlan {
-    /// Returns whether this sort plan belongs to `plugin_id` (`plugin:<plugin_id>:<col_key>`).
+    /// Plugin column ids are `plugin:<plugin_id>:<col_key>`.
     pub(crate) fn belongs_to_plugin(&self, plugin_id: &str) -> bool {
         self.column_id
             .strip_prefix("plugin:")
@@ -46,7 +45,6 @@ impl PartialEq for PluginSortPlan {
     }
 }
 
-/// Sorts `shown` in place according to `plan` and populates `back` with reverse indices.
 pub(super) fn sort_shown(
     rows: &[Row],
     shown: &mut [usize],

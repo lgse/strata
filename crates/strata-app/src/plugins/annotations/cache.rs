@@ -15,12 +15,9 @@ use strata_plugin_ir::DirectoryAnnotation;
 
 use super::compose::{ComposedColumn, ComposedDirectoryAnnotation};
 
-/// Default worker-side LRU cache capacity across `(plugin_id, canonical_dir)` pairs.
 pub(crate) const ANNOTATION_CACHE_CAPACITY: usize = 256;
-/// Default UI-thread `AnnotationStore` capacity across raw `Location`s.
 pub(crate) const UI_STORE_CAPACITY: usize = 256;
 
-/// Worker-side cached result for one `(plugin_id, canonical_dir)` invocation.
 #[derive(Clone, Debug)]
 pub(crate) struct CachedAnnotation {
     pub(crate) scope_root: Option<PathBuf>,
@@ -30,7 +27,6 @@ pub(crate) struct CachedAnnotation {
     pub(crate) computed_at: Instant,
 }
 
-/// Expected cache key invariants checked on worker lookup.
 pub(crate) struct CacheLookup<'a> {
     pub(crate) plugin_id: &'a str,
     pub(crate) canonical_dir: &'a Path,
@@ -45,7 +41,6 @@ struct LruSlot {
     last_touch: u64,
 }
 
-/// Bounded worker-side LRU cache keyed by `(plugin_id, canonical_dir)`.
 pub(crate) struct AnnotationCache {
     capacity: usize,
     touch_seq: u64,
@@ -92,7 +87,6 @@ impl AnnotationCache {
         Some(slot.entry.result.clone())
     }
 
-    /// Inserts or replaces a cached result, evicting the least-recently-used entry if at capacity.
     pub(crate) fn insert(
         &mut self,
         plugin_id: String,
@@ -113,12 +107,10 @@ impl AnnotationCache {
         );
     }
 
-    /// Drops all cached plugin results for `canonical_dir`.
     pub(crate) fn invalidate_dir(&mut self, canonical_dir: &Path) {
         self.entries.retain(|(_, dir), _| dir != canonical_dir);
     }
 
-    /// Drops all cached plugin results belonging to `scope_root`.
     #[cfg_attr(
         not(test),
         expect(
@@ -131,12 +123,10 @@ impl AnnotationCache {
             .retain(|_, slot| slot.entry.scope_root.as_deref() != Some(scope_root));
     }
 
-    /// Drops all cached results produced by `plugin_id`.
     pub(crate) fn invalidate_plugin(&mut self, plugin_id: &str) {
         self.entries.retain(|(id, _), _| id != plugin_id);
     }
 
-    /// Drops all cached entries.
     pub(crate) fn clear(&mut self) {
         self.entries.clear();
     }
@@ -165,7 +155,6 @@ fn is_expired(entry: &CachedAnnotation, now: Instant) -> bool {
     now.saturating_duration_since(entry.computed_at) >= Duration::from_millis(ttl_ms)
 }
 
-/// Monotonic invalidation epochs keyed by canonical `scope_root`.
 #[derive(Default)]
 pub(crate) struct ScopeEpochTable {
     epochs: HashMap<PathBuf, u64>,
@@ -181,14 +170,12 @@ impl ScopeEpochTable {
         1
     }
 
-    /// Increments and returns the epoch for `scope_root`.
     pub(crate) fn bump(&mut self, scope_root: &Path) -> u64 {
         let entry = self.epochs.entry(scope_root.to_path_buf()).or_insert(1);
         *entry = entry.saturating_add(1);
         *entry
     }
 
-    /// Clears all tracked epochs.
     pub(crate) fn clear(&mut self) {
         self.epochs.clear();
     }
@@ -238,13 +225,11 @@ impl AnnotationStore {
         }
     }
 
-    /// Returns the composed directory annotation for `loc`, if present.
     #[must_use]
     pub(crate) fn get(&self, loc: &Location) -> Option<&ComposedDirectoryAnnotation> {
         self.entries.get(loc).map(|slot| slot.annotation.as_ref())
     }
 
-    /// Returns a cheap `Arc` clone of the composed directory annotation for `loc`, if present.
     #[must_use]
     pub(crate) fn get_arc(&self, loc: &Location) -> Option<Arc<ComposedDirectoryAnnotation>> {
         self.entries
@@ -252,7 +237,6 @@ impl AnnotationStore {
             .map(|slot| Arc::clone(&slot.annotation))
     }
 
-    /// Returns the worker-reported canonical `scope_root` associated with `loc`, if any.
     #[cfg_attr(
         not(test),
         expect(dead_code, reason = "Wave 3A UI/shell integration API")
@@ -270,13 +254,11 @@ impl AnnotationStore {
         self.entries.get(loc).map_or(0, |slot| slot.rev)
     }
 
-    /// Returns the global monotonic revision bumped on any store mutation.
     #[must_use]
     pub(crate) fn global_rev(&self) -> u64 {
         self.global_rev
     }
 
-    /// Returns the most recently active `scope_root` that had active columns, if any.
     #[must_use]
     pub(crate) fn last_active_scope_root(&self) -> Option<&Path> {
         self.last_active_scope
@@ -284,7 +266,6 @@ impl AnnotationStore {
             .map(|hint| hint.scope_root.as_path())
     }
 
-    /// Returns the last-active column definitions if `scope_root` matches the active scope hint.
     #[must_use]
     pub(crate) fn last_active_columns_for_scope(
         &self,
@@ -335,8 +316,6 @@ impl AnnotationStore {
         true
     }
 
-    /// Clears all stored annotations and the last-active scope hint.
-    ///
     /// Returns `true` if anything was cleared.
     pub(crate) fn clear(&mut self) -> bool {
         if self.entries.is_empty() && self.last_active_scope.is_none() {

@@ -328,7 +328,6 @@ pub(super) fn start_with_password(app: &mut App, entry: FileEntry, password: Sec
     start_request_with_options(app, entry, render_document, Some(password), true);
 }
 
-/// Reloads the current preview using Strata's built-in previewer, bypassing custom plugins.
 pub(super) fn show_builtin_preview(app: &mut App) {
     let Some(entry) = app.preview.current.clone() else {
         return;

@@ -26,17 +26,11 @@ use super::labels;
 use crate::plugins::{DecodedPluginImage, PluginService, PluginSessionEvent};
 use crate::{App, buttons, shell};
 
-/// Root key for the Tier 1 simple plugin preview viewer.
 pub(crate) const PLUGIN_SIMPLE_KEY: &str = "preview-plugin-simple";
-/// Root key for the Tier 2 interactive panel plugin preview viewer.
 pub(crate) const PLUGIN_PANEL_KEY: &str = "preview-plugin-panel";
-/// Root key for the plugin error card.
 pub(crate) const PLUGIN_ERROR_KEY: &str = "preview-plugin-error";
-/// Key of the "Show built-in preview" button on a plugin error card.
 pub(crate) const PLUGIN_FALLBACK_BTN_KEY: &str = "preview-plugin-fallback";
-/// Key of the "Open Settings" button on a plugin error card.
 pub(crate) const PLUGIN_SETTINGS_BTN_KEY: &str = "preview-plugin-settings";
-/// Key of the "Copy traceback" button on a plugin error card.
 pub(crate) const PLUGIN_COPY_TRACEBACK_KEY: &str = "preview-plugin-copy-traceback";
 
 pub(super) enum PluginBody {

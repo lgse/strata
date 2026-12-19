@@ -74,13 +74,9 @@ impl Default for FooterLabels {
 /// so the field name renders in the accent colour regardless of locale word order.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SortIndicator {
-    /// Text preceding the sorted column name (muted), may be empty.
     pub prefix: String,
-    /// The sorted column name (accent).
     pub field: String,
-    /// Text following the sorted column name (muted), may be empty.
     pub suffix: String,
-    /// Full localized accessible label read by assistive technology.
     pub accessible: String,
 }
 
@@ -135,7 +131,6 @@ impl<S: 'static> Footer<S> {
         self
     }
 
-    /// Optional localized sort indicator (`Sorted by <Column>`) rendered alongside the item count.
     pub fn sort_indicator(mut self, indicator: Option<SortIndicator>) -> Self {
         self.sort_indicator = indicator;
         self

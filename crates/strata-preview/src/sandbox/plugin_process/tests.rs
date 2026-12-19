@@ -111,7 +111,6 @@ fn bwrap_argv_enforces_isolation_binds_rewrites_paths_and_sanitizes_env() {
     assert!(args.windows(2).any(|w| w == ["--tmpfs", "/tmp"]));
     assert!(args.windows(2).any(|w| w == ["--dir", "/input"]));
 
-    // Safe env vars forwarded; dangerous ones stripped completely.
     assert!(has_triple(&args, ["--setenv", "NO_COLOR", "1"]));
     assert!(has_triple(&args, ["--setenv", "TZ", "UTC"]));
     for blocked in [
@@ -131,7 +130,6 @@ fn bwrap_argv_enforces_isolation_binds_rewrites_paths_and_sanitizes_env() {
         );
     }
 
-    // Rewritten command args use the sandbox path, never the host path.
     let prog_pos = args
         .iter()
         .rposition(|arg| arg == "fc-query")
@@ -201,7 +199,6 @@ fn validates_programs_input_paths_and_safe_filenames() {
     assert!(name_len <= MAX_SAFE_FILENAME_LEN);
     assert_eq!(safe_long.extension().and_then(|e| e.to_str()), Some("ttf"));
 
-    // Directory and missing paths rejected as active_file.
     let dir = tempfile::tempdir().expect("tempdir");
     assert!(matches!(
         resolve_input_file(dir.path()),
@@ -259,7 +256,6 @@ fn live_bwrap_reads_input_blocks_writes_hides_host_caps_output_and_enforces_time
     let input_file = dir.path().join("sample.txt");
     fs::write(&input_file, b"hello from sandboxed input\n").expect("write input");
 
-    // 1. Reading the active file via rewritten host path succeeds; sibling host file is invisible.
     let mut read_req = PluginProcessRequest::new(
         "sh",
         vec![
@@ -277,7 +273,6 @@ fn live_bwrap_reads_input_blocks_writes_hides_host_caps_output_and_enforces_time
     assert!(!out.truncated);
     assert!(!out.timed_out);
 
-    // 2. Writing to /input/<file> fails because the bind mount is read-only.
     let mut write_req = PluginProcessRequest::new(
         "sh",
         vec![
@@ -295,7 +290,6 @@ fn live_bwrap_reads_input_blocks_writes_hides_host_caps_output_and_enforces_time
         b"hello from sandboxed input\n"
     );
 
-    // 3. Host HOME directory is invisible and network routes are empty inside --unshare-all.
     let host_home = std::env::var("HOME").unwrap_or_else(|_| "/root".to_owned());
     let iso_req = PluginProcessRequest::new(
         "sh",
@@ -310,14 +304,12 @@ fn live_bwrap_reads_input_blocks_writes_hides_host_caps_output_and_enforces_time
     assert_eq!(iso_out.status, 0);
     assert_eq!(iso_out.stdout, b"/nonexistent\n");
 
-    // 4. Stdin forwarding works cleanly.
     let mut stdin_req = PluginProcessRequest::new("cat", Vec::new());
     stdin_req.stdin = Some(b"piped-stdin-data".to_vec());
     let stdin_out = run_sandboxed(&stdin_req, &Cancellation::default()).expect("stdin echo");
     assert_eq!(stdin_out.status, 0);
     assert_eq!(stdin_out.stdout, b"piped-stdin-data");
 
-    // 5. Output cap truncates stdout cleanly without pipe deadlock.
     let mut cap_req = PluginProcessRequest::new(
         "sh",
         vec!["-c".into(), "head -c 4096 /dev/zero | tr '\\0' 'A'".into()],
@@ -329,7 +321,6 @@ fn live_bwrap_reads_input_blocks_writes_hides_host_caps_output_and_enforces_time
     assert!(cap_out.stdout.iter().all(|&byte| byte == b'A'));
     assert!(cap_out.truncated);
 
-    // 6. Timeout kills slow subprocesses promptly.
     let mut slow_req = PluginProcessRequest::new("sleep", vec!["10".into()]);
     slow_req.timeout = Duration::from_millis(120);
     let started = Instant::now();
@@ -337,7 +328,6 @@ fn live_bwrap_reads_input_blocks_writes_hides_host_caps_output_and_enforces_time
     assert!(matches!(err, PluginProcessError::TimedOut));
     assert!(started.elapsed() < Duration::from_secs(3));
 
-    // 7. Cancellation kills a running subprocess promptly.
     let cancel = Cancellation::default();
     let trigger = cancel.clone();
     let stopper = thread::spawn(move || {
@@ -386,7 +376,6 @@ fn workspace_dir_scope_binds_chdir_rewrites_args_and_applies_host_env_after_filt
         cwd_rel: PathBuf::from("crates/app"),
         extra_ro_binds: vec![(git_common.clone(), PathBuf::from("/git-common"))],
     };
-    // Untrusted GIT_* env must be stripped, while host_env overrides after filtering.
     req.env.insert("GIT_OPTIONAL_LOCKS".into(), "1".into());
     req.env.insert("GIT_DIR".into(), "/evil".into());
     req.env.insert("NO_COLOR".into(), "0".into());
@@ -424,7 +413,6 @@ fn workspace_dir_scope_binds_chdir_rewrites_args_and_applies_host_env_after_filt
             .any(|w| w == ["--chdir", "/workspace/crates/app"])
     );
 
-    // Host env appears and wins over any untrusted env.
     assert!(has_triple(&args, ["--setenv", "GIT_OPTIONAL_LOCKS", "0"]));
     assert!(has_triple(
         &args,

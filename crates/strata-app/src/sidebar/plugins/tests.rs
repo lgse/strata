@@ -66,22 +66,18 @@ fn normalized_origin_matcher_handles_default_ports_case_dot_user_ipv6_and_prefix
         ),
     ];
 
-    // Default port 22, case-insensitive host, trailing dot normalized.
     assert_eq!(
         match_mounted_share_uri("sftp://alice@box.ts.net:22/home/alice", &candidates).as_deref(),
         Some("dev-sftp-default")
     );
-    // Omitted user matches any user on the same origin.
     assert_eq!(
         match_mounted_share_uri("sftp://box.ts.net/var", &candidates).as_deref(),
         Some("dev-sftp-default")
     );
-    // Different user does NOT match.
     assert_eq!(
         match_mounted_share_uri("sftp://charlie@box.ts.net/", &candidates),
         None
     );
-    // Custom port + path prefix matching (prefix boundary enforced).
     assert_eq!(
         match_mounted_share_uri("sftp://bob@box.ts.net:2222/srv/data/sub", &candidates).as_deref(),
         Some("dev-sftp-custom")
@@ -90,7 +86,6 @@ fn normalized_origin_matcher_handles_default_ports_case_dot_user_ipv6_and_prefix
         match_mounted_share_uri("sftp://bob@box.ts.net:2222/srv/data2", &candidates),
         None
     );
-    // Canonical IPv6 normalization.
     assert_eq!(
         match_mounted_share_uri("sftp://[FD7A:115C:A1E0::1]:22/etc", &candidates).as_deref(),
         Some("dev-sftp-ipv6")
@@ -163,7 +158,6 @@ fn plugin_sections_filters_remote_rows_in_chooser_and_tracks_focus_keys() {
         error_text: None,
     }]);
 
-    // Normal mode: enabled item is navigable, disabled item is not navigable, heading visible.
     assert!(sections.sync(Arc::clone(&composed), false, &mut state));
     assert_eq!(sections.rows().len(), 1);
     assert_eq!(
@@ -192,7 +186,6 @@ fn plugin_sections_filters_remote_rows_in_chooser_and_tracks_focus_keys() {
     assert!(sections.shows_key(&heading_key, false, &state));
     assert!(!sections.shows_key(&peer_key, false, &state));
 
-    // Local-only chooser mode: remote sftp items filtered out -> hide_when_empty hides section.
     assert!(sections.sync(composed, true, &mut state));
     assert!(sections.rows().is_empty());
     assert!(sections.first_visible_heading_key(true).is_none());
@@ -279,7 +272,6 @@ fn claiming_section_matches_primary_and_alias_uris_and_respects_flag_and_chooser
         None
     );
 
-    // With claim_mounted_shares = true, primary MagicDNS, IPv4, IPv6, and user@ mounts are claimed.
     sections.sync(make_composed(shown), false, &mut state);
     assert!(sections.claims_network_share(&Location::uri("sftp://peer1.ts.net/"), false));
     assert!(sections.claims_network_share(&Location::uri("sftp://alice@peer1.ts.net/"), false));
@@ -288,7 +280,6 @@ fn claiming_section_matches_primary_and_alias_uris_and_respects_flag_and_chooser
     assert!(!sections.claims_network_share(&Location::uri("sftp://other.ts.net/"), false));
     assert!(!sections.claims_network_share(&Location::local("/mnt/usb"), false));
 
-    // Active-location fallback highlights the custom row for user@ or alias IP roots, not deep paths.
     let expected = Some(ItemId::Custom {
         section: "strata.tailscale-sftp:tailscale".to_owned(),
         id: "peer1".to_owned(),
@@ -302,6 +293,5 @@ fn claiming_section_matches_primary_and_alias_uris_and_respects_flag_and_chooser
         None
     );
 
-    // Local-only chooser filters remote items out so nothing is claimed.
     assert!(!sections.claims_network_share(&Location::uri("sftp://peer1.ts.net/"), true));
 }
