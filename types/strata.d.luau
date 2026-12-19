@@ -779,7 +779,8 @@ export type StrataModule = {
 	clipboard: {
 		copy: (text: string) -> (),
 	},
-	--- Requires capability `"fs"` (read-only access to any path the user can read).
+	--- Requires capability `"fs"`. Reads the plugin's own folder and the folder the running hook is
+	--- about (the previewed file's, or the directory being annotated); any other path is denied.
 	fs: {
 		exists: (path: string) -> boolean,
 		read_text: (path: string, max_bytes: number?) -> string,

@@ -617,7 +617,7 @@ return M
     wait_until(&mut h, |h| tree_has_name(&h.tree(), "tick:1"));
 });
 
-hosted_test!(plugin_change_ignored_when_plugins_globally_disabled, |h| {
+hosted_test!(plugin_changes_wait_for_the_global_switch, |h| {
     let (_root, svc, _guard) = mount_test_plugins(
         &mut h,
         |user| {
@@ -676,4 +676,20 @@ return M
     svc.reload_all();
     wait_until(&mut h, |_| svc.revision() >= rev_before + 2);
     assert_eq!(p.count(), before);
+
+    set_prefs(&mut h, |prefs| prefs.plugins_enabled = true);
+    upd(&mut h, |app, tx| {
+        shell::sync_live_preferences(app, tx);
+    });
+    wait_until(&mut h, |h| {
+        matches!(
+            &h.app().preview.viewer,
+            Viewer::Plugin(pv) if pv.plugin_id == "acme.txt"
+        )
+    });
+    assert_eq!(
+        p.count(),
+        before,
+        "the plugin loaded once the switch was on, ahead of the built-in viewer"
+    );
 });

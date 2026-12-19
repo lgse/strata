@@ -1945,5 +1945,6 @@
   "Copy SQL": "SQL をコピー",
   "Query error": "クエリエラー",
   "Database contains no user tables or views.": "データベースにユーザーテーブルやビューがありません。",
-  "No SQL definition available.": "SQL 定義がありません。"
+  "No SQL definition available.": "SQL 定義がありません。",
+  "New permissions": "新しい権限"
 }

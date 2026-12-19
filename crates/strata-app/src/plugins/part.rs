@@ -46,7 +46,7 @@ impl Part for Plugins {
     const PLACE: Place<App> = Place::Overlays(nothing);
 
     fn new(setup: &Setup<'_>) -> Self {
-        let service = shared();
+        let service = shared(setup.settings.plugins_enabled);
         service.set_globally_enabled(setup.settings.plugins_enabled);
         Self::attach_service(service, setup.later.clone())
     }

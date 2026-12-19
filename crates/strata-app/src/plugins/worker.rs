@@ -5,7 +5,7 @@
 //! Results reach the UI thread only through `glib::MainContext::default().invoke(...)`; the
 //! handler there wakes Rune with `AppHandle::update_if`.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -42,6 +42,7 @@ pub(crate) enum WorkerCmd {
     SetEnabled {
         plugin_id: String,
         enabled: bool,
+        granted: BTreeSet<String>,
     },
     SetOverrideBuiltin {
         plugin_id: String,
@@ -99,14 +100,20 @@ pub(crate) enum WorkerCmd {
         session_id: u64,
         plugin_id: String,
     },
+    SetGloballyEnabled(bool),
     #[cfg(test)]
     PollWatcher,
+    /// Answered once every command sent before it has been handled.
+    #[cfg(test)]
+    Barrier(Sender<()>),
     WakeTimers,
     Shutdown,
 }
 
 pub(crate) enum WorkerEvent {
     Change(PluginChange),
+    /// Descriptors were published again and no listener has anything to act on.
+    Wake,
     /// Change originated from `PluginWatcher` on disk; `PluginService` forwards reload to
     /// annotator and sidebar workers.
     WatcherChange(PluginChange),
@@ -142,6 +149,7 @@ pub(crate) fn load_options_from_config(
             id.clone(),
             PluginLoadOptions {
                 enabled: stored.enabled,
+                granted: Some(stored.granted.clone()),
                 override_builtin: stored.override_builtin,
                 config_overrides: overrides,
             },
@@ -152,7 +160,6 @@ pub(crate) fn load_options_from_config(
 
 pub(crate) struct WorkerInit {
     pub(crate) service_id: u64,
-    pub(crate) manager: PluginManager,
     pub(crate) bridge: Arc<StrataHostBridge>,
     pub(crate) timers: Arc<TimerRegistry>,
     pub(crate) descriptors: Arc<DescriptorStore>,
@@ -160,7 +167,15 @@ pub(crate) struct WorkerInit {
     pub(crate) user_dir: PathBuf,
     pub(crate) config: PluginsConfig,
     pub(crate) enable_watcher: bool,
+    pub(crate) globally_enabled: bool,
     pub(crate) deliver: Arc<dyn Fn(u64, WorkerEvent) + Send + Sync>,
+}
+
+/// A manager for preview plugins. With plugins switched off globally it only lists manifests, so
+/// no entry script, hook, or timer of any plugin runs.
+fn preview_manager(bridge: &Arc<StrataHostBridge>, globally_enabled: bool) -> PluginManager {
+    PluginManager::new(Arc::clone(bridge) as Arc<dyn strata_luau::PluginHostBridge>)
+        .with_manifests_only(!globally_enabled)
 }
 
 pub(crate) fn spawn_worker(init: WorkerInit) -> (Sender<WorkerCmd>, Option<JoinHandle<()>>) {
@@ -173,6 +188,7 @@ pub(crate) fn spawn_worker(init: WorkerInit) -> (Sender<WorkerCmd>, Option<JoinH
         .name("strata-luau-worker".to_owned())
         .spawn(move || {
             let mut worker = WorkerState::new(init);
+            worker.discover_initial();
             worker.run(rx);
         })
         .inspect_err(|err| tracing::warn!(%err, "failed to spawn Luau plugin worker thread"))
@@ -210,6 +226,7 @@ struct WorkerState {
     user_dir: PathBuf,
     config: PluginsConfig,
     enable_watcher: bool,
+    globally_enabled: bool,
     watcher: Option<PluginWatcher>,
     watcher_dir_id: Option<(u64, u64)>,
     pending_reload_events: Vec<ReloadEvent>,
@@ -225,10 +242,9 @@ impl WorkerState {
         } else {
             (None, None)
         };
-        sync_bridge_process_policies(&init.bridge, &init.manager);
         Self {
             service_id: init.service_id,
-            manager: init.manager,
+            manager: preview_manager(&init.bridge, init.globally_enabled),
             bridge: init.bridge,
             timers: init.timers,
             descriptors: init.descriptors,
@@ -236,6 +252,7 @@ impl WorkerState {
             user_dir: init.user_dir,
             config: init.config,
             enable_watcher: init.enable_watcher,
+            globally_enabled: init.globally_enabled,
             watcher,
             watcher_dir_id,
             pending_reload_events: Vec::new(),
@@ -243,6 +260,17 @@ impl WorkerState {
             active_sessions: HashMap::new(),
             deliver: init.deliver,
         }
+    }
+
+    /// The worker's first job, on its own thread. The service lists no preview plugin until this
+    /// has published, so starting the service waits for no plugin directory and no entry script.
+    fn discover_initial(&mut self) {
+        self.load_all();
+        if self.manager.descriptors().is_empty() {
+            return;
+        }
+        self.publish_descriptors();
+        self.emit(WorkerEvent::Change(PluginChange::ReloadedAll));
     }
 
     fn run(&mut self, rx: Receiver<WorkerCmd>) {
@@ -331,7 +359,8 @@ impl WorkerState {
             | WorkerCmd::SetEnabled { .. }
             | WorkerCmd::SetOverrideBuiltin { .. }
             | WorkerCmd::SetSetting { .. }
-            | WorkerCmd::ResetSettings { .. } => self.handle_control_cmd(cmd),
+            | WorkerCmd::ResetSettings { .. }
+            | WorkerCmd::SetGloballyEnabled(_) => self.handle_control_cmd(cmd),
             WorkerCmd::OpenPreview { .. }
             | WorkerCmd::Action { .. }
             | WorkerCmd::Key { .. }
@@ -342,6 +371,10 @@ impl WorkerState {
             | WorkerCmd::CloseSession { .. } => self.handle_session_cmd(cmd),
             #[cfg(test)]
             WorkerCmd::PollWatcher => self.poll_watcher_events(true),
+            #[cfg(test)]
+            WorkerCmd::Barrier(reply) => {
+                let _ = reply.send(());
+            }
             WorkerCmd::WakeTimers | WorkerCmd::Shutdown => {}
         }
     }
@@ -363,9 +396,11 @@ impl WorkerState {
                 }
             }
             WorkerCmd::ReloadPlugin { plugin_id } => self.handle_reload_plugin(&plugin_id),
-            WorkerCmd::SetEnabled { plugin_id, enabled } => {
-                self.handle_set_enabled(&plugin_id, enabled);
-            }
+            WorkerCmd::SetEnabled {
+                plugin_id,
+                enabled,
+                granted,
+            } => self.handle_set_enabled(&plugin_id, enabled, granted),
             WorkerCmd::SetOverrideBuiltin {
                 plugin_id,
                 override_builtin,
@@ -377,8 +412,25 @@ impl WorkerState {
             WorkerCmd::ResetSettings { plugin_id } => {
                 self.handle_reset_settings(&plugin_id);
             }
+            WorkerCmd::SetGloballyEnabled(enabled) => self.handle_set_globally_enabled(enabled),
             _ => {}
         }
+    }
+
+    /// Switching plugins off drops every VM and keeps the manifests listed; switching them back
+    /// on runs the entry scripts again. Off is reported by a wake alone: a `PluginChange` heard
+    /// while plugins are off makes a window that shows a plugin preview replace it a second time.
+    fn handle_set_globally_enabled(&mut self, enabled: bool) {
+        if self.globally_enabled == enabled {
+            return;
+        }
+        self.globally_enabled = enabled;
+        self.rediscover_all();
+        self.emit(if enabled {
+            WorkerEvent::Change(PluginChange::ReloadedAll)
+        } else {
+            WorkerEvent::Wake
+        });
     }
 
     fn handle_session_cmd(&mut self, cmd: WorkerCmd) {
@@ -433,10 +485,14 @@ impl WorkerState {
     }
 
     fn rediscover_all(&mut self) {
+        self.load_all();
+        self.publish_descriptors();
+    }
+
+    fn load_all(&mut self) {
         self.shutdown_all_sessions();
         self.bridge.clear_all_process_policies();
-        let mut fresh =
-            PluginManager::new(Arc::clone(&self.bridge) as Arc<dyn strata_luau::PluginHostBridge>);
+        let mut fresh = preview_manager(&self.bridge, self.globally_enabled);
         let opts = load_options_from_config(&self.config);
         let errs = fresh.discover_dirs_for_kind(Some(PluginKind::Preview), &self.roots, &opts);
         for err in errs {
@@ -444,7 +500,6 @@ impl WorkerState {
         }
         self.manager = fresh;
         sync_bridge_process_policies(&self.bridge, &self.manager);
-        self.publish_descriptors();
     }
 
     fn sync_watcher_handle(&mut self) {
@@ -504,13 +559,16 @@ impl WorkerState {
         }));
     }
 
-    fn handle_set_enabled(&mut self, plugin_id: &str, enabled: bool) {
-        self.config.set_enabled(plugin_id, enabled);
+    fn handle_set_enabled(&mut self, plugin_id: &str, enabled: bool, granted: BTreeSet<String>) {
+        self.config.set_enabled(plugin_id, enabled, granted.clone());
         if !enabled {
             self.clear_plugin_session_state(plugin_id);
         }
         self.bridge.set_process_policy(plugin_id, None);
-        match self.manager.set_enabled(plugin_id, enabled) {
+        match self
+            .manager
+            .set_enabled_with_consent(plugin_id, enabled, granted)
+        {
             Ok(()) => {}
             Err(LuauError::PluginNotFound(_)) => return,
             Err(err) => {

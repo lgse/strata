@@ -1945,5 +1945,6 @@
   "Copy SQL": "複製 SQL",
   "Query error": "查詢錯誤",
   "Database contains no user tables or views.": "資料庫不包含使用者資料表或檢視表。",
-  "No SQL definition available.": "沒有可用的 SQL 定義。"
+  "No SQL definition available.": "沒有可用的 SQL 定義。",
+  "New permissions": "新權限"
 }

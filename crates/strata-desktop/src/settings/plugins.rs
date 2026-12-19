@@ -3,7 +3,7 @@
 //! Persistence and discovery paths for Luau plugins (`plugins.toml`).
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     ffi::OsString,
     fs,
     future::Future,
@@ -58,6 +58,9 @@ pub struct PluginStoredConfig {
     /// Explicit enable override; `None` follows source & manifest `default_enabled`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub enabled: Option<bool>,
+    /// What a user plugin's manifest asked for when the user turned it on.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub granted: BTreeSet<String>,
     /// Explicit preview precedence override; `None` follows the plugin manifest default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub override_builtin: Option<bool>,
@@ -75,6 +78,7 @@ pub struct PluginStoredConfig {
 impl PluginStoredConfig {
     pub fn is_empty(&self) -> bool {
         self.enabled.is_none()
+            && self.granted.is_empty()
             && self.override_builtin.is_none()
             && self.settings.is_empty()
             && self.columns.is_empty()
@@ -89,25 +93,34 @@ pub struct PluginsConfig {
     pub plugins: BTreeMap<String, PluginStoredConfig>,
 }
 
+/// Where a discovered plugin comes from, which decides what it needs before it runs.
+#[derive(Clone, Copy, Debug)]
+pub enum PluginOrigin<'a> {
+    /// Ships with Strata and follows its manifest until the user chooses.
+    Bundled { default_enabled: bool },
+    /// Installed by the user: off until they turn it on, and off again once its manifest asks
+    /// for a permission they were not shown then.
+    User { permissions: &'a BTreeSet<String> },
+}
+
 impl PluginsConfig {
-    /// Returns whether plugin `id` is effectively enabled.
-    ///
-    /// When no explicit choice is stored, bundled plugins follow `manifest_default_enabled`
-    /// and user-installed plugins default to enabled (`true`).
-    pub fn effective_enabled(
-        &self,
-        id: &str,
-        is_bundled: bool,
-        manifest_default_enabled: bool,
-    ) -> bool {
-        self.plugins
-            .get(id)
-            .and_then(|entry| entry.enabled)
-            .unwrap_or(if is_bundled {
-                manifest_default_enabled
-            } else {
-                true
-            })
+    pub fn effective_enabled(&self, id: &str, origin: PluginOrigin<'_>) -> bool {
+        let entry = self.plugins.get(id);
+        let chosen = entry.and_then(|entry| entry.enabled);
+        match origin {
+            PluginOrigin::Bundled { default_enabled } => chosen.unwrap_or(default_enabled),
+            PluginOrigin::User { permissions } => {
+                chosen == Some(true)
+                    && entry.is_some_and(|entry| permissions.is_subset(&entry.granted))
+            }
+        }
+    }
+
+    /// Whether the user turned `id` on and its manifest now asks for more than they allowed.
+    pub fn awaits_consent(&self, id: &str, permissions: &BTreeSet<String>) -> bool {
+        self.plugins.get(id).is_some_and(|entry| {
+            entry.enabled == Some(true) && !permissions.is_subset(&entry.granted)
+        })
     }
 
     pub fn effective_override_builtin(&self, id: &str, manifest_default: bool) -> bool {
@@ -117,8 +130,12 @@ impl PluginsConfig {
             .unwrap_or(manifest_default)
     }
 
-    pub fn set_enabled(&mut self, id: &str, enabled: bool) {
-        self.plugins.entry(id.to_owned()).or_default().enabled = Some(enabled);
+    /// `granted` is what the user was shown when turning a user plugin on. Turning a plugin
+    /// off forgets it.
+    pub fn set_enabled(&mut self, id: &str, enabled: bool, granted: BTreeSet<String>) {
+        let entry = self.plugins.entry(id.to_owned()).or_default();
+        entry.enabled = Some(enabled);
+        entry.granted = if enabled { granted } else { BTreeSet::new() };
     }
 
     pub fn set_override_builtin(&mut self, id: &str, override_builtin: bool) {
@@ -374,11 +391,27 @@ fn parse_plugin_entry(id: &str, table: &toml::Table) -> PluginStoredConfig {
     let sidebar_sections = parse_sidebar_sections(id, table.get("sidebar_sections"));
     PluginStoredConfig {
         enabled,
+        granted: parse_granted(id, table.get("granted")),
         override_builtin,
         settings,
         columns,
         sidebar_sections,
     }
+}
+
+/// An entry that is not text grants nothing, so a damaged list can only turn a plugin off.
+fn parse_granted(id: &str, raw_granted: Option<&toml::Value>) -> BTreeSet<String> {
+    let Some(raw_granted) = raw_granted else {
+        return BTreeSet::new();
+    };
+    let Some(entries) = raw_granted.as_array() else {
+        tracing::warn!(plugin_id = %id, "ignoring non-array granted list in plugins.toml");
+        return BTreeSet::new();
+    };
+    entries
+        .iter()
+        .filter_map(|entry| entry.as_str().map(str::to_owned))
+        .collect()
 }
 
 fn parse_sidebar_sections(id: &str, raw_sections: Option<&toml::Value>) -> BTreeMap<String, bool> {
@@ -564,6 +597,10 @@ fn plugins_to_toml_table(config: &PluginsConfig) -> toml::Table {
         let mut entry_table = toml::Table::new();
         if let Some(enabled) = entry.enabled {
             entry_table.insert("enabled".to_owned(), toml::Value::Boolean(enabled));
+        }
+        if !entry.granted.is_empty() {
+            let granted = entry.granted.iter().cloned().map(toml::Value::String);
+            entry_table.insert("granted".to_owned(), toml::Value::Array(granted.collect()));
         }
         if let Some(override_builtin) = entry.override_builtin {
             entry_table.insert(

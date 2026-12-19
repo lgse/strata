@@ -139,6 +139,7 @@ fn load_tailscale_plugin(
         PLUGIN_ID.to_owned(),
         PluginLoadOptions {
             enabled: Some(true),
+            granted: None,
             override_builtin: None,
             config_overrides,
         },

@@ -17,6 +17,5 @@ pub(crate) use cache::AnnotationStore;
 pub(crate) use compose::plugin_column_id;
 pub(crate) use compose::{ComposedColumn, ComposedDirectoryAnnotation};
 pub(crate) use worker::{
-    ActiveJobCancel, AnnotatorCmd, AnnotatorEvent, AnnotatorInit, build_annotation_manager,
-    spawn_annotator,
+    ActiveJobCancel, AnnotatorCmd, AnnotatorEvent, AnnotatorInit, spawn_annotator,
 };

@@ -29,13 +29,16 @@ pub(crate) struct ImageDecodeScope {
 }
 
 impl ImageDecodeScope {
+    /// The folders `strata.fs` reads in a preview: with the capability an image may sit beside
+    /// the previewed file, without it only that file itself.
     fn allows_canonical(&self, canonical: &Path) -> bool {
-        if self.has_fs_cap {
-            return true;
-        }
         if let Some(active) = self.active_file.as_deref()
             && let Ok(canon_active) = fs::canonicalize(active)
-            && canonical == canon_active
+            && (canonical == canon_active
+                || (self.has_fs_cap
+                    && canon_active
+                        .parent()
+                        .is_some_and(|folder| canonical.starts_with(folder))))
         {
             return true;
         }

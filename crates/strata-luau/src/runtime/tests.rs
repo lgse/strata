@@ -25,6 +25,16 @@ fn write_plugin(dir: &Path, manifest: &str, script: &str) {
     fs::write(dir.join("init.luau"), script).expect("write script");
 }
 
+fn turned_on(ids: &[&str]) -> BTreeMap<String, PluginLoadOptions> {
+    let on = PluginLoadOptions {
+        enabled: Some(true),
+        ..PluginLoadOptions::default()
+    };
+    ids.iter()
+        .map(|id| ((*id).to_owned(), on.clone()))
+        .collect()
+}
+
 fn sample_file(name: &str, mime: &str) -> PreviewFileInfo {
     PreviewFileInfo {
         path: format!("/tmp/{name}"),
@@ -84,7 +94,11 @@ impl PluginHostBridge for MockHost {
     }
 
     fn fs_exists(&self, _plugin_id: &str, path: &str) -> HostResult<bool> {
-        Ok(path == "/allowed/sidecar.mtl")
+        Ok(path == "/tmp")
+    }
+
+    fn fs_read_text(&self, _plugin_id: &str, path: &str, _max_bytes: usize) -> HostResult<String> {
+        Ok(format!("read {path}"))
     }
 
     fn process_run(
@@ -389,17 +403,22 @@ fn enforces_capabilities_and_allows_scoped_file_without_fs() {
         capabilities = ["clipboard", "fs", "process", "timer"]
         [preview]
         extensions = ["elf"]
+        [process]
+        allowed_programs = ["sqlite3"]
         "#,
         r#"
         local M = {}
         function M.preview(ctx)
             strata.clipboard.copy("copied-val")
-            local sidecar = strata.fs.exists("/allowed/sidecar.mtl")
+            local beside = strata.fs.exists("/tmp")
+            local elsewhere = pcall(strata.fs.read_text, "/etc/hostname")
             local out = strata.process.run({ program = "sqlite3", args = { "-version" } })
             local tid = strata.timer.after_ms(50, "refresh")
             strata.timer.cancel(tid)
             return ui.simple_preview({
-                header_details = { tostring(sidecar), out.stdout, tostring(tid) },
+                header_details = {
+                    tostring(beside), tostring(elsewhere), out.stdout, tostring(tid),
+                },
             })
         end
         return M
@@ -440,7 +459,11 @@ fn enforces_capabilities_and_allows_scoped_file_without_fs() {
     let PluginPreviewOutput::Simple(simple2) = out2 else {
         panic!("expected Simple 2");
     };
-    assert_eq!(simple2.header_details, vec!["true", "sandboxed-ok", "42"]);
+    assert_eq!(
+        simple2.header_details,
+        vec!["true", "false", "sandboxed-ok", "42"],
+        "the fs capability reads beside the previewed file and nowhere else"
+    );
     assert_eq!(
         host.clipboard.lock().expect("lock").as_slice(),
         &["copied-val"]
@@ -706,7 +729,7 @@ fn discovery_handles_user_override_error_isolation_and_candidate_ranking() {
     let mut mgr = PluginManager::new(Arc::new(NoopHostBridge));
     let errs = mgr.discover_dirs(
         &[(bundled, PluginSource::Bundled), (user, PluginSource::User)],
-        &BTreeMap::<String, PluginLoadOptions>::new(),
+        &turned_on(&["acme.override", "acme.high", "acme.shared", "acme.crasher"]),
     );
     assert_eq!(
         errs.len(),
@@ -981,7 +1004,10 @@ fn reload_plugin_transitions_in_place_on_broken_manifest_and_recovers_renamed_id
     .expect("write script");
 
     let mut mgr2 = PluginManager::new(Arc::new(NoopHostBridge));
-    let errs = mgr2.discover_dirs(&[(root, PluginSource::User)], &BTreeMap::new());
+    let errs = mgr2.discover_dirs(
+        &[(root, PluginSource::User)],
+        &turned_on(&["acme.recovered"]),
+    );
     assert_eq!(errs.len(), 1);
     assert!(mgr2.descriptor("broken-dir").is_some());
 
@@ -1201,7 +1227,10 @@ fn unsupported_api_version_isolates_plugin_and_luau_exposes_api_version() {
     );
 
     let mut mgr = PluginManager::new(Arc::new(NoopHostBridge));
-    let errs = mgr.discover_dirs(&[(root, PluginSource::User)], &BTreeMap::new());
+    let errs = mgr.discover_dirs(
+        &[(root, PluginSource::User)],
+        &turned_on(&["acme.current", "acme.future"]),
+    );
     assert_eq!(
         errs.len(),
         1,
@@ -1236,4 +1265,152 @@ fn unsupported_api_version_isolates_plugin_and_luau_exposes_api_version() {
         panic!("expected Simple preview");
     };
     assert_eq!(simple.header_details, vec!["api=3"]);
+}
+
+#[test]
+fn manifests_only_lists_plugins_without_running_their_code() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let root = tmp.path().join("plugins");
+    write_plugin(
+        &root.join("acme.boom"),
+        r#"
+        id = "acme.boom"
+        name = "Boom"
+        version = "1.0.0"
+        api_version = 1
+        kinds = ["preview"]
+        [preview]
+        extensions = ["boom"]
+        "#,
+        r#"error("boom")"#,
+    );
+    let roots = [(root, PluginSource::User)];
+    let file = sample_file("a.boom", "application/octet-stream");
+
+    let mut listed = PluginManager::new(Arc::new(NoopHostBridge)).with_manifests_only(true);
+    assert!(
+        listed
+            .discover_dirs(&roots, &turned_on(&["acme.boom"]))
+            .is_empty()
+    );
+    listed
+        .reload_plugin("acme.boom")
+        .expect("a reload reads the manifest again");
+    listed.set_enabled("acme.boom", false).expect("switch off");
+    listed.set_enabled("acme.boom", true).expect("switch on");
+    let desc = listed.descriptor("acme.boom").expect("listed");
+    assert!(desc.enabled);
+    assert_eq!(desc.health, PluginHealth::Disabled);
+    assert_eq!(desc.metrics.errors, 0, "the entry script never ran");
+    assert!(listed.matching_plugins(&file).is_empty());
+    assert!(
+        !listed
+            .can_preview("acme.boom", &file)
+            .expect("no hook runs")
+    );
+
+    let mut loaded = PluginManager::new(Arc::new(NoopHostBridge));
+    assert_eq!(
+        loaded
+            .discover_dirs(&roots, &turned_on(&["acme.boom"]))
+            .len(),
+        1
+    );
+    let desc = loaded.descriptor("acme.boom").expect("listed");
+    assert!(
+        matches!(&desc.health, PluginHealth::Error { message, .. } if message.contains("boom")),
+        "the same folder fails once its entry script runs: {:?}",
+        desc.health
+    );
+}
+
+#[test]
+fn a_user_plugin_runs_only_once_turned_on_and_only_with_what_was_allowed() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let root = tmp.path().join("plugins");
+    let dir = root.join("acme.tool");
+    let manifest = |programs: &str| {
+        format!(
+            r#"
+            id = "acme.tool"
+            name = "Tool"
+            version = "1.0.0"
+            api_version = 1
+            kinds = ["preview"]
+            capabilities = ["process"]
+            [preview]
+            extensions = ["demo"]
+            [process]
+            allowed_programs = [{programs}]
+            "#
+        )
+    };
+    write_plugin(
+        &dir,
+        &manifest(r#""jq""#),
+        "return { preview = function() return ui.simple_preview({}) end }",
+    );
+    let roots = [(root, PluginSource::User)];
+    let allowed = |granted: &[&str]| {
+        let stored = PluginLoadOptions {
+            enabled: Some(true),
+            granted: Some(granted.iter().map(|entry| (*entry).to_owned()).collect()),
+            ..PluginLoadOptions::default()
+        };
+        BTreeMap::from([("acme.tool".to_owned(), stored)])
+    };
+    let discovered = |options: &BTreeMap<String, PluginLoadOptions>| {
+        let mut manager = PluginManager::new(Arc::new(NoopHostBridge));
+        assert!(manager.discover_dirs(&roots, options).is_empty());
+        manager
+    };
+    let health = |manager: &PluginManager| manager.descriptor("acme.tool").expect("listed").health;
+
+    assert_eq!(
+        health(&discovered(&BTreeMap::new())),
+        PluginHealth::Disabled,
+        "found, never turned on"
+    );
+    assert_eq!(
+        health(&discovered(&allowed(&["run", "process"]))),
+        PluginHealth::Disabled,
+        "turned on without the program it now names"
+    );
+    assert_eq!(
+        health(&discovered(&allowed(&["process", "process:jq"]))),
+        PluginHealth::Disabled,
+        "a switch that was turned on for a bundled plugin of this id recorded no consent to run"
+    );
+
+    let mut manager = discovered(&allowed(&["run", "process", "process:jq"]));
+    assert_eq!(health(&manager), PluginHealth::Active);
+
+    fs::write(dir.join("manifest.toml"), manifest(r#""jq", "curl""#)).expect("grow manifest");
+    manager.reload_plugin("acme.tool").expect("reload");
+    assert_eq!(
+        health(&manager),
+        PluginHealth::Disabled,
+        "a reloaded manifest that asks for more waits for the user"
+    );
+
+    let shown = ["run", "process", "process:jq", "process:curl"];
+    manager
+        .set_enabled_with_consent(
+            "acme.tool",
+            true,
+            shown.iter().map(|entry| (*entry).to_owned()).collect(),
+        )
+        .expect("turn on again");
+    assert_eq!(health(&manager), PluginHealth::Active);
+
+    fs::write(dir.join("manifest.toml"), "id = [broken").expect("break manifest");
+    let mut manager = PluginManager::new(Arc::new(NoopHostBridge));
+    assert_eq!(manager.discover_dirs(&roots, &BTreeMap::new()).len(), 1);
+    fs::write(dir.join("manifest.toml"), manifest(r#""jq""#)).expect("repair manifest");
+    manager.reload_plugin("acme.tool").expect("reload repaired");
+    assert_eq!(
+        health(&manager),
+        PluginHealth::Disabled,
+        "a repaired manifest waits to be turned on like any other"
+    );
 }

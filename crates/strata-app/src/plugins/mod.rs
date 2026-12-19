@@ -12,6 +12,7 @@ pub(crate) mod sidebar;
 mod theme_sync;
 mod unix_http;
 mod worker;
+mod workers;
 
 #[cfg(test)]
 mod tests;
@@ -30,12 +31,11 @@ use std::time::Duration;
 use rune::Tx;
 use strata_core::model::{FileEntry, Location};
 use strata_desktop::settings::plugins::{
-    PluginColumnOverride, PluginsConfig, bundled_plugins_dirs, load_plugins_config,
-    plugins_config_path, plugins_dir, queue_save_plugins_config,
+    PluginColumnOverride, PluginsConfig, load_plugins_config, queue_save_plugins_config,
 };
 use strata_fs::services::{ListenerGuard, Listeners};
 use strata_kit::look::Look;
-use strata_luau::{PluginManager, ThemeInfo};
+use strata_luau::ThemeInfo;
 use strata_plugin_ir::{
     Capability, PanelCtx, PanelPreview, PluginDescriptor, PluginFindStatus, PluginHealth,
     PluginKeyEvent, PluginKind, PluginSource, PreviewCtx, SidebarRefreshTrigger, SimplePreview,
@@ -47,19 +47,13 @@ pub(crate) use part::{Plugins, service, sync_globally_enabled, sync_theme};
 pub(crate) use sidebar::ComposedSidebarSection;
 pub(crate) use theme_sync::{is_light_look, theme_info_from_look};
 
-use annotations::{
-    ActiveJobCancel, AnnotationStore, AnnotatorCmd, AnnotatorEvent, AnnotatorInit,
-    build_annotation_manager, spawn_annotator,
-};
-use bridge::{StrataHostBridge, TimerRegistry};
+use annotations::{ActiveJobCancel, AnnotationStore, AnnotatorCmd, AnnotatorEvent};
 use descriptors::DescriptorStore;
 #[cfg(test)]
 use descriptors::merge_descriptors;
-use sidebar::{
-    SidebarCancel, SidebarCmd, SidebarEvent, SidebarInit, SidebarPluginStore,
-    build_sidebar_manager, spawn_sidebar_worker,
-};
-use worker::{WorkerCmd, WorkerEvent, WorkerInit, load_options_from_config, spawn_worker};
+use sidebar::{SidebarCancel, SidebarCmd, SidebarEvent, SidebarPluginStore};
+use worker::{WorkerCmd, WorkerEvent};
+use workers::ServicePaths;
 
 use crate::{
     App,
@@ -141,42 +135,6 @@ type SessionCallback = Rc<dyn Fn(PluginSessionEvent)>;
 #[cfg(test)]
 type ClipboardSink = Rc<dyn Fn(String)>;
 
-#[derive(Clone, Debug)]
-struct ServicePaths {
-    user_dir: PathBuf,
-    bundled_dirs: Vec<PathBuf>,
-    config_path: PathBuf,
-    enable_watcher: bool,
-}
-
-impl ServicePaths {
-    /// A hosted test that installs no service of its own gets no bundled plugins and no watcher:
-    /// the plugins enabled by default would run `git` and query the host's tailscaled in every
-    /// test, and their sidebar section would depend on what the machine has installed.
-    fn standard() -> Self {
-        let hosted_test = cfg!(test);
-        Self {
-            user_dir: plugins_dir(),
-            bundled_dirs: if hosted_test {
-                Vec::new()
-            } else {
-                bundled_plugins_dirs()
-            },
-            config_path: plugins_config_path(),
-            enable_watcher: !hosted_test,
-        }
-    }
-
-    fn roots(&self) -> Vec<(PathBuf, PluginSource)> {
-        let mut out = Vec::with_capacity(self.bundled_dirs.len() + 1);
-        for dir in &self.bundled_dirs {
-            out.push((dir.clone(), PluginSource::Bundled));
-        }
-        out.push((self.user_dir.clone(), PluginSource::User));
-        out
-    }
-}
-
 pub(crate) struct PluginService {
     id: u64,
     paths: ServicePaths,
@@ -219,183 +177,23 @@ fn load_initial_config(path: &Path) -> PluginsConfig {
     })
 }
 
-fn build_host_bridge(
-    service_id: u64,
-    theme: &Arc<RwLock<ThemeInfo>>,
-    timers: &Arc<TimerRegistry>,
-) -> Arc<StrataHostBridge> {
-    let clipboard_sink: Arc<dyn Fn(String) + Send + Sync> = Arc::new(move |text| {
-        glib::MainContext::default().invoke(move || {
-            dispatch_clipboard_copy(service_id, text);
-        });
-    });
-    Arc::new(StrataHostBridge::new(
-        Arc::clone(theme),
-        Arc::clone(timers),
-        clipboard_sink,
-    ))
-}
-
-fn discover_initial_managers(
-    paths: &ServicePaths,
-    config: &PluginsConfig,
-    preview_bridge: &Arc<StrataHostBridge>,
-    annotator_bridge: &Arc<StrataHostBridge>,
-    sidebar_bridge: &Arc<StrataHostBridge>,
-) -> (
-    PluginManager,
-    PluginManager,
-    PluginManager,
-    Arc<DescriptorStore>,
-) {
-    let roots = paths.roots();
-    let load_opts = load_options_from_config(config);
-
-    let mut preview_manager =
-        PluginManager::new(Arc::clone(preview_bridge) as Arc<dyn strata_luau::PluginHostBridge>);
-    for err in preview_manager.discover_dirs_for_kind(Some(PluginKind::Preview), &roots, &load_opts)
-    {
-        tracing::warn!(%err, "plugin startup discovery issue");
-    }
-
-    let mut annotator_manager = build_annotation_manager(annotator_bridge);
-    for err in
-        annotator_manager.discover_dirs_for_kind(Some(PluginKind::Annotations), &roots, &load_opts)
-    {
-        tracing::warn!(%err, "annotation plugin startup discovery issue");
-    }
-
-    let mut sidebar_manager = build_sidebar_manager(sidebar_bridge);
-    for err in sidebar_manager.discover_dirs_for_kind(Some(PluginKind::Sidebar), &roots, &load_opts)
-    {
-        tracing::warn!(%err, "sidebar plugin startup discovery issue");
-    }
-
-    let descriptors = Arc::new(DescriptorStore::new(
-        preview_manager.descriptors(),
-        annotator_manager.descriptors(),
-        sidebar_manager.descriptors(),
-    ));
-    (
-        preview_manager,
-        annotator_manager,
-        sidebar_manager,
-        descriptors,
-    )
-}
-
-struct ServiceWorkers {
-    descriptors: Arc<DescriptorStore>,
-    active_cancel: Arc<ActiveJobCancel>,
-    sidebar_cancel: Arc<SidebarCancel>,
-    worker_tx: Sender<WorkerCmd>,
-    worker_handle: Option<JoinHandle<()>>,
-    annotator_tx: Sender<AnnotatorCmd>,
-    annotator_handle: Option<JoinHandle<()>>,
-    sidebar_tx: Sender<SidebarCmd>,
-    sidebar_handle: Option<JoinHandle<()>>,
-}
-
-fn spawn_service_workers(
-    service_id: u64,
-    paths: &ServicePaths,
-    config: &PluginsConfig,
-    theme: &Arc<RwLock<ThemeInfo>>,
-) -> ServiceWorkers {
-    let timers = Arc::new(TimerRegistry::new());
-    let preview_bridge = build_host_bridge(service_id, theme, &timers);
-    let annotator_timers = Arc::new(TimerRegistry::new());
-    let annotator_bridge = build_host_bridge(service_id, theme, &annotator_timers);
-    // Annotation hooks run on navigation and file changes, never from a user action.
-    annotator_bridge.set_clipboard_allowed(false);
-    let sidebar_timers = Arc::new(TimerRegistry::new());
-    let sidebar_bridge = build_host_bridge(service_id, theme, &sidebar_timers);
-    sidebar_bridge.set_clipboard_allowed(false);
-
-    let (preview_manager, annotator_manager, sidebar_manager, descriptors) =
-        discover_initial_managers(
-            paths,
-            config,
-            &preview_bridge,
-            &annotator_bridge,
-            &sidebar_bridge,
-        );
-
-    let (worker_tx, worker_handle) = spawn_worker(WorkerInit {
-        service_id,
-        manager: preview_manager,
-        bridge: preview_bridge,
-        timers,
-        descriptors: Arc::clone(&descriptors),
-        roots: paths.roots(),
-        user_dir: paths.user_dir.clone(),
-        config: config.clone(),
-        enable_watcher: paths.enable_watcher,
-        deliver: Arc::new(|target_id, event| {
-            glib::MainContext::default().invoke(move || {
-                dispatch_worker_event(target_id, event);
-            });
-        }),
-    });
-
-    let active_cancel = Arc::new(ActiveJobCancel::new(true));
-    let (annotator_tx, annotator_handle) = spawn_annotator(AnnotatorInit {
-        service_id,
-        manager: annotator_manager,
-        bridge: annotator_bridge,
-        descriptors: Arc::clone(&descriptors),
-        active_cancel: Arc::clone(&active_cancel),
-        roots: paths.roots(),
-        config: config.clone(),
-        globally_enabled: true,
-        deliver: Arc::new(|target_id, event| {
-            glib::MainContext::default().invoke(move || {
-                dispatch_annotator_event(target_id, event);
-            });
-        }),
-    });
-
-    let sidebar_cancel = Arc::new(SidebarCancel::new(true));
-    let (sidebar_tx, sidebar_handle) = spawn_sidebar_worker(SidebarInit {
-        service_id,
-        manager: sidebar_manager,
-        bridge: sidebar_bridge,
-        descriptors: Arc::clone(&descriptors),
-        cancel: Arc::clone(&sidebar_cancel),
-        roots: paths.roots(),
-        config: config.clone(),
-        globally_enabled: true,
-        initial_epoch: 1,
-        deliver: Arc::new(|target_id, event| {
-            glib::MainContext::default().invoke(move || {
-                dispatch_sidebar_event(target_id, event);
-            });
-        }),
-    });
-
-    ServiceWorkers {
-        descriptors,
-        active_cancel,
-        sidebar_cancel,
-        worker_tx,
-        worker_handle,
-        annotator_tx,
-        annotator_handle,
-        sidebar_tx,
-        sidebar_handle,
-    }
-}
-
 impl PluginService {
-    fn new(paths: ServicePaths) -> Rc<Self> {
+    /// Starts the workers and returns at once. No plugin directory is read and no plugin code
+    /// runs on the calling thread: each worker discovers its own plugins and publishes them, so
+    /// the service lists none until then. `plugins_enabled` is `Preferences::plugins_enabled`.
+    fn new(paths: ServicePaths, plugins_enabled: bool) -> Rc<Self> {
         let service_id = NEXT_SERVICE_ID.fetch_add(1, Ordering::Relaxed);
         let config = load_initial_config(&paths.config_path);
         let theme = Arc::new(RwLock::new(ThemeInfo::default()));
-        let workers = spawn_service_workers(service_id, &paths, &config, &theme);
-
-        let mut initial_sidebar_store = SidebarPluginStore::default();
-        initial_sidebar_store.recompose(&workers.descriptors.snapshot(), &config, true);
-        let initial_sidebar_rev = initial_sidebar_store.rev();
+        let workers = workers::spawn(&workers::Start {
+            service_id,
+            paths: &paths,
+            config: &config,
+            theme: &theme,
+            globally_enabled: plugins_enabled,
+        });
+        let sidebar_store = SidebarPluginStore::default();
+        let initial_sidebar_rev = sidebar_store.rev();
 
         let service = Rc::new(Self {
             id: service_id,
@@ -404,14 +202,14 @@ impl PluginService {
             descriptors: workers.descriptors,
             ui_config_revision: Cell::new(0),
             theme,
-            globally_enabled: AtomicBool::new(true),
+            globally_enabled: AtomicBool::new(plugins_enabled),
             listeners: Rc::new(Listeners::new()),
             windows: RefCell::new(HashMap::new()),
             window_visible_dirs: RefCell::new(HashMap::new()),
             annotations: RefCell::new(AnnotationStore::default()),
             global_annotation_rev: AtomicU64::new(0),
             active_cancel: workers.active_cancel,
-            sidebar_store: RefCell::new(initial_sidebar_store),
+            sidebar_store: RefCell::new(sidebar_store),
             global_sidebar_rev: AtomicU64::new(initial_sidebar_rev),
             sidebar_epoch: Cell::new(1),
             sidebar_cancel: workers.sidebar_cancel,
@@ -434,21 +232,6 @@ impl PluginService {
     }
 
     #[cfg(test)]
-    pub(crate) fn new_for_test(
-        user_dir: PathBuf,
-        bundled_dirs: Vec<PathBuf>,
-        config_path: PathBuf,
-        enable_watcher: bool,
-    ) -> Rc<Self> {
-        Self::new(ServicePaths {
-            user_dir,
-            bundled_dirs,
-            config_path,
-            enable_watcher,
-        })
-    }
-
-    #[cfg(test)]
     pub(crate) fn set_clipboard_sink_for_test(&self, sink: impl Fn(String) + 'static) {
         *self.test_clipboard.borrow_mut() = Some(Rc::new(sink));
     }
@@ -462,6 +245,15 @@ impl PluginService {
         self.descriptors.snapshot()
     }
 
+    /// Whether the user turned this user plugin on and its manifest has since asked for more.
+    pub(crate) fn awaits_consent(&self, desc: &PluginDescriptor) -> bool {
+        desc.source == PluginSource::User
+            && self
+                .config
+                .borrow()
+                .awaits_consent(&desc.manifest.id, &desc.manifest.permissions())
+    }
+
     /// Descriptors with the UI thread's own `plugins.toml` edits applied; the workers' snapshot lags
     /// behind an edit until they have processed it.
     pub(crate) fn effective_descriptors(&self) -> Vec<PluginDescriptor> {
@@ -470,12 +262,7 @@ impl PluginService {
         base.iter()
             .map(|desc| {
                 let mut merged = desc.clone();
-                let is_bundled = matches!(merged.source, PluginSource::Bundled);
-                merged.enabled = cfg.effective_enabled(
-                    &merged.manifest.id,
-                    is_bundled,
-                    merged.manifest.default_enabled,
-                );
+                merged.enabled = descriptors::enabled_in(&cfg, desc);
                 merged.override_builtin = cfg.effective_override_builtin(
                     &merged.manifest.id,
                     merged
@@ -665,8 +452,8 @@ impl PluginService {
         });
     }
 
-    /// Mirrors `Preferences::plugins_enabled`. Only the annotator and sidebar workers are told;
-    /// preview callers check the preference themselves.
+    /// Mirrors a live change of `Preferences::plugins_enabled`. Every worker drops its plugin VMs
+    /// when the switch goes off and loads them again when it comes back on.
     pub(crate) fn set_globally_enabled(&self, enabled: bool) {
         let prev = self.globally_enabled.swap(enabled, Ordering::AcqRel);
         if prev == enabled {
@@ -675,6 +462,7 @@ impl PluginService {
         let sidebar_epoch = self.bump_sidebar_epoch();
         self.active_cancel.set_globally_enabled(enabled);
         self.sidebar_cancel.set_globally_enabled(enabled);
+        let _ = self.worker_tx.send(WorkerCmd::SetGloballyEnabled(enabled));
         let _ = self
             .annotator_tx
             .send(AnnotatorCmd::SetGloballyEnabled(enabled));
@@ -785,10 +573,20 @@ impl PluginService {
         self.window_visible_dirs.borrow().len()
     }
 
+    /// Turning a user plugin on records what its manifest asks for as the listed descriptor
+    /// has it, which is what Settings showed. The workers hold the plugin to that record, so a
+    /// manifest changed on disk since is not allowed anything more.
     pub(crate) fn set_enabled(&self, id: &str, enabled: bool) {
+        let granted = self
+            .descriptors()
+            .iter()
+            .find(|desc| desc.manifest.id == id && desc.source == PluginSource::User)
+            .filter(|_| enabled)
+            .map(|desc| desc.manifest.permissions())
+            .unwrap_or_default();
         {
             let mut cfg = self.config.borrow_mut();
-            cfg.set_enabled(id, enabled);
+            cfg.set_enabled(id, enabled, granted.clone());
         }
         let sidebar_epoch = self.bump_sidebar_epoch();
         if !enabled {
@@ -803,14 +601,17 @@ impl PluginService {
         let _ = self.worker_tx.send(WorkerCmd::SetEnabled {
             plugin_id: id.to_owned(),
             enabled,
+            granted: granted.clone(),
         });
         let _ = self.annotator_tx.send(AnnotatorCmd::SetEnabled {
             plugin_id: id.to_owned(),
             enabled,
+            granted: granted.clone(),
         });
         let _ = self.sidebar_tx.send(SidebarCmd::SetEnabled {
             plugin_id: id.to_owned(),
             enabled,
+            granted,
             epoch: sidebar_epoch,
         });
     }
@@ -1221,6 +1022,12 @@ impl PluginService {
         }
     }
 
+    /// A worker published descriptors that no listener is told about: draw the windows again,
+    /// so that a page listing the plugins shows what it published.
+    fn redraw_windows(&self) {
+        self.for_each_live_window(|later| later.then(|_: &mut App, _: &mut Tx| true));
+    }
+
     fn snapshot_annotation_store(&self) -> AnnotationStore {
         self.annotations.borrow().clone()
     }
@@ -1252,6 +1059,7 @@ impl PluginService {
             WorkerEvent::Change(change) => {
                 self.listeners.notify(|cb| cb(change.clone()));
             }
+            WorkerEvent::Wake => self.redraw_windows(),
             WorkerEvent::WatcherChange(change) => {
                 match &change {
                     PluginChange::ReloadedAll => {
@@ -1378,7 +1186,7 @@ impl PluginService {
             AnnotatorEvent::Change(change) => {
                 self.listeners.notify(|cb| cb(change.clone()));
             }
-            AnnotatorEvent::Wake => {}
+            AnnotatorEvent::Wake => self.redraw_windows(),
         }
         crate::host::queues::wake_pending();
     }
@@ -1437,6 +1245,7 @@ impl PluginService {
                 if self.recompose_sidebar() {
                     self.notify_sidebar_updated();
                 }
+                self.redraw_windows();
             }
         }
         crate::host::queues::wake_pending();
@@ -1452,10 +1261,7 @@ impl PluginService {
         {
             return false;
         }
-        let is_bundled = matches!(desc.source, PluginSource::Bundled);
-        self.config
-            .borrow()
-            .effective_enabled(plugin_id, is_bundled, desc.manifest.default_enabled)
+        descriptors::enabled_in(&self.config.borrow(), desc)
     }
 
     fn handle_sidebar_action_completed(
@@ -1473,12 +1279,7 @@ impl PluginService {
         let Some(desc) = descriptors.iter().find(|d| d.manifest.id == plugin_id) else {
             return;
         };
-        let is_bundled = matches!(desc.source, PluginSource::Bundled);
-        let enabled = self.config.borrow().effective_enabled(
-            plugin_id,
-            is_bundled,
-            desc.manifest.default_enabled,
-        );
+        let enabled = descriptors::enabled_in(&self.config.borrow(), desc);
         if !enabled || !matches!(desc.health, PluginHealth::Active) {
             return;
         }
@@ -1596,12 +1397,13 @@ fn dispatch_clipboard_copy(service_id: u64, text: String) {
     }
 }
 
-/// Returns the process-wide shared [`PluginService`], creating and discovering plugins once.
-pub(crate) fn shared() -> Rc<PluginService> {
+/// Returns the process-wide shared [`PluginService`], starting it with `plugins_enabled` if
+/// there is none yet.
+fn shared(plugins_enabled: bool) -> Rc<PluginService> {
     SHARED_SERVICE.with(|slot| {
         let mut slot = slot.borrow_mut();
         slot.upgrade().unwrap_or_else(|| {
-            let fresh = PluginService::new(ServicePaths::standard());
+            let fresh = PluginService::new(ServicePaths::standard(), plugins_enabled);
             *slot = Rc::downgrade(&fresh);
             PINNED_SERVICE.with(|pinned| *pinned.borrow_mut() = Some(Rc::clone(&fresh)));
             fresh
@@ -1609,18 +1411,18 @@ pub(crate) fn shared() -> Rc<PluginService> {
     })
 }
 
-/// Ensures plugins are discovered at process startup before the first window renders.
-pub(crate) fn ensure_loaded() {
-    let _ = shared();
+/// Starts the plugin workers at process startup, so their discovery runs beside the setup of the
+/// first window rather than ahead of it.
+pub(crate) fn start(plugins_enabled: bool) {
+    let _ = shared(plugins_enabled);
 }
 
-pub(crate) fn reload_from_disk() {
-    let existing = SHARED_SERVICE.with(|slot| slot.borrow().upgrade());
-    match existing {
-        Some(svc) => svc.reload_from_disk(),
-        None => {
-            let _ = shared();
-        }
+/// Reloads `plugins.toml` and every plugin from disk under `plugins_enabled`, which is applied
+/// first: a switch turned off since the workers started must not run an entry script here.
+pub(crate) fn reload_from_disk(plugins_enabled: bool) {
+    if let Some(svc) = SHARED_SERVICE.with(|slot| slot.borrow().upgrade()) {
+        svc.set_globally_enabled(plugins_enabled);
+        svc.reload_from_disk();
     }
 }
 

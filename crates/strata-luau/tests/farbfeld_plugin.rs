@@ -113,6 +113,7 @@ fn load_farbfeld_manager(host: Arc<FarbfeldHost>) -> PluginManager {
         "strata.farbfeld-preview".to_owned(),
         PluginLoadOptions {
             enabled: Some(true),
+            granted: None,
             override_builtin: None,
             config_overrides: Map::new(),
         },

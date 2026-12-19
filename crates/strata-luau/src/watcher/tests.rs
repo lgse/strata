@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use strata_plugin_ir::{PluginPreviewOutput, PluginSource, PreviewCtx, PreviewFileInfo};
 
 use crate::host_bridge::NoopHostBridge;
-use crate::runtime::PluginManager;
+use crate::runtime::{PluginLoadOptions, PluginManager};
 
 use super::PluginWatcher;
 
@@ -164,9 +164,13 @@ fn watcher_recovers_initially_broken_manifest_and_ignores_root_manifest() {
     .expect("write script");
 
     let mut manager = PluginManager::new(Arc::new(NoopHostBridge));
+    let turned_on = PluginLoadOptions {
+        enabled: Some(true),
+        ..PluginLoadOptions::default()
+    };
     let errs = manager.discover_dirs(
         &[(root.path().to_path_buf(), PluginSource::User)],
-        &BTreeMap::new(),
+        &BTreeMap::from([("acme.recovered".to_owned(), turned_on)]),
     );
     assert_eq!(errs.len(), 1);
     assert!(matches!(

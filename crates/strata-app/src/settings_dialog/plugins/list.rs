@@ -281,7 +281,13 @@ fn plugin_info_button(ctx: PageCtx<'_>, desc: &PluginDescriptor, name: &str, exp
             BadgeTone::Muted,
         ))
         .child(source_badge(look, desc.source))
-        .child(health_badge(look, &desc.health));
+        .child(health_badge(look, &desc.health))
+        .children(
+            crate::plugins::service(ctx.app)
+                .awaits_consent(desc)
+                .then(|| badge_pill(look, tr("New permissions"), BadgeTone::Warning)),
+        )
+        .children(switch_grants(look, desc, expanded));
 
     row()
         .min_w(0.0)
@@ -372,6 +378,18 @@ fn health_badge(look: &Look, health: &PluginHealth) -> El {
         PluginHealth::Disabled => badge_pill(look, tr("Disabled"), BadgeTone::Muted),
         PluginHealth::Error { .. } => badge_pill(look, tr("Error"), BadgeTone::Danger),
     }
+}
+
+/// Turning a user plugin on allows what its manifest asks for, so a closed row shows that
+/// beside the switch. An open row lists it in its drawer.
+fn switch_grants(look: &Look, desc: &PluginDescriptor, expanded: bool) -> Vec<El> {
+    let mut chips = Vec::new();
+    if desc.source == PluginSource::User && !desc.enabled && !expanded {
+        push_capability_chips(look, desc, &mut chips);
+        push_process_chips(look, desc, &mut chips);
+        push_unix_http_chips(look, desc, &mut chips);
+    }
+    chips
 }
 
 fn plugin_chips_row(look: &Look, desc: &PluginDescriptor) -> Option<El> {

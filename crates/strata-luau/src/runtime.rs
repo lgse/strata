@@ -5,7 +5,7 @@ mod sandbox;
 mod session;
 
 use std::cmp::Reverse;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
@@ -24,6 +24,7 @@ use crate::api::{
     UnixHttpLimiter, merge_config,
 };
 use crate::error::LuauError;
+use crate::fs_scope::FsScope;
 use crate::host_bridge::PluginHostBridge;
 
 pub use budget::{
@@ -44,8 +45,13 @@ pub const OPEN_INTERRUPT_BUDGET: Duration = Duration::from_millis(2_000);
 
 #[derive(Debug, Clone, Default)]
 pub struct PluginLoadOptions {
-    /// Explicit enabled toggle (when `None`, follows `manifest.default_enabled` for `Bundled`, `true` for `User`).
+    /// The stored choice. Without one a bundled plugin follows `manifest.default_enabled` and a
+    /// user plugin stays off.
     pub enabled: Option<bool>,
+    /// What the user allowed when they turned a user plugin on: it stays off while its manifest
+    /// asks for a permission missing here. `None` takes the manifest as it is, for a caller
+    /// that turns a plugin on itself.
+    pub granted: Option<BTreeSet<String>>,
     /// Explicit `override_builtin` toggle (when `None`, falls back to manifest setting).
     pub override_builtin: Option<bool>,
     pub config_overrides: serde_json::Map<String, serde_json::Value>,
@@ -63,10 +69,15 @@ struct PluginInstance {
     source: PluginSource,
     dir: PathBuf,
     enabled: bool,
+    granted: Option<BTreeSet<String>>,
+    /// Stands in for a plugin whose manifest could not be read, so the stored choices of the
+    /// plugin it turns out to be have not been applied yet.
+    invalid_manifest: bool,
     override_builtin_override: Option<bool>,
     config_overrides: serde_json::Map<String, serde_json::Value>,
     shared_config: Arc<Mutex<serde_json::Map<String, serde_json::Value>>>,
     active_file: Arc<Mutex<Option<PreviewFileInfo>>>,
+    fs_scope: Arc<FsScope>,
     process_run_limit: Arc<ProcessRunLimiter>,
     unix_http_limit: Arc<UnixHttpLimiter>,
     interrupt_budget: Arc<InterruptBudget>,
@@ -134,7 +145,9 @@ pub struct PluginManager {
     annotate_wall_clock_budget: Duration,
     sidebar_budget: Duration,
     sidebar_wall_clock_budget: Duration,
+    manifests_only: bool,
     plugins: BTreeMap<String, PluginInstance>,
+    discovery_options: BTreeMap<String, PluginLoadOptions>,
 }
 
 impl PluginManager {
@@ -149,7 +162,9 @@ impl PluginManager {
             annotate_wall_clock_budget: ANNOTATE_WALL_CLOCK_BUDGET,
             sidebar_budget: SIDEBAR_INTERRUPT_BUDGET,
             sidebar_wall_clock_budget: SIDEBAR_WALL_CLOCK_BUDGET,
+            manifests_only: false,
             plugins: BTreeMap::new(),
+            discovery_options: BTreeMap::new(),
         }
     }
 
@@ -195,6 +210,15 @@ impl PluginManager {
         self
     }
 
+    /// Lists every plugin from its manifest without creating a VM, so no entry script and no
+    /// hook ever runs, on discovery, reload, or re-enable alike. An enabled plugin then reports
+    /// [`PluginHealth::Disabled`].
+    #[must_use]
+    pub fn with_manifests_only(mut self, manifests_only: bool) -> Self {
+        self.manifests_only = manifests_only;
+        self
+    }
+
     /// An invalid manifest or entry script still records the plugin with
     /// [`PluginHealth::Error`] so Settings UI and diagnostics can inspect and reload it.
     pub fn load_plugin_dir(
@@ -209,6 +233,7 @@ impl PluginManager {
             source,
             PluginLoadOptions {
                 enabled: Some(enabled),
+                granted: None,
                 override_builtin: None,
                 config_overrides,
             },
@@ -238,6 +263,7 @@ impl PluginManager {
         roots: &[(PathBuf, PluginSource)],
         options_by_id: &BTreeMap<String, PluginLoadOptions>,
     ) -> Vec<LuauError> {
+        self.discovery_options.clone_from(options_by_id);
         let mut state =
             DiscoveryState::new(matches!(kind_filter, None | Some(PluginKind::Preview)));
         for (root, source) in roots {
@@ -300,11 +326,12 @@ impl PluginManager {
         };
         let dir = prev.dir.clone();
         let source = prev.source;
-        let opts = PluginLoadOptions {
+        let kept = (!prev.invalid_manifest).then(|| PluginLoadOptions {
             enabled: Some(prev.enabled),
+            granted: prev.granted.clone(),
             override_builtin: prev.override_builtin_override,
             config_overrides: prev.config_overrides.clone(),
-        };
+        });
         let prev_reloads = prev.metrics.reloads;
         let prev_errors = prev.metrics.errors;
 
@@ -338,6 +365,10 @@ impl PluginManager {
             self.plugins.remove(id);
         }
 
+        let opts = kept.unwrap_or_else(|| {
+            let stored = self.discovery_options.get(&new_id);
+            stored.cloned().unwrap_or_default()
+        });
         let res = self.instantiate_manifest(manifest, &dir, source, opts);
         if let Some(inst) = self.plugins.get_mut(&new_id) {
             inst.metrics.reloads = prev_reloads + 1;
@@ -346,7 +377,23 @@ impl PluginManager {
         res.map(|_| ())
     }
 
+    /// Turns a plugin on for whatever its loaded manifest declares, or off.
     pub fn set_enabled(&mut self, id: &str, enabled: bool) -> Result<(), LuauError> {
+        let Some(inst) = self.plugins.get(id) else {
+            return Err(LuauError::PluginNotFound(id.to_owned()));
+        };
+        let granted = inst.manifest.permissions();
+        self.set_enabled_with_consent(id, enabled, granted)
+    }
+
+    /// Turns a plugin on or off. `granted` is what the user was shown when turning a user plugin
+    /// on: if its manifest on disk asks for more by now, the plugin stays off.
+    pub fn set_enabled_with_consent(
+        &mut self,
+        id: &str,
+        enabled: bool,
+        granted: BTreeSet<String>,
+    ) -> Result<(), LuauError> {
         if !self.plugins.contains_key(id) {
             return Err(LuauError::PluginNotFound(id.to_owned()));
         }
@@ -354,6 +401,7 @@ impl PluginManager {
             self.close_preview(id);
             if let Some(inst) = self.plugins.get_mut(id) {
                 inst.enabled = false;
+                inst.invalid_manifest = false;
                 inst.lua = None;
                 inst.health = PluginHealth::Disabled;
             }
@@ -362,6 +410,8 @@ impl PluginManager {
 
         if let Some(inst) = self.plugins.get_mut(id) {
             inst.enabled = true;
+            inst.granted = Some(granted);
+            inst.invalid_manifest = false;
         }
         self.reload_plugin(id)
     }
@@ -742,6 +792,8 @@ impl PluginManager {
             .unwrap_or_default();
 
         let _proc_guard = inst.process_run_limit.enter(MAX_PROCESS_RUNS_PER_ANNOTATE);
+        let fs_scope = Arc::clone(&inst.fs_scope);
+        let _reading = fs_scope.annotating(Path::new(&ctx.dir));
         let outcome = invoke_annotate_directory(
             lua,
             AnnotateInvocation {
@@ -936,13 +988,21 @@ impl PluginManager {
         opts: PluginLoadOptions,
     ) -> Result<String, LuauError> {
         let id = manifest.id.clone();
-        let enabled = opts.enabled.unwrap_or(match source {
-            PluginSource::Bundled => manifest.default_enabled,
-            PluginSource::User => true,
-        });
+        let enabled = match source {
+            PluginSource::Bundled => opts.enabled.unwrap_or(manifest.default_enabled),
+            PluginSource::User => {
+                opts.enabled == Some(true)
+                    && opts
+                        .granted
+                        .as_ref()
+                        .is_none_or(|granted| manifest.permissions().is_subset(granted))
+            }
+        };
+        let runs = enabled && !self.manifests_only;
         let merged = merge_config(&manifest.defaults, &opts.config_overrides);
         let shared_config = Arc::new(Mutex::new(merged));
         let active_file = Arc::new(Mutex::new(None));
+        let fs_scope = Arc::new(FsScope::new(dir, Arc::clone(&active_file)));
         let process_run_limit = ProcessRunLimiter::new();
         let unix_http_limit = UnixHttpLimiter::new();
         let interrupt_budget = InterruptBudget::new();
@@ -952,16 +1012,19 @@ impl PluginManager {
             source,
             dir: dir.to_path_buf(),
             enabled,
+            granted: opts.granted,
+            invalid_manifest: false,
             override_builtin_override: opts.override_builtin,
             config_overrides: opts.config_overrides,
             shared_config: Arc::clone(&shared_config),
             active_file: Arc::clone(&active_file),
+            fs_scope: Arc::clone(&fs_scope),
             process_run_limit: Arc::clone(&process_run_limit),
             unix_http_limit: Arc::clone(&unix_http_limit),
             interrupt_budget: Arc::clone(&interrupt_budget),
             lua: None,
             has_active_session: false,
-            health: if enabled {
+            health: if runs {
                 PluginHealth::Active
             } else {
                 PluginHealth::Disabled
@@ -969,7 +1032,7 @@ impl PluginManager {
             metrics: PluginMetrics::default(),
         };
 
-        if !enabled {
+        if !runs {
             self.plugins.insert(id.clone(), instance);
             return Ok(id);
         }
@@ -986,6 +1049,7 @@ impl PluginManager {
             ),
             config: shared_config,
             active_file,
+            fs_scope,
             process_run_limit,
             unix_http_limit,
             host: Arc::clone(&self.host),
@@ -1043,17 +1107,21 @@ impl PluginManager {
             error = %message,
             "invalid plugin manifest recorded in error state"
         );
+        let active_file = Arc::new(Mutex::new(None));
         self.plugins.insert(
             fallback_id,
             PluginInstance {
                 manifest,
                 source,
                 dir: dir.to_path_buf(),
-                enabled: matches!(source, PluginSource::User),
+                enabled: false,
+                granted: None,
+                invalid_manifest: true,
                 override_builtin_override: None,
                 config_overrides: serde_json::Map::new(),
                 shared_config: Arc::new(Mutex::new(serde_json::Map::new())),
-                active_file: Arc::new(Mutex::new(None)),
+                fs_scope: Arc::new(FsScope::new(dir, Arc::clone(&active_file))),
+                active_file,
                 process_run_limit: ProcessRunLimiter::new(),
                 unix_http_limit: UnixHttpLimiter::new(),
                 interrupt_budget: InterruptBudget::new(),

@@ -1945,5 +1945,6 @@
   "Copy SQL": "SQL kopieren",
   "Query error": "Abfragefehler",
   "Database contains no user tables or views.": "Die Datenbank enthält keine Benutzertabellen oder -sichten.",
-  "No SQL definition available.": "Keine SQL-Definition verfügbar."
+  "No SQL definition available.": "Keine SQL-Definition verfügbar.",
+  "New permissions": "Neue Berechtigungen"
 }

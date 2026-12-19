@@ -318,6 +318,7 @@ fn check_plugin_step_validation() {
         r#"{"plugin":{"enable":"strata.git-status","settings":{"chip_style":"dots","timeout_ms":2500}}}"#,
         r#"{"plugin":{"add":"test.custom","files":{"manifest.toml":"id = \"test.custom\"\n","sub/mod.luau":"return {}\n"}}}"#,
         r#"{"plugin":{"add":"test.custom","files":{"init.luau":"return {}\n"},"enabled":false,"settings":{"flag":true}}}"#,
+        r#"{"plugin":{"add":"test.custom","files":{"init.luau":"return {}\n"},"enabled":true,"granted":["timer","process:git"]}}"#,
         r#"{"plugin":{"disable":"strata.git-status"}}"#,
     ] {
         assert!(check_step(&j(good)).is_ok(), "{good}");
@@ -333,6 +334,9 @@ fn check_plugin_step_validation() {
         r#"{"plugin":{"enable":""}}"#,
         r#"{"plugin":{"enable":"ok","files":{"a":"b"}}}"#,
         r#"{"plugin":{"enable":"ok","enabled":true}}"#,
+        r#"{"plugin":{"enable":"ok","granted":["fs"]}}"#,
+        r#"{"plugin":{"add":"ok","files":{"a.luau":"x"},"granted":["fs"]}}"#,
+        r#"{"plugin":{"disable":"ok","granted":["fs"]}}"#,
         r#"{"plugin":{"enable":"ok","settings":{"bad":null}}}"#,
         r#"{"plugin":{"add":"ok"}}"#,
         r#"{"plugin":{"add":"ok","files":{}}}"#,
@@ -382,7 +386,7 @@ fn check_plugin_step_execution() {
     }
     for ok in [
         r#"{"plugin":{"enable":"demo.bundled","settings":{"chip_style":"dots","limit":4,"ratio":1.5,"note":"line1\n\"quoted\"\\end","exclude_paths":["~/private","vendor/"],"nested":{"enabled":true,"count":2}}}}"#,
-        r#"{"plugin":{"add":"user.plain","files":{"init.luau":"return {}\n"},"enabled":true}}"#,
+        r#"{"plugin":{"add":"user.plain","files":{"init.luau":"return {}\n"},"enabled":true,"granted":["timer","process:git"]}}"#,
         r#"{"plugin":{"add":"user.cfg","files":{"sub/a.luau":"-- a\n"},"enabled":false,"settings":{"mode":"compact"}}}"#,
         r#"{"plugin":{"disable":"demo.bundled"}}"#,
     ] {
@@ -407,10 +411,9 @@ fn check_plugin_step_execution() {
     let parsed: toml::Table =
         toml::from_str(&fs::read_to_string(home.join("config/strata/plugins.toml")).expect("toml"))
             .expect("parse");
-    assert_eq!(
-        parsed["plugins"]["user.cfg"]["enabled"].as_bool(),
-        Some(true)
-    );
+    let reenabled = parsed["plugins"]["user.cfg"].as_table().expect("user.cfg");
+    assert_eq!(reenabled["enabled"].as_bool(), Some(true));
+    assert!(!reenabled.contains_key("granted"));
 
     let real_enable: PluginStep =
         serde_json::from_str(r#"{"plugin":{"enable":"strata.hex-inspector"}}"#).expect("real");
@@ -429,7 +432,14 @@ fn assert_plugins_toml_state(home: &Path) {
         fs::read_to_string(home.join("config/strata/plugins.toml")).expect("plugins.toml");
     let parsed: toml::Table = toml::from_str(&toml_text).expect("parse plugins.toml");
     let plugins = parsed["plugins"].as_table().expect("plugins table");
-    assert!(!plugins.contains_key("user.plain"));
+    assert_eq!(plugins["user.plain"]["enabled"].as_bool(), Some(true));
+    let granted: Vec<&str> = plugins["user.plain"]["granted"]
+        .as_array()
+        .expect("granted")
+        .iter()
+        .filter_map(toml::Value::as_str)
+        .collect();
+    assert_eq!(granted, ["timer", "process:git"]);
     assert_eq!(plugins["demo.bundled"]["enabled"].as_bool(), Some(false));
     let demo = plugins["demo.bundled"]["settings"]
         .as_table()

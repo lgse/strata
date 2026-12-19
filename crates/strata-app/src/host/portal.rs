@@ -323,7 +323,7 @@ fn build_chooser_state(
     completion: Completion,
 ) -> App {
     settings.refresh_from_disk();
-    crate::plugins::reload_from_disk();
+    crate::plugins::reload_from_disk(settings.preferences().plugins_enabled);
     App::new_chooser(
         ui,
         settings.share(),

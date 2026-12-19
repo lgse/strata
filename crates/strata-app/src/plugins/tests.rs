@@ -30,7 +30,7 @@ use super::{
     merge_descriptors, theme_info_from_look,
 };
 
-fn pump_until(timeout: Duration, mut pred: impl FnMut() -> bool) -> bool {
+pub(super) fn pump_until(timeout: Duration, mut pred: impl FnMut() -> bool) -> bool {
     let ctx = glib::MainContext::default();
     let deadline = Instant::now() + timeout;
     while Instant::now() < deadline {
@@ -44,14 +44,14 @@ fn pump_until(timeout: Duration, mut pred: impl FnMut() -> bool) -> bool {
     pred()
 }
 
-fn write_plugin(root: &Path, folder: &str, manifest: &str, script: &str) {
+pub(super) fn write_plugin(root: &Path, folder: &str, manifest: &str, script: &str) {
     let dir = root.join(folder);
     fs::create_dir_all(&dir).expect("create plugin dir");
     fs::write(dir.join("manifest.toml"), manifest).expect("write manifest");
     fs::write(dir.join("init.luau"), script).expect("write script");
 }
 
-fn file_entry(path: &Path) -> FileEntry {
+pub(super) fn file_entry(path: &Path) -> FileEntry {
     let name = path.file_name().expect("file name").to_os_string();
     FileEntry {
         location: Location::local(path.to_path_buf()),
@@ -373,7 +373,8 @@ label = "default-label"
     }));
 
     let mut external = PluginsConfig::default();
-    external.set_enabled("bundled.low", false);
+    external.set_enabled("bundled.low", false, Default::default());
+    external.set_enabled("user.high", true, ["run".to_owned()].into());
     external.set_override_builtin("user.high", true);
     let cfg_path_bg = cfg_path.clone();
     std::thread::spawn(move || {

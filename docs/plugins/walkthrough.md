@@ -159,9 +159,9 @@ Notice two handy Tier 1 features here:
 You do not need to restart Strata while developing:
 
 1. Open Strata and navigate to `/tmp/` (or wherever you saved `sample-inventory.csv`).
-2. Select `sample-inventory.csv` and open the preview drawer.
-3. Strata automatically detects the new plugin in `~/.config/strata/plugins/` and renders your **CSV Inspector** summary card!
-4. Open **Settings → Plugins** (<kbd>Ctrl</kbd>+<kbd>,</kbd>) and select **CSV Inspector**. Verify it shows `v0.1.0`, `API v3`, `User`, and an **Active** health badge.
+2. Open **Settings → Plugins** (<kbd>Ctrl</kbd>+<kbd>,</kbd>). Strata has detected the new plugin in `~/.config/strata/plugins/` and lists **CSV Inspector** with `v0.1.0`, `API v3`, and `User`, switched off: a plugin you add runs nothing until you turn it on.
+3. Turn **CSV Inspector** on and verify its health badge reads **Active**.
+4. Select `sample-inventory.csv` and open the preview drawer. It renders your **CSV Inspector** summary card!
 5. Try editing a badge label in `init.luau` and saving. Strata debounces file saves (40 ms), rebuilds the plugin's sandboxed VM, and refreshes the open preview drawer automatically.
 
 > **Try triggering an error on purpose:** Temporarily add `error("test error")` at the top of `M.preview` and save. Strata isolates the failure to `you.csv-inspector`, shows a **Plugin error** card with the full monospace traceback and a **Show built-in preview** button, and marks the plugin **Error** in **Settings → Plugins**. Remove the `error(...)` line and save again—auto-reload recovers it immediately.
@@ -233,7 +233,7 @@ section = "Display"
 type = "bool"
 ```
 
-Save `manifest.toml` and check **Settings → Plugins → CSV Inspector**:
+Save `manifest.toml` and check **Settings → Plugins → CSV Inspector**. The manifest now asks for `clipboard`, which you have not allowed yet, so Strata switches the plugin off and marks it **New permissions**. Turn it on again to allow it. The same happens whenever a manifest asks for more than you allowed: a new capability, another program or socket, or a wider process scope.
 
 - `delimiter` (3 options) automatically renders as a native segmented control under **Parsing**.
 - `rows_per_page` (`min = 5`, `max = 50`) automatically renders as a slider paired with a numeric input under **Display**.
@@ -755,7 +755,7 @@ Save both files and try your upgraded plugin in Strata:
 
 ## Step 6: Beyond previews — Annotations & Sidebar plugins
 
-Preview plugins are only one of three plugin kinds. Both directory annotations and sidebar sections use the exact same folder layout, `manifest.toml`, `[[settings_schema]]`, and auto-reload loop.
+Preview plugins are only one of three plugin kinds. Both directory annotations and sidebar sections use the exact same folder layout, `manifest.toml`, `[[settings_schema]]`, and auto-reload loop. Like every plugin you add, each one runs only after you turn it on in **Settings → Plugins**.
 
 ### Recipe A: Directory annotations plugin (`api_version >= 2`)
 
@@ -935,7 +935,7 @@ return M
 If your plugin needs an external decoder or CLI tool (for example `jq`, `exiftool`, `openssl`, `magick`, or `git`):
 
 1. Add `"process"` to `capabilities` in `manifest.toml`.
-2. Add a `[process]` allowlist restricting which programs can run:
+2. Add a `[process]` allowlist naming every program the plugin may run. It is required: a manifest with the `process` capability and no program list is refused.
 
    ```toml
    [process]

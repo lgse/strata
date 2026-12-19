@@ -29,6 +29,8 @@ use crate::{
     },
 };
 
+mod consent;
+
 const PLUGIN_SETTINGS_BTN_KEY: &str = "preview-plugin-settings";
 
 const MODULE: &str = "settings_dialog::plugins::tests";

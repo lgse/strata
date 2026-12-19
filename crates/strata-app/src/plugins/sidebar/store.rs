@@ -156,8 +156,7 @@ fn is_active_sidebar_plugin(desc: &PluginDescriptor, config: &PluginsConfig) -> 
     {
         return false;
     }
-    let is_bundled = matches!(desc.source, PluginSource::Bundled);
-    config.effective_enabled(&desc.manifest.id, is_bundled, desc.manifest.default_enabled)
+    crate::plugins::descriptors::enabled_in(config, desc)
 }
 
 fn find_section_update<'a>(

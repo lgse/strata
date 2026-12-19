@@ -11,7 +11,28 @@ use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 
-use strata_plugin_ir::{PluginDescriptor, PluginHealth};
+use strata_desktop::settings::plugins::{PluginOrigin, PluginsConfig};
+use strata_plugin_ir::{PluginDescriptor, PluginHealth, PluginSource};
+
+/// Whether `plugins.toml` lets `desc` run: a bundled plugin by its manifest's default, a user
+/// plugin only once the user has allowed everything its manifest asks for.
+pub(crate) fn enabled_in(config: &PluginsConfig, desc: &PluginDescriptor) -> bool {
+    let id = &desc.manifest.id;
+    match desc.source {
+        PluginSource::Bundled => config.effective_enabled(
+            id,
+            PluginOrigin::Bundled {
+                default_enabled: desc.manifest.default_enabled,
+            },
+        ),
+        PluginSource::User => config.effective_enabled(
+            id,
+            PluginOrigin::User {
+                permissions: &desc.manifest.permissions(),
+            },
+        ),
+    }
+}
 
 struct DescriptorSnapshots {
     preview: Vec<PluginDescriptor>,
@@ -26,19 +47,16 @@ pub(crate) struct DescriptorStore {
 }
 
 impl DescriptorStore {
-    pub(crate) fn new(
-        preview: Vec<PluginDescriptor>,
-        annotations: Vec<PluginDescriptor>,
-        sidebar: Vec<PluginDescriptor>,
-    ) -> Self {
-        let initial = Arc::new(merge_descriptors(&preview, &annotations, &sidebar));
+    /// A store that lists nothing: each worker fills its own slice once it has discovered its
+    /// plugins, and until then a reader sees no plugins rather than waiting for one.
+    pub(crate) fn empty() -> Self {
         Self {
             inner: Mutex::new(DescriptorSnapshots {
-                preview,
-                annotations,
-                sidebar,
+                preview: Vec::new(),
+                annotations: Vec::new(),
+                sidebar: Vec::new(),
             }),
-            merged: RwLock::new(initial),
+            merged: RwLock::new(Arc::new(Vec::new())),
             revision: AtomicU64::new(1),
         }
     }

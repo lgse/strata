@@ -97,6 +97,9 @@ fn store_orders_by_priority_desc_then_id_and_caps_globally() {
         ));
     }
     let mut cfg = PluginsConfig::default();
+    for desc in &descriptors {
+        cfg.set_enabled(&desc.manifest.id, true, desc.manifest.permissions());
+    }
     cfg.set_sidebar_section_collapsed("acme.p3", "a".to_owned(), false);
 
     assert!(store.recompose(&descriptors, &cfg, true));
@@ -127,6 +130,11 @@ fn store_applies_snapshot_and_clears_disabled_plugin() {
         true,
     );
     let mut cfg = PluginsConfig::default();
+    assert!(
+        !store.recompose(std::slice::from_ref(&desc), &cfg, true),
+        "a user plugin nobody turned on shows no section"
+    );
+    cfg.set_enabled("acme.net", true, desc.manifest.permissions());
     store.upsert_snapshot(
         "acme.net".to_owned(),
         SidebarSnapshot {
@@ -152,7 +160,7 @@ fn store_applies_snapshot_and_clears_disabled_plugin() {
     assert_eq!(store.sections()[0].items.len(), 1);
     assert_eq!(store.sections()[0].items[0].id, "host1");
 
-    cfg.set_enabled("acme.net", false);
+    cfg.set_enabled("acme.net", false, Default::default());
     assert!(store.recompose(&[desc], &cfg, true));
     assert!(store.sections().is_empty());
 }

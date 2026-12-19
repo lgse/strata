@@ -36,7 +36,8 @@ Every `manifest.toml` **must** declare `api_version` as a positive integer withi
   - Existing `api_version = 1` preview and `api_version = 2` annotation plugins continue to load unchanged. Note that `[process]` is gated on `"process"` in `capabilities` (not on `api_version`), and `type = "color"` in `[[settings_schema]]` is accepted across all supported API versions.
 - **Compatibility & error isolation:** A missing `api_version` fails TOML parsing; an unsupported integer fails semantic validation with the supported range (`1..=3`). Only the offending plugin transitions to `PluginHealth::Error` (recorded by the preview worker under its directory basename with `version = "0.0.0"`, `api_version = 0`) so it remains visible for inspection in **Settings → Plugins** without blocking other plugins.
 - **Forward feature detection:** Plugins can inspect `strata.api_version` at runtime before relying on features introduced in newer revisions.
-- **Global plugin switch:** `Preferences::plugins_enabled` in `settings.toml` (default `true`, toggled in **Settings → Plugins → Enable plugins**) globally enables or disables **preview, annotation, and sidebar** plugins live across all windows.
+- **Global plugin switch:** `Preferences::plugins_enabled` in `settings.toml` (default `true`, toggled in **Settings → Plugins → Enable plugins**) globally enables or disables **preview, annotation, and sidebar** plugins live across all windows. While it is off no plugin code runs (no entry script, hook, or timer): installed plugins stay listed in **Settings → Plugins** from their manifests with `Disabled` health, and turning the switch on loads them without a restart.
+- **Startup loading:** Each worker discovers and loads its own plugins on its thread after Strata starts, so a slow entry script or plugin directory never delays the first window. Until a worker has published its plugins, Strata behaves as if none of that kind were installed: a preview uses the built-in viewer and reloads once a matching plugin arrives, and plugin columns, badges, and sidebar sections appear when their worker is ready.
 
 ### Discovery paths & override precedence
 
@@ -45,7 +46,7 @@ Strata discovers plugins as direct subdirectories containing a `manifest.toml` f
 | Source | Default Enabled | Search Locations (in scan order) |
 | --- | --- | --- |
 | **Bundled** (`PluginSource::Bundled`) | `manifest.default_enabled` (default `false`; `true` for `strata.git-status` and `strata.tailscale-sftp`) | 1. `STRATA_BUNDLED_PLUGINS_DIR` (colon-separated path list, if set)<br>2. Executable-relative `../share/strata/plugins`<br>3. In a development build only, up to 4 ancestor directories of the executable containing `data/plugins` (a source checkout)<br>4. `$XDG_DATA_DIRS/strata/plugins` (`XDG_DATA_DIRS` defaults to `/usr/local/share:/usr/share` when unset or empty)<br>Relative entries in either variable are ignored. |
-| **User** (`PluginSource::User`) | `true` (`default_enabled` ignored) | `$XDG_CONFIG_HOME/strata/plugins` (typically `~/.config/strata/plugins`) |
+| **User** (`PluginSource::User`) | `false` (`default_enabled` ignored): off until the user turns it on, see [Consent for user plugins](#consent-for-user-plugins) | `$XDG_CONFIG_HOME/strata/plugins` (typically `~/.config/strata/plugins`) |
 
 Within each existing root directory, subdirectories are scanned in lexicographical order. All bundled roots are scanned before the user root.
 
@@ -53,6 +54,23 @@ Within each existing root directory, subdirectories are scanned in lexicographic
   - A **User** plugin always overrides a **Bundled** plugin with the same `manifest.id`; a bundled plugin never overrides a user plugin.
   - Among multiple bundled roots, **later-scanned roots replace earlier-scanned roots** when the same `manifest.id` appears in more than one bundled root (note that because `STRATA_BUNDLED_PLUGINS_DIR` is scanned first, a duplicate `id` present in a later root such as `../share/strata/plugins` or `$XDG_DATA_DIRS/strata/plugins` will win over it unless those directories do not contain that ID).
 - **Per-plugin persistence:** Enable state, `override_builtin`, schema setting overrides, List column layout overrides, and sidebar section collapse states are persisted separately from `settings.toml` in `$XDG_CONFIG_HOME/strata/plugins.toml`.
+
+### Consent for user plugins
+
+A user plugin runs no code until the user turns it on in **Settings → Plugins**. Its row lists what its manifest asks for before the switch is flipped: capabilities, the programs and mount scope of `[process]`, and the sockets and request paths of `[unix_http]`.
+
+Turning the plugin on records that list under `granted` in `plugins.toml`:
+
+| Entry | Meaning |
+| --- | --- |
+| `run` | Running the plugin at all. Always recorded, so the switch of a bundled plugin, which records nothing, never covers a user plugin that takes its id. |
+| `clipboard`, `fs`, `process`, `timer`, `unix_http` | A declared capability. |
+| `process:<program>` | A program in `[process].allowed_programs`. |
+| `process-scope:directory`, `process-scope:ancestor_root` | A `[process].scope` wider than `active_file`. |
+| `process-root:<marker>` | An `[annotations].ancestor_markers` entry when the scope is `ancestor_root`, since it picks the directory that is mounted. |
+| `unix-socket:<path>`, `unix-path:<path>` | An entry of `[unix_http].allowed_sockets` or `allowed_paths`. |
+
+Whenever the plugin is loaded or hot-reloaded, its manifest is compared with the record. A manifest that asks for an entry the record lacks leaves the plugin off, marked **New permissions**, until the user turns it on again; one that asks for less keeps running. Bundled plugins ship with Strata and are not subject to this.
 
 ### Portal file chooser behavior
 
@@ -90,6 +108,8 @@ Annotation plugins declaring `watch_root_paths` are invalidated by a dedicated n
 
 ### Top-level fields
 
+A key the schema does not define, at the top level or inside a table such as `[process]` or `[unix_http]`, is a manifest error: a misspelt restriction never falls back to its permissive default. `[defaults]` is the exception, since its keys are the plugin's own.
+
 | Field | Type | Required | Default | Validation & Notes |
 | --- | --- | --- | --- | --- |
 | `id` | `string` | Yes | — | Non-empty ASCII matching `[A-Za-z0-9._-]`; cannot be `"."` or `".."`. |
@@ -103,7 +123,7 @@ Annotation plugins declaring `watch_root_paths` are invalidated by a dedicated n
 | `capabilities` | `string[]` | No | `[]` | Requested host capabilities (see table below). |
 | `[preview]` | `table` | If `"preview"` in `kinds` | `none` | File matching rules and precedence metadata. |
 | `[annotations]` | `table` | Required for `M.annotate_directory` to run *(not rejected by parser if omitted)* | `none` | Directory marker matching, watch paths, exclusion setting, and declarative List view columns. Include at least an empty `[annotations]` table on `"annotations"` plugins. |
-| `[process]` | `table` | No | `none` | Subprocess mount scope and command allowlist (rejected unless `"process"` is in `capabilities`). |
+| `[process]` | `table` | If `"process"` in `capabilities` | `none` | Subprocess mount scope and the programs the plugin may run (rejected unless `"process"` is in `capabilities`). |
 | `[sidebar]` | `table` | If `"sidebar"` in `kinds` | `none` | Sidebar section declarations, ordering priority, and optional polling interval (`api_version >= 3`; rejected if `"sidebar"` is not in `kinds`). |
 | `[unix_http]` | `table` | If `"unix_http"` in `capabilities` | `none` | Allowlisted Unix domain sockets and HTTP GET paths (`api_version >= 3`; rejected if `"unix_http"` is not in `capabilities`). |
 | `[defaults]` | `table` | No | `{}` | Default configuration values merged beneath user overrides in `plugins.toml`. Top-level `color` schema defaults are validated as `""` or `#RRGGBB` (`#RRGGBBAA` when `alpha = true`). |
@@ -116,7 +136,7 @@ Reading the currently previewed file via `strata.file.*` is automatically scoped
 | Capability | Accepted Alias | Unlocks |
 | --- | --- | --- |
 | `"clipboard"` | `"Clipboard"` | `strata.clipboard.copy`, sidebar `copy_text` actions, and `SidebarActionResult.copy_text` |
-| `"fs"` | `"Fs"` | Read-only `strata.fs.*` and unrestricted `ImageSource::Path` decoding |
+| `"fs"` | `"Fs"` | Read-only `strata.fs.*` and `ImageSource::Path` decoding, both limited to the folders in [`strata.fs`](#stratafs-read-only) |
 | `"process"` | `"Process"` | `strata.process.run` (always jailed inside `bwrap`) |
 | `"timer"` | `"Timer"` | `strata.timer.after_ms` and `strata.timer.cancel` (preview worker only) |
 | `"unix_http"` | `"UnixHttp"` | Read-only `strata.unix_http.get` over `[unix_http]` allowlisted local sockets (`api_version >= 3`) |
@@ -165,12 +185,12 @@ Configuration for `"annotations"` plugins (`api_version >= 2`). Although manifes
 
 ### `[process]` policy
 
-Requires `"process"` in `capabilities` (rejected if absent). Controls the read-only `bwrap` mount scope and optional program allowlist for `strata.process.run`.
+Required whenever `"process"` is in `capabilities`, and rejected without it. Controls the read-only `bwrap` mount scope and names the only programs `strata.process.run` may start.
 
 | Field | Type | Default | Validation & Semantics |
 | --- | --- | --- | --- |
 | `scope` | `"active_file" \| "directory" \| "ancestor_root"` | `"active_file"` | `"active_file"` binds only the previewed file at `/input/<sanitized_name>`; `"directory"` binds the active directory read-only at `/workspace`; `"ancestor_root"` binds `scope_root` read-only at `/workspace` (requires non-empty `[annotations].ancestor_markers`). **Per-worker behavior:** the preview worker always enforces `active_file`; the annotator worker honors `directory`, `ancestor_root` (requires a non-`nil` `scope_root` for the directory), and `active_file` (runs with no host file or `/workspace` mounted); the sidebar worker never binds a `[process]` policy (`strata.process.run` is unavailable in sidebar hooks). |
-| `allowed_programs` | `string[]` | `[]` | Up to `8` (`MAX_ALLOWED_PROGRAMS`) single command names matching `[A-Za-z0-9._+-]` (cannot be `.` or `..`). When non-empty, `strata.process.run` rejects any program not listed. |
+| `allowed_programs` | `string[]` | *(required)* | `1..=8` (`MAX_ALLOWED_PROGRAMS`) single command names matching `[A-Za-z0-9._+-]` (cannot be `.` or `..`). `strata.process.run` rejects any program not listed; an empty or missing list is a manifest error, not permission to run anything. |
 
 ### `[sidebar]` & `[[sidebar.sections]]` (`api_version >= 3`)
 
@@ -198,7 +218,7 @@ Required whenever `"unix_http"` is declared in `capabilities` (and rejected othe
 
 | Field | Type | Validation & Semantics |
 | --- | --- | --- |
-| `allowed_sockets` | `string[]` | `1..=8` (`MAX_ALLOWED_UNIX_SOCKETS`) clean absolute POSIX socket paths, each `1..=107` bytes (`MAX_UNIX_HTTP_SOCKET_BYTES`). Rejects leading `@` (abstract sockets), NUL, whitespace, control chars, `\`, `.` / `..`, `//`, trailing `/`, reserved system roots (`/proc`, `/dev`, `/sys`, `/etc`, `/usr`, `/bin`, `/lib`, `/lib64`, `/boot`, `/root`), and sensitive desktop/session IPC components (`bus`, `pulse`, `gnupg`, `keyring`, `gcr`, `at-spi*`, `wayland-*`, `pipewire-*`, `ssh-agent*`). |
+| `allowed_sockets` | `string[]` | `1..=8` (`MAX_ALLOWED_UNIX_SOCKETS`) clean absolute POSIX socket paths, each `1..=107` bytes (`MAX_UNIX_HTTP_SOCKET_BYTES`). Rejects leading `@` (abstract sockets), NUL, whitespace, control chars, `\`, `.` / `..`, `//`, trailing `/`, reserved system roots (`/proc`, `/dev`, `/sys`, `/etc`, `/usr`, `/bin`, `/lib`, `/lib64`, `/boot`, `/root`), and sockets of the session and of privileged daemons, by path component: `bus`, `dbus`, `systemd`, `pulse`, `gnupg`, `keyring`, `gcr`, `.X11-unix`, `snapd.socket`, `snapd-snap.socket`, and anything starting with `at-spi`, `wayland-`, `pipewire-`, `ssh-`, `docker`, `podman`, `containerd`, `crio`, `libvirt`, `lxd`, or `incus`. |
 | `allowed_paths` | `string[]` | `1..=16` (`MAX_ALLOWED_UNIX_HTTP_PATHS`) exact HTTP GET request paths, each starting with `/`, `<= 256` bytes (`MAX_UNIX_HTTP_PATH_BYTES`), printable ASCII (`0x21..=0x7e`) without whitespace, NUL, CR, LF, `?`, `#`, `%`, `\`, `//`, `/./`, trailing `/.`, `/../`, or trailing `/..`. |
 
 ### `[[settings_schema]]` & `plugins.toml` storage
@@ -235,6 +255,7 @@ User overrides are atomically persisted to `$XDG_CONFIG_HOME/strata/plugins.toml
 ```toml
 [plugins."acme.asset-preview"]
 enabled = true
+granted = ["clipboard", "process", "process:exiftool", "run"]
 override_builtin = true
 
 [plugins."acme.asset-preview".settings]
@@ -530,7 +551,7 @@ Every `path`-based image (in both Tier 1 `SimpleImage` and Tier 2 `ui.image` / `
 1. Empty paths and paths containing NUL (`\0`) are rejected.
 2. The path is canonicalized (`fs::canonicalize`).
 3. Access is allowed **only if at least one** condition holds:
-   - The plugin declares `"fs"` in `manifest.toml` `capabilities`, **or**
+   - The plugin declares `"fs"` in `manifest.toml` `capabilities` and the canonical path lies in the folder of the **active preview file**, **or**
    - The canonical path equals the canonical **active preview file**, **or**
    - The canonical path lies inside the plugin's own canonical **plugin directory** (allowing bundled plugin assets without `"fs"`).
 4. The file is opened with `O_NONBLOCK` and checked via open-FD `metadata().is_file()` to reject FIFOs, devices, and directories without blocking or TOCTOU races.
@@ -819,11 +840,12 @@ Missing capabilities raise a Luau runtime error:
 ### `strata.fs` (read-only)
 
 - **Capability:** `"fs"`
-- All paths must be non-empty and contain no NUL (`\0`) bytes. File reads open with `O_NONBLOCK` and reject non-regular files (FIFOs, named pipes, devices, directories) so plugins cannot hang the worker thread.
+- **Readable folders:** the plugin's own directory, plus the folder the running hook is about: the folder of the active preview file in a preview hook, or the directory passed to `M.annotate_directory` while that call runs. A sidebar hook reads the plugin's own directory only. Any other path raises `denied`, whether or not it exists, and so does a path that leaves a readable folder through `..` or a symbolic link.
+- All paths must be absolute, non-empty and contain no NUL (`\0`) bytes. File reads open with `O_NONBLOCK` and reject non-regular files (FIFOs, named pipes, devices, directories) so plugins cannot hang the worker thread.
 
 | Function | Arguments & Defaults | Return | Caps & Behavior |
 | --- | --- | --- | --- |
-| `strata.fs.exists(path)` | `path: string` | `boolean` | Returns `true` if `path` exists. |
+| `strata.fs.exists(path)` | `path: string` | `boolean` | Returns `true` if `path` exists in a readable folder. |
 | `strata.fs.read_text(path, max_bytes?)` | `max_bytes` default `1 MiB` | `string` | Hard cap `4 MiB` (4,194,304 B). Trims incomplete UTF-8 tail at limit; lossy UTF-8 decode. |
 | `strata.fs.read_bytes(path, offset?, len?)` | `offset` default `0`; `len` default `64 KiB` | `buffer` | Hard cap `4 MiB` (4,194,304 B). Returns raw bytes as a Luau `buffer`. |
 | `strata.fs.list_dir(path)` | `path: string` | `FsEntry[]` | Capped at `MAX_LIST_DIR_ENTRIES = 2,048` entries, sorted lexicographically by `name`. |
@@ -874,7 +896,7 @@ Subprocesses cannot supply arbitrary environment variables. During `M.annotate_d
   - Read-only system runtime root (`--ro-bind` of `/usr`, or `STRATA_SANDBOX_ROOT` under `/usr`, `/nix/store`, `/gnu/store`), plus `--ro-bind-try` for `/lib`, `/lib64`, `/bin`, `/etc/fonts`, `/etc/ssl`, `/etc/ld.so.cache`, and `/var/cache/fontconfig`.
   - **`active_file` scope:** Read-only bind of the single active preview file (regular files only) at `/input/<sanitized_filename>` (non-`[A-Za-z0-9._-]` replaced with `_`, leading `.` stripped, fallback `"file"`, max 128 chars preserving `<= 16`-char extension).
   - **`directory` / `ancestor_root` scope:** Read-only bind of the validated root at `/workspace`, `--chdir` to `/workspace` or `/workspace/<cwd_rel>` (verified to remain inside the canonical root), plus any host-validated read-only extra binds (such as `/gitdir` and `/git-common` for Git worktrees/submodules).
-- **`prlimit` caps** (when `prlimit` is present at `STRATA_SANDBOX_PRLIMIT` / `/usr/bin/prlimit`): address space `--as=2 GiB`, CPU `--cpu=10`, file size `--fsize=64 MiB`.
+- **`prlimit` caps** (`STRATA_SANDBOX_PRLIMIT`, default `/usr/bin/prlimit`; without it `strata.process.run` fails as sandbox-unavailable and the program does not run): address space `--as=2 GiB`, CPU `--cpu=10`, file size `--fsize=64 MiB`.
 - **Stream capture & termination:** Stdout and stderr are each capped at **8 MiB** (`DEFAULT_PLUGIN_OUTPUT_BYTES`; hard max `16 MiB` in `strata-preview`). Each child runs in its own process group (`process_group(0)`); timeout or cancellation kills the entire process group with `SIGKILL`.
 
 ```lua

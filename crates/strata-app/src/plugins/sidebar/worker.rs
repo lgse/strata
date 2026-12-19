@@ -7,7 +7,7 @@
 //! periodic refresh scheduling paused while no windows are open, focus cooldown throttling,
 //! and cooperative cancellation via [`SidebarCancel`].
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
@@ -179,6 +179,7 @@ pub(crate) enum SidebarCmd {
     SetEnabled {
         plugin_id: String,
         enabled: bool,
+        granted: BTreeSet<String>,
         epoch: u64,
     },
     SetSetting {
@@ -190,6 +191,9 @@ pub(crate) enum SidebarCmd {
         plugin_id: String,
         epoch: u64,
     },
+    /// Answered once every command sent before it has been handled.
+    #[cfg(test)]
+    Barrier(Sender<()>),
     Shutdown,
 }
 
@@ -216,7 +220,6 @@ pub(crate) enum SidebarEvent {
 
 pub(crate) struct SidebarInit {
     pub(crate) service_id: u64,
-    pub(crate) manager: PluginManager,
     pub(crate) bridge: Arc<StrataHostBridge>,
     pub(crate) descriptors: Arc<DescriptorStore>,
     pub(crate) cancel: Arc<SidebarCancel>,
@@ -235,6 +238,7 @@ pub(crate) fn spawn_sidebar_worker(
         .name("strata-luau-sidebar".to_owned())
         .spawn(move || {
             let mut worker = SidebarWorker::new(init);
+            worker.discover_initial();
             worker.run(rx);
         })
         .inspect_err(|err| tracing::warn!(%err, "failed to spawn Luau sidebar worker thread"))
@@ -242,10 +246,13 @@ pub(crate) fn spawn_sidebar_worker(
     (tx, handle)
 }
 
-pub(crate) fn build_sidebar_manager(bridge: &Arc<StrataHostBridge>) -> PluginManager {
+/// A manager for sidebar plugins. With plugins switched off globally it only lists manifests, so
+/// no entry script and no hook of any plugin runs.
+fn sidebar_manager(bridge: &Arc<StrataHostBridge>, globally_enabled: bool) -> PluginManager {
     PluginManager::new(Arc::clone(bridge) as Arc<dyn strata_luau::PluginHostBridge>)
         .with_sidebar_budget(SIDEBAR_INTERRUPT_BUDGET)
         .with_sidebar_wall_clock_budget(SIDEBAR_WALL_CLOCK_BUDGET)
+        .with_manifests_only(!globally_enabled)
 }
 
 #[derive(Clone, Debug)]
@@ -291,9 +298,9 @@ struct SidebarWorker {
 impl SidebarWorker {
     fn new(init: SidebarInit) -> Self {
         init.bridge.set_clipboard_allowed(false);
-        let mut worker = Self {
+        Self {
             service_id: init.service_id,
-            manager: init.manager,
+            manager: sidebar_manager(&init.bridge, init.globally_enabled),
             bridge: init.bridge,
             descriptors: init.descriptors,
             cancel: init.cancel,
@@ -306,9 +313,18 @@ impl SidebarWorker {
             queue: VecDeque::new(),
             last_focus_refresh: None,
             deliver: init.deliver,
-        };
-        worker.rebuild_schedules(false);
-        worker
+        }
+    }
+
+    /// The worker's first job, on its own thread. The service lists no sidebar plugin until this
+    /// has published, so starting the service waits for no plugin directory and no entry script.
+    fn discover_initial(&mut self) {
+        self.load_all();
+        if self.manager.descriptors().is_empty() {
+            return;
+        }
+        self.publish_descriptors();
+        self.announce_health();
     }
 
     fn run(&mut self, rx: Receiver<SidebarCmd>) {
@@ -422,10 +438,11 @@ impl SidebarWorker {
             SidebarCmd::SetEnabled {
                 plugin_id,
                 enabled,
+                granted,
                 epoch,
             } => {
                 self.note_epoch(epoch);
-                self.handle_set_enabled(&plugin_id, enabled);
+                self.handle_set_enabled(&plugin_id, enabled, granted);
             }
             SidebarCmd::SetSetting {
                 plugin_id,
@@ -439,20 +456,29 @@ impl SidebarWorker {
                 self.note_epoch(epoch);
                 self.handle_reset_settings(&plugin_id);
             }
+            #[cfg(test)]
+            SidebarCmd::Barrier(reply) => {
+                let _ = reply.send(());
+            }
             SidebarCmd::Shutdown => {}
         }
     }
 
+    /// Switching plugins off drops every VM and keeps the manifests listed; switching them back
+    /// on runs the entry scripts again. Off is reported by a wake alone: a `PluginChange` heard
+    /// while plugins are off makes a window that shows a plugin preview replace it a second time.
     fn handle_set_globally_enabled(&mut self, enabled: bool) {
-        self.globally_enabled = enabled;
-        if !enabled {
-            self.queue.clear();
-            for sched in self.schedules.values_mut() {
-                sched.last_refreshed = None;
-                sched.next_due = None;
-            }
+        if self.globally_enabled == enabled {
             return;
         }
+        self.globally_enabled = enabled;
+        self.load_all();
+        self.publish_descriptors();
+        if !enabled {
+            self.emit(SidebarEvent::Wake);
+            return;
+        }
+        self.announce_health();
         if self.active_windows > 0 {
             self.enqueue_all_active(SidebarRefreshTrigger::Startup, true);
         }
@@ -528,7 +554,15 @@ impl SidebarWorker {
     }
 
     fn rediscover_all(&mut self) {
-        let mut fresh = build_sidebar_manager(&self.bridge);
+        self.load_all();
+        self.publish_descriptors();
+        if self.globally_enabled && self.active_windows > 0 {
+            self.enqueue_all_active(SidebarRefreshTrigger::ConfigChange, true);
+        }
+    }
+
+    fn load_all(&mut self) {
+        let mut fresh = sidebar_manager(&self.bridge, self.globally_enabled);
         let opts = load_options_from_config(&self.config);
         for err in fresh.discover_dirs_for_kind(Some(PluginKind::Sidebar), &self.roots, &opts) {
             tracing::warn!(%err, "sidebar plugin discovery issue");
@@ -536,9 +570,16 @@ impl SidebarWorker {
         self.manager = fresh;
         self.queue.clear();
         self.rebuild_schedules(true);
-        self.publish_descriptors();
-        if self.globally_enabled && self.active_windows > 0 {
-            self.enqueue_all_active(SidebarRefreshTrigger::ConfigChange, true);
+    }
+
+    /// Reports every plugin this worker holds once it has loaded them unasked: on its first
+    /// discovery and when plugins are switched on. The preview worker reports `ReloadedAll`
+    /// itself, and a second one from here would reload an open plugin preview again.
+    fn announce_health(&self) {
+        for desc in self.manager.descriptors() {
+            self.emit(SidebarEvent::Change(PluginChange::HealthChanged {
+                plugin_id: desc.manifest.id,
+            }));
         }
     }
 
@@ -599,10 +640,13 @@ impl SidebarWorker {
         }
     }
 
-    fn handle_set_enabled(&mut self, plugin_id: &str, enabled: bool) {
-        self.config.set_enabled(plugin_id, enabled);
+    fn handle_set_enabled(&mut self, plugin_id: &str, enabled: bool, granted: BTreeSet<String>) {
+        self.config.set_enabled(plugin_id, enabled, granted.clone());
         let sidebar_only = self.is_sidebar_only_plugin(plugin_id);
-        match self.manager.set_enabled(plugin_id, enabled) {
+        match self
+            .manager
+            .set_enabled_with_consent(plugin_id, enabled, granted)
+        {
             Ok(()) => {
                 self.rebuild_schedules(false);
                 self.publish_descriptors();

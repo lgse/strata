@@ -11,7 +11,8 @@ use strata_plugin_ir::{
 };
 
 use crate::error::{HostError, HostResult};
-use crate::host_bridge::{PluginHostBridge, ProcessRunRequest, UnixHttpGetRequest};
+use crate::fs_scope::FsScope;
+use crate::host_bridge::{FsStat, PluginHostBridge, ProcessRunRequest, UnixHttpGetRequest};
 use crate::json_decode::{MAX_JSON_INPUT_BYTES, decode_json_to_lua};
 use crate::runtime::InterruptBudget;
 use crate::runtime::budget::AbortReason;
@@ -142,6 +143,7 @@ pub(crate) struct ApiContext {
     pub capabilities: Arc<HashSet<Capability>>,
     pub config: Arc<Mutex<serde_json::Map<String, serde_json::Value>>>,
     pub active_file: Arc<Mutex<Option<PreviewFileInfo>>>,
+    pub fs_scope: Arc<FsScope>,
     pub process_run_limit: Arc<ProcessRunLimiter>,
     pub unix_http_limit: Arc<UnixHttpLimiter>,
     pub host: Arc<dyn PluginHostBridge>,
@@ -449,7 +451,10 @@ fn build_fs_table(lua: &Lua, ctx: &ApiContext) -> mlua::Result<Table> {
         "exists",
         lua.create_function(move |_, path: String| {
             c.require_cap(Capability::Fs, "strata.fs.exists")?;
-            c.call_host(|| c.host.fs_exists(&c.plugin_id, &path))
+            c.call_host(|| match c.fs_scope.resolve(&path)? {
+                Some(path) => c.host.fs_exists(&c.plugin_id, &path),
+                None => Ok(false),
+            })
         })?,
     )?;
 
@@ -459,7 +464,10 @@ fn build_fs_table(lua: &Lua, ctx: &ApiContext) -> mlua::Result<Table> {
         lua.create_function(move |_, (path, max_bytes): (String, Option<usize>)| {
             c.require_cap(Capability::Fs, "strata.fs.read_text")?;
             let limit = clamp_bytes(max_bytes, DEFAULT_TEXT_LIMIT);
-            c.call_host(|| c.host.fs_read_text(&c.plugin_id, &path, limit))
+            c.call_host(|| {
+                let path = c.fs_scope.existing(&path)?;
+                c.host.fs_read_text(&c.plugin_id, &path, limit)
+            })
         })?,
     )?;
 
@@ -471,8 +479,10 @@ fn build_fs_table(lua: &Lua, ctx: &ApiContext) -> mlua::Result<Table> {
                 c.require_cap(Capability::Fs, "strata.fs.read_bytes")?;
                 let off = offset.unwrap_or(0);
                 let count = clamp_bytes(len, DEFAULT_READ_BYTES);
-                let bytes =
-                    c.call_host(|| c.host.fs_read_bytes(&c.plugin_id, &path, off, count))?;
+                let bytes = c.call_host(|| {
+                    let path = c.fs_scope.existing(&path)?;
+                    c.host.fs_read_bytes(&c.plugin_id, &path, off, count)
+                })?;
                 lua.create_buffer(&bytes)
             },
         )?,
@@ -483,7 +493,10 @@ fn build_fs_table(lua: &Lua, ctx: &ApiContext) -> mlua::Result<Table> {
         "list_dir",
         lua.create_function(move |lua, path: String| {
             c.require_cap(Capability::Fs, "strata.fs.list_dir")?;
-            let entries = c.call_host(|| c.host.fs_list_dir(&c.plugin_id, &path))?;
+            let entries = c.call_host(|| {
+                let path = c.fs_scope.existing(&path)?;
+                c.host.fs_list_dir(&c.plugin_id, &path)
+            })?;
             to_lua_value(lua, &entries)
         })?,
     )?;
@@ -493,7 +506,10 @@ fn build_fs_table(lua: &Lua, ctx: &ApiContext) -> mlua::Result<Table> {
         "stat",
         lua.create_function(move |lua, path: String| {
             c.require_cap(Capability::Fs, "strata.fs.stat")?;
-            let stat = c.call_host(|| c.host.fs_stat(&c.plugin_id, &path))?;
+            let stat = c.call_host(|| match c.fs_scope.resolve(&path)? {
+                Some(path) => c.host.fs_stat(&c.plugin_id, &path),
+                None => Ok(FsStat::default()),
+            })?;
             to_lua_value(lua, &stat)
         })?,
     )?;

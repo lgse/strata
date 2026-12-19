@@ -25,8 +25,18 @@ pub(crate) struct PluginAction {
     pub(crate) disable: Option<String>,
     pub(crate) files: Option<BTreeMap<String, String>>,
     pub(crate) enabled: Option<bool>,
+    /// What `plugins.toml` records the user as having allowed a plugin that `add` turns on. A
+    /// user plugin runs only when this covers everything its manifest asks for.
+    #[serde(default)]
+    pub(crate) granted: Vec<String>,
     #[serde(default)]
     pub(crate) settings: BTreeMap<String, Value>,
+}
+
+struct Stored<'a> {
+    enabled: Option<bool>,
+    granted: &'a [String],
+    settings: &'a BTreeMap<String, Value>,
 }
 
 pub(crate) struct PluginPaths<'a> {
@@ -64,7 +74,12 @@ impl PluginStep {
             return run_add(id, files, action, paths.home);
         }
         if let Some(id) = &action.disable {
-            return update_plugins_toml(paths.home, id, Some(false), &BTreeMap::new());
+            let off = Stored {
+                enabled: Some(false),
+                granted: &[],
+                settings: &BTreeMap::new(),
+            };
+            return update_plugins_toml(paths.home, id, &off);
         }
         Err("plugin takes exactly one of enable, add, or disable".to_owned())
     }
@@ -97,8 +112,8 @@ impl PluginAction {
 
     fn check_enable(&self, id: &str) -> Result<(), String> {
         validate_plugin_id(id)?;
-        if self.files.is_some() || self.enabled.is_some() {
-            return Err("plugin enable does not take files or enabled".to_owned());
+        if self.files.is_some() || self.enabled.is_some() || !self.granted.is_empty() {
+            return Err("plugin enable does not take files, enabled, or granted".to_owned());
         }
         validate_settings(&self.settings)
     }
@@ -114,13 +129,17 @@ impl PluginAction {
         for path in files.keys() {
             validate_relative_path(path)?;
         }
+        if !self.granted.is_empty() && self.enabled != Some(true) {
+            return Err("plugin granted needs enabled true".to_owned());
+        }
         validate_settings(&self.settings)
     }
 
     fn check_disable(&self, id: &str) -> Result<(), String> {
         validate_plugin_id(id)?;
-        if self.files.is_some() || self.enabled.is_some() || !self.settings.is_empty() {
-            return Err("plugin disable takes no files, enabled, or settings".to_owned());
+        let empty = self.files.is_none() && self.enabled.is_none() && self.granted.is_empty();
+        if !empty || !self.settings.is_empty() {
+            return Err("plugin disable takes no files, enabled, granted, or settings".to_owned());
         }
         Ok(())
     }
@@ -181,7 +200,12 @@ fn run_enable(
             .map_err(|error| format!("cannot replace {}: {error}", destination.display()))?;
     }
     copy_dir_recursive(&source, &destination)?;
-    update_plugins_toml(paths.home, id, Some(true), settings)
+    let stored = Stored {
+        enabled: Some(true),
+        granted: &[],
+        settings,
+    };
+    update_plugins_toml(paths.home, id, &stored)
 }
 
 fn run_add(
@@ -202,13 +226,15 @@ fn run_add(
         fs::write(&target, contents)
             .map_err(|error| format!("cannot write {}: {error}", target.display()))?;
     }
-    let needs_enable_override = action.enabled == Some(false)
-        || (action.enabled == Some(true) && plugins_toml_has_entry(home, id)?);
-    if needs_enable_override || !action.settings.is_empty() {
-        let enabled_write = needs_enable_override.then_some(action.enabled).flatten();
-        update_plugins_toml(home, id, enabled_write, &action.settings)?;
+    if action.enabled.is_none() && action.settings.is_empty() {
+        return Ok(());
     }
-    Ok(())
+    let stored = Stored {
+        enabled: action.enabled,
+        granted: &action.granted,
+        settings: &action.settings,
+    };
+    update_plugins_toml(home, id, &stored)
 }
 
 fn copy_dir_recursive(source: &Path, destination: &Path) -> Result<(), String> {
@@ -268,30 +294,22 @@ fn read_plugins_table(path: &Path) -> Result<toml::Table, String> {
     toml::from_str(&text).map_err(|error| format!("cannot parse {}: {error}", path.display()))
 }
 
-fn plugins_toml_has_entry(home: &Path, id: &str) -> Result<bool, String> {
-    let root = read_plugins_table(&plugins_toml_path(home))?;
-    Ok(root
-        .get("plugins")
-        .and_then(toml::Value::as_table)
-        .is_some_and(|plugins| plugins.contains_key(id)))
-}
-
-fn update_plugins_toml(
-    home: &Path,
-    id: &str,
-    enabled: Option<bool>,
-    settings: &BTreeMap<String, Value>,
-) -> Result<(), String> {
+fn update_plugins_toml(home: &Path, id: &str, stored: &Stored<'_>) -> Result<(), String> {
     let path = plugins_toml_path(home);
     let mut root = read_plugins_table(&path)?;
     let plugins = ensure_table(&mut root, "plugins")?;
     let entry = ensure_table(plugins, id)?;
-    if let Some(flag) = enabled {
+    if let Some(flag) = stored.enabled {
         entry.insert("enabled".to_owned(), toml::Value::Boolean(flag));
+        entry.remove("granted");
+        if flag && !stored.granted.is_empty() {
+            let granted = stored.granted.iter().cloned().map(toml::Value::String);
+            entry.insert("granted".to_owned(), toml::Value::Array(granted.collect()));
+        }
     }
-    if !settings.is_empty() {
+    if !stored.settings.is_empty() {
         let settings_table = ensure_table(entry, "settings")?;
-        for (key, value) in settings {
+        for (key, value) in stored.settings {
             let converted =
                 json_to_toml(value).map_err(|error| format!("plugin setting {key:?}: {error}"))?;
             settings_table.insert(key.clone(), converted);

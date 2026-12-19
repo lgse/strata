@@ -5,6 +5,7 @@
 pub mod annotate_parse;
 pub mod api;
 pub mod error;
+mod fs_scope;
 pub mod host_bridge;
 pub mod json_decode;
 pub mod runtime;

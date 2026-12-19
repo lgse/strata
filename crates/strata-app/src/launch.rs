@@ -286,7 +286,7 @@ fn open(arguments: Vec<OsString>, service: bool) -> Result<i32, String> {
     leave_launch_folder();
     spawn_stale_portal_refresh();
     let ui = startup::UiThread::claim()?;
-    crate::plugins::ensure_loaded();
+    crate::plugins::start(settings.preferences().plugins_enabled);
     crate::settings_dialog::schedule_rollback_cleanup();
     application::attach(primary);
     if service {
@@ -305,7 +305,7 @@ fn portal() -> Result<(), String> {
     let settings = startup::initialize_process();
     leave_launch_folder();
     let ui = startup::UiThread::claim()?;
-    crate::plugins::ensure_loaded();
+    crate::plugins::start(settings.preferences().plugins_enabled);
     host::portal::run(ui, settings)
 }
 

@@ -161,6 +161,7 @@ fn enable_all_options() -> BTreeMap<String, PluginLoadOptions> {
             id.to_owned(),
             PluginLoadOptions {
                 enabled: Some(true),
+                granted: None,
                 override_builtin: None,
                 config_overrides: Map::new(),
             },

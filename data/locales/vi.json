@@ -1945,5 +1945,6 @@
   "Copy SQL": "Sao chép SQL",
   "Query error": "Lỗi truy vấn",
   "Database contains no user tables or views.": "Cơ sở dữ liệu không chứa bảng hay khung nhìn nào của người dùng.",
-  "No SQL definition available.": "Không có định nghĩa SQL."
+  "No SQL definition available.": "Không có định nghĩa SQL.",
+  "New permissions": "Quyền mới"
 }

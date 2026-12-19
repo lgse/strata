@@ -8,7 +8,7 @@
 //! gitfile validation, and Luau `annotate_directory` calls run exclusively on this thread.
 
 use std::cmp::Reverse;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -163,6 +163,7 @@ pub(crate) enum AnnotatorCmd {
     SetEnabled {
         plugin_id: String,
         enabled: bool,
+        granted: BTreeSet<String>,
     },
     SetSetting {
         plugin_id: String,
@@ -171,6 +172,9 @@ pub(crate) enum AnnotatorCmd {
     ResetSettings {
         plugin_id: String,
     },
+    /// Answered once every command sent before it has been handled.
+    #[cfg(test)]
+    Barrier(Sender<()>),
     WakeScopes,
     Shutdown,
 }
@@ -187,7 +191,6 @@ pub(crate) enum AnnotatorEvent {
 
 pub(crate) struct AnnotatorInit {
     pub(crate) service_id: u64,
-    pub(crate) manager: PluginManager,
     pub(crate) bridge: Arc<StrataHostBridge>,
     pub(crate) descriptors: Arc<DescriptorStore>,
     pub(crate) active_cancel: Arc<ActiveJobCancel>,
@@ -214,6 +217,7 @@ pub(crate) fn spawn_annotator(
         .name("strata-luau-annotator".to_owned())
         .spawn(move || {
             let mut worker = AnnotatorWorker::new(init, scope_watcher);
+            worker.discover_initial();
             worker.run(rx);
         })
         .inspect_err(|err| tracing::warn!(%err, "failed to spawn Luau annotation worker thread"))
@@ -261,7 +265,7 @@ impl AnnotatorWorker {
     fn new(init: AnnotatorInit, scope_watcher: Option<ScopeWatcher>) -> Self {
         Self {
             service_id: init.service_id,
-            manager: init.manager,
+            manager: annotation_manager(&init.bridge, init.globally_enabled),
             bridge: init.bridge,
             descriptors: init.descriptors,
             active_cancel: init.active_cancel,
@@ -280,6 +284,18 @@ impl AnnotatorWorker {
             focus_cooldowns: HashMap::new(),
             deliver: init.deliver,
         }
+    }
+
+    /// The worker's first job, on its own thread. The service lists no annotation plugin until
+    /// this has published, so starting the service waits for no plugin directory and no entry
+    /// script.
+    fn discover_initial(&mut self) {
+        self.load_all();
+        if self.manager.descriptors().is_empty() {
+            return;
+        }
+        self.publish_descriptors();
+        self.announce_health();
     }
 
     fn run(&mut self, rx: Receiver<AnnotatorCmd>) {
@@ -357,14 +373,20 @@ impl AnnotatorWorker {
                 reply,
             } => self.handle_reload_all(roots, config, reply),
             AnnotatorCmd::ReloadPlugin { plugin_id } => self.handle_reload_plugin(&plugin_id),
-            AnnotatorCmd::SetEnabled { plugin_id, enabled } => {
-                self.handle_set_enabled(&plugin_id, enabled);
-            }
+            AnnotatorCmd::SetEnabled {
+                plugin_id,
+                enabled,
+                granted,
+            } => self.handle_set_enabled(&plugin_id, enabled, granted),
             AnnotatorCmd::SetSetting {
                 plugin_id,
                 overrides,
             } => self.handle_update_config(&plugin_id, overrides),
             AnnotatorCmd::ResetSettings { plugin_id } => self.handle_reset_settings(&plugin_id),
+            #[cfg(test)]
+            AnnotatorCmd::Barrier(reply) => {
+                let _ = reply.send(());
+            }
             AnnotatorCmd::WakeScopes | AnnotatorCmd::Shutdown => {}
         }
     }
@@ -506,16 +528,27 @@ impl AnnotatorWorker {
         }
     }
 
+    /// Switching plugins off drops every VM and keeps the manifests listed; switching them back
+    /// on runs the entry scripts again. Off is reported by a wake alone: a `PluginChange` heard
+    /// while plugins are off makes a window that shows a plugin preview replace it a second time.
     fn handle_set_globally_enabled(&mut self, enabled: bool) {
+        if self.globally_enabled == enabled {
+            return;
+        }
         self.globally_enabled = enabled;
+        self.load_all();
+        self.config_rev = self.config_rev.wrapping_add(1);
+        self.cache.clear();
+        self.publish_descriptors();
         if !enabled {
             self.pending_jobs.clear();
             self.pending_dir_changes.clear();
-            self.cache.clear();
             self.epochs.clear();
             self.clear_watches();
+            self.emit(AnnotatorEvent::Wake);
             return;
         }
+        self.announce_health();
         let now = Instant::now();
         let targets = self.visible_targets.clone();
         for loc in targets {
@@ -539,18 +572,33 @@ impl AnnotatorWorker {
     }
 
     fn rediscover_all(&mut self) {
-        self.bridge.clear_all_process_policies();
-        let mut fresh = build_annotation_manager(&self.bridge);
-        let opts = load_options_from_config(&self.config);
-        for err in fresh.discover_dirs_for_kind(Some(PluginKind::Annotations), &self.roots, &opts) {
-            tracing::warn!(%err, "annotation plugin discovery issue");
-        }
-        self.manager = fresh;
+        self.load_all();
         self.config_rev = self.config_rev.wrapping_add(1);
         self.cache.clear();
         self.publish_descriptors();
         self.requeue_all_visible(AnnotateTrigger::ConfigChange);
         self.sync_scope_watcher();
+    }
+
+    fn load_all(&mut self) {
+        self.bridge.clear_all_process_policies();
+        let mut fresh = annotation_manager(&self.bridge, self.globally_enabled);
+        let opts = load_options_from_config(&self.config);
+        for err in fresh.discover_dirs_for_kind(Some(PluginKind::Annotations), &self.roots, &opts) {
+            tracing::warn!(%err, "annotation plugin discovery issue");
+        }
+        self.manager = fresh;
+    }
+
+    /// Reports every plugin this worker holds once it has loaded them unasked: on its first
+    /// discovery and when plugins are switched on. The preview worker reports `ReloadedAll`
+    /// itself, and a second one from here would reload an open plugin preview again.
+    fn announce_health(&self) {
+        for desc in self.manager.descriptors() {
+            self.emit(AnnotatorEvent::Change(PluginChange::HealthChanged {
+                plugin_id: desc.manifest.id,
+            }));
+        }
     }
 
     fn handle_reload_plugin(&mut self, plugin_id: &str) {
@@ -598,9 +646,12 @@ impl AnnotatorWorker {
         }
     }
 
-    fn handle_set_enabled(&mut self, plugin_id: &str, enabled: bool) {
-        self.config.set_enabled(plugin_id, enabled);
-        match self.manager.set_enabled(plugin_id, enabled) {
+    fn handle_set_enabled(&mut self, plugin_id: &str, enabled: bool, granted: BTreeSet<String>) {
+        self.config.set_enabled(plugin_id, enabled, granted.clone());
+        match self
+            .manager
+            .set_enabled_with_consent(plugin_id, enabled, granted)
+        {
             Ok(()) => {
                 self.config_rev = self.config_rev.wrapping_add(1);
                 self.cache.invalidate_plugin(plugin_id);
@@ -1155,10 +1206,13 @@ enum PluginEvalOutcome {
     Failed,
 }
 
-pub(crate) fn build_annotation_manager(bridge: &Arc<StrataHostBridge>) -> PluginManager {
+/// A manager for annotation plugins. With plugins switched off globally it only lists manifests,
+/// so no entry script and no hook of any plugin runs.
+fn annotation_manager(bridge: &Arc<StrataHostBridge>, globally_enabled: bool) -> PluginManager {
     PluginManager::new(Arc::clone(bridge) as Arc<dyn strata_luau::PluginHostBridge>)
         .with_annotate_budget(ANNOTATE_INTERRUPT_BUDGET)
         .with_annotate_wall_clock_budget(ANNOTATE_WALL_CLOCK_BUDGET)
+        .with_manifests_only(!globally_enabled)
 }
 
 fn build_directory_ctx(

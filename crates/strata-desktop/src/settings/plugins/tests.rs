@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     ffi::OsString,
     fs,
     future::Future,
@@ -16,6 +16,17 @@ use serde_json::json;
 
 use super::*;
 use crate::settings::{Preferences, parse_preferences};
+
+const BUNDLED_OFF: PluginOrigin<'static> = PluginOrigin::Bundled {
+    default_enabled: false,
+};
+const BUNDLED_ON: PluginOrigin<'static> = PluginOrigin::Bundled {
+    default_enabled: true,
+};
+
+fn permissions(entries: &[&str]) -> BTreeSet<String> {
+    entries.iter().map(|entry| (*entry).to_owned()).collect()
+}
 
 fn settled<T>(pending: impl Future<Output = T>) -> T {
     writer::settle();
@@ -37,7 +48,12 @@ fn roundtrips_all_setting_types_and_missing_file_defaults() {
     assert_eq!(missing, PluginsConfig::default());
 
     let mut config = PluginsConfig::default();
-    config.set_enabled("strata.font-preview", true);
+    config.set_enabled("strata.font-preview", true, BTreeSet::new());
+    config.set_enabled(
+        "acme.exif",
+        true,
+        permissions(&["process", "process:exiftool"]),
+    );
     config.set_override_builtin("strata.font-preview", false);
     config.set_setting("strata.font-preview", "show_metrics".into(), json!(true));
     config.set_setting("strata.font-preview", "font_size".into(), json!(28));
@@ -186,7 +202,7 @@ fn symlink_safe_atomic_and_queued_saves() {
     symlink(&real_file, &link_path).expect("symlink");
 
     let mut config = PluginsConfig::default();
-    config.set_enabled("strata.cert-preview", true);
+    config.set_enabled("strata.cert-preview", true, BTreeSet::new());
     save_plugins_config(&link_path, &config).expect("save through user symlink");
 
     assert!(
@@ -204,7 +220,7 @@ fn symlink_safe_atomic_and_queued_saves() {
     assert!(
         load_plugins_config(&link_path)
             .expect("reload through link")
-            .effective_enabled("strata.cert-preview", true, false)
+            .effective_enabled("strata.cert-preview", BUNDLED_OFF)
     );
 
     let missing_target = target_dir.join("missing.toml");
@@ -235,17 +251,13 @@ fn symlink_safe_atomic_and_queued_saves() {
 fn effective_defaults_overrides_merged_settings_and_reset() {
     let mut config = PluginsConfig::default();
 
-    assert!(!config.effective_enabled("strata.hex-inspector", true, false));
-    assert!(config.effective_enabled("strata.git-status", true, true));
-    assert!(config.effective_enabled("user.custom", false, false));
-    assert!(config.effective_enabled("user.custom", false, true));
+    assert!(!config.effective_enabled("strata.hex-inspector", BUNDLED_OFF));
+    assert!(config.effective_enabled("strata.git-status", BUNDLED_ON));
 
-    config.set_enabled("strata.hex-inspector", true);
-    config.set_enabled("strata.git-status", false);
-    config.set_enabled("user.custom", false);
-    assert!(config.effective_enabled("strata.hex-inspector", true, false));
-    assert!(!config.effective_enabled("strata.git-status", true, true));
-    assert!(!config.effective_enabled("user.custom", false, true));
+    config.set_enabled("strata.hex-inspector", true, BTreeSet::new());
+    config.set_enabled("strata.git-status", false, BTreeSet::new());
+    assert!(config.effective_enabled("strata.hex-inspector", BUNDLED_OFF));
+    assert!(!config.effective_enabled("strata.git-status", BUNDLED_ON));
 
     assert!(!config.effective_override_builtin("strata.hex-inspector", false));
     assert!(config.effective_override_builtin("strata.hex-inspector", true));
@@ -262,7 +274,7 @@ fn effective_defaults_overrides_merged_settings_and_reset() {
     assert_eq!(merged.get("uppercase_hex"), Some(&json!(true)));
 
     config.reset_plugin_settings("strata.hex-inspector");
-    assert!(config.effective_enabled("strata.hex-inspector", true, false));
+    assert!(config.effective_enabled("strata.hex-inspector", BUNDLED_OFF));
     assert!(config.effective_override_builtin("strata.hex-inspector", false));
     assert_eq!(
         config.merged_settings("strata.hex-inspector", &defaults),
@@ -273,6 +285,54 @@ fn effective_defaults_overrides_merged_settings_and_reset() {
     assert!(config.plugins.contains_key("user.only-settings"));
     config.reset_plugin_settings("user.only-settings");
     assert!(!config.plugins.contains_key("user.only-settings"));
+}
+
+#[test]
+fn a_user_plugin_runs_only_with_what_the_user_allowed() {
+    let shown = permissions(&["process", "process:exiftool"]);
+    let asks_more = permissions(&["process", "process:exiftool", "process:curl"]);
+    let asks_less = permissions(&["process"]);
+    let asks_nothing = BTreeSet::new();
+    let user = |permissions| PluginOrigin::User { permissions };
+    let mut config = PluginsConfig::default();
+
+    assert!(
+        !config.effective_enabled("acme.exif", user(&asks_nothing)),
+        "a plugin that asks for nothing still waits to be turned on"
+    );
+    assert!(!config.awaits_consent("acme.exif", &shown));
+
+    config.set_enabled("acme.exif", true, shown.clone());
+    assert!(config.effective_enabled("acme.exif", user(&shown)));
+    assert!(config.effective_enabled("acme.exif", user(&asks_less)));
+    assert!(!config.effective_enabled("acme.exif", user(&asks_more)));
+    assert!(config.awaits_consent("acme.exif", &asks_more));
+    assert!(!config.awaits_consent("acme.exif", &shown));
+
+    config.set_enabled("acme.exif", false, shown.clone());
+    assert!(!config.effective_enabled("acme.exif", user(&shown)));
+    assert!(!config.awaits_consent("acme.exif", &asks_more));
+    config.set_enabled("acme.exif", true, BTreeSet::new());
+    assert!(
+        !config.effective_enabled("acme.exif", user(&shown)),
+        "turning a plugin off forgets what it was allowed"
+    );
+
+    let hand_edited = parse_plugins_config(
+        r#"
+        [plugins."acme.exif"]
+        enabled = true
+        granted = "process"
+
+        [plugins."acme.mixed"]
+        enabled = true
+        granted = ["process", 7]
+        "#,
+    )
+    .expect("parse");
+    assert!(!hand_edited.effective_enabled("acme.exif", user(&asks_less)));
+    assert!(hand_edited.effective_enabled("acme.mixed", user(&asks_less)));
+    assert!(!hand_edited.effective_enabled("acme.mixed", user(&shown)));
 }
 
 #[test]
@@ -464,6 +524,27 @@ fn paths_and_bundled_discovery_order() {
             xdg_b.join("strata/plugins"),
         ],
         "an installed binary trusts no data/plugins above it"
+    );
+
+    let installed_exe_dir = temp.path().join("prefix/bin");
+    let installed_plugins = temp.path().join("prefix/share/strata/plugins");
+    fs::create_dir_all(&installed_exe_dir).expect("installed exe dir");
+    fs::create_dir_all(&installed_plugins).expect("installed plugins");
+    assert_eq!(
+        bundled_plugins_dirs_from(BundledSearch {
+            env_override: None,
+            exe_path: Some(installed_exe_dir.join("strata")),
+            xdg_data_dirs: None,
+            source_checkout: false,
+        }),
+        vec![
+            installed_plugins
+                .canonicalize()
+                .expect("canonical installed plugins"),
+            PathBuf::from("/usr/local/share/strata/plugins"),
+            PathBuf::from("/usr/share/strata/plugins"),
+        ],
+        "an installed binary reads the plugins installed beside its prefix"
     );
 
     let fallback = bundled_plugins_dirs_from(BundledSearch {

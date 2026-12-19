@@ -1945,5 +1945,6 @@
   "Copy SQL": "SQL’i kopyala",
   "Query error": "Sorgu hatası",
   "Database contains no user tables or views.": "Veritabanında kullanıcı tablosu veya görünümü yok.",
-  "No SQL definition available.": "Kullanılabilir SQL tanımı yok."
+  "No SQL definition available.": "Kullanılabilir SQL tanımı yok.",
+  "New permissions": "Yeni izinler"
 }

@@ -10,7 +10,8 @@ use crate::manifest::{PluginManifest, PluginSource};
 #[serde(tag = "status", rename_all = "kebab-case")]
 pub enum PluginHealth {
     Active,
-    /// Plugin is explicitly disabled by user settings or bundled default.
+    /// Plugin is disabled by user settings or bundled default, or plugins are switched off
+    /// globally.
     Disabled,
     /// Manifest, script load, or runtime invocation failed; isolated from other plugins.
     Error {

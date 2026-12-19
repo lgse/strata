@@ -196,6 +196,7 @@ fn preview_plugin_shows_the_host_language_and_fills_translated_placeholders() {
     let mut mgr = PluginManager::new(Arc::new(CatalogHost(german)));
     let enabled = PluginLoadOptions {
         enabled: Some(true),
+        granted: None,
         override_builtin: None,
         config_overrides: Map::new(),
     };
