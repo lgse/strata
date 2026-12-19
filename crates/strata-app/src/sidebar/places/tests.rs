@@ -137,6 +137,11 @@ fn places_and_pins_order_visibility_navigation_tints_keycaps_and_stable_ids() {
         ),
         (color_of(&custom), &RowIcon::Emoji("🚀".into()), true)
     );
+    assert_eq!(out.pins[0].description.as_deref(), Some("/srv/work"));
+    assert_eq!(
+        out.pins[1].description.as_deref(),
+        Some("sftp://host/share")
+    );
     assert!(
         !out.pins[1].accepts_drops
             && !out.pins[1].id.contains("secret")
@@ -217,6 +222,24 @@ fn places_and_pins_order_visibility_navigation_tints_keycaps_and_stable_ids() {
             && dup.pins[0].id != dup.pins[2].id
             && dup.pins[1].id != dup.pins[2].id
     );
+}
+
+#[test]
+fn pin_prefers_a_local_path_without_changing_its_destination() {
+    for (uri, expected) in [
+        ("file:///mnt/My%20Share", "/mnt/My Share"),
+        ("smb://D;alice@nas/work", "smb://D;alice@nas/work"),
+        (
+            "sftp://bob@nas/work?token=secret#part",
+            "sftp://bob@nas/work",
+        ),
+    ] {
+        let location = Location::uri(uri);
+        let pins = [(location.clone(), "Work".into())];
+        let out = list(&Preferences::default(), &pins, &env(false, false));
+        assert_eq!(out.pins[0].description.as_deref(), Some(expected));
+        assert_eq!(out.pin_locations(), [location]);
+    }
 }
 
 fn compiled_schema(xml: &str) -> (tempfile::TempDir, gio::SettingsSchemaSource) {
