@@ -27,7 +27,7 @@ use strata_core::{
 };
 use strata_desktop::keys::{
     KeyPress, Map, Modifiers,
-    bindings::{ADD_TO_SHELF, ESCAPE, ESCAPE_ANY_SHIFT, MOVE_TO_TRASH, OPEN_SHELF},
+    bindings::{ADD_TO_SHELF, ESCAPE, ESCAPE_ANY_SHIFT, LEFT, MOVE_TO_TRASH, OPEN_SHELF},
 };
 
 use crate::{
@@ -171,6 +171,19 @@ impl Part for Shelf {
         })
         .command(ESCAPE)
         .keys(&[Keys::at(Stage::DirectCommands, &[ESCAPE_ANY_SHIFT]).when(in_shelf)]),
+        Action::new("shelf-leave", |app, _, tx| {
+            leave(app, tx);
+            Outcome::Ran
+        })
+        .keys(&[
+            Keys::at(Stage::DirectCommands, &[LEFT.ignoring(Modifiers::empty())]).when(
+                |app, at| {
+                    in_shelf(app, at)
+                        && !shell::preferences(app).tenxer_mode
+                        && at.focused() != Some(shelf_drawer::LIST_KEY)
+                },
+            ),
+        ]),
         Action::new("shelf-take-out", |app, _, tx| {
             take_out_targets(app, tx);
             Outcome::Ran

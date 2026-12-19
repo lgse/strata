@@ -352,10 +352,12 @@ fn toggle_file_from_space(
 fn preview_context_row(app: &mut App, depth: usize, id: EntryId, tx: &mut Tx) -> Outcome {
     shell::publish(app);
     if let Some(entry) = filter::targets::at(app, depth, id) {
+        session::uncover(app, tx);
         app.browser.request_preview(entry);
     } else if let Some(view) = shell::shown_view(app)
         && let Some(position) = (view.rows.position)(app, (depth, id))
     {
+        session::uncover(app, tx);
         app.browser.preview(depth, position);
     }
     shell::settle(app, tx);

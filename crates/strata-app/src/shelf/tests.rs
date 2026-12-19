@@ -413,8 +413,12 @@ fn in_the_default_map_delete_takes_out_and_never_trashes() {
             assert_eq!(names(&host), Vec::<String>::new());
             assert!(photo.exists() && !staged(&host, &photo));
             assert_eq!(focused(&host).as_deref(), Some("shelf-close"));
+            press(&mut host, Key::Command('n'), add);
+            assert_eq!(focused(&host).as_deref(), Some("shelf-close"));
+            press(&mut host, Key::Left, Mods::default());
+            assert!(in_files(&host) && super::is_open(host.app()));
 
-            press(&mut host, Key::Escape, Mods::default());
+            show_or_hide(&mut host);
             assert!(!super::is_open(host.app()) && in_files(&host));
 
             // What is in Trash is refused: it cannot be copied out as it is.
