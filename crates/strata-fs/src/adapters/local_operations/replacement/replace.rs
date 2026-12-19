@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 
+use super::super::moving::validate_transfer_source;
 use super::*;
 
 type OnReplaced<'a> = &'a dyn Fn(ReplacedOriginal, Option<PlacedSnapshot>);
@@ -13,12 +14,12 @@ pub(in crate::adapters::local_operations) struct Replacing<'a> {
     pub(in crate::adapters::local_operations) on_replaced: OnReplaced<'a>,
 }
 
-async fn replace_as_administrator(
-    (source, target): (gio::File, gio::File),
-    move_source: bool,
-    cancellable: &gio::Cancellable,
-    on_replaced: OnReplaced<'_>,
+pub(in crate::adapters::local_operations) async fn replace_as_administrator(
+    source: gio::File,
+    target: gio::File,
+    replacing: Replacing<'_>,
 ) -> Result<Owed, glib::Error> {
+    let cancellable = replacing.cancellable;
     let target_kind = await_cancellable(&target, cancellable, |target, cancellable, result| {
         target.query_info_async(
             gio::FILE_ATTRIBUTE_STANDARD_TYPE,
@@ -37,7 +38,8 @@ async fn replace_as_administrator(
         ));
     }
     let flags = gio::FileCopyFlags::OVERWRITE | gio::FileCopyFlags::NOFOLLOW_SYMLINKS;
-    if move_source {
+    validate_transfer_source(replacing.copying.progress.as_deref(), &source, cancellable).await?;
+    if replacing.move_source {
         super::super::progress::move_file_with_progress(
             source,
             target,
@@ -56,38 +58,31 @@ async fn replace_as_administrator(
         )
         .await?;
     }
-    on_replaced(ReplacedOriginal::Deleted, None);
+    (replacing.on_replaced)(ReplacedOriginal::Deleted, None);
     Ok(Owed::default())
 }
 
 pub(in crate::adapters::local_operations) async fn replace_owing(
     source: gio::File,
     target: gio::File,
-    replacing: Replacing<'_>,
+    mut replacing: Replacing<'_>,
 ) -> Result<Owed, glib::Error> {
-    let Replacing {
-        move_source,
-        cancellable,
-        affected_locations,
-        copying,
-        on_replaced,
-    } = replacing;
-    if let Some(locations) = affected_locations {
+    if let Some(locations) = replacing.affected_locations.take() {
         locations.extend([&source, &target].into_iter().filter_map(location_for_file));
     }
     if target.has_uri_scheme(crate::model::ADMIN_SCHEME) {
-        return replace_as_administrator((source, target), move_source, cancellable, on_replaced)
-            .await;
+        return replace_as_administrator(source, target, replacing).await;
     }
-    let (source_path, target_path) = replaceable_paths(&source, &target)?;
+    let (source_path, target_path) =
+        replaceable_paths(&source, &target, replacing.copying.progress.as_deref())?;
     LocalReplace {
         source,
         source_path,
         target_path,
-        move_source,
-        cancellable,
-        copying,
-        on_replaced,
+        move_source: replacing.move_source,
+        cancellable: replacing.cancellable,
+        copying: replacing.copying,
+        on_replaced: replacing.on_replaced,
     }
     .run()
     .await
@@ -96,7 +91,12 @@ pub(in crate::adapters::local_operations) async fn replace_owing(
 fn replaceable_paths(
     source: &gio::File,
     target: &gio::File,
+    progress: Option<&TransferProgressTracker>,
 ) -> Result<(PathBuf, PathBuf), glib::Error> {
+    // A GVfs FUSE path cannot stand in for URI evidence, even if another item uses that path.
+    if progress.is_some_and(|p| p.expected.is_some()) && !source.is_native() {
+        return Err(probes::source_error());
+    }
     let source_path = source.path().ok_or_else(|| {
         glib::Error::new(
             gio::IOErrorEnum::NotSupported,
@@ -128,11 +128,10 @@ impl LocalReplace<'_> {
         self.cancellable.set_error_if_cancelled()?;
         let (planned_source, planned_target) = (self.source_path.clone(), self.target_path.clone());
         let move_source = self.move_source;
-        let expected = self
-            .copying
-            .progress
-            .as_ref()
-            .and_then(|p| p.expected_at(&planned_source));
+        let expected = TransferProgressTracker::checked_expected_at(
+            self.copying.progress.as_deref(),
+            &planned_source,
+        )?;
         let Some(plan) = run_blocking(move || {
             plan_replace(&planned_source, &planned_target, move_source, expected)
         })

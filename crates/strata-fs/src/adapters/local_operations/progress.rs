@@ -53,15 +53,24 @@ pub(super) struct TransferProgressTracker {
 }
 
 impl TransferProgressTracker {
+    /// A guarded root needs native evidence for the exact path the worker will use.
+    pub(super) fn checked_expected_at(
+        progress: Option<&Self>,
+        path: &std::path::Path,
+    ) -> Result<Option<crate::services::ExpectedSource>, glib::Error> {
+        progress
+            .filter(|p| p.expected.is_some())
+            .map(|p| p.expected_at(path).ok_or_else(super::probes::source_error))
+            .transpose()
+    }
+
     pub(super) fn expected_at(
         &self,
         path: &std::path::Path,
     ) -> Option<crate::services::ExpectedSource> {
-        self.expected
-            .as_ref()?
-            .get(&crate::model::Location::local(path))
-            .cloned()
+        self.expected.as_ref()?.get(&Location::local(path)).cloned()
     }
+
     pub(super) fn new(
         request_id: OperationRequestId,
         total_bytes: Option<u64>,

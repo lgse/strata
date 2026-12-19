@@ -2,6 +2,10 @@
 
 use std::sync::atomic::Ordering;
 
+use super::super::super::{
+    probes,
+    replacement::{Replacing, replace_as_administrator},
+};
 use super::fs_quirks::{autodisable_serverino, evict};
 use super::*;
 
@@ -10,8 +14,16 @@ fn guarded_move(
     tgt: &Path,
     progress: Rc<TransferProgressTracker>,
 ) -> Result<(), glib::Error> {
+    guarded_move_file(gio::File::for_path(src), tgt, progress)
+}
+
+fn guarded_move_file(
+    src: gio::File,
+    tgt: &Path,
+    progress: Rc<TransferProgressTracker>,
+) -> Result<(), glib::Error> {
     glib::MainContext::default().block_on(replace_local_with(
-        gio::File::for_path(src),
+        src,
         gio::File::for_path(tgt),
         true,
         gio::Cancellable::new(),
@@ -22,6 +34,82 @@ fn guarded_move(
         },
         &|_, _| panic!("original was displaced"),
     ))
+}
+
+#[test]
+fn administrator_replace_rechecks_source_after_target_query() -> Result<(), Box<dyn Error>> {
+    let _serial = serial()?;
+    for move_source in [false, true] {
+        for changed in [false, true] {
+            let root = tempfile::tempdir()?;
+            let (src, tgt) = setup_pair(root.path(), false)?;
+            let saved = root.path().join("saved");
+            let replaced = Cell::new(false);
+            let replacing = Replacing {
+                move_source,
+                cancellable: &gio::Cancellable::new(),
+                affected_locations: None,
+                copying: Copying {
+                    progress: Some(guarded_progress(&src)),
+                    ..Copying::default()
+                },
+                on_replaced: &|_, _| replaced.set(true),
+            };
+            // Exercise the GIO overwrite path with local files and no privileged backend.
+            let result = glib::MainContext::default().block_on(async {
+                let mut operation = std::pin::pin!(replace_as_administrator(
+                    gio::File::for_path(&src),
+                    gio::File::for_path(&tgt),
+                    replacing,
+                ));
+                assert!(
+                    futures_lite::future::poll_once(operation.as_mut())
+                        .await
+                        .is_none()
+                );
+                if changed {
+                    substitute(&src, &saved)();
+                }
+                operation.await.map(drop)
+            });
+            assert_eq!(replaced.get(), !changed);
+            if changed {
+                assert_eq!(
+                    result.expect_err("source changed").message(),
+                    probes::source_error().message()
+                );
+                assert_eq!(fs::read(&src)?, b"new arrival");
+                assert_eq!(fs::read(&saved)?, b"new");
+                assert_eq!(fs::read(&tgt)?, b"old");
+            } else {
+                result?;
+                assert_eq!(src.exists(), !move_source);
+                assert_eq!(fs::read(&tgt)?, b"new");
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn guarded_replace_refuses_a_remote_path_alias_or_missing_native_proof()
+-> Result<(), Box<dyn Error>> {
+    let _serial = serial()?;
+    let root = tempfile::tempdir()?;
+    let (src, tgt) = setup_pair(root.path(), false)?;
+    let progress = guarded_progress(&src);
+    // Refuse before GIO can supply a FUSE path for the URI.
+    let remote = gio::File::for_uri("sftp://example.invalid/source");
+    let error = guarded_move_file(remote, &tgt, progress.clone()).expect_err("non-native source");
+    assert_eq!(error.message(), probes::source_error().message());
+
+    let alias = root.path().join("alias");
+    fs::hard_link(&src, &alias)?;
+    let error = guarded_move(&alias, &tgt, progress).expect_err("no proof at this path");
+    assert_eq!(error.message(), probes::source_error().message());
+    assert_eq!(fs::read(&alias)?, b"new");
+    assert_eq!(fs::read(&tgt)?, b"old");
+    Ok(())
 }
 
 #[test]
