@@ -10,7 +10,7 @@ use strata_components::{
 };
 use strata_core::model::Location;
 
-use super::{Added, drawer};
+use super::drawer;
 use crate::{
     clipboard,
     host::offscreen::Offscreen,
@@ -68,10 +68,16 @@ fn key(host: &mut Offscreen, text: &str) {
 fn chord(host: &mut Offscreen, keys: &str) {
     for text in keys.split(' ') {
         key(host, text);
+        wait_added(host);
     }
 }
 
 /// Fills `rows` rows from the cursor down: Space toggles one and moves on.
+fn wait_added(host: &mut Offscreen) {
+    assert!(host.run_until(PATIENCE, |h| !h.app().shelf.pending.any()));
+    idle(host);
+}
+
 fn fill(host: &mut Offscreen, rows: usize) {
     for _ in 0..rows {
         key(host, " ");
@@ -384,6 +390,7 @@ fn in_the_default_map_delete_takes_out_and_never_trashes() {
                 ..Mods::default()
             };
             press(&mut host, Key::Command('s'), add);
+            wait_added(&mut host);
             assert_eq!(names(&host), ["photo.txt"]);
             let selected = host.app().browser().selected_entries();
             assert_eq!(selected.len(), 1);
@@ -423,12 +430,10 @@ fn in_the_default_map_delete_takes_out_and_never_trashes() {
 
             // What is in Trash is refused: it cannot be copied out as it is.
             let trashed = Location::uri("trash:///gone.txt");
-            let refused = super::add(host.app_mut(), vec![remote_file_entry(trashed, "gone.txt")]);
-            let expected = Added {
-                added: 0,
-                refused: 1,
-            };
-            assert_eq!(refused, expected);
+            let entry = remote_file_entry(trashed, "gone.txt");
+            host.runtime()
+                .update(|app, tx| super::add(app, vec![entry], tx));
+            assert!(names(&host).is_empty() && !host.app().shelf.pending.any());
         },
     );
 }
@@ -453,6 +458,7 @@ fn the_drawer_takes_the_previews_place_and_a_preview_key_takes_it_back() {
                 ..Mods::default()
             };
             press(&mut host, Key::Command('s'), add);
+            wait_added(&mut host);
 
             show_or_hide(&mut host);
             assert!(host.run_until(PATIENCE, |h| !drawn(h, "preview-drawer")));
@@ -507,6 +513,7 @@ fn in_columns_the_drawer_takes_the_slot_a_closed_preview_keeps() {
                 ..Mods::default()
             };
             press(&mut host, Key::Command('s'), add);
+            wait_added(&mut host);
 
             // An empty slot beside the drawer would only push the parent columns out.
             show_or_hide(&mut host);
@@ -633,6 +640,7 @@ fn a_drop_on_the_shelf_never_moves_the_files() {
                 ..Mods::default()
             };
             press(&mut host, Key::Command('s'), add);
+            wait_added(&mut host);
             let held = local_uri(&root.path().join("todo.txt")).unwrap();
             let new = local_uri(&root.path().join("readme.md")).unwrap();
             let uri_list = ["text/uri-list".into()];
@@ -759,6 +767,55 @@ fn empty_revokes_even_a_queued_drop_on_an_empty_shelf() {
             assert!(host.run_until(PATIENCE, |h| !h.app().shelf.pending.any()));
             assert_eq!(names(&host), ["photo.txt"]);
             assert!(!staged(&host, &root.path().join("documents/notes.txt")));
+        },
+    );
+}
+
+#[test]
+fn moving_a_parent_covers_a_child_reached_through_a_link_and_undo_restores_both() {
+    hosted_tenxer(
+        "moving_a_parent_covers_a_child_reached_through_a_link_and_undo_restores_both",
+        |mut host| {
+            let root = fixture();
+            let alias = root.path().join("alias");
+            std::os::unix::fs::symlink("documents", &alias).unwrap();
+            let child = alias.join("notes.txt");
+            let bytes = fs::read(&child).unwrap();
+            let parent = Location::local(root.path().join("documents"));
+            for batch in [
+                vec![parent.clone(), Location::local(&child)],
+                vec![Location::local(&child), parent.clone()],
+            ] {
+                super::add_locations(host.app_mut(), batch);
+                wait_added(&mut host);
+                assert_eq!(names(&host), ["documents"]);
+                super::empty(host.app_mut());
+            }
+            super::add_locations(host.app_mut(), vec![Location::local(&child)]);
+            wait_added(&mut host);
+            super::add_locations(host.app_mut(), vec![parent]);
+            wait_added(&mut host);
+            assert_eq!(names(&host), ["documents"]);
+            let archive = root.path().join("archive");
+            focus_folder(&mut host, &archive);
+            chord(&mut host, "b m");
+            assert!(host.run_until(PATIENCE, |h| names(h).is_empty()
+                && !h.app().browser().has_foreground_operation()));
+            assert!(!archive.join("notes.txt").exists());
+            assert_eq!(
+                fs::read(archive.join("documents/notes.txt")).unwrap(),
+                bytes
+            );
+            press(
+                &mut host,
+                Key::Command('z'),
+                Mods {
+                    ctrl: true,
+                    ..Mods::default()
+                },
+            );
+            assert!(host.run_until(PATIENCE, |_| child.exists()));
+            assert_eq!(fs::read(child).unwrap(), bytes);
         },
     );
 }

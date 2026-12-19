@@ -95,8 +95,7 @@ fn add_targets(app: &mut App, tx: &mut Tx) {
         app.tenxer.flash.show(tr("Nothing to add"), tx);
         return;
     }
-    let added = add(app, entries);
-    flash_added(app, added, tx);
+    add(app, entries, tx);
 }
 
 /// Says what adding did, where 10xer mode has somewhere to say it.
@@ -119,7 +118,9 @@ fn flash_empty(app: &mut App, tx: &mut Tx) {
 }
 
 fn transfer(app: &mut App, moving: bool, tx: &mut Tx) {
-    if app.shelf.items.is_empty() {
+    if app.shelf.pending.any() {
+        app.tenxer.flash.show(tr("Checking…"), tx);
+    } else if app.shelf.items.is_empty() {
         flash_empty(app, tx);
     } else if !super::transfer_here(app, moving) {
         app.tenxer
@@ -129,7 +130,9 @@ fn transfer(app: &mut App, moving: bool, tx: &mut Tx) {
 }
 
 fn choose(app: &mut App, moving: bool, tx: &mut Tx) {
-    if !super::transfer_to(app, moving) {
+    if app.shelf.pending.any() {
+        app.tenxer.flash.show(tr("Checking…"), tx);
+    } else if !super::transfer_to(app, moving) {
         flash_empty(app, tx);
     }
 }

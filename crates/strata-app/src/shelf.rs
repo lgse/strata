@@ -30,6 +30,7 @@ use strata_desktop::keys::{
     KeyPress, Map, Modifiers,
     bindings::{ADD_TO_SHELF, ESCAPE, ESCAPE_ANY_SHIFT, LEFT, MOVE_TO_TRASH, OPEN_SHELF},
 };
+use strata_fs::{adapters::probes, services::ExpectedSource};
 
 use crate::{
     App,
@@ -54,30 +55,41 @@ struct Item {
     /// The id the listing knows the file by, which is how its row there gets the shelf's mark.
     listed: EntryId,
     entry: FileEntry,
+    expected: ExpectedSource,
+    verified: bool,
     folder: bool,
     size: Option<measure::Size>,
 }
 
 impl Item {
-    fn new(id: EntryId, listed: EntryId, entry: FileEntry) -> Self {
-        let folder = entry.is_directory() && !entry.is_symbolic_link();
-        let size = match entry.size {
-            MetadataValue::Known(bytes) if !folder && !entry.is_symbolic_link() => {
-                Some(measure::Size::known(bytes))
-            }
-            _ => None,
+    fn new(id: EntryId, listed: EntryId, mut entry: FileEntry, source: probes::Source) -> Self {
+        let expected = source.expected;
+        let folder = expected.folder;
+        let verified = expected.verified();
+        let size = if folder {
+            None
+        } else {
+            entry.size = source
+                .size
+                .map_or(MetadataValue::Unavailable, MetadataValue::Known);
+            source.size.map(measure::Size::known)
         };
         Self {
             id,
             listed,
             entry,
             folder,
+            expected,
+            verified,
             size,
         }
     }
 
     /// A folder's item count, or a file's size, once known.
     fn detail(&self) -> String {
+        if !self.verified {
+            return strata_core::i18n::tr("The item's location could not be verified.");
+        }
         if self.folder {
             return listing::known(&self.entry.child_count)
                 .map(details::item_count)
@@ -219,54 +231,49 @@ fn add_command(app: &mut App, call: &Call<'_>, tx: &mut Tx) -> Outcome {
     if entries.is_empty() {
         return Outcome::Declined;
     }
-    let added = add(app, entries);
-    keys::flash_added(app, added, tx);
+    add(app, entries, tx);
     Outcome::Ran
 }
 
-/// Whether the shelf takes `entry`: anything but what is in Trash, which cannot be copied out
-/// as it is and would be moved by restoring it.
-fn stageable(entry: &FileEntry) -> bool {
-    !paths::is_trash(&entry.location)
+fn unavailable(app: &mut App) {
+    use crate::error_dialog::{self, Error};
+    use strata_core::i18n::tr;
+    error_dialog::show(
+        app,
+        Error::new(
+            tr("Shelf"),
+            tr("The item's location could not be verified."),
+        ),
+    );
 }
 
-/// Puts `entries` on the shelf. One already there, or inside a folder already there, is
-/// skipped; a folder taken in replaces what the shelf held from inside it.
-pub(crate) fn add(app: &mut App, entries: Vec<FileEntry>) -> Added {
-    if app.browser.is_chooser_mode() {
-        return Added::default();
-    }
-    let offered = entries.len();
-    let items: Vec<Item> = entries
+fn add(app: &mut App, entries: Vec<FileEntry>, tx: &mut Tx) {
+    let refused = entries
+        .iter()
+        .filter(|e| paths::is_trash(&e.location))
+        .count();
+    let offered = entries
         .into_iter()
-        .filter(stageable)
-        .map(|entry| {
-            let listed = shell::id_of(app, &entry.location);
-            Item::new(shell::fresh_id(app), listed, entry)
+        .map(|e| (e.location.clone(), Some(e)))
+        .collect();
+    if !admission::enqueue(app, offered, None) {
+        keys::flash_added(app, Added { added: 0, refused }, tx);
+    } else if shell::preferences(app).tenxer_mode {
+        app.tenxer
+            .flash
+            .show(strata_core::i18n::tr("Checking…"), tx);
+    }
+}
+
+pub(crate) fn add_locations(app: &mut App, locations: Vec<Location>) {
+    let offered = locations
+        .into_iter()
+        .map(|loc| {
+            let hint = listed_entry(app, &loc);
+            (loc, hint)
         })
         .collect();
-    let refused = offered - items.len();
-    let added = app.shelf.add_items(items);
-    if added > 0 {
-        app.shelf.changed();
-    }
-    Added { added, refused }
-}
-
-/// Puts what is at `locations` on the shelf: what an open folder lists goes in now, the rest
-/// once its file has been asked what it is.
-pub(crate) fn add_locations(app: &mut App, locations: Vec<Location>) -> Added {
-    let (known, unknown): (Vec<_>, Vec<_>) = locations
-        .into_iter()
-        .map(|location| listed_entry(app, &location).ok_or(location))
-        .partition(Result::is_ok);
-    let known = known.into_iter().filter_map(Result::ok).collect();
-    let unknown: Vec<Location> = unknown.into_iter().filter_map(Result::err).collect();
-    let added = add(app, known);
-    if !unknown.is_empty() {
-        admission::enqueue(app, unknown);
-    }
-    added
+    admission::enqueue(app, offered, None);
 }
 
 /// The entry an open folder lists at `location`.
@@ -408,6 +415,9 @@ pub(crate) fn transfer_here(app: &mut App, moving: bool) -> bool {
     let Some(destination) = destination(app) else {
         return false;
     };
+    if app.shelf.pending.any() {
+        return false;
+    }
     let sources = sources(app);
     if sources.is_empty() {
         return false;
@@ -500,48 +510,28 @@ impl Shelf {
     /// inside a folder that is.
     fn takes(&self, locations: &[Location]) -> bool {
         let staged: HashSet<_> = self.items.iter().map(|item| &item.entry.location).collect();
-        let folders = self.folders();
-        locations.iter().any(|location| {
-            !paths::is_trash(location)
-                && !staged.contains(location)
-                && !has_ancestor(location, &folders)
+        locations.iter().any(|loc| {
+            !paths::is_trash(loc) && !staged.contains(loc) && !self.pending.contains(loc)
         })
     }
 
-    fn folders(&self) -> HashSet<Location> {
-        self.items
-            .iter()
-            .filter(|item| item.folder)
-            .map(|item| item.entry.location.clone())
-            .collect()
-    }
-
-    /// Adds `items` and answers how many of them the shelf now holds.
     fn add_items(&mut self, items: Vec<Item>) -> usize {
-        let mut known: HashSet<_> = self
+        let held: HashSet<_> = self.items.iter().map(|item| item.id).collect();
+        let mut keys: HashSet<_> = self.items.iter().map(|i| i.expected.key.clone()).collect();
+        self.items.extend(
+            items
+                .into_iter()
+                .filter(|i| keys.insert(i.expected.key.clone())),
+        );
+        let folders = self
             .items
             .iter()
-            .map(|item| item.entry.location.clone())
+            .filter(|i| i.folder)
+            .map(|i| i.expected.key.clone())
             .collect();
-        let held = known.clone();
-        let existing_folders = self.folders();
-        for item in items {
-            if !has_ancestor(&item.entry.location, &existing_folders)
-                && known.insert(item.entry.location.clone())
-            {
-                self.items.push(item);
-            }
-        }
-        // A transfer must never move a folder and then try to move one of its children.
-        let folders = self.folders();
-        if !folders.is_empty() {
-            self.items
-                .retain(|item| !has_ancestor(&item.entry.location, &folders));
-        }
         self.items
-            .iter()
-            .filter(|item| !held.contains(&item.entry.location))
-            .count()
+            .retain(|item| !has_ancestor(&item.expected.key, &folders));
+        self.items.iter().filter(|i| !held.contains(&i.id)).count()
     }
 
     fn remove_moved(&mut self, moved: &[Location]) -> bool {
@@ -551,7 +541,9 @@ impl Shelf {
         let before = self.items.len();
         let moved: HashSet<_> = moved.iter().cloned().collect();
         self.items.retain(|item| {
-            !moved.contains(&item.entry.location) && !has_ancestor(&item.entry.location, &moved)
+            [&item.entry.location, &item.expected.key]
+                .iter()
+                .all(|p| !moved.contains(*p) && !has_ancestor(p, &moved))
         });
         self.items.len() != before
     }

@@ -118,6 +118,7 @@ pub struct ShelfDrawer<S> {
     letters: bool,
     can_copy: bool,
     can_move: bool,
+    pending: bool,
     dnd: Option<Dnd<S>>,
     drop_action: Option<DropActionFn<S>>,
     intent: Option<IntentFn<S>>,
@@ -135,6 +136,7 @@ impl<S: 'static> ShelfDrawer<S> {
             letters: false,
             can_copy: false,
             can_move: false,
+            pending: false,
             dnd: None,
             drop_action: None,
             intent: None,
@@ -151,6 +153,11 @@ impl<S: 'static> ShelfDrawer<S> {
     /// Whether `h j k l` act as the arrows: Strata's Type to search off.
     pub fn letters(mut self, on: bool) -> Self {
         self.letters = on;
+        self
+    }
+
+    pub fn pending(mut self, pending: bool) -> Self {
+        self.pending = pending;
         self
     }
 
@@ -405,7 +412,7 @@ impl<S: 'static> ShelfDrawer<S> {
                 "shelf-empty",
                 IconName::CircleX,
                 &labels.empty,
-                b.is_empty(),
+                b.is_empty() && !self.pending,
                 ShelfIntent::Empty,
             ),
             button(

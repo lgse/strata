@@ -43,6 +43,9 @@ fn labels(app: &App) -> ShelfLabels {
             rust_i18n::t!("Into %{folder}", folder = menus::compact_path(&folder)).into_owned()
         })
         .unwrap_or_default();
+    if shelf.pending.any() {
+        labels.status = tr("Checking…");
+    }
     labels.copy_here = tr("Copy here");
     labels.move_here = tr("Move here");
     labels.take_out = tr("Take off the shelf");
@@ -54,11 +57,12 @@ fn labels(app: &App) -> ShelfLabels {
 
 fn view(app: &App) -> ShelfDrawer<App> {
     let letters = !shell::live_keys(app).type_to_search_active();
-    let ready = super::destination(app).is_some();
+    let ready = super::destination(app).is_some() && !app.shelf.pending.any();
     ShelfDrawer::new(state, state_mut, |app: &App| &app.look)
         .labels(labels(app))
         .letters(letters)
         .transfers(ready, ready)
+        .pending(app.shelf.pending.any())
         .drops(dnd::binder(app), drop_action)
         .before_keys(commands::before_view)
         .on_drag_phase(|app: &mut App, d, key, tx| dnd::drag_phase(app, d, key, tx))
@@ -186,7 +190,7 @@ pub(crate) fn counter(app: &App) -> Option<El> {
     }
     let total = app.shelf.items.len();
     let open = app.shelf.drawer.is_open();
-    if total == 0 && !open && !dnd::dragging_files(app) {
+    if total == 0 && !app.shelf.pending.any() && !open && !dnd::dragging_files(app) {
         return None;
     }
     let kit = app.look.accent_icon_kit();
@@ -202,24 +206,28 @@ pub(crate) fn counter(app: &App) -> Option<El> {
     } else {
         tr("Open the shelf")
     };
-    let button = Button::new(total.to_string())
-        .icon(app.look.icon(IconName::PackagePlus))
-        .variant(ButtonVariant::Ghost)
-        .control_size(ControlSize::Small)
-        .pressed(open)
-        .on_press_tx(|app: &mut App, tx: &mut Tx| {
-            if super::is_open(app) {
-                close(app, tx);
-            } else {
-                super::open(app, tx);
-            }
-            shell::settle(app, tx);
-        })
-        .build(&kit)
-        .fill(kit.alpha(accent, fill))
-        .border(1.0, kit.alpha(accent, border))
-        .label(rust_i18n::t!("Shelf: %{items}", items = count("items", total)).into_owned())
-        .description(described);
+    let button = Button::new(if app.shelf.pending.any() {
+        tr("Checking…")
+    } else {
+        total.to_string()
+    })
+    .icon(app.look.icon(IconName::PackagePlus))
+    .variant(ButtonVariant::Ghost)
+    .control_size(ControlSize::Small)
+    .pressed(open)
+    .on_press_tx(|app: &mut App, tx: &mut Tx| {
+        if super::is_open(app) {
+            close(app, tx);
+        } else {
+            super::open(app, tx);
+        }
+        shell::settle(app, tx);
+    })
+    .build(&kit)
+    .fill(kit.alpha(accent, fill))
+    .border(1.0, kit.alpha(accent, border))
+    .label(rust_i18n::t!("Shelf: %{items}", items = count("items", total)).into_owned())
+    .description(described);
     let button = buttons::on_return(COUNTER_KEY, button);
     Some(dnd::binder(app).drop_zone_keyed(button, COUNTER_KEY, counter_zone()))
 }
