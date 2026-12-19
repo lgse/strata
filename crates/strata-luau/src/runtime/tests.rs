@@ -1105,6 +1105,73 @@ fn symlink_escapes_blocked_for_entry_and_require() {
     );
 }
 
+const HOOKLESS_MANIFEST: &str = r#"
+    id = "acme.probe"
+    name = "Probe"
+    version = "1.0.0"
+    api_version = 1
+    kinds = ["preview"]
+    [preview]
+    extensions = ["bin"]
+"#;
+
+#[test]
+fn entry_and_required_chunks_load_as_source_never_as_bytecode() {
+    // Version 1 is one the VM refuses outright, so a regression fails here instead of running
+    // unverified bytecode in the test process.
+    let bytecode = "\u{1}\u{0}\u{0}";
+    let cases = [
+        ("entry", bytecode, None),
+        ("module", "return require('blob')", Some(bytecode)),
+    ];
+    for (case, entry, module) in cases {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let plugin_dir = tmp.path().join("acme.probe");
+        write_plugin(&plugin_dir, HOOKLESS_MANIFEST, entry);
+        if let Some(module) = module {
+            fs::write(plugin_dir.join("blob.luau"), module).expect("write module");
+        }
+
+        let mut mgr = PluginManager::new(Arc::new(NoopHostBridge));
+        let err = mgr
+            .load_plugin_dir(&plugin_dir, PluginSource::User, true, Default::default())
+            .expect_err("a binary chunk is not Luau source")
+            .to_string();
+        assert!(!err.contains("bytecode"), "{case}: {err}");
+    }
+}
+
+#[test]
+fn module_metatable_never_runs_during_a_hook_lookup() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let plugin_dir = tmp.path().join("acme.probe");
+    write_plugin(
+        &plugin_dir,
+        HOOKLESS_MANIFEST,
+        r#"
+        return setmetatable({}, {
+            __index = function(_, hook)
+                error("metatable ran for " .. tostring(hook))
+            end,
+        })
+        "#,
+    );
+    let mut mgr = PluginManager::new(Arc::new(NoopHostBridge));
+    mgr.load_plugin_dir(&plugin_dir, PluginSource::User, true, Default::default())
+        .expect("load");
+
+    let ctx = PreviewCtx {
+        file: sample_file("a.bin", "application/octet-stream"),
+        ..PreviewCtx::default()
+    };
+    let opened = mgr.open_preview("acme.probe", &ctx, Arc::new(AtomicBool::new(false)));
+
+    assert!(
+        matches!(opened, Ok(PluginPreviewOutput::Fallback)),
+        "a module with no hooks previews nothing: {opened:?}"
+    );
+}
+
 #[test]
 fn unsupported_api_version_isolates_plugin_and_luau_exposes_api_version() {
     let tmp = tempfile::tempdir().expect("tempdir");

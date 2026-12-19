@@ -19,6 +19,12 @@ use crate::runtime::sandbox::{MODULE_KEY, SESSION_STATE_KEY, VmFailure, classify
 use crate::sidebar_parse::{parse_sidebar_action_result, parse_sidebar_snapshot};
 use crate::view_parse::{parse_panel_output, parse_simple_preview};
 
+/// A raw lookup: a metatable on the module table would otherwise run plugin code here, before any
+/// interrupt is installed, with no budget and no cancellation.
+fn hook(module: &Table, name: &str) -> mlua::Result<Option<Function>> {
+    module.raw_get(name)
+}
+
 pub(crate) fn set_active_file(
     slot: &Arc<Mutex<Option<PreviewFileInfo>>>,
     file: Option<PreviewFileInfo>,
@@ -38,8 +44,7 @@ pub(crate) fn invoke_can_preview(
     let module: Table = lua
         .named_registry_value(MODULE_KEY)
         .map_err(|e| classify_lua_error(&e, AbortReason::None, budget))?;
-    let Some(func) = module
-        .get::<Option<Function>>("can_preview")
+    let Some(func) = hook(&module, "can_preview")
         .map_err(|e| classify_lua_error(&e, AbortReason::None, budget))?
     else {
         return Ok(true);
@@ -79,9 +84,8 @@ pub(crate) fn invoke_open_preview(
     let lua_ctx = to_lua_value(lua, ctx)
         .map_err(|e| classify_lua_error(&e, AbortReason::None, open_budget))?;
 
-    if let Some(open_fn) = module
-        .get::<Option<Function>>("open")
-        .map_err(|e| classify_lua_error(&e, AbortReason::None, open_budget))?
+    if let Some(open_fn) =
+        hook(&module, "open").map_err(|e| classify_lua_error(&e, AbortReason::None, open_budget))?
     {
         let guard =
             InterruptGuard::new(lua, budget_tracker, open_budget, Some(Arc::clone(&cancel)));
@@ -121,8 +125,7 @@ pub(crate) fn invoke_open_preview(
         ));
     }
 
-    if let Some(preview_fn) = module
-        .get::<Option<Function>>("preview")
+    if let Some(preview_fn) = hook(&module, "preview")
         .map_err(|e| classify_lua_error(&e, AbortReason::None, open_budget))?
     {
         let guard = InterruptGuard::new(lua, budget_tracker, open_budget, Some(cancel));
@@ -174,8 +177,7 @@ pub(crate) fn invoke_render_panel(
     let state: Value = lua
         .named_registry_value(SESSION_STATE_KEY)
         .map_err(|e| classify_lua_error(&e, AbortReason::None, budget))?;
-    let render_fn: Function = module
-        .get::<Option<Function>>("render")
+    let render_fn: Function = hook(&module, "render")
         .map_err(|e| classify_lua_error(&e, AbortReason::None, budget))?
         .ok_or_else(|| VmFailure::Runtime {
             message: "panel plugin defines open() but is missing render()".to_owned(),
@@ -200,7 +202,7 @@ pub(crate) fn invoke_render_panel(
 pub(crate) fn has_render_hook(lua: &Lua) -> bool {
     lua.named_registry_value::<Table>(MODULE_KEY)
         .ok()
-        .and_then(|m| m.get::<Option<Function>>("render").ok().flatten())
+        .and_then(|m| hook(&m, "render").ok().flatten())
         .is_some()
 }
 
@@ -218,9 +220,8 @@ pub(crate) fn invoke_on_action(
     let state: Value = lua
         .named_registry_value(SESSION_STATE_KEY)
         .map_err(|e| classify_lua_error(&e, AbortReason::None, budget))?;
-    if let Some(action_fn) = module
-        .get::<Option<Function>>("on_action")
-        .map_err(|e| classify_lua_error(&e, AbortReason::None, budget))?
+    if let Some(action_fn) =
+        hook(&module, "on_action").map_err(|e| classify_lua_error(&e, AbortReason::None, budget))?
     {
         let lua_payload = to_lua_value(lua, payload)
             .map_err(|e| classify_lua_error(&e, AbortReason::None, budget))?;
@@ -247,9 +248,8 @@ pub(crate) fn invoke_on_key(
     let module: Table = lua
         .named_registry_value(MODULE_KEY)
         .map_err(|e| classify_lua_error(&e, AbortReason::None, budget))?;
-    let Some(key_fn) = module
-        .get::<Option<Function>>("on_key")
-        .map_err(|e| classify_lua_error(&e, AbortReason::None, budget))?
+    let Some(key_fn) =
+        hook(&module, "on_key").map_err(|e| classify_lua_error(&e, AbortReason::None, budget))?
     else {
         return Ok((false, None));
     };
@@ -287,9 +287,8 @@ pub(crate) fn invoke_on_find(
     let state: Value = lua
         .named_registry_value(SESSION_STATE_KEY)
         .map_err(|e| classify_lua_error(&e, AbortReason::None, budget))?;
-    let status = if let Some(find_fn) = module
-        .get::<Option<Function>>("on_find")
-        .map_err(|e| classify_lua_error(&e, AbortReason::None, budget))?
+    let status = if let Some(find_fn) =
+        hook(&module, "on_find").map_err(|e| classify_lua_error(&e, AbortReason::None, budget))?
     {
         let guard = InterruptGuard::new(lua, budget_tracker, budget, None);
         let ret: Value = find_fn
@@ -321,8 +320,7 @@ pub(crate) fn invoke_on_find_step(
     let state: Value = lua
         .named_registry_value(SESSION_STATE_KEY)
         .map_err(|e| classify_lua_error(&e, AbortReason::None, budget))?;
-    let status = if let Some(step_fn) = module
-        .get::<Option<Function>>("on_find_step")
+    let status = if let Some(step_fn) = hook(&module, "on_find_step")
         .map_err(|e| classify_lua_error(&e, AbortReason::None, budget))?
     {
         let guard = InterruptGuard::new(lua, budget_tracker, budget, None);
@@ -354,8 +352,7 @@ pub(crate) fn invoke_on_find_end(
     let state: Value = lua
         .named_registry_value(SESSION_STATE_KEY)
         .map_err(|e| classify_lua_error(&e, AbortReason::None, budget))?;
-    if let Some(end_fn) = module
-        .get::<Option<Function>>("on_find_end")
+    if let Some(end_fn) = hook(&module, "on_find_end")
         .map_err(|e| classify_lua_error(&e, AbortReason::None, budget))?
     {
         let guard = InterruptGuard::new(lua, budget_tracker, budget, None);
@@ -380,8 +377,7 @@ pub(crate) fn invoke_on_config_change(
     let module: Table = lua
         .named_registry_value(MODULE_KEY)
         .map_err(|e| classify_lua_error(&e, AbortReason::None, budget))?;
-    let Some(cfg_fn) = module
-        .get::<Option<Function>>("on_config_change")
+    let Some(cfg_fn) = hook(&module, "on_config_change")
         .map_err(|e| classify_lua_error(&e, AbortReason::None, budget))?
     else {
         return Ok(());
@@ -409,9 +405,8 @@ pub(crate) fn invoke_on_close(
     let state: Value = lua
         .named_registry_value(SESSION_STATE_KEY)
         .map_err(|e| classify_lua_error(&e, AbortReason::None, budget))?;
-    if let Some(close_fn) = module
-        .get::<Option<Function>>("on_close")
-        .map_err(|e| classify_lua_error(&e, AbortReason::None, budget))?
+    if let Some(close_fn) =
+        hook(&module, "on_close").map_err(|e| classify_lua_error(&e, AbortReason::None, budget))?
     {
         let guard = InterruptGuard::new(lua, budget_tracker, budget, None);
         close_fn
@@ -440,8 +435,7 @@ pub(crate) fn invoke_annotate_directory(
     let module: Table = lua
         .named_registry_value(MODULE_KEY)
         .map_err(|e| classify_lua_error(&e, AbortReason::None, req.cpu_budget))?;
-    let Some(annotate_fn) = module
-        .get::<Option<Function>>("annotate_directory")
+    let Some(annotate_fn) = hook(&module, "annotate_directory")
         .map_err(|e| classify_lua_error(&e, AbortReason::None, req.cpu_budget))?
     else {
         return Ok((None, 0));
@@ -488,8 +482,7 @@ pub(crate) fn invoke_sidebar_items(
     let module: Table = lua
         .named_registry_value(MODULE_KEY)
         .map_err(|e| classify_lua_error(&e, AbortReason::None, req.cpu_budget))?;
-    let Some(items_fn) = module
-        .get::<Option<Function>>("sidebar_items")
+    let Some(items_fn) = hook(&module, "sidebar_items")
         .map_err(|e| classify_lua_error(&e, AbortReason::None, req.cpu_budget))?
     else {
         return Ok((None, 0));
@@ -534,8 +527,7 @@ pub(crate) fn invoke_on_sidebar_action(
     let module: Table = lua
         .named_registry_value(MODULE_KEY)
         .map_err(|e| classify_lua_error(&e, AbortReason::None, req.cpu_budget))?;
-    let Some(action_fn) = module
-        .get::<Option<Function>>("on_sidebar_action")
+    let Some(action_fn) = hook(&module, "on_sidebar_action")
         .map_err(|e| classify_lua_error(&e, AbortReason::None, req.cpu_budget))?
     else {
         return Ok(None);

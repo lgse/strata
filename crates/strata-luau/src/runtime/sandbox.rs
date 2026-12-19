@@ -4,7 +4,7 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use mlua::{Function, Lua, LuaOptions, MultiValue, StdLib, Table, Value};
+use mlua::{ChunkMode, Function, Lua, LuaOptions, MultiValue, StdLib, Table, Value};
 use strata_plugin_ir::PluginManifest;
 
 use crate::api::{ApiContext, register_strata_module};
@@ -148,9 +148,7 @@ pub(crate) fn spawn_plugin_vm(
     let chunk_name = format!("@{}/{}", manifest.id, manifest.entry);
 
     let guard = InterruptGuard::new(&lua, interrupt_budget, load_budget, None);
-    let module_val: Value = lua
-        .load(&script)
-        .set_name(&chunk_name)
+    let module_val: Value = text_chunk(&lua, &script, &chunk_name)
         .eval()
         .map_err(|e| classify_lua_error(&e, guard.abort_reason(), load_budget))?;
     if guard.abort_reason() != AbortReason::None {
@@ -176,6 +174,12 @@ pub(crate) fn spawn_plugin_vm(
     lua.set_named_registry_value(MODULE_KEY, module)
         .map_err(|e| classify_lua_error(&e, AbortReason::None, load_budget))?;
     Ok(lua)
+}
+
+/// Plugin code loads as source only. Left to detect the mode, mlua hands a chunk that starts with
+/// a control byte to the VM as bytecode, which Luau runs without verifying.
+fn text_chunk<'a>(lua: &Lua, source: &'a str, name: &str) -> mlua::Chunk<'a> {
+    lua.load(source).set_name(name).set_mode(ChunkMode::Text)
 }
 
 /// Wraps `pcall` and `xpcall` so interrupt timeout and cancellation errors cannot be trapped
@@ -284,7 +288,7 @@ fn register_sandboxed_require(lua: &Lua, plugin_root: &Path) -> mlua::Result<Fun
         // Sentinel breaks circular require recursion.
         loaded.set(cache_key.as_str(), Value::Boolean(true))?;
         let chunk_name = format!("@{module_name}.luau");
-        let eval_res: mlua::Result<MultiValue> = lua.load(&source).set_name(&chunk_name).eval();
+        let eval_res: mlua::Result<MultiValue> = text_chunk(lua, &source, &chunk_name).eval();
         match eval_res {
             Ok(results) => {
                 let export = results.into_iter().next().unwrap_or(Value::Boolean(true));
