@@ -2,7 +2,7 @@
 
 use std::{path::PathBuf, time::Duration};
 
-use rune::{Key, Mods, Tx};
+use rune::{Key, KeyEvent, Mods, Tx};
 use serde_json::Value;
 use strata_fs::app::VisibleDepths;
 
@@ -11,7 +11,7 @@ use crate::{
     host::offscreen::Offscreen,
     shell,
     test_support::{
-        PATIENCE, fixture,
+        PATIENCE, fixture, send_key,
         view::{self, Shape, browser_holds, hosted_with, idle, open, press, seen, wait},
     },
 };
@@ -284,8 +284,13 @@ fn a_mirror_waiting_when_another_view_shows_opens_no_column() {
         let browser = host.app().browser().clone();
         assert_eq!(browser_holds(&host).1.as_deref(), Some("archive"));
 
-        press(&mut host, Key::Down, Mods::default());
-        press(&mut host, Key::Command('2'), ctrl());
+        // Rune frames alone: no GLib turn between the keys, so the mirror's wall-clock wait cannot
+        // end before Icons shows.
+        for (key, mods) in [(Key::Down, Mods::default()), (Key::Command('2'), ctrl())] {
+            send_key(&mut host, KeyEvent { key, mods });
+            host.runtime().frame(1.0 / 60.0);
+        }
+        idle(&mut host);
         assert_shown(&host, "icons");
         host.run_until(NONE_OPENS, |_| browser.location_at(1).is_some());
 
