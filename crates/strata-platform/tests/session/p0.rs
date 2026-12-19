@@ -329,13 +329,20 @@ fn wayland_drags_dead_conn_lifecycle_and_x11_transfer() {
     assert_eq!(threads_named(pid, "transfer-wl-own"), 1);
     let src = own(&p, DC, CLIP, &[Offer::text(UTF8, TEXT)]);
     assert_eq!(owns(&p, src), Some(true));
-    let at = verify_dead(&p, DC, "break-own", "broke-own", src);
-    std::thread::sleep(Duration::from_millis(300));
     let ticks = || {
         let st = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap();
         let f: Vec<&str> = st.rsplit_once(')').unwrap().1.split_whitespace().collect();
         f[11].parse::<u64>().unwrap() + f[12].parse::<u64>().unwrap()
     };
+    // Rune can still be compiling pipelines after the probe's first frame. Establish
+    // idle CPU before disconnecting, so a spinning reader cannot extend the wait.
+    wait_until("idle transfer probe before disconnect", || {
+        let before = ticks();
+        std::thread::sleep(Duration::from_millis(500));
+        ticks() - before < 5
+    });
+    let at = verify_dead(&p, DC, "break-own", "broke-own", src);
+    std::thread::sleep(Duration::from_millis(300));
     let t0 = ticks();
     std::thread::sleep(Duration::from_secs(1));
     let fails = p.proc.lines()[at..]
