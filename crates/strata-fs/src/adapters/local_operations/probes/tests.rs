@@ -359,6 +359,139 @@ fn source_proof_survives_edits_but_not_an_equal_length_replacement() {
     ));
 }
 
+fn capture_sources(locations: &[Location]) -> crate::services::ExpectedSources {
+    let sources = answer(super::sources(locations, &gio::Cancellable::new()));
+    std::sync::Arc::new(
+        locations
+            .iter()
+            .cloned()
+            .zip(
+                sources
+                    .into_iter()
+                    .map(|s| s.expect("staged source").expected),
+            )
+            .collect(),
+    )
+}
+
+fn guarded_move(
+    locations: [Location; 2],
+    destination: Location,
+) -> crate::services::OperationEvent {
+    use crate::services::{
+        OperationEvent, OperationRequestId, PasteItem, PasteRequest, TransferConflict,
+    };
+    use futures_lite::StreamExt as _;
+    use std::rc::Rc;
+
+    let request = PasteRequest {
+        id: OperationRequestId(1),
+        expected: Some(capture_sources(&locations)),
+        destination,
+        move_sources: true,
+        items: locations
+            .map(|source| PasteItem {
+                source,
+                conflict: TransferConflict::FailIfExists,
+                target_name: None,
+            })
+            .into(),
+    };
+    let (send, mut events) = futures_channel::mpsc::unbounded();
+    let _operation = super::super::paste::paste(
+        request,
+        Rc::new(move |event| {
+            if matches!(
+                event,
+                OperationEvent::Pasted { .. } | OperationEvent::TransferFailed { .. }
+            ) {
+                send.unbounded_send(event).expect("deliver move outcome");
+            }
+        }),
+    );
+    glib::MainContext::default()
+        .block_on(events.next())
+        .expect("move outcome")
+}
+
+#[test]
+fn guarded_move_rejects_an_intermediate_link_or_its_folder_before_any_move()
+-> Result<(), Box<dyn std::error::Error>> {
+    use crate::services::OperationEvent;
+    use std::os::unix::fs::symlink;
+
+    let _serial = crate::test_support::ASYNC_MAIN_CONTEXT_DEFAULT
+        .lock()
+        .expect("default context");
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path();
+    for folder in ["real", "links", "out"] {
+        fs::create_dir(root.join(folder))?;
+    }
+    fs::write(root.join("real/child.txt"), b"keep")?;
+    symlink("../real", root.join("links/middle"))?;
+    symlink("links/middle", root.join("top"))?;
+    let child = "top/child.txt";
+    for dependency in ["links/middle", "links"] {
+        for names in [[dependency, child], [child, dependency]] {
+            let locations = names.map(|name| Location::local(root.join(name)));
+            let event = guarded_move(locations, Location::local(root.join("out")));
+            let OperationEvent::TransferFailed {
+                completed_locations,
+                message,
+                ..
+            } = event
+            else {
+                panic!("expected a failed move for {names:?}: {event:?}");
+            };
+            assert!(
+                completed_locations.is_empty(),
+                "{names:?}: {completed_locations:?}"
+            );
+            assert_eq!(message, super::source_error().message());
+            assert_eq!(fs::read(root.join(child))?, b"keep");
+            assert!(root.join("links/middle").is_symlink());
+            assert!(fs::read_dir(root.join("out"))?.next().is_none());
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn destination_traversal_and_source_leaves_have_distinct_link_semantics()
+-> Result<(), Box<dyn std::error::Error>> {
+    use std::os::unix::fs::symlink;
+
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path();
+    fs::create_dir(root.join("real"))?;
+    fs::create_dir(root.join("links"))?;
+    fs::write(root.join("real/child.txt"), b"keep")?;
+    symlink("../real", root.join("links/middle"))?;
+    symlink("links", root.join("bridge"))?;
+    symlink(root.join("bridge/middle"), root.join("top"))?;
+    symlink("real", root.join("independent"))?;
+    symlink("missing", root.join("dangling"))?;
+    let validate = |names: &[&str], destination: &str| {
+        let locations: Vec<_> = names
+            .iter()
+            .map(|name| Location::local(root.join(name)))
+            .collect();
+        answer(super::validate_sources(
+            &capture_sources(&locations),
+            &locations,
+            Some(&Location::local(root.join(destination))),
+            &gio::Cancellable::new(),
+        ))
+    };
+    for source in ["links", "links/middle", "bridge", "top", "real"] {
+        assert!(validate(&[source], "top").is_err(), "{source}");
+    }
+    validate(&["top", "links/middle", "dangling"], "independent")?;
+    validate(&["independent", "top/child.txt"], "links")?;
+    Ok(())
+}
+
 #[test]
 fn remote_identity_needs_both_backend_ids() {
     use crate::services::Proof;

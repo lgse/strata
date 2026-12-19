@@ -167,7 +167,12 @@ async fn bounded<T>(work: impl Future<Output = T>) -> Option<T> {
 
 type Job = (Option<PathBuf>, Vec<(usize, OsString)>);
 
-async fn probe_group(job: Job, loc: &Location, cancel: &gio::Cancellable) -> Vec<(usize, Answer)> {
+async fn probe_group(
+    job: Job,
+    loc: &Location,
+    cancel: &gio::Cancellable,
+    avoid: Arc<HashSet<PathBuf>>,
+) -> Vec<(usize, Answer)> {
     let (folder, names) = job;
     let Some(folder) = folder else {
         let i = names[0].0;
@@ -179,10 +184,18 @@ async fn probe_group(job: Job, loc: &Location, cancel: &gio::Cancellable) -> Vec
     let indices: Vec<_> = names.iter().map(|(i, _)| *i).collect();
     let worker = cancel.clone();
     let work = mount_lanes::run(&folder.clone(), Class::Interactive, move |progress| {
-        local_batch(&folder, names, &worker, progress)
+        let batch = local_batch(&folder, names, &worker, progress);
+        let resolved = batch
+            .iter()
+            .find_map(|(_, result)| result.as_ref().ok()?.expected.key.native_path()?.parent());
+        if resolved.is_some_and(|real| !independent_folder(&folder, real, &avoid)) {
+            return Err(io::Error::from(io::ErrorKind::InvalidInput));
+        }
+        Ok(batch)
     });
     let error = match bounded(work).await {
-        Some(Ok(batch)) => return batch,
+        Some(Ok(Ok(batch))) => return batch,
+        Some(Ok(Err(error))) => error,
         Some(Err(reason)) => unanswered(reason),
         None => io::ErrorKind::TimedOut.into(),
     };
@@ -199,6 +212,14 @@ fn timed_out() -> SourceError {
 /// Read one parent per worker, with a bounded number of outstanding calls. The returned
 /// slots have the same order as the request, including failures.
 pub async fn sources(locations: &[Location], cancel: &gio::Cancellable) -> Vec<Answer> {
+    probe_sources(locations, cancel, Arc::default()).await
+}
+
+async fn probe_sources(
+    locations: &[Location],
+    cancel: &gio::Cancellable,
+    avoid: Arc<HashSet<PathBuf>>,
+) -> Vec<Answer> {
     let mut groups = BTreeMap::<PathBuf, Vec<(usize, OsString)>>::new();
     let mut jobs = Vec::new();
     let mounts = mount_watch::latest();
@@ -228,6 +249,7 @@ pub async fn sources(locations: &[Location], cancel: &gio::Cancellable) -> Vec<A
         let jobs = jobs.clone();
         let locations = locations.clone();
         let cancel = cancel.clone();
+        let avoid = avoid.clone();
         workers.push(context.spawn_local(async move {
             let mut answers = Vec::new();
             while !cancel.is_cancelled() {
@@ -235,7 +257,7 @@ pub async fn sources(locations: &[Location], cancel: &gio::Cancellable) -> Vec<A
                     break;
                 };
                 let i = job.1[0].0;
-                answers.extend(probe_group(job, &locations[i], &cancel).await);
+                answers.extend(probe_group(job, &locations[i], &cancel, avoid.clone()).await);
             }
             answers
         }));
@@ -260,13 +282,69 @@ pub fn source_error() -> glib::Error {
     )
 }
 
+/// An opened parent tells us where a lookup ended, but moving an intermediate
+/// link (or a directory containing it) would break the next lookup by name.
+/// Only replay aliased paths, and never include a source's final component.
+fn independent_folder(folder: &Path, resolved: &Path, sources: &HashSet<PathBuf>) -> bool {
+    if sources.is_empty() || folder == resolved {
+        return true;
+    }
+    let mut current = PathBuf::new();
+    // Linux permits at most 40 symlink traversals per lookup. Bound the
+    // replay too, in case a link changed since the kernel resolved the path.
+    let mut remaining = 40;
+    walk_folder(folder, &mut current, sources, &mut remaining).is_some() && current == resolved
+}
+
+fn walk_folder(
+    folder: &Path,
+    current: &mut PathBuf,
+    sources: &HashSet<PathBuf>,
+    remaining: &mut u8,
+) -> Option<()> {
+    use std::path::Component;
+    for part in folder.components() {
+        match part {
+            Component::CurDir => continue,
+            Component::ParentDir => {
+                current.pop();
+                continue;
+            }
+            Component::RootDir => {
+                current.push(part);
+                continue;
+            }
+            Component::Normal(name) => current.push(name),
+            Component::Prefix(_) => return None,
+        }
+        if sources.contains(current) {
+            return None;
+        }
+        if current.symlink_metadata().ok()?.is_symlink() {
+            *remaining = remaining.checked_sub(1)?;
+            let target = current.read_link().ok()?;
+            current.pop();
+            walk_folder(&target, current, sources, remaining)?;
+        }
+    }
+    Some(())
+}
+
 pub async fn validate_sources(
     expected: &ExpectedSources,
     locations: &[Location],
     destination: Option<&Location>,
     cancel: &gio::Cancellable,
 ) -> Result<(), glib::Error> {
-    let current = sources(locations, cancel).await;
+    let avoid = Arc::new(
+        locations
+            .iter()
+            .filter_map(|loc| expected.get(loc))
+            .filter(|old| old.folder || old.link)
+            .filter_map(|old| old.key.native_path().map(Path::to_owned))
+            .collect::<HashSet<_>>(),
+    );
+    let current = probe_sources(locations, cancel, avoid.clone()).await;
     let mut keys = HashSet::new();
     for (loc, answer) in locations.iter().zip(current) {
         let old = expected.get(loc).ok_or_else(source_error)?;
@@ -287,11 +365,12 @@ pub async fn validate_sources(
     if let Some(path) = destination.and_then(Location::native_path) {
         let folder = path.to_owned();
         let resolved = bounded(mount_lanes::run(path, Class::Interactive, move |_| {
-            std::fs::canonicalize(folder)
+            let real = folder.canonicalize().ok()?;
+            independent_folder(&folder, &real, &avoid).then_some(real)
         }))
         .await
         .and_then(Result::ok)
-        .and_then(Result::ok)
+        .flatten()
         .ok_or_else(source_error)?;
         if keys
             .iter()
