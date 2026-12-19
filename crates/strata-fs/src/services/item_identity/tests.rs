@@ -156,3 +156,23 @@ fn an_item_is_known_again_only_by_what_its_mount_proves() {
         false,
     );
 }
+
+#[test]
+fn shelf_requires_object_evidence_on_volumes_that_renumber_entries() {
+    use crate::services::{ExpectedSource, Proof, SourceIdentity};
+    let file = |evidence| ExpectedSource {
+        key: crate::model::Location::local("/volume/report"),
+        folder: false,
+        link: false,
+        identity: SourceIdentity::Native(ItemIdentity {
+            traits: tr(InodeNumbers::Renewed, false, false),
+            evidence,
+        }),
+    };
+    let weak = file(no_b(FILE));
+    assert!(!weak.verified());
+    assert_eq!(weak.proof(&file(renum(no_b(FILE)))), Proof::Unproven);
+    let held = file(hdl(FILE, 1));
+    assert_eq!(held.proof(&file(hdl(renum(chg(FILE)), 1))), Proof::Same);
+    assert_eq!(held.proof(&file(hdl(FILE, 2))), Proof::Different);
+}

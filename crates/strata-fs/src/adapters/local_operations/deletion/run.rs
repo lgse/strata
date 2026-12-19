@@ -477,7 +477,9 @@ impl Deletion {
         let Some(child) = &error.child else {
             return target.display_name.as_str().into();
         };
-        if self.outcome.errors.len() < ITEM_ERROR_DETAIL_LIMIT
+        // A blocker can offer an administrator retry without the original evidence.
+        if target.expected.is_none()
+            && self.outcome.errors.len() < ITEM_ERROR_DETAIL_LIMIT
             && let Some(root) = target.location.native_path()
         {
             self.outcome.blockers.push(DeleteBlocker {

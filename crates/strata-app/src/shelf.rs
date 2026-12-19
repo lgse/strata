@@ -15,7 +15,11 @@ pub(crate) use refresh::refresh;
 #[cfg(test)]
 mod tests;
 
-use std::{cell::RefCell, collections::HashSet, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    collections::{HashMap, HashSet},
+    rc::Rc,
+};
 
 use rune::Tx;
 use strata_components::{
@@ -50,6 +54,7 @@ pub(crate) use keys::{arm, complete, in_drawer};
 pub(crate) const PART: &str = shelf_drawer::PANEL_KEY;
 
 struct Item {
+    admission: u64,
     /// This item's row in the drawer. Its own id and not the listing's for the same file: the
     /// two rows can be drawn in one frame, and the views take one id for one row.
     id: EntryId,
@@ -63,7 +68,12 @@ struct Item {
 }
 
 impl Item {
-    fn new(id: EntryId, listed: EntryId, mut entry: FileEntry, source: probes::Source) -> Self {
+    fn new(
+        (admission, id): (u64, EntryId),
+        listed: EntryId,
+        mut entry: FileEntry,
+        source: probes::Source,
+    ) -> Self {
         let expected = source.expected;
         let folder = expected.folder;
         let verified = expected.verified();
@@ -76,6 +86,7 @@ impl Item {
             source.size.map(measure::Size::known)
         };
         Self {
+            admission,
             id,
             listed,
             entry,
@@ -513,18 +524,54 @@ pub(crate) fn can_add(app: &App, entries: &[FileEntry]) -> bool {
     !app.browser.is_chooser_mode() && app.shelf.takes(&locations)
 }
 
-/// Lets go of what was at `moved`: it was moved, renamed or removed.
-pub(crate) fn forget_locations(app: &mut App, moved: &[Location]) -> bool {
-    app.shelf.pending.forget(moved);
-    if !app.shelf.remove_moved(moved) {
-        return false;
-    }
-    app.shelf.changed();
-    true
+// A notification can sit in GLib and then in a window inbox while a later drop
+// reserves the same name. Order both events on the common UI thread.
+thread_local! {
+    static ADMISSION:Cell<u64>=const{Cell::new(0)};
+    static PENDING_FORGET:RefCell<Departures>=RefCell::default();
 }
 
-thread_local! {
-    static PENDING_FORGET: RefCell<Vec<Location>> = const { RefCell::new(Vec::new()) };
+fn next_admission() -> u64 {
+    let next = ADMISSION.get() + 1;
+    ADMISSION.set(next);
+    next
+}
+
+#[derive(Default)]
+struct Departures(HashMap<Location, u64>);
+
+impl Departures {
+    fn record(&mut self, locations: &[Location]) {
+        let cutoff = ADMISSION.get();
+        self.0
+            .extend(locations.iter().cloned().map(|loc| (loc, cutoff)));
+    }
+
+    fn affects(&self, loc: &Location, admission: u64) -> bool {
+        let gone = |p: &Location| self.0.get(p).is_some_and(|id| admission <= *id);
+        gone(loc) || std::iter::successors(loc.parent(), Location::parent).any(|p| gone(&p))
+    }
+
+    fn apply(&self, app: &mut App) -> bool {
+        let shelf = &mut app.shelf;
+        shelf.pending.forget(self);
+        let before = shelf.items.len();
+        shelf.items.retain(|item| {
+            !self.affects(&item.entry.location, item.admission)
+                && !self.affects(&item.expected.key, item.admission)
+        });
+        if shelf.items.len() == before {
+            return false;
+        }
+        shelf.changed();
+        true
+    }
+}
+
+pub(crate) fn forget_locations(app: &mut App, moved: &[Location]) -> bool {
+    let mut departures = Departures::default();
+    departures.record(moved);
+    departures.apply(app)
 }
 
 /// Tells every window's shelf that what was at `moved` is no longer there.
@@ -534,22 +581,22 @@ pub(crate) fn broadcast_forget_locations(moved: &[Location]) {
     }
     let schedule = PENDING_FORGET.with(|pending| {
         let mut pending = pending.borrow_mut();
-        let was_empty = pending.is_empty();
-        pending.extend(moved.iter().cloned());
+        let was_empty = pending.0.is_empty();
+        pending.record(moved);
         was_empty
     });
     if schedule {
         glib::idle_add_local_once(|| {
-            let batch: Vec<Location> = PENDING_FORGET.with(|pending| pending.take());
-            if batch.is_empty() {
+            let batch = PENDING_FORGET.with(|pending| pending.take());
+            if batch.0.is_empty() {
                 return;
             }
-            let batch: Rc<[Location]> = batch.into();
+            let batch = Rc::new(batch);
             shell::for_each_window(|later| {
                 let batch = Rc::clone(&batch);
                 later.then(move |app, tx| {
                     let here = drawer::has_keys(app, tx);
-                    let removed = forget_locations(app, &batch);
+                    let removed = batch.apply(app);
                     if removed && here {
                         drawer::keep_keys(app, tx);
                     }
@@ -562,8 +609,7 @@ pub(crate) fn broadcast_forget_locations(moved: &[Location]) {
 }
 
 impl Shelf {
-    /// Whether anything at `locations` would go in: not in Trash, not here already, and not
-    /// inside a folder that is.
+    /// Only exact paths are known before the worker resolves parent links.
     fn takes(&self, locations: &[Location]) -> bool {
         let staged: HashSet<_> = self.items.iter().map(|item| &item.entry.location).collect();
         locations.iter().any(|loc| {
@@ -588,20 +634,6 @@ impl Shelf {
         self.items
             .retain(|item| !has_ancestor(&item.expected.key, &folders));
         self.items.iter().filter(|i| !held.contains(&i.id)).count()
-    }
-
-    fn remove_moved(&mut self, moved: &[Location]) -> bool {
-        if self.items.is_empty() || moved.is_empty() {
-            return false;
-        }
-        let before = self.items.len();
-        let moved: HashSet<_> = moved.iter().cloned().collect();
-        self.items.retain(|item| {
-            [&item.entry.location, &item.expected.key]
-                .iter()
-                .all(|p| !moved.contains(*p) && !has_ancestor(p, &moved))
-        });
-        self.items.len() != before
     }
 
     /// What the shelf holds changed: the drawer lists it again and measures it while open.

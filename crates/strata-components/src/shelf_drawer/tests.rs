@@ -301,3 +301,23 @@ fn a_relisted_drag_resolves_the_pressed_id_or_cancels() {
         assert_eq!(rt.state.heard, expected);
     }
 }
+
+#[test]
+fn release_after_a_relist_does_not_select_the_successor() {
+    let mut rt = mount(three_rows(), (true, true));
+    click_row(&mut rt, "Photos");
+    let (x, y) = centre(&rt, |e| e.label.as_deref() == Some("notes.txt"));
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.frame(DT);
+    rt.update(|host, _| {
+        let mut rows = three_rows();
+        rows.remove(1);
+        host.shelf.set_rows(rows);
+    });
+    frames(&mut rt, 4);
+    rt.pointer_up(x, y);
+    frames(&mut rt, 3);
+    assert_eq!(ids(&rt.state.shelf.selected()), [PHOTOS]);
+    assert!(rt.state.heard.is_empty());
+}

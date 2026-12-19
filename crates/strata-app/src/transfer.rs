@@ -946,6 +946,11 @@ fn begin_transfer_request_for(app: &mut App, origin_tab: TabKey, req: TransferRe
         .first()
         .map(Location::display_name)
         .unwrap_or_default();
+    let expected = expected.map(|mut map| {
+        let retained: std::collections::HashSet<_> = sources.iter().collect();
+        std::sync::Arc::make_mut(&mut map).retain(|location, _| retained.contains(location));
+        map
+    });
     let key = PreparingKey {
         expected,
         origin_tab,

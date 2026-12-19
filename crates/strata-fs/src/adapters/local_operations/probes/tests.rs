@@ -380,3 +380,48 @@ fn remote_identity_needs_both_backend_ids() {
     assert_eq!(a.proof(&get(Some("B"))), Proof::Different);
     assert_eq!(a.proof(&get(None)), Proof::Unproven);
 }
+
+#[test]
+fn resolved_keys_keep_hard_link_names_and_reject_redirected_parents() {
+    use crate::services::Proof;
+    use std::os::unix::fs::symlink;
+    let root = tempfile::tempdir().unwrap();
+    let root = root.path();
+    let alias = root.join("link");
+    let first = root.join("first");
+    let next = root.join("next");
+    fs::create_dir(&first).unwrap();
+    fs::create_dir(&next).unwrap();
+    fs::write(first.join("one"), "sample").unwrap();
+    fs::hard_link(first.join("one"), next.join("one")).unwrap();
+    fs::hard_link(first.join("one"), first.join("two")).unwrap();
+    symlink("first", &alias).unwrap();
+    symlink("missing", first.join("broken")).unwrap();
+    symlink("loop", root.join("loop")).unwrap();
+    let cancel = gio::Cancellable::new();
+    let paths = ["link/one", "link/two", "link/broken", "loop/child"]
+        .map(|p| Location::local(root.join(p)));
+    let mut batch = answer(super::sources(&paths, &cancel)).into_iter();
+    let one = batch.next().unwrap().unwrap().expected;
+    let two = batch.next().unwrap().unwrap().expected;
+    assert_ne!(one.key, two.key);
+    let broken = batch.next().unwrap().unwrap().expected;
+    assert!(broken.link && !broken.folder);
+    assert!(matches!(
+        batch.next(),
+        Some(Err(super::SourceError::Unavailable(_)))
+    ));
+    fs::remove_file(&alias).unwrap();
+    symlink("next", &alias).unwrap();
+    let other = answer(super::sources(&paths[..1], &cancel))
+        .pop()
+        .unwrap()
+        .unwrap();
+    assert_eq!(one.proof(&other.expected), Proof::Different);
+    gio::prelude::CancellableExt::cancel(&cancel);
+    assert!(
+        answer(super::sources(&paths, &cancel))
+            .iter()
+            .all(|r| matches!(r, Err(super::SourceError::Cancelled)))
+    );
+}

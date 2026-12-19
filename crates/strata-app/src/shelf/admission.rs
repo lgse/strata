@@ -13,7 +13,6 @@ use strata_fs::{
 
 #[derive(Default)]
 pub(super) struct Pending {
-    next: u64,
     queue: VecDeque<Batch>,
 }
 
@@ -43,12 +42,9 @@ impl Pending {
         was_pending
     }
 
-    pub(super) fn forget(&mut self, moved: &[Location]) {
-        let moved = moved.iter().cloned().collect();
+    pub(super) fn forget(&mut self, moved: &super::Departures) {
         for batch in &mut self.queue {
-            batch
-                .reserved
-                .retain(|loc| !super::has_ancestor(loc, &moved) && !moved.contains(loc));
+            batch.reserved.retain(|loc| !moved.affects(loc, batch.id));
         }
     }
 }
@@ -121,10 +117,11 @@ pub(super) fn enqueue(
     let mut reserved = HashSet::new();
     let mut hints = HashMap::new();
     let mut locations = Vec::new();
+    let staged: HashSet<_> = app.shelf.items.iter().map(|i| &i.entry.location).collect();
     for (loc, hint) in offered {
         if crate::clipboard::paths::is_trash(&loc)
             || pending.contains(&loc)
-            || app.shelf.items.iter().any(|i| i.entry.location == loc)
+            || staged.contains(&loc)
             || !reserved.insert(loc.clone())
         {
             continue;
@@ -137,8 +134,7 @@ pub(super) fn enqueue(
     if locations.is_empty() {
         return false;
     }
-    pending.next += 1;
-    let id = pending.next;
+    let id = super::next_admission();
     let cancel = gio::Cancellable::new();
     let worker = cancel.clone();
     let task = glib::MainContext::default().spawn_local(async move {
@@ -184,7 +180,7 @@ fn finish(app: &mut App, id: u64, entries: Vec<Candidate>, tx: &mut rune::Tx) ->
             .filter(|(e, _)| batch.reserved.contains(&e.location))
             .map(|(entry, source)| {
                 super::Item::new(
-                    shell::fresh_id(app),
+                    (batch.id, shell::fresh_id(app)),
                     shell::id_of(app, &entry.location),
                     entry,
                     source,

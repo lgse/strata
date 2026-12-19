@@ -72,12 +72,12 @@ fn chord(host: &mut Offscreen, keys: &str) {
     }
 }
 
-/// Fills `rows` rows from the cursor down: Space toggles one and moves on.
 fn wait_added(host: &mut Offscreen) {
     assert!(host.run_until(PATIENCE, |h| !h.app().shelf.pending.any()));
     idle(host);
 }
 
+/// Fills `rows` rows from the cursor down: Space toggles one and moves on.
 fn fill(host: &mut Offscreen, rows: usize) {
     for _ in 0..rows {
         key(host, " ");
@@ -733,7 +733,32 @@ fn drawer_buttons_keep_the_second_shelf_key() {
         let root = fixture();
         focus_folder(&mut host, root.path());
         focus_entry(&mut host, "todo.txt");
-        chord(&mut host, "b b b l d");
+        chord(&mut host, "b b b l");
+        for control in [
+            LIST_KEY,
+            "shelf-copy-here",
+            "shelf-move-here",
+            "shelf-close",
+        ] {
+            host.runtime().update(|_, tx| tx.focus(control, true));
+            idle(&mut host);
+            assert_eq!(focused(&host).as_deref(), Some(control));
+            press(
+                &mut host,
+                Key::Command('n'),
+                Mods {
+                    ctrl: true,
+                    shift: true,
+                    ..Mods::default()
+                },
+            );
+            assert_eq!(focused(&host).as_deref(), Some(control));
+            key(&mut host, "b");
+            press(&mut host, Key::Escape, Mods::default());
+            assert!(super::is_open(host.app()));
+            assert_eq!(names(&host), ["todo.txt"]);
+        }
+        key(&mut host, "d");
         assert_eq!(focused(&host).as_deref(), Some("shelf-close"));
         for k in [
             Key::Escape,
@@ -972,6 +997,90 @@ fn a_shelf_drag_remembers_its_sources_through_ask() {
             }));
             assert_eq!(fs::read(path).unwrap(), b"replacement");
             assert!(!dest.join("todo.txt").exists());
+        },
+    );
+}
+
+#[test]
+fn delayed_departure_cannot_take_a_later_drop_at_the_same_path() {
+    hosted_tenxer(
+        "delayed_departure_cannot_take_a_later_drop_at_the_same_path",
+        |mut host| {
+            let root = fixture();
+            let file = root.path().join("todo.txt");
+            let location = Location::local(&file);
+            focus_folder(&mut host, &root.path().join("archive"));
+            super::add_locations(host.app_mut(), vec![location.clone()]);
+            wait_added(&mut host);
+            let mut old = super::Departures::default();
+            old.record(std::slice::from_ref(&location));
+            assert!(old.apply(host.app_mut()));
+            super::add_locations(host.app_mut(), vec![location]);
+            assert!(!old.apply(host.app_mut()));
+            wait_added(&mut host);
+            assert!(!old.apply(host.app_mut()));
+            assert_eq!(names(&host), ["todo.txt"]);
+            chord(&mut host, "b p");
+            assert!(host.run_until(PATIENCE, |_| root.path().join("archive/todo.txt").exists()));
+        },
+    );
+}
+
+#[test]
+fn a_shelf_conflict_waits_for_confirmation_and_escape_preserves_both_files() {
+    hosted_tenxer(
+        "a_shelf_conflict_waits_for_confirmation_and_escape_preserves_both_files",
+        |mut host| {
+            let root = fixture();
+            let dest = root.path().join("archive");
+            let file = root.path().join("todo.txt");
+            let target = dest.join("todo.txt");
+            fs::write(&file, "staged").unwrap();
+            fs::write(&target, "keep").unwrap();
+            focus_folder(&mut host, root.path());
+            focus_entry(&mut host, "todo.txt");
+            chord(&mut host, "b b");
+            focus_folder(&mut host, &dest);
+            for choice in [Key::Escape, Key::Enter] {
+                chord(&mut host, "b p");
+                assert!(host.run_until(PATIENCE, |h| crate::conflict_dialog::is_open(h.app())));
+                assert_eq!(fs::read(&target).unwrap(), b"keep");
+                press(&mut host, choice, Mods::default());
+                assert!(host.run_until(PATIENCE, |h| !crate::conflict_dialog::is_open(h.app())));
+                assert_eq!(fs::read(&file).unwrap(), b"staged");
+                assert_eq!(names(&host), ["todo.txt"]);
+            }
+            assert!(host.run_until(PATIENCE, |_| {
+                fs::read(&target).is_ok_and(|bytes| bytes == b"staged")
+            }));
+        },
+    );
+}
+
+#[test]
+fn the_footer_rejects_a_new_row_at_the_captured_path() {
+    hosted_tenxer(
+        "the_footer_rejects_a_new_row_at_the_captured_path",
+        |mut host| {
+            let root = fixture();
+            focus_folder(&mut host, root.path());
+            focus_entry(&mut host, "todo.txt");
+            chord(&mut host, "b b b M");
+            assert!(super::empty(host.app_mut()));
+            super::add_locations(
+                host.app_mut(),
+                vec![Location::local(root.path().join("todo.txt"))],
+            );
+            wait_added(&mut host);
+            for c in "./archive/".chars() {
+                key(&mut host, &c.to_string());
+            }
+            press(&mut host, Key::Enter, Mods::default());
+            assert!(host.run_until(PATIENCE, |h| h.app().tenxer.prompt.hint()
+                == Some("The item's location could not be verified.")));
+            assert_eq!(names(&host), ["todo.txt"]);
+            assert!(root.path().join("todo.txt").exists());
+            assert!(!root.path().join("archive/todo.txt").exists());
         },
     );
 }

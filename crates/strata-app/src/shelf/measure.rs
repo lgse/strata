@@ -121,7 +121,7 @@ impl Shelf {
     /// Forgets what was measured: the drawer measures afresh each time it opens.
     pub(super) fn invalidate_measurements(&mut self) {
         for item in &mut self.items {
-            if item.folder {
+            if item.folder && item.verified {
                 item.size = None;
                 item.entry.child_count = MetadataValue::Unknown;
             }

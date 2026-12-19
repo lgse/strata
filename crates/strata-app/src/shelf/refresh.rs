@@ -153,16 +153,16 @@ impl Item {
         if proof == Proof::Different {
             return false;
         }
+        let was_verified = self.verified;
         self.verified = proof == Proof::Same;
         if !self.verified {
+            self.entry.child_count = MetadataValue::Unavailable;
             self.size = Some(Size::unknown());
         } else if !self.folder {
             let size = answer.ok().and_then(|s| s.size);
             self.entry.size = size.map_or(MetadataValue::Unavailable, MetadataValue::Known);
             self.size = Some(size.map_or_else(Size::unknown, Size::known));
-        } else if self.size.is_some_and(|s| s.incomplete)
-            && self.entry.child_count == MetadataValue::Unavailable
-        {
+        } else if !was_verified {
             self.size = None;
         }
         true

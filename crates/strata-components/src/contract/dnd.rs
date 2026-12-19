@@ -187,11 +187,13 @@ impl DragPayload {
         }
     }
 
+    /// Attach process-local data to this drag, retained by its clones.
     pub fn with_context<T: Send + Sync + 'static>(mut self, value: T) -> Self {
         self.context = Some(LocalData(std::sync::Arc::new(value)));
         self
     }
 
+    /// Read local data when it has the requested application type.
     pub fn context<T: 'static>(&self) -> Option<&T> {
         self.context.as_ref()?.0.downcast_ref()
     }

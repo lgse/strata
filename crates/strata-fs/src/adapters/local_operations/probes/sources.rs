@@ -165,6 +165,37 @@ async fn bounded<T>(work: impl Future<Output = T>) -> Option<T> {
     .await
 }
 
+type Job = (Option<PathBuf>, Vec<(usize, OsString)>);
+
+async fn probe_group(job: Job, loc: &Location, cancel: &gio::Cancellable) -> Vec<(usize, Answer)> {
+    let (folder, names) = job;
+    let Some(folder) = folder else {
+        let i = names[0].0;
+        let answer = bounded(remote(loc, cancel))
+            .await
+            .unwrap_or_else(|| Err(timed_out()));
+        return vec![(i, answer)];
+    };
+    let indices: Vec<_> = names.iter().map(|(i, _)| *i).collect();
+    let worker = cancel.clone();
+    let work = mount_lanes::run(&folder.clone(), Class::Interactive, move |progress| {
+        local_batch(&folder, names, &worker, progress)
+    });
+    let error = match bounded(work).await {
+        Some(Ok(batch)) => return batch,
+        Some(Err(reason)) => unanswered(reason),
+        None => io::ErrorKind::TimedOut.into(),
+    };
+    indices
+        .into_iter()
+        .map(|i| (i, Err(SourceError::Unavailable(error.kind().into()))))
+        .collect()
+}
+
+fn timed_out() -> SourceError {
+    SourceError::Unavailable(io::ErrorKind::TimedOut.into())
+}
+
 /// Read one parent per worker, with a bounded number of outstanding calls. The returned
 /// slots have the same order as the request, including failures.
 pub async fn sources(locations: &[Location], cancel: &gio::Cancellable) -> Vec<Answer> {
@@ -190,36 +221,29 @@ pub async fn sources(locations: &[Location], cancel: &gio::Cancellable) -> Vec<A
     jobs.extend(groups.into_iter().map(|(p, n)| (Some(p), n)));
     let mut results: Vec<Answer> = locations.iter().map(|_| Err(unavailable())).collect();
     let context = glib::MainContext::ref_thread_default();
-    let mut jobs = jobs.into_iter();
-    loop {
-        let mut workers = Vec::new();
-        for (folder, names) in jobs.by_ref().take(8) {
-            let i = names[0].0;
-            let loc = locations[i].clone();
-            let cancel = cancel.clone();
-            workers.push(context.spawn_local(async move {
-                if cancel.is_cancelled() {
-                    return None;
-                }
-                if let Some(folder) = folder {
-                    let work =
-                        mount_lanes::run(&folder.clone(), Class::Interactive, move |progress| {
-                            local_batch(&folder, names, &cancel, progress)
-                        });
-                    bounded(work).await?.ok()
-                } else {
-                    Some(vec![(i, bounded(remote(&loc, &cancel)).await?)])
-                }
-            }));
-        }
-        if workers.is_empty() {
-            break;
-        }
-        for task in workers {
-            if let Ok(Some(batch)) = task.await {
-                for (i, result) in batch {
-                    results[i] = result;
-                }
+    let jobs = std::rc::Rc::new(std::cell::RefCell::new(jobs.into_iter()));
+    let locations = std::rc::Rc::new(locations.to_vec());
+    let mut workers = Vec::new();
+    for _ in 0..8.min(jobs.borrow().len()) {
+        let jobs = jobs.clone();
+        let locations = locations.clone();
+        let cancel = cancel.clone();
+        workers.push(context.spawn_local(async move {
+            let mut answers = Vec::new();
+            while !cancel.is_cancelled() {
+                let Some(job) = jobs.borrow_mut().next() else {
+                    break;
+                };
+                let i = job.1[0].0;
+                answers.extend(probe_group(job, &locations[i], &cancel).await);
+            }
+            answers
+        }));
+    }
+    for worker in workers {
+        if let Ok(batch) = worker.await {
+            for (index, answer) in batch {
+                results[index] = answer;
             }
         }
     }
