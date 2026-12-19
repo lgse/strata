@@ -132,7 +132,7 @@ fn transfer(app: &mut App, moving: bool, tx: &mut Tx) {
 fn choose(app: &mut App, moving: bool, tx: &mut Tx) {
     if app.shelf.pending.any() {
         app.tenxer.flash.show(tr("Checking…"), tx);
-    } else if !super::transfer_to(app, moving) {
+    } else if !super::transfer_to(app, moving, tx) {
         flash_empty(app, tx);
     }
 }

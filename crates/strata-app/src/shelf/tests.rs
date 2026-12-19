@@ -849,3 +849,45 @@ fn replacing_a_staged_file_while_replace_is_focused_aborts_the_batch() {
         },
     );
 }
+
+#[test]
+fn shelf_footer_captures_all_staged_rows_and_stays_in_place() {
+    hosted_tenxer(
+        "shelf_footer_captures_all_staged_rows_and_stays_in_place",
+        |mut host| {
+            use crate::tenxer::PromptKind;
+            let root = fixture();
+            focus_folder(&mut host, root.path());
+            focus_entry(&mut host, "readme.md");
+            super::add_locations(
+                host.app_mut(),
+                vec![
+                    Location::local(root.path().join("documents/notes.txt")),
+                    Location::local(root.path().join("todo.txt")),
+                ],
+            );
+            wait_added(&mut host);
+            chord(&mut host, "b l b M");
+            assert_eq!(host.app().tenxer.prompt.kind(), Some(PromptKind::MoveTo));
+            press(&mut host, Key::Escape, Mods::default());
+            assert_eq!(names(&host).len(), 2);
+            chord(&mut host, "b C");
+            assert_eq!(host.app().tenxer.prompt.kind(), Some(PromptKind::CopyTo));
+            for c in "./archive/".chars() {
+                key(&mut host, &c.to_string());
+            }
+            press(&mut host, Key::Enter, Mods::default());
+            let archive = root.path().join("archive");
+            assert!(
+                host.run_until(PATIENCE, |_| archive.join("todo.txt").exists()
+                    && archive.join("notes.txt").exists())
+            );
+            assert!(!archive.join("readme.md").exists());
+            assert_eq!(
+                host.app().browser().active_location(),
+                Some(Location::local(root.path()))
+            );
+            assert_eq!(names(&host).len(), 2);
+        },
+    );
+}

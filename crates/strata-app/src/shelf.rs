@@ -34,7 +34,6 @@ use strata_fs::{adapters::probes, services::ExpectedSource};
 
 use crate::{
     App,
-    chooser::floating,
     clipboard::paths,
     commands::{Action, Call, Keys, On, Outcome, Reads, Situation, Stage},
     details, listing, menus, shell,
@@ -453,15 +452,11 @@ pub(crate) fn transfer_here(app: &mut App, moving: bool) -> bool {
 }
 
 /// Asks for a folder, then copies or moves everything on the shelf there.
-pub(crate) fn transfer_to(app: &mut App, moving: bool) -> bool {
+fn transfer_to(app: &mut App, moving: bool, tx: &mut Tx) -> bool {
     let Some(snapshot) = snapshot(app) else {
         return false;
     };
-    let sources = snapshot.locations();
-    if sources.is_empty() {
-        return false;
-    }
-    floating::choose_transfer(app, sources, moving);
+    crate::tenxer::open_shelf_transfer(app, snapshot, moving, tx);
     true
 }
 

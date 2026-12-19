@@ -31,10 +31,31 @@ struct FilterDescent {
     at_cursor: bool,
 }
 
+#[derive(Default, Clone)]
+enum DestinationTargets {
+    #[default]
+    None,
+    Listing(Vec<FileEntry>),
+    Shelf(crate::shelf::Snapshot),
+}
+
+impl DestinationTargets {
+    fn entries(&self) -> &[FileEntry] {
+        match self {
+            Self::Listing(entries) => entries,
+            Self::Shelf(snapshot) => &snapshot.entries,
+            Self::None => &[],
+        }
+    }
+    fn clear(&mut self) {
+        *self = Self::None;
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct State {
     pub(super) rename_target: Option<(usize, FileEntry)>,
-    pub(super) destination_targets: Vec<FileEntry>,
+    destination_targets: DestinationTargets,
     pub(crate) completing: folder::Completing,
     pub(crate) find: find::FindState,
     filter_typed: String,
@@ -112,7 +133,21 @@ fn open_prompt(app: &mut App, kind: PromptKind, prefill: Prefill<'_>, tx: &mut T
     };
     app.tenxer.prompt_state.filter_cursor_moved = false;
     app.tenxer.prompt_state.filter_descent = None;
-    let polled = app.tenxer.prompt.open(kind, kind.spec(), text, select);
+    let mut spec = kind.spec();
+    if !kind.picks_folder() {
+        app.tenxer.prompt_state.destination_targets.clear();
+    }
+    if matches!(
+        app.tenxer.prompt_state.destination_targets,
+        DestinationTargets::Shelf(_)
+    ) {
+        spec.name = tr(if kind == PromptKind::CopyTo {
+            "Copy shelf to…"
+        } else {
+            "Move shelf to…"
+        });
+    }
+    let polled = app.tenxer.prompt.open(kind, spec, text, select);
     let builder = prompt_builder(app);
     tx.focus_when_shown(builder.field_key(), false);
     builder.route(app, polled, tx);
@@ -201,6 +236,20 @@ pub(crate) fn open_rename(app: &mut App, tx: &mut Tx) {
 
 pub(crate) fn open_transfer(app: &mut App, moving: bool, tx: &mut Tx) {
     let entries = super::command_targets(app);
+    open_for(app, DestinationTargets::Listing(entries), moving, tx);
+}
+
+pub(crate) fn open_shelf_transfer(
+    app: &mut App,
+    snapshot: crate::shelf::Snapshot,
+    moving: bool,
+    tx: &mut Tx,
+) {
+    open_for(app, DestinationTargets::Shelf(snapshot), moving, tx);
+}
+
+fn open_for(app: &mut App, targets: DestinationTargets, moving: bool, tx: &mut Tx) {
+    let entries = targets.entries();
     if entries.is_empty() {
         let msg = if moving {
             "Nothing to move"
@@ -220,7 +269,7 @@ pub(crate) fn open_transfer(app: &mut App, moving: bool, tx: &mut Tx) {
             .show(tr("Can\u{2019}t move these items"), tx);
         return;
     }
-    app.tenxer.prompt_state.destination_targets = entries;
+    app.tenxer.prompt_state.destination_targets = targets;
     let kind = if moving {
         PromptKind::MoveTo
     } else {
@@ -230,7 +279,7 @@ pub(crate) fn open_transfer(app: &mut App, moving: bool, tx: &mut Tx) {
 }
 
 pub(crate) fn open_extract_to(app: &mut App, entry: FileEntry, tx: &mut Tx) {
-    app.tenxer.prompt_state.destination_targets = vec![entry];
+    app.tenxer.prompt_state.destination_targets = DestinationTargets::Listing(vec![entry]);
     open_prompt(app, PromptKind::ExtractTo, Prefill::EMPTY, tx);
 }
 

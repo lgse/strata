@@ -311,7 +311,7 @@ fn complete_folder(app: &mut App, kind: PromptKind, query: CompletionQuery, tx: 
         Ok(None) => return deliver_empty(app, query.generation, None, tx),
         Err(reason) => return deliver_empty(app, query.generation, Some(reason), tx),
     };
-    let refused = refused_destinations(kind, &app.tenxer.prompt_state.destination_targets);
+    let refused = refused_destinations(kind, app.tenxer.prompt_state.destination_targets.entries());
     let typed =
         (scope.query.is_empty() && !refused.refuses(&scope.base)).then(|| scope.base.clone());
     if let Some(typed_dir) = &typed {
@@ -502,7 +502,14 @@ fn finish_folder_submit(app: &mut App, args: SubmitArgs, typed: Option<PathBuf>,
         submit_go(app, &args.text, picked, tx);
         return;
     }
-    if args.text.trim().is_empty() || app.tenxer.prompt_state.destination_targets.is_empty() {
+    if args.text.trim().is_empty()
+        || app
+            .tenxer
+            .prompt_state
+            .destination_targets
+            .entries()
+            .is_empty()
+    {
         close_and_return(app, tx);
         return;
     }
@@ -563,7 +570,7 @@ fn submit_go(app: &mut App, text: &str, picked: Option<String>, tx: &mut Tx) {
 
 fn send_to_destination(app: &mut App, pending: Pending, destination: PathBuf) {
     let targets = app.tenxer.prompt_state.destination_targets.clone();
-    if targets.is_empty() {
+    if targets.entries().is_empty() {
         return;
     }
     let later = app.tenxer.later.clone();
@@ -607,7 +614,7 @@ fn send_to_destination(app: &mut App, pending: Pending, destination: PathBuf) {
 /// What a folder picker's Enter places, and where.
 struct Placing {
     kind: PromptKind,
-    targets: Vec<FileEntry>,
+    targets: super::DestinationTargets,
     folder: PathBuf,
 }
 
@@ -615,12 +622,17 @@ struct Placing {
 fn place_into(app: &mut App, placing: Placing, tx: &mut Tx) -> Result<(), &'static str> {
     let Placing {
         kind,
-        mut targets,
+        targets,
         folder,
     } = placing;
     match kind {
         PromptKind::ExtractTo => {
-            archive::extract_entry_to(app, targets.remove(0), Location::local(folder), tx);
+            archive::extract_entry_to(
+                app,
+                targets.entries()[0].clone(),
+                Location::local(folder),
+                tx,
+            );
             Ok(())
         }
         kind => validate_and_transfer(app, targets, folder, kind == PromptKind::MoveTo),
@@ -629,10 +641,11 @@ fn place_into(app: &mut App, placing: Placing, tx: &mut Tx) -> Result<(), &'stat
 
 fn validate_and_transfer(
     app: &mut App,
-    entries: Vec<FileEntry>,
+    targets: super::DestinationTargets,
     destination: PathBuf,
     moving: bool,
 ) -> Result<(), &'static str> {
+    let entries = targets.entries();
     let dest_loc = Location::local(&destination);
     let dest_file = gio_file_for_location(&dest_loc);
     let inside_self = entries.iter().any(|entry| {
@@ -651,7 +664,18 @@ fn validate_and_transfer(
     if same_parent {
         return Err("Already in this folder");
     }
-    let sources = entries.into_iter().map(|entry| entry.location).collect();
-    transfer::start_in_place_transfer(app, dest_loc, sources, moving);
+    match targets {
+        super::DestinationTargets::Shelf(snapshot) => {
+            if !snapshot.still_staged(app) {
+                return Err("The item's location could not be verified.");
+            }
+            transfer::start_shelf_transfer(app, dest_loc, snapshot, (moving, false));
+        }
+        super::DestinationTargets::Listing(entries) => {
+            let sources = entries.into_iter().map(|entry| entry.location).collect();
+            transfer::start_in_place_transfer(app, dest_loc, sources, moving);
+        }
+        super::DestinationTargets::None => return Err("Nothing to copy"),
+    }
     Ok(())
 }
