@@ -85,3 +85,6 @@ pub const BADGE: &str = "badge";
 
 /// The key of the box around a row's detail line, under the row's key (`row-<id>/detail`).
 pub const DETAIL: &str = "detail";
+
+/// The key of a row's subtle trailing indicator, under the row's key (`row-<id>/subtle-badge`).
+pub const SUBTLE_BADGE: &str = "subtle-badge";

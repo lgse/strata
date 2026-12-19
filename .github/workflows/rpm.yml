@@ -15,6 +15,7 @@ on:
       - 'data/licenses/**'
       - 'data/icons/scalable/apps/**'
       - 'data/io.github.lgse.Strata.*'
+      - 'data/plugins/**'
       - 'docs/portal-file-chooser.md'
       - 'LICENSE'
       - 'README.md'
@@ -34,6 +35,7 @@ on:
       - 'data/licenses/**'
       - 'data/icons/scalable/apps/**'
       - 'data/io.github.lgse.Strata.*'
+      - 'data/plugins/**'
       - 'docs/portal-file-chooser.md'
       - 'LICENSE'
       - 'README.md'
@@ -113,6 +115,9 @@ jobs:
           strata --version
           rpm -ql strata | grep -qx /usr/bin/strata
           rpm -ql strata | grep -qx /usr/share/applications/io.github.lgse.Strata.desktop
+          for plugin in data/plugins/*/; do
+            rpm -ql strata | grep -qxF "/usr/share/strata/plugins/$(basename "$plugin")/manifest.toml"
+          done
           if rpm -ql strata | grep -E '^/usr/share/(dbus-1|strata/install-source\.toml)'; then
             echo "The package activates a D-Bus service or installs the AUR update marker." >&2
             exit 1

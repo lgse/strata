@@ -1,0 +1,100 @@
+# Strata Plugins
+
+Strata supports sandboxed [Luau](https://luau.org/) (`.luau`) plugins that extend the file manager without risking host stability or privacy. Each plugin runs in an isolated Luau VM on a background worker thread with strict memory, CPU, wall-clock, and capability limits.
+
+## Documentation in this section
+
+| Guide | Audience | What it covers |
+| --- | --- | --- |
+| **[Plugin Walkthrough](walkthrough.md)** | New plugin authors | Step-by-step tutorial building a working `.luau` plugin from scratch—starting with a simple file preview, adding live-reloaded settings, upgrading to an interactive panel with `Ctrl+F` search and a 2D canvas chart, plus concise recipes for directory annotations, sidebar sections, and sandboxed CLI tools. |
+| **[Luau Plugin Reference Guide](reference.md)** | All plugin authors | Complete, implementation-verified contract for `manifest.toml`, `plugins.toml`, every lifecycle hook, Tier 1 `ui.simple_preview`, Tier 2 `ui.*` & `ui.draw.*`, semantic color tokens, directory annotations, sidebar sections, every `strata.*` host API, and exact sandbox/resource limits. |
+
+## What plugins can extend
+
+A plugin declares one or more `kinds` in its `manifest.toml`:
+
+- **File previews (`"preview"`, `api_version >= 1`):**
+  - **Tier 1 (`ui.simple_preview`):** Fast structured metadata cards, badges, notices, action buttons, and an optional zoomable image viewport with no layout code required.
+  - **Tier 2 (`M.open` + `M.render`):** Full declarative interactive panels with 26 UI primitives, custom 2D vector/pixel canvases (`ui.canvas`), keyboard navigation, timers, and native `Ctrl+F` find integration.
+- **Directory & item annotations (`"annotations"`, `api_version >= 2`):**
+  - Icon chips and status dots on files and folders, unified item dimming, Columns-view semantic name tinting, header indicator pills, and sortable List view columns (such as Git status).
+- **Sidebar sections (`"sidebar"`, `api_version >= 3`):**
+  - Collapsible sidebar lists with navigable URIs (`sftp://`, `smb://`, `file://`, and more), status badges, context-menu actions, optional periodic polling, and mounted network share deduplication.
+
+### Plugins vs. Custom actions vs. Integrations
+
+| Extension mechanism | Runs as | Best for |
+| --- | --- | --- |
+| **Luau Plugins** *(this section)* | Sandboxed `.luau` VM (`bwrap`-jailed subprocesses when opted in) | File previews, folder/item annotations, sortable columns, and dynamic sidebar sections. |
+| **[Custom actions](../custom-actions.md)** | Trusted local Python, Bash, or command scripts (unsandboxed) | Context-menu file operations and batch jobs that modify or transform files on disk. |
+| **[External file providers](../file-providers.md)** | Opt-in host integrations from `integrations/` | Plugging external desktop services and devices into context menus and **Send to…**. |
+
+## Where plugins live
+
+Each plugin is a directory containing a `manifest.toml`, an entry script (default `init.luau`), and any local helper `.luau` modules:
+
+```text
+~/.config/strata/plugins/you.csv-inspector/
+├── manifest.toml
+├── init.luau
+└── parser.luau    # loaded via require("./parser")
+```
+
+Strata discovers plugins from two tiers:
+
+- **User plugins (`$XDG_CONFIG_HOME/strata/plugins/`, typically `~/.config/strata/plugins/`):** Off until you turn them on in **Settings → Plugins**, where each row lists what the plugin asks for. Turning one on records that list in `plugins.toml`; a plugin whose manifest later asks for more stays off, marked **New permissions**, until you turn it on again. A user plugin with the same `id` always overrides a bundled plugin. Changes to `manifest.toml` and `*.luau` files here hot-reload automatically.
+- **Bundled first-party plugins (`data/plugins/` in the repo, installed in `share/strata/plugins/` under the binary's prefix, such as `/usr/share/strata/plugins/` or `~/.local/share/strata/plugins/`):** Shipped with Strata. Bundled plugins default to disabled unless their manifest sets `default_enabled = true` (as `strata.git-status` and `strata.tailscale-sftp` do).
+
+Enable state, `override_builtin`, schema setting overrides, List column layout overrides, and sidebar section collapse states are stored separately from `settings.toml` in `$XDG_CONFIG_HOME/strata/plugins.toml`.
+
+## Bundled first-party plugins
+
+The seven bundled plugins in [`data/plugins/`](../../data/plugins/) are also the best production examples to read alongside the [Reference Guide](reference.md):
+
+| ID | Kind / Tier | `api_version` | Default | Capabilities | What it does |
+| --- | --- | --- | --- | --- | --- |
+| [`strata.git-status`](../../data/plugins/strata.git-status/) | Annotations | `2` | Enabled | `process` *(sandboxed `git`)* | Git branch header pill, status chips/dots, ignored-file dimming, configurable semantic hex colors, sortable `Git status` column, and clean repo badges in parent folders. |
+| [`strata.tailscale-sftp`](../../data/plugins/strata.tailscale-sftp/) | Sidebar | `3` | Enabled | `unix_http`, `clipboard` | Collapsible **TAILSCALE** sidebar section querying `tailscaled`'s read-only LocalAPI socket, opening peers over Strata's native SFTP pipeline with mounted-share deduplication and per-device overrides. |
+| [`strata.font-preview`](../../data/plugins/strata.font-preview/) | Tier 1 preview | `1` | Disabled | `process` *(optional `magick`/`convert`)* | Previews `.ttf`, `.otf`, `.woff`, `.woff2`, and `font/*` files with a specimen render (pure-Luau RGBA fallback if ImageMagick or `bwrap` is absent). |
+| [`strata.farbfeld-preview`](../../data/plugins/strata.farbfeld-preview/) | Tier 1 preview | `1` | Disabled | `process` *(optional `magick`/`convert`/`ff2png`)* | Previews `.ff` (`image/x-farbfeld`) images using a sandboxed decoder, falling back to header metadata in pure Luau. |
+| [`strata.cert-preview`](../../data/plugins/strata.cert-preview/) | Tier 1 preview | `1` | Disabled | `process`, `clipboard` *(optional `openssl`)* | Previews `.pem`, `.crt`, `.cer`, `.der`, and X.509 certificates with a pure-Luau PEM/DER fallback. |
+| [`strata.hex-inspector`](../../data/plugins/strata.hex-inspector/) | Tier 2 preview | `1` | Disabled | *(none — pure Luau)* | Paged hexadecimal/ASCII viewer for `.bin`, `.elf`, `.o`, `.wasm`, `.rom`, `.img`, `.dat` with a byte-frequency canvas histogram and `Ctrl+F` search. |
+| [`strata.sqlite-preview`](../../data/plugins/strata.sqlite-preview/) | Tier 2 preview | `1` | Disabled | `process`, `clipboard` *(optional `sqlite3`)* | Interactive SQLite database browser for `.sqlite`, `.sqlite3`, `.db` with a pure-Luau header fallback. |
+
+## Managing plugins in Settings
+
+Open **Settings → Plugins** (<kbd>Ctrl</kbd>+<kbd>,</kbd>) to manage installed plugins:
+
+Select a plugin name to open its settings directly below the row. Select it again to close the drawer, or select another plugin to switch drawers. With the name focused, press **Enter** or **Space** to toggle the drawer.
+
+- **Enable plugins:** Global master switch (`plugins_enabled` in `settings.toml`, default `true`) that enables or disables preview, annotation, and sidebar plugins live across all windows.
+- **Open plugins folder / Reload plugins:** Quickly jump to `~/.config/strata/plugins/` (creating it if missing) or force a full rediscovery across all roots.
+- **Per-plugin details:** Inspect version, `API vN`, source (`Bundled` / `User`), health (`Active` / `Disabled` / `Error`), declared kinds, matchers, columns/sections, and capabilities. Toggle individual plugins, toggle **Override built-in previews** for preview plugins, configure schema-generated settings, click **Reset to defaults**, or **Reload** a single plugin.
+- **Error isolation:** If a plugin has an invalid manifest, throws a runtime error, exceeds its 32 MiB memory cap, or exceeds a CPU/wall-clock budget, only that plugin enters `Error` health. Select it in **Settings → Plugins** (or check the preview error card) to read and copy the full stack traceback.
+
+## Editor setup & live reload
+
+1. **Type checking:** Strata ships full Luau type definitions at [`types/strata.d.luau`](../../types/strata.d.luau). Start every `.luau` file with `--!strict` and configure `luau-lsp`:
+
+   ```json
+   {
+     "luau-lsp.types.definitionFiles": [
+       "/path/to/strata/types/strata.d.luau"
+     ]
+   }
+   ```
+
+   You can also check files from the command line:
+
+   ```bash
+   luau-analyze --defs=types/strata.d.luau ~/.config/strata/plugins/you.my-plugin/init.luau
+   ```
+
+2. **Live auto-reload:** Saving `manifest.toml` or any `*.luau` file under `~/.config/strata/plugins/` automatically reloads that plugin (40 ms debounce) and refreshes any open preview drawer displaying it.
+3. **Debug logging:** Run Strata with structured tracing to inspect `strata.log.*` calls, manifest warnings, blocked image paths, and reload events:
+
+   ```bash
+   RUST_LOG=strata_luau=debug,strata_app::plugins=debug strata
+   ```
+
+Ready to build your first plugin? Continue to the **[Plugin Walkthrough](walkthrough.md)**, or dive straight into the **[Luau Plugin Reference Guide](reference.md)**.

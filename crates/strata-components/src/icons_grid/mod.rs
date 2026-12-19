@@ -67,8 +67,8 @@ type VersionFn<S> = Rc<dyn Fn(&S, &RowCx<'_>) -> u64>;
 type DetailsFn<S> = Rc<dyn Fn(&S, &RowCx<'_>) -> Option<Arc<str>>>;
 type TooltipFn<S> = Rc<dyn Fn(&S, &RowCx<'_>, bool) -> Option<String>>;
 type BadgeFn<S> = (
-    Rc<dyn Fn(&S, EntryId) -> u64>,
-    Rc<dyn Fn(&S, EntryId) -> Option<rune::Pixels>>,
+    Rc<dyn Fn(&S, &RowCx<'_>) -> u64>,
+    Rc<dyn Fn(&S, &RowCx<'_>) -> Option<crate::thumbnails::CornerBadge>>,
 );
 type SizeFn<S> = Rc<dyn Fn(&mut S, SizeRequest, &mut Tx)>;
 type VisibleFn<S> = Rc<dyn Fn(&mut S, Range<usize>) -> bool>;
@@ -180,7 +180,24 @@ impl<S: 'static> IconsGrid<S> {
         version: impl Fn(&S, EntryId) -> u64 + 'static,
         pixels: impl Fn(&S, EntryId) -> Option<rune::Pixels> + 'static,
     ) -> Self {
-        self.shared.badge = Some((Rc::new(version), Rc::new(pixels)));
+        self.shared.badge = Some((
+            Rc::new(move |s: &S, rcx: &RowCx<'_>| version(s, rcx.entry.id)),
+            Rc::new(move |s: &S, rcx: &RowCx<'_>| {
+                pixels(s, rcx.entry.id).map(crate::thumbnails::CornerBadge::Pixels)
+            }),
+        ));
+        self
+    }
+
+    /// Overlays an optional [`crate::thumbnails::CornerBadge`] (raster pixels or vector chip/dot)
+    /// on each tile. Vector chips anchor bottom-right of the thumbnail card frame and paint
+    /// outside dimming.
+    pub fn corner_badge(
+        mut self,
+        version: impl Fn(&S, &RowCx<'_>) -> u64 + 'static,
+        badge: impl Fn(&S, &RowCx<'_>) -> Option<crate::thumbnails::CornerBadge> + 'static,
+    ) -> Self {
+        self.shared.badge = Some((Rc::new(version), Rc::new(badge)));
         self
     }
 

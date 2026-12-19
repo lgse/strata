@@ -15,9 +15,67 @@ pub(crate) fn shows_count(collapsed: bool, rows: usize) -> bool {
     collapsed && rows > 0
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
+pub(crate) enum HeadingId {
+    Section(Section),
+    Contributed(String),
+}
+
+impl HeadingId {
+    fn key(&self, key: &str) -> String {
+        match self {
+            Self::Section(section) => section.heading_key(key),
+            Self::Contributed(id) => format!("{key}-heading-custom-{id}"),
+        }
+    }
+
+    pub(super) fn bounds(&self, state: &super::SidebarState) -> Option<[f32; 4]> {
+        match self {
+            Self::Section(section) => state.heading_box(*section),
+            Self::Contributed(id) => state.contributed_heading_box(id),
+        }
+    }
+
+    fn record(&self, state: &mut super::SidebarState, rect: [f32; 4]) {
+        match self {
+            Self::Section(section) => {
+                state.headings.insert(*section, rect);
+            }
+            Self::Contributed(id) => {
+                state.heading_boxes.insert(id.clone(), rect);
+            }
+        }
+    }
+
+    fn menu(&self, point: PointerPress) -> SidebarIntent {
+        match self {
+            Self::Section(section) => SidebarIntent::SectionMenu {
+                section: *section,
+                point,
+            },
+            Self::Contributed(id) => SidebarIntent::ContributedMenu {
+                id: id.clone(),
+                point,
+            },
+        }
+    }
+
+    fn toggle(&self, state: &mut super::SidebarState) -> SidebarIntent {
+        match self {
+            Self::Section(section) => SidebarIntent::SectionToggled {
+                section: *section,
+                collapsed: state.toggle(*section),
+            },
+            Self::Contributed(id) => SidebarIntent::ContributedToggled {
+                id: id.clone(),
+                collapsed: state.toggle_contributed(id),
+            },
+        }
+    }
+}
+
 pub(crate) struct Heading<'a> {
-    pub section: Section,
+    pub section: HeadingId,
     /// The heading's accessible name, and its tooltip on the rail.
     pub name: &'a str,
     /// What the heading shows: PINNED or DEVICES in the host's language, or the user's name.
@@ -29,16 +87,18 @@ pub(crate) struct Heading<'a> {
 pub(crate) fn heading<S: 'static>(ctx: &Ctx<'_, S>, spec: Heading<'_>) -> El {
     let look = ctx.look;
     let Heading {
-        section,
+        ref section,
         name,
         rows,
         collapsed,
         ..
     } = spec;
+    let layout = section.clone();
+    let menu = section.clone();
     let access = ctx.access;
     let menu_emit = ctx.emit.clone();
     let h = row()
-        .key(section.heading_key(ctx.key))
+        .key(section.key(ctx.key))
         .role("button")
         .label(name)
         .description((ctx.labels.rows)(rows))
@@ -55,21 +115,23 @@ pub(crate) fn heading<S: 'static>(ctx: &Ctx<'_, S>, spec: Heading<'_>) -> El {
             slot::hover_fill(look)
         })
         .on_layout_tx(move |s: &mut S, rect, tx: &mut Tx| {
-            access(s).headings.insert(section, rect);
+            layout.record(access(s), rect);
             tx.live_only();
         })
         .on_secondary_press(move |s: &mut S, point: PointerPress, tx: &mut Tx| {
-            menu_emit(s, SidebarIntent::SectionMenu { section, point }, tx);
+            menu_emit(s, menu.menu(point), tx);
         });
-    let h = heading_body(ctx, h, spec);
+    let h = heading_body(ctx, h, &spec);
+    let section = spec.section;
     let toggle = move |s: &mut S, tx: &mut Tx, emit: &super::Emit<S>| {
-        let collapsed = access(s).toggle(section);
+        let intent = section.toggle(access(s));
         // A section opens and closes at once: its rows neither fade nor slide.
         tx.instant();
-        emit(s, SidebarIntent::SectionToggled { section, collapsed }, tx);
+        emit(s, intent, tx);
     };
     let press_emit = ctx.emit.clone();
-    let mut h = h.on_press(move |s: &mut S, tx: &mut Tx| toggle(s, tx, &press_emit));
+    let press = toggle.clone();
+    let mut h = h.on_press(move |s: &mut S, tx: &mut Tx| press(s, tx, &press_emit));
     if ctx.tenxer {
         let key_emit = ctx.emit.clone();
         h = h.on_key(move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| {
@@ -83,7 +145,7 @@ pub(crate) fn heading<S: 'static>(ctx: &Ctx<'_, S>, spec: Heading<'_>) -> El {
     h
 }
 
-fn heading_body<S>(ctx: &Ctx<'_, S>, h: El, spec: Heading<'_>) -> El {
+fn heading_body<S>(ctx: &Ctx<'_, S>, h: El, spec: &Heading<'_>) -> El {
     let look = ctx.look;
     let c = &look.kit.c;
     let Heading {
@@ -92,7 +154,7 @@ fn heading_body<S>(ctx: &Ctx<'_, S>, h: El, spec: Heading<'_>) -> El {
         rows,
         collapsed,
         ..
-    } = spec;
+    } = *spec;
     let chevron_name = if collapsed {
         IconName::ChevronRight
     } else {

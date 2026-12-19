@@ -22,10 +22,19 @@ pub struct SortIntent {
     pub dir: SortDir,
 }
 
-/// What a click on `column`'s heading asks for.
+/// What a click on `column`'s heading asks for (defaulting to [`SortDir::Ascending`]).
 pub fn next_direction(shown: Option<&SortShown>, column: &ColumnId) -> SortDir {
+    next_direction_with(shown, column, SortDir::Ascending)
+}
+
+/// What a click on `column`'s heading asks for when its initial direction is `default`.
+pub fn next_direction_with(
+    shown: Option<&SortShown>,
+    column: &ColumnId,
+    default: SortDir,
+) -> SortDir {
     match shown {
         Some(s) if s.column == *column => s.dir.flip(),
-        _ => SortDir::Ascending,
+        _ => default,
     }
 }

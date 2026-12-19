@@ -6,6 +6,8 @@
 //! focus moving outside autohides the popover, and an outside wheel scrolls only the listing via
 //! `El::wheel_scrolls` (Rune chains wheel scrolling up ancestors only).
 
+use std::borrow::Cow;
+
 use rune::{El, KeyEvent, PointerPress, Tx, WheelEvent, col, el};
 use rune_kit::{Placement, popover, scroll_bar};
 use strata_desktop::keys::{
@@ -35,7 +37,7 @@ pub(crate) struct Plain {
     /// Minimum surface width in points; `anchored_fit` lowers it when the viewport is narrower.
     pub(crate) min_width: f32,
     /// The keys of its controls, in order: Tab, Shift+Tab, Up and Down move through them.
-    pub(crate) stops: Vec<&'static str>,
+    pub(crate) stops: Vec<Cow<'static, str>>,
     /// Those of [`Self::stops`] that take Up and Down themselves, such as a slider.
     pub(crate) own_arrows: &'static [&'static str],
     pub(crate) listing: Option<&'static str>,
@@ -209,23 +211,30 @@ fn inside([x, y, w, h]: [f32; 4], px: f32, py: f32) -> bool {
     px >= x && py >= y && px < x + w && py < y + h
 }
 
-pub(crate) fn focus_left(tx: &Tx, anchor: &str, stops: &[&str], child: &[&str]) -> bool {
+pub(crate) fn focus_left<S: AsRef<str>>(
+    tx: &Tx,
+    anchor: &str,
+    stops: &[S],
+    child: &[&str],
+) -> bool {
     tx.focused().is_some_and(|focused| {
-        focused != anchor && !stops.contains(&focused) && !child.contains(&focused)
+        focused != anchor
+            && !stops.iter().any(|stop| stop.as_ref() == focused)
+            && !child.contains(&focused)
     })
 }
 
 struct DialogKeys<'a> {
     surface: &'static str,
     close: fn(&mut App),
-    stops: &'a [&'static str],
+    stops: &'a [Cow<'static, str>],
     own_arrows: &'static [&'static str],
 }
 
 struct MenuKeys<'a> {
     surface: &'static str,
     close: fn(&mut App),
-    stops: &'a [&'static str],
+    stops: &'a [Cow<'static, str>],
 }
 
 fn keyed(app: &mut App, event: &KeyEvent, tx: &mut Tx, keys: DialogKeys<'_>) -> bool {
@@ -238,7 +247,7 @@ fn keyed(app: &mut App, event: &KeyEvent, tx: &mut Tx, keys: DialogKeys<'_>) -> 
     let Some(next) = dialog_next_stop(&press, tx.focused(), keys.stops, keys.own_arrows) else {
         return false;
     };
-    let target = keys.stops[next];
+    let target = keys.stops[next].as_ref();
     tx.focus(target, true);
     tx.scroll_into_view_in(keys.surface, target);
     true
@@ -247,15 +256,15 @@ fn keyed(app: &mut App, event: &KeyEvent, tx: &mut Tx, keys: DialogKeys<'_>) -> 
 fn dialog_next_stop(
     press: &KeyPress,
     focused: Option<&str>,
-    stops: &[&str],
+    stops: &[Cow<'static, str>],
     own_arrows: &[&str],
 ) -> Option<usize> {
     let last = stops.len().checked_sub(1)?;
-    let at = focused.and_then(|f| stops.iter().position(|stop| *stop == f));
+    let at = focused.and_then(|f| stops.iter().position(|stop| stop.as_ref() == f));
     if let Some(backward) = focus_tab_direction(press) {
         return Some(wrap_stop(at, last, backward));
     }
-    let at = at.filter(|&i| !own_arrows.contains(&stops[i]))?;
+    let at = at.filter(|&i| !own_arrows.contains(&stops[i].as_ref()))?;
     clamp_arrow_stop(press, at, last)
 }
 
@@ -304,14 +313,14 @@ fn menu_keyed(app: &mut App, event: &KeyEvent, tx: &mut Tx, keys: MenuKeys<'_>) 
     };
     let at = tx
         .focused()
-        .and_then(|focused| keys.stops.iter().position(|stop| *stop == focused));
+        .and_then(|focused| keys.stops.iter().position(|stop| stop.as_ref() == focused));
     let next = match step {
         MenuStep::First => 0,
         MenuStep::Last => last,
         MenuStep::Next => wrap_stop(at, last, false),
         MenuStep::Back => wrap_stop(at, last, true),
     };
-    let target = keys.stops[next];
+    let target = keys.stops[next].as_ref();
     tx.focus(target, true);
     tx.scroll_into_view_in(keys.surface, target);
     true
