@@ -115,6 +115,13 @@ impl SourceProxy {
     }
 }
 
+/// What a `wl_display.sync` callback is waiting on.
+enum SyncTarget {
+    Echo(u64),
+    #[cfg(feature = "clipboard")]
+    Hook(u64),
+}
+
 struct Source {
     spec: SourceSpec,
     proxy: SourceProxy,
@@ -151,6 +158,12 @@ pub(crate) struct State {
     /// Dropped drag offers the app hasn't finished, closed at shutdown.
     dropped: Vec<DragOffer>,
     sources: HashMap<u64, Source>,
+    #[cfg(feature = "clipboard")]
+    sync_hooks: HashMap<u64, Box<dyn FnOnce() + Send>>,
+    #[cfg(feature = "clipboard")]
+    due_sync_hooks: Vec<Box<dyn FnOnce() + Send>>,
+    #[cfg(feature = "clipboard")]
+    next_sync_hook: u64,
     events: Vec<Event>,
     extensions: HashMap<TypeId, Box<dyn Any + Send>>,
 }
@@ -180,6 +193,12 @@ impl State {
             drag: None,
             dropped: Vec::new(),
             sources: HashMap::new(),
+            #[cfg(feature = "clipboard")]
+            sync_hooks: HashMap::new(),
+            #[cfg(feature = "clipboard")]
+            due_sync_hooks: Vec::new(),
+            #[cfg(feature = "clipboard")]
+            next_sync_hook: 0,
             events: Vec::new(),
             extensions: HashMap::new(),
         }
@@ -274,6 +293,11 @@ impl State {
     fn forget_all(&mut self) {
         self.mods = None;
         self.sources.clear();
+        #[cfg(feature = "clipboard")]
+        {
+            self.sync_hooks.clear();
+            self.due_sync_hooks.clear();
+        }
         for (_, current) in self.selections.drain() {
             current.offer.close();
         }
@@ -446,6 +470,10 @@ impl Conn {
         if self.failed.load(Ordering::Acquire) {
             return false;
         }
+        #[cfg(feature = "clipboard")]
+        if !lock(&self.state).due_sync_hooks.is_empty() {
+            return true;
+        }
         let queue = lock(&self.queue);
         queue.as_ref().is_some_and(|q| q.prepare_read().is_none())
     }
@@ -463,7 +491,7 @@ impl Conn {
         if self.failed.load(Ordering::Acquire) {
             return false;
         }
-        let (events, dead) = {
+        let (events, due_hooks, dead) = {
             let mut queue = lock(&self.queue);
             let Some(queue) = queue.as_mut() else {
                 return false;
@@ -482,10 +510,17 @@ impl Conn {
                     .and_then(|b| b.last_error())
                     .map(|e| e.to_string()),
             };
-            (std::mem::take(&mut state.events), dead)
+            #[cfg(feature = "clipboard")]
+            let due_hooks = std::mem::take(&mut state.due_sync_hooks);
+            #[cfg(not(feature = "clipboard"))]
+            let due_hooks: Vec<Box<dyn FnOnce() + Send>> = Vec::new();
+            (std::mem::take(&mut state.events), due_hooks, dead)
         };
-        let any = !events.is_empty();
+        let any = !events.is_empty() || !due_hooks.is_empty();
         self.subs.emit(events);
+        for hook in due_hooks {
+            hook();
+        }
         if let Some(message) = dead {
             self.report_failure(message);
         }
@@ -596,7 +631,7 @@ impl Conn {
                 {
                     let _ = Connection::from_backend(backend)
                         .display()
-                        .sync(&self.qh, id.get());
+                        .sync(&self.qh, SyncTarget::Echo(id.get()));
                     state.echoes.arm(id.get());
                 }
                 SourceProxy::Device(source)
@@ -614,6 +649,29 @@ impl Conn {
         drop(state);
         self.home.flush();
         Ok(id)
+    }
+
+    #[cfg(feature = "clipboard")]
+    pub(crate) fn sync_on_focused(&self, on_done: Box<dyn FnOnce() + Send>) -> bool {
+        if !self.home.here() || self.failed.load(Ordering::Acquire) {
+            return false;
+        }
+        let mut state = lock(&self.state);
+        if !state.focused {
+            return false;
+        }
+        let Some(backend) = self.home.backend.upgrade() else {
+            return false;
+        };
+        state.next_sync_hook = state.next_sync_hook.wrapping_add(1);
+        let hook_id = state.next_sync_hook;
+        state.sync_hooks.insert(hook_id, on_done);
+        let _ = Connection::from_backend(backend)
+            .display()
+            .sync(&self.qh, SyncTarget::Hook(hook_id));
+        drop(state);
+        self.home.flush();
+        true
     }
 
     pub(crate) fn clear_selection(&self, source: SourceId) -> Result<bool, Error> {
@@ -660,6 +718,11 @@ impl Conn {
         }
         for (_, source) in state.sources.drain() {
             source.proxy.destroy();
+        }
+        #[cfg(feature = "clipboard")]
+        {
+            state.sync_hooks.clear();
+            state.due_sync_hooks.clear();
         }
         if let Some(control) = state.control.take() {
             control.destroy();
@@ -773,7 +836,7 @@ impl Conn {
         if self.failed.load(Ordering::Acquire) {
             return Err(Error::Connection("the connection failed".into()));
         }
-        let (events, dead) = {
+        let (events, due_hooks, dead) = {
             let mut queue = lock(&self.queue);
             let Some(queue) = queue.as_mut() else {
                 return Err(Error::Shutdown);
@@ -812,9 +875,16 @@ impl Conn {
                     None => break Ok(None),
                 }
             };
-            (std::mem::take(&mut state.events), outcome)
+            #[cfg(feature = "clipboard")]
+            let due_hooks = std::mem::take(&mut state.due_sync_hooks);
+            #[cfg(not(feature = "clipboard"))]
+            let due_hooks: Vec<Box<dyn FnOnce() + Send>> = Vec::new();
+            (std::mem::take(&mut state.events), due_hooks, outcome)
         };
         self.subs.emit(events);
+        for hook in due_hooks {
+            hook();
+        }
         match dead {
             Ok(Some(message)) => {
                 self.report_failure(message.clone());
@@ -1144,20 +1214,30 @@ impl Dispatch<WlDataOffer, ()> for State {
     }
 }
 
-impl Dispatch<WlCallback, u64> for State {
+impl Dispatch<WlCallback, SyncTarget> for State {
     fn event(
         st: &mut Self,
         _: &WlCallback,
         e: wl_callback::Event,
-        id: &u64,
+        target: &SyncTarget,
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
-        if let wl_callback::Event::Done { .. } = e
-            && st.echoes.done(*id)
-            && st.sources.contains_key(id)
-        {
-            st.source_cancelled(*id);
+        if !matches!(e, wl_callback::Event::Done { .. }) {
+            return;
+        }
+        match *target {
+            SyncTarget::Echo(id) => {
+                if st.echoes.done(id) && st.sources.contains_key(&id) {
+                    st.source_cancelled(id);
+                }
+            }
+            #[cfg(feature = "clipboard")]
+            SyncTarget::Hook(id) => {
+                if let Some(hook) = st.sync_hooks.remove(&id) {
+                    st.due_sync_hooks.push(hook);
+                }
+            }
         }
     }
 }

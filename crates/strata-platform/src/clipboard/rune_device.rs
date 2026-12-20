@@ -10,18 +10,24 @@
 //! source). Routing `Route::DataDevice` through Rune's clipboard shares that single
 //! `wl_data_device` (tracking upstream [anomalyco/rune#523](https://github.com/anomalyco/rune/issues/523)).
 //!
-//! Current Rune API constraints on this route:
-//! - Rune does not yet expose a direct `clipboard_clear()` function, so [`RuneHandle::clear`]
-//!   revokes the copy's lazy writers locally and emits `Lost` without overwriting another client's
-//!   selection.
-//! - [`rune::clipboard::clipboard_read_format`] uses Rune's own format byte cap and read timeout
-//!   and collapses read failures into `None`, which maps to [`ReadError::NothingOffered`] unless
-//!   returned bytes exceed `Limits::max_bytes` ([`ReadError::TooLarge`]).
+//! Pinned Rune (`13c3fb5`) API constraints on this route:
+//! - Rune does not yet expose an owner-scoped `clipboard_clear()` API, so [`RuneHandle::clear`]
+//!   returns [`Error::Refused`] for owned copies (and `Ok(false)` when already lost) instead of
+//!   leaving a live Wayland offer advertising formats with revoked writers.
+//! - [`rune::clipboard::clipboard_read_format`] hardcodes Rune's `MAX_FORMAT_BYTES` (32 MiB) cap
+//!   and 1.5 s pipe read timeout and collapses read failures into `None`. Per-request
+//!   [`Limits::idle`] timeouts and [`Limits::max_bytes`] checks up to 32 MiB are enforced here,
+//!   stale selections are rejected with [`ReadError::Gone`], and `None` on a still-current offered
+//!   MIME is reported as [`ReadError::Platform`] rather than [`ReadError::NothingOffered`].
+//! - Rune's `QueueState::own_selection()` treats an owned offer as active while `newest` is set or
+//!   `selection` is empty. After a silent refusal, seeds at the unchanged revision are suppressed
+//!   so the uncancelled Rune offer cannot surface as an external offer; an external empty clear
+//!   racing the exact sync RTT of a silently refused copy cannot be distinguished from our own
+//!   echo through Rune `13c3fb5`'s public API.
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex, PoisonError};
-use std::time::{Duration, Instant};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, mpsc};
 
 use rune::clipboard::{
     self as rune_cb, ClipboardOffer, ClipboardSubscription, CopyError, clipboard_available_formats,
@@ -33,16 +39,77 @@ use crate::transfer::{SourceId, SourceSpec};
 use super::api::{CopyId, Error, Limits, ReadError};
 use super::hub::Posters;
 
-/// How long a write waits for the compositor's `wl_data_device.selection` echo before being
-/// treated as silently dropped (for example, a stale input serial on Mutter).
-const ECHO_TIMEOUT: Duration = Duration::from_millis(500);
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Platform operations delegated to Rune's clipboard (injectable for full-bridge tests).
+pub(super) trait RuneOps: Send + Sync + 'static {
+    fn subscribe(&self, callback: Arc<dyn Fn() + Send + Sync>) -> Option<ClipboardSubscription>;
+    fn available_formats(&self) -> Vec<String>;
+    fn read_format(&self, mime: &str) -> Option<Vec<u8>>;
+    fn write_formats(&self, offer: ClipboardOffer) -> Result<(), CopyError>;
+    fn revision(&self) -> Option<u64>;
+}
+
+struct SystemRuneOps;
+
+impl RuneOps for SystemRuneOps {
+    fn subscribe(&self, callback: Arc<dyn Fn() + Send + Sync>) -> Option<ClipboardSubscription> {
+        Some(rune_cb::on_changed(move || callback()))
+    }
+
+    fn available_formats(&self) -> Vec<String> {
+        clipboard_available_formats()
+    }
+
+    fn read_format(&self, mime: &str) -> Option<Vec<u8>> {
+        clipboard_read_format(mime)
+    }
+
+    fn write_formats(&self, offer: ClipboardOffer) -> Result<(), CopyError> {
+        clipboard_write_formats(offer)
+    }
+
+    fn revision(&self) -> Option<u64> {
+        rune_cb::revision()
+    }
+}
+
+/// Snapshot identity binding a [`RuneEvent::Selection`] and its reads to one observed offer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct OfferToken {
+    generation: u64,
+    change_seq: u64,
+    revision: Option<u64>,
+}
+
+impl OfferToken {
+    pub(super) fn revision(self) -> Option<u64> {
+        self.revision
+    }
+
+    #[cfg(test)]
+    pub(super) fn for_test(generation: u64, change_seq: u64, revision: Option<u64>) -> Self {
+        Self {
+            generation,
+            change_seq,
+            revision,
+        }
+    }
+}
 
 /// Events delivered from Rune's clipboard callbacks to the hub's UI-thread pump.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum RuneEvent {
-    Selection(Option<Vec<String>>),
+    Selection {
+        token: OfferToken,
+        mimes: Option<Vec<String>>,
+        from_seed: bool,
+    },
     Lost(CopyId),
-    Refused(CopyId),
+    /// A `wl_display.sync` barrier sent after `copy` completed and all earlier probes drained.
+    EchoSyncDone(CopyId),
 }
 
 struct OwnedCopy {
@@ -50,19 +117,25 @@ struct OwnedCopy {
 }
 
 type OwnedMap = Arc<Mutex<HashMap<CopyId, OwnedCopy>>>;
-type EventQueue = Arc<Mutex<VecDeque<RuneEvent>>>;
 
 #[derive(Default)]
 struct ProbeState {
     dirty: bool,
+    seed_dirty: bool,
     stop: bool,
     generation: u64,
-    pending_echo: Option<(CopyId, Instant)>,
+    change_seq: u64,
+    sync_done: VecDeque<CopyId>,
+    events: VecDeque<RuneEvent>,
 }
 
 enum ProbeWork {
-    Fetch(u64),
-    EchoTimedOut(CopyId),
+    Fetch {
+        generation: u64,
+        change_seq: u64,
+        from_seed: bool,
+    },
+    EchoSyncDone(CopyId),
     Stop,
 }
 
@@ -80,112 +153,203 @@ impl Probe {
     }
 
     fn mark_dirty(&self) {
-        let mut st = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut st = lock(&self.state);
         if st.stop {
             return;
         }
+        st.change_seq = st.change_seq.wrapping_add(1);
         st.dirty = true;
-        st.pending_echo = None;
         self.cvar.notify_one();
     }
 
-    fn arm_write(&self, copy: CopyId, timeout: Duration) {
-        let mut st = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+    fn request_seed(&self) {
+        let mut st = lock(&self.state);
+        if st.stop {
+            return;
+        }
+        st.seed_dirty = true;
+        self.cvar.notify_one();
+    }
+
+    /// Atomically bumps generation and discards any queued selection snapshots.
+    fn invalidate_selections(&self) {
+        let mut st = lock(&self.state);
         if st.stop {
             return;
         }
         st.dirty = false;
+        st.seed_dirty = false;
         st.generation = st.generation.wrapping_add(1);
-        st.pending_echo = Some((copy, Instant::now() + timeout));
+        st.change_seq = st.change_seq.wrapping_add(1);
+        st.events
+            .retain(|ev| !matches!(ev, RuneEvent::Selection { .. }));
+    }
+
+    fn commit_echo_sync(&self, copy: CopyId) {
+        let mut st = lock(&self.state);
+        if st.stop {
+            return;
+        }
+        st.sync_done.push_back(copy);
         self.cvar.notify_one();
     }
 
-    fn cancel_copy(&self, copy: CopyId, bump_generation: bool) {
-        let mut st = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-        if bump_generation {
-            st.dirty = false;
-            st.generation = st.generation.wrapping_add(1);
+    fn push_lost(&self, copy: CopyId) {
+        let mut st = lock(&self.state);
+        if st.stop {
+            return;
         }
-        if st.pending_echo.is_some_and(|(id, _)| id == copy) {
-            st.pending_echo = None;
-            self.cvar.notify_one();
+        st.events.push_back(RuneEvent::Lost(copy));
+    }
+
+    fn requeue_echo_if_dirty(&self, copy: CopyId) -> bool {
+        let mut st = lock(&self.state);
+        if st.stop {
+            return true;
+        }
+        if st.dirty {
+            st.sync_done.push_front(copy);
+            return true;
+        }
+        false
+    }
+
+    fn requeue_fetch(&self, generation: u64, from_seed: bool) {
+        let mut st = lock(&self.state);
+        if st.stop || st.generation != generation {
+            return;
+        }
+        if from_seed {
+            st.seed_dirty = true;
+        } else {
+            st.dirty = true;
         }
     }
 
-    fn is_current(&self, generation: u64) -> bool {
-        let st = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-        !st.stop && st.generation == generation
+    /// Atomically validates `token` and enqueues the fetched selection under one lock.
+    fn publish_selection(
+        &self,
+        token: OfferToken,
+        mimes: Option<Vec<String>>,
+        from_seed: bool,
+    ) -> bool {
+        let mut st = lock(&self.state);
+        if st.stop || st.generation != token.generation || st.change_seq != token.change_seq {
+            return false;
+        }
+        st.events.push_back(RuneEvent::Selection {
+            token,
+            mimes,
+            from_seed,
+        });
+        true
+    }
+
+    fn publish_echo_sync(&self, copy: CopyId) -> bool {
+        let mut st = lock(&self.state);
+        if st.stop {
+            return false;
+        }
+        st.events.push_back(RuneEvent::EchoSyncDone(copy));
+        true
+    }
+
+    fn is_token_current(&self, token: OfferToken) -> bool {
+        let st = lock(&self.state);
+        !st.stop && st.generation == token.generation && st.change_seq == token.change_seq
+    }
+
+    fn drain(&self) -> Vec<RuneEvent> {
+        let mut st = lock(&self.state);
+        let generation = st.generation;
+        st.events
+            .drain(..)
+            .filter(|ev| match ev {
+                RuneEvent::Selection { token, .. } => token.generation == generation,
+                RuneEvent::Lost(_) | RuneEvent::EchoSyncDone(_) => true,
+            })
+            .collect()
     }
 
     fn stop(&self) {
-        let mut st = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut st = lock(&self.state);
         st.stop = true;
-        st.pending_echo = None;
+        st.sync_done.clear();
         self.cvar.notify_all();
     }
 
     fn next_work(&self) -> ProbeWork {
-        let mut st = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut st = lock(&self.state);
         loop {
             if st.stop {
                 return ProbeWork::Stop;
             }
-            if st.dirty {
+            if st.dirty || st.seed_dirty {
+                let from_seed = !st.dirty;
                 st.dirty = false;
-                return ProbeWork::Fetch(st.generation);
+                st.seed_dirty = false;
+                return ProbeWork::Fetch {
+                    generation: st.generation,
+                    change_seq: st.change_seq,
+                    from_seed,
+                };
             }
-            if let Some((copy, deadline)) = st.pending_echo {
-                let now = Instant::now();
-                if now >= deadline {
-                    st.pending_echo = None;
-                    return ProbeWork::EchoTimedOut(copy);
-                }
-                let (guard, _) = self
-                    .cvar
-                    .wait_timeout(st, deadline.saturating_duration_since(now))
-                    .unwrap_or_else(PoisonError::into_inner);
-                st = guard;
-            } else {
-                st = self.cvar.wait(st).unwrap_or_else(PoisonError::into_inner);
+            if let Some(copy) = st.sync_done.pop_front() {
+                return ProbeWork::EchoSyncDone(copy);
             }
+            st = self.cvar.wait(st).unwrap_or_else(PoisonError::into_inner);
         }
     }
 }
 
-fn discard_stale_selections(events: &EventQueue) {
-    events
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .retain(|ev| !matches!(ev, RuneEvent::Selection(_)));
-}
-
-fn revoke_owned(owned: &OwnedMap, copy: CopyId) -> bool {
-    let Some(entry) = owned
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .remove(&copy)
-    else {
+fn revoke_owned_map(owned: &OwnedMap, copy: CopyId) -> bool {
+    let Some(entry) = lock(owned).remove(&copy) else {
         return false;
     };
     entry.revoked.store(true, Ordering::Release);
     true
 }
 
-/// Cloneable handle used outside the `HUB` `RefCell` borrow for writes and clears.
+/// Cloneable handle used outside the `HUB` `RefCell` borrow for writes, clears, and reads.
 #[derive(Clone)]
 pub(super) struct RuneHandle {
-    events: EventQueue,
+    ops: Arc<dyn RuneOps>,
     owned: OwnedMap,
     probe: Arc<Probe>,
+    sync_barriers: Arc<Mutex<VecDeque<CopyId>>>,
     posters: Posters,
 }
 
 impl RuneHandle {
     pub(super) fn is_owned(&self, copy: CopyId) -> bool {
-        self.owned
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .contains_key(&copy)
+        lock(&self.owned).contains_key(&copy)
+    }
+
+    pub(super) fn revoke_owned(&self, copy: CopyId) -> bool {
+        revoke_owned_map(&self.owned, copy)
+    }
+
+    pub(super) fn request_seed(&self) {
+        self.probe.request_seed();
+    }
+
+    /// Called from Transfer's `wl_callback.done` hook on the UI thread (before Rune dispatches
+    /// its own `wl_data_device` queue in the same turn); defers commitment to `hub::pump`.
+    pub(super) fn record_echo_sync_done(&self, copy: CopyId) {
+        lock(&self.sync_barriers).push_back(copy);
+        self.posters.wake_all();
+    }
+
+    /// Commits completed `wl_display.sync` barriers after Rune's queue has dispatched for the turn.
+    pub(super) fn flush_echo_syncs(&self) {
+        let copies: Vec<CopyId> = lock(&self.sync_barriers).drain(..).collect();
+        for copy in copies {
+            self.probe.commit_echo_sync(copy);
+        }
+    }
+
+    pub(super) fn is_offer_current(&self, token: OfferToken) -> bool {
+        self.probe.is_token_current(token) && self.ops.revision() == token.revision
     }
 
     pub(super) fn write(&self, spec: &SourceSpec) -> Result<(CopyId, Vec<String>), Error> {
@@ -195,39 +359,71 @@ impl RuneHandle {
         if mimes.is_empty() {
             return Err(Error::Empty);
         }
-        self.owned
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(copy, OwnedCopy { revoked });
-        match clipboard_write_formats(offer) {
+        lock(&self.owned).insert(copy, OwnedCopy { revoked });
+        match self.ops.write_formats(offer) {
             Ok(()) => {
-                // Arm after `clipboard_write_formats` so any pre-existing selection drained inside
-                // Rune's `try_write_focused` cannot clear `pending_echo` before our write's echo.
-                discard_stale_selections(&self.events);
-                if self.is_owned(copy) {
-                    self.probe.arm_write(copy, ECHO_TIMEOUT);
-                }
+                // Atomically invalidate any in-flight pre-write probe and discard any pre-write
+                // selection drained inside Rune's `try_write_focused` before `set_selection`, so
+                // a refused copy cannot trigger a self-read via Rune's `own_selection().newest`.
+                self.probe.invalidate_selections();
                 Ok((copy, mimes))
             }
             Err(err) => {
-                revoke_owned(&self.owned, copy);
+                self.revoke_owned(copy);
                 Err(map_write_error(err))
             }
         }
     }
 
     pub(super) fn clear(&self, copy: CopyId) -> Result<bool, Error> {
-        if !revoke_owned(&self.owned, copy) {
+        if !self.is_owned(copy) {
             return Ok(false);
         }
-        discard_stale_selections(&self.events);
-        self.probe.cancel_copy(copy, true);
-        let mut events = self.events.lock().unwrap_or_else(PoisonError::into_inner);
-        events.push_back(RuneEvent::Lost(copy));
-        events.push_back(RuneEvent::Selection(None));
-        drop(events);
-        self.posters.wake_all();
-        Ok(true)
+        Err(Error::Refused(
+            "clearing a selection is not supported on this Wayland data-device route",
+        ))
+    }
+
+    pub(super) fn read_offer(
+        &self,
+        token: OfferToken,
+        mime: &str,
+        limits: Limits,
+    ) -> Result<Vec<u8>, ReadError> {
+        if !self.is_offer_current(token) {
+            return Err(ReadError::Gone);
+        }
+        if limits.idle.is_zero() {
+            return Err(ReadError::TimedOut);
+        }
+        let (tx, rx) = mpsc::channel();
+        let ops = self.ops.clone();
+        let mime = mime.to_owned();
+        if let Err(e) = std::thread::Builder::new()
+            .name("clipboard-rune-read-io".into())
+            .spawn(move || {
+                let _ = tx.send(ops.read_format(&mime));
+            })
+        {
+            return Err(ReadError::Platform(format!("no thread for the read: {e}")));
+        }
+        let bytes = match rx.recv_timeout(limits.idle) {
+            Ok(bytes) => bytes,
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                return Err(if self.is_offer_current(token) {
+                    ReadError::TimedOut
+                } else {
+                    ReadError::Gone
+                });
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                return Err(ReadError::Platform("clipboard read worker exited".into()));
+            }
+        };
+        if !self.is_offer_current(token) {
+            return Err(ReadError::Gone);
+        }
+        finish_read(bytes, limits)
     }
 
     fn build_offer(
@@ -250,27 +446,73 @@ impl RuneHandle {
         }
         let mimes = offer.format_names();
         let owned = self.owned.clone();
-        let events = self.events.clone();
         let probe = self.probe.clone();
         let posters = self.posters.clone();
         let offer = offer.on_lost(move || {
-            probe.cancel_copy(copy, false);
-            if revoke_owned(&owned, copy) {
-                events
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .push_back(RuneEvent::Lost(copy));
+            if revoke_owned_map(&owned, copy) {
+                probe.push_lost(copy);
                 posters.wake_all();
             }
         });
         (offer, mimes)
+    }
+
+    fn spawn_probe(&self) {
+        let probe = self.probe.clone();
+        let ops = self.ops.clone();
+        let posters = self.posters.clone();
+        let _ = std::thread::Builder::new()
+            .name("clipboard-rune-probe".into())
+            .spawn(move || {
+                loop {
+                    match probe.next_work() {
+                        ProbeWork::Stop => break,
+                        ProbeWork::Fetch {
+                            generation,
+                            change_seq,
+                            from_seed,
+                        } => {
+                            let rev_before = ops.revision();
+                            let mimes = ops.available_formats();
+                            let rev_after = ops.revision();
+                            if rev_before != rev_after {
+                                probe.requeue_fetch(generation, from_seed);
+                                continue;
+                            }
+                            let token = OfferToken {
+                                generation,
+                                change_seq,
+                                revision: rev_before,
+                            };
+                            let offered = (!mimes.is_empty()).then_some(mimes);
+                            if probe.publish_selection(token, offered, from_seed) {
+                                posters.wake_all();
+                            }
+                        }
+                        ProbeWork::EchoSyncDone(copy) => {
+                            // Pump Rune's `wl_data_device` queue so any `wl_data_device.selection`
+                            // queued before `wl_callback.done` fires `on_changed` even when
+                            // `transfer.dispatch()` ran mid-turn. Ignore the returned formats
+                            // unless `on_changed` marked `dirty`, so Rune's `own_selection()`
+                            // cannot spoof an echo for a silently refused copy.
+                            let _ = ops.available_formats();
+                            if probe.requeue_echo_if_dirty(copy) {
+                                continue;
+                            }
+                            if probe.publish_echo_sync(copy) {
+                                posters.wake_all();
+                            }
+                        }
+                    }
+                }
+            });
     }
 }
 
 /// Hub-owned bridge to Rune's native Wayland `wl_data_device` clipboard.
 pub(super) struct RuneDevice {
     handle: RuneHandle,
-    _sub: ClipboardSubscription,
+    _sub: Option<ClipboardSubscription>,
 }
 
 impl Drop for RuneDevice {
@@ -281,16 +523,27 @@ impl Drop for RuneDevice {
 
 impl RuneDevice {
     pub(super) fn start(posters: Posters) -> Self {
+        Self::start_with(posters, Arc::new(SystemRuneOps))
+    }
+
+    pub(super) fn start_with(posters: Posters, ops: Arc<dyn RuneOps>) -> Self {
         let handle = RuneHandle {
-            events: Arc::new(Mutex::new(VecDeque::new())),
+            ops: ops.clone(),
             owned: Arc::new(Mutex::new(HashMap::new())),
             probe: Arc::new(Probe::new()),
+            sync_barriers: Arc::new(Mutex::new(VecDeque::new())),
             posters,
         };
-        handle.spawn_probe(clipboard_available_formats);
         let signal = handle.probe.clone();
-        let sub = rune_cb::on_changed(move || signal.mark_dirty());
+        let sub = ops.subscribe(Arc::new(move || signal.mark_dirty()));
+        // Initial seeding is deferred to `hub::pump` via `register_handle` so it runs strictly
+        // after Rune's `Host::hold_wayland_clipboard()` on GNOME/Mutter.
+        handle.spawn_probe();
         Self { handle, _sub: sub }
+    }
+
+    pub(super) fn revision(&self) -> Option<u64> {
+        self.handle.ops.revision()
     }
 
     pub(super) fn handle(&self) -> RuneHandle {
@@ -301,55 +554,20 @@ impl RuneDevice {
         self.handle.is_owned(copy)
     }
 
-    pub(super) fn drain(&self) -> Vec<RuneEvent> {
-        self.handle
-            .events
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .drain(..)
-            .collect()
+    pub(super) fn revoke_owned(&self, copy: CopyId) -> bool {
+        self.handle.revoke_owned(copy)
     }
-}
 
-impl RuneHandle {
-    fn spawn_probe<F>(&self, fetch_formats: F)
-    where
-        F: Fn() -> Vec<String> + Send + 'static,
-    {
-        let probe = self.probe.clone();
-        let owned = self.owned.clone();
-        let events = self.events.clone();
-        let posters = self.posters.clone();
-        let _ = std::thread::Builder::new()
-            .name("clipboard-rune-probe".into())
-            .spawn(move || {
-                loop {
-                    match probe.next_work() {
-                        ProbeWork::Stop => break,
-                        ProbeWork::Fetch(generation) => {
-                            let mimes = fetch_formats();
-                            if !probe.is_current(generation) {
-                                continue;
-                            }
-                            let offered = (!mimes.is_empty()).then_some(mimes);
-                            events
-                                .lock()
-                                .unwrap_or_else(PoisonError::into_inner)
-                                .push_back(RuneEvent::Selection(offered));
-                            posters.wake_all();
-                        }
-                        ProbeWork::EchoTimedOut(copy) => {
-                            if revoke_owned(&owned, copy) {
-                                events
-                                    .lock()
-                                    .unwrap_or_else(PoisonError::into_inner)
-                                    .push_back(RuneEvent::Refused(copy));
-                                posters.wake_all();
-                            }
-                        }
-                    }
-                }
-            });
+    pub(super) fn request_seed(&self) {
+        self.handle.request_seed();
+    }
+
+    pub(super) fn flush_echo_syncs(&self) {
+        self.handle.flush_echo_syncs();
+    }
+
+    pub(super) fn drain(&self) -> Vec<RuneEvent> {
+        self.handle.probe.drain()
     }
 }
 
@@ -362,17 +580,15 @@ fn map_write_error(err: CopyError) -> Error {
     }
 }
 
-pub(super) fn read_format(mime: &str, limits: Limits) -> Result<Vec<u8>, ReadError> {
-    finish_read(clipboard_read_format(mime), limits)
-}
-
 fn finish_read(bytes: Option<Vec<u8>>, limits: Limits) -> Result<Vec<u8>, ReadError> {
     match bytes {
         Some(b) if b.len() <= limits.max_bytes => Ok(b),
         Some(_) => Err(ReadError::TooLarge),
-        None => Err(ReadError::NothingOffered),
+        None => Err(ReadError::Platform(
+            "Rune clipboard read failed (exceeded 32 MiB limit, timed out, or peer closed)".into(),
+        )),
     }
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

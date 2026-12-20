@@ -21,7 +21,7 @@ use super::book::Book;
 use super::files::Files;
 #[cfg(any(test, feature = "test-support"))]
 use super::handle::TestRoute;
-use super::rune_device::{self, RuneDevice, RuneEvent};
+use super::rune_device::{OfferToken, RuneDevice, RuneEvent, RuneHandle};
 
 /// Work for one [`super::Clipboard`], posted from any thread and run on the UI thread.
 pub(super) enum Job {
@@ -50,7 +50,7 @@ pub(super) trait Sink {
     fn queue(&self, change: Change);
 }
 
-type InflightKey = (u64, String, usize);
+type InflightKey = (u64, String, usize, Duration);
 type Inflight = Arc<Mutex<HashMap<InflightKey, Vec<Done>>>>;
 
 /// Pushes `change` into `queue`, dropping any earlier undelivered `Offered`/`Emptied`
@@ -121,6 +121,12 @@ impl Posters {
     }
 }
 
+struct RuneOfferState {
+    serial: u64,
+    token: OfferToken,
+    mimes: Vec<String>,
+}
+
 struct Hub {
     transfer: Transfer,
     sub: Subscription,
@@ -129,8 +135,13 @@ struct Hub {
     book: Book,
     /// Shared Rune `wl_data_device` bridge on compositors without data-control (GNOME/Mutter).
     rune: Option<RuneDevice>,
-    /// Current external offer MIME list heard via `rune`, paired with a monotonic offer id.
-    rune_offer: Option<(u64, Vec<String>)>,
+    /// Current external offer heard via `rune`, paired with a monotonic offer id and token.
+    rune_offer: Option<RuneOfferState>,
+    /// Whether a handle attach/reattach requested a deferred snapshot seed on the next pump.
+    rune_seed_pending: bool,
+    /// Clipboard revision at which a silently refused copy left an uncancelled offer in Rune;
+    /// suppresses bogus `from_seed` offers until a real selection change or write clears it.
+    rune_refused_rev: Option<Option<u64>>,
     /// Each selection's current offer and monotonic id on the route, to read from.
     offers: HashMap<Selection, (u64, SelectionOffer)>,
     next_offer: u64,
@@ -263,6 +274,8 @@ fn init_hub(
         book: Book::default(),
         rune,
         rune_offer: None,
+        rune_seed_pending: false,
+        rune_refused_rev: None,
         offers: HashMap::new(),
         next_offer: 0,
         inflight: Arc::default(),
@@ -322,6 +335,9 @@ fn register_handle(hub: &mut Hub, req: Attach<'_>, fresh: bool) -> (Status, Vec<
     hub.posters.set(req.id, req.poster, req.pump_pending);
     if !fresh {
         let _ = Transfer::attach_for(req.window, Wants::default(), windows::CLIPBOARD);
+    }
+    if hub.rune.is_some() {
+        hub.rune_seed_pending = true;
     }
     (hub.status.clone(), initial_changes(&hub.book))
 }
@@ -429,12 +445,48 @@ fn apply_selection_change(
     }
 }
 
+fn is_duplicate_seed(hub: &Hub, token: OfferToken, mimes: Option<&[String]>) -> bool {
+    match (hub.rune_offer.as_ref(), mimes) {
+        (None, None) => hub.book.offered(Selection::Clipboard).is_none(),
+        (Some(cur), Some(m)) => {
+            cur.mimes == m
+                && cur.token.revision().is_some()
+                && cur.token.revision() == token.revision()
+                && hub
+                    .book
+                    .offered(Selection::Clipboard)
+                    .is_some_and(|o| o.ours.is_none())
+        }
+        _ => false,
+    }
+}
+
 fn apply_rune_event(hub: &mut Hub, event: RuneEvent, out: &mut PumpOut) {
     match event {
-        RuneEvent::Selection(mimes) => {
+        RuneEvent::Selection {
+            token,
+            mimes,
+            from_seed,
+        } => {
+            if let Some(refused_rev) = hub.rune_refused_rev {
+                if from_seed && token.revision() == refused_rev {
+                    return;
+                }
+                hub.rune_refused_rev = None;
+            }
+            if from_seed && is_duplicate_seed(hub, token, mimes.as_deref()) {
+                if let Some(cur) = hub.rune_offer.as_mut() {
+                    cur.token = token;
+                }
+                return;
+            }
             hub.rune_offer = mimes.as_ref().map(|m| {
                 hub.next_offer += 1;
-                (hub.next_offer, m.clone())
+                RuneOfferState {
+                    serial: hub.next_offer,
+                    token,
+                    mimes: m.clone(),
+                }
             });
             let rune = hub.rune.as_ref();
             for change in hub.book.selection(Selection::Clipboard, mimes, &|c| {
@@ -444,12 +496,22 @@ fn apply_rune_event(hub: &mut Hub, event: RuneEvent, out: &mut PumpOut) {
             }
         }
         RuneEvent::Lost(copy) => {
+            if hub.book.state(copy).is_some() {
+                hub.rune_refused_rev = None;
+            }
             hub.specs.remove(&copy);
             for change in hub.book.cancelled(copy, false) {
                 coalesce_push(&mut out.changes, change);
             }
         }
-        RuneEvent::Refused(copy) => {
+        RuneEvent::EchoSyncDone(copy) => {
+            if hub.book.state(copy) != Some(CopyState::Pending) {
+                return;
+            }
+            if let Some(rune) = &hub.rune {
+                rune.revoke_owned(copy);
+                hub.rune_refused_rev = Some(rune.revision());
+            }
             hub.specs.remove(&copy);
             for change in hub.book.cancelled(copy, true) {
                 coalesce_push(&mut out.changes, change);
@@ -483,6 +545,8 @@ fn apply_event(hub: &mut Hub, event: transfer::Event, out: &mut PumpOut) {
             hub.offers.clear();
             hub.rune = None;
             hub.rune_offer = None;
+            hub.rune_seed_pending = false;
+            hub.rune_refused_rev = None;
             for change in hub.book.failed() {
                 coalesce_push(&mut out.changes, change);
             }
@@ -496,6 +560,20 @@ pub(super) fn pump() {
         let mut out = PumpOut::default();
         for event in hub.sub.drain() {
             apply_event(hub, event, &mut out);
+        }
+        if let Some(rune) = hub.rune.as_ref() {
+            rune.flush_echo_syncs();
+        }
+        if hub.rune_seed_pending {
+            hub.rune_seed_pending = false;
+            let has_pending = hub
+                .book
+                .live(Selection::Clipboard)
+                .into_iter()
+                .any(|c| hub.book.state(c) == Some(CopyState::Pending));
+            if !has_pending && let Some(rune) = hub.rune.as_ref() {
+                rune.request_seed();
+            }
         }
         if let Some(rune_events) = hub.rune.as_ref().map(RuneDevice::drain) {
             for event in rune_events {
@@ -537,11 +615,14 @@ pub(super) fn copy(
         ))
     })
     .ok_or(Error::NotAttached)??;
-    let (copy, mimes) = if let Some(rune) = rune {
+    let (copy, mimes, arm_sync) = if let Some(rune) = rune {
         if selection != Selection::Clipboard {
             return Err(Error::Refused("the data device has no primary selection"));
         }
-        rune.write(&spec)?
+        // Dispatch queued `wl_keyboard.enter`/leave events before checking focus for echo sync.
+        let _ = t.dispatch();
+        let (copy, mimes) = rune.write(&spec)?;
+        (copy, mimes, Some(rune))
     } else {
         if route == Route::DataDevice {
             // The key or click that asked for the copy must be in before its serial is read.
@@ -552,12 +633,18 @@ pub(super) fn copy(
                 .get(),
         );
         let mimes = spec.mimes().map(str::to_owned).collect();
-        (copy, mimes)
+        (copy, mimes, None)
     };
     with(|hub| {
+        hub.rune_refused_rev = None;
         hub.book.copied(selection, copy, mimes);
         hub.specs.insert(copy, (spec, keep));
     });
+    if let Some(rune) = arm_sync {
+        let _ = t.sync_on_focused(Box::new(move || {
+            rune.record_echo_sync_done(copy);
+        }));
+    }
     Ok(copy)
 }
 
@@ -574,7 +661,6 @@ pub(super) fn clear(copy: CopyId) -> Result<bool, Error> {
     let Some((t, rune)) = target else {
         return Ok(false);
     };
-    let is_rune = rune.is_some();
     let result = match rune {
         Some(rune) => rune.clear(copy),
         None => t.clear_selection(SourceId(copy.0)).map_err(Into::into),
@@ -583,9 +669,6 @@ pub(super) fn clear(copy: CopyId) -> Result<bool, Error> {
         Ok(true) => {
             with(|hub| {
                 hub.specs.remove(&copy);
-                if is_rune {
-                    hub.rune_offer = None;
-                }
             });
             Ok(true)
         }
@@ -612,6 +695,8 @@ struct RemoteOffer {
 
 struct RuneOffer {
     serial: u64,
+    token: OfferToken,
+    device: RuneHandle,
     mimes: Vec<String>,
     inflight: Inflight,
 }
@@ -645,14 +730,16 @@ fn source_of(selection: Selection) -> Result<Option<Src>, ReadError> {
         {
             return Some(Src::Ours(spec));
         }
-        if hub.rune.is_some() {
+        if let Some(rune) = hub.rune.as_ref() {
             if selection != Selection::Clipboard {
                 return None;
             }
-            return hub.rune_offer.as_ref().map(|(serial, mimes)| {
+            return hub.rune_offer.as_ref().map(|offer| {
                 Src::Rune(RuneOffer {
-                    serial: *serial,
-                    mimes: mimes.clone(),
+                    serial: offer.serial,
+                    token: offer.token,
+                    device: rune.handle(),
+                    mimes: offer.mimes.clone(),
                     inflight: hub.inflight.clone(),
                 })
             });
@@ -696,7 +783,12 @@ fn finish_inflight(shared: &Inflight, key: &InflightKey, result: Result<Vec<u8>,
 }
 
 fn read_theirs(remote: &RemoteOffer, mime: &str, limits: Limits, done: Done) {
-    let key = (remote.serial, mime.to_owned(), limits.max_bytes);
+    let key = (
+        remote.serial,
+        mime.to_owned(),
+        limits.max_bytes,
+        limits.idle,
+    );
     if !enqueue_inflight(&remote.inflight, &key, done) {
         return;
     }
@@ -707,17 +799,24 @@ fn read_theirs(remote: &RemoteOffer, mime: &str, limits: Limits, done: Done) {
 }
 
 fn read_rune(remote: &RuneOffer, mime: &str, limits: Limits, done: Done) {
-    let key = (remote.serial, mime.to_owned(), limits.max_bytes);
+    let key = (
+        remote.serial,
+        mime.to_owned(),
+        limits.max_bytes,
+        limits.idle,
+    );
     if !enqueue_inflight(&remote.inflight, &key, done) {
         return;
     }
     let shared = remote.inflight.clone();
+    let device = remote.device.clone();
+    let token = remote.token;
     let mime = mime.to_owned();
     let worker_key = key.clone();
     let spawned = std::thread::Builder::new()
         .name("clipboard-rune-read".into())
         .spawn(move || {
-            let result = rune_device::read_format(&mime, limits);
+            let result = device.read_offer(token, &mime, limits);
             finish_inflight(&shared, &worker_key, result);
         });
     if let Err(e) = spawned {
@@ -822,19 +921,28 @@ pub(super) fn read_files(selection: Selection, limits: Limits, answer: AnswerFil
                     if j.left > 0 {
                         return;
                     }
-                    let ok = |k: usize| {
-                        j.got[k]
-                            .as_ref()
-                            .and_then(|r| r.as_ref().ok())
-                            .map(Vec::as_slice)
-                    };
-                    let files = Files::decode(ok(0), ok(1), ok(2));
-                    let first_error = j
+                    let any_gone = j
                         .got
                         .iter()
                         .flatten()
-                        .find_map(|r| r.as_ref().err().cloned());
-                    let result = files.ok_or(first_error.unwrap_or(ReadError::NothingOffered));
+                        .any(|r| matches!(r, Err(ReadError::Gone)));
+                    let result = if any_gone {
+                        Err(ReadError::Gone)
+                    } else {
+                        let ok = |k: usize| {
+                            j.got[k]
+                                .as_ref()
+                                .and_then(|r| r.as_ref().ok())
+                                .map(Vec::as_slice)
+                        };
+                        let files = Files::decode(ok(0), ok(1), ok(2));
+                        let first_error = j
+                            .got
+                            .iter()
+                            .flatten()
+                            .find_map(|r| r.as_ref().err().cloned());
+                        files.ok_or(first_error.unwrap_or(ReadError::NothingOffered))
+                    };
                     j.answer.take().map(|a| (a, result))
                 };
                 // Outside the lock: the answer posts a job.
