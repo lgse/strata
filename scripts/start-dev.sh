@@ -3,7 +3,7 @@ set -euo pipefail
 
 native_dependencies_available() {
   command -v pkg-config >/dev/null 2>&1 \
-    && pkg-config --exists fontconfig gdk-pixbuf-2.0 pango poppler-glib xkbcommon
+    && pkg-config --exists fontconfig gdk-pixbuf-2.0 poppler-glib xkbcommon
 }
 
 run_as_root() {
@@ -22,16 +22,16 @@ install_native_dependencies() {
 
   if command -v pacman >/dev/null 2>&1; then
     run_as_root pacman -S --needed base-devel rust cairo fontconfig gdk-pixbuf2 glib2 \
-      libxkbcommon pango poppler-glib
+      libxkbcommon poppler-glib
   elif command -v apt-get >/dev/null 2>&1; then
     run_as_root apt-get update
     run_as_root apt-get install -y build-essential cargo rustc pkg-config \
       libcairo2-dev libfontconfig1-dev libgdk-pixbuf-2.0-dev libglib2.0-dev \
-      libpango1.0-dev libpoppler-glib-dev libxkbcommon-dev
+      libpoppler-glib-dev libxkbcommon-dev
   elif command -v dnf >/dev/null 2>&1; then
     run_as_root dnf install -y gcc gcc-c++ make rust cargo pkgconf-pkg-config \
       cairo-devel fontconfig-devel gdk-pixbuf2-devel glib2-devel libxkbcommon-devel \
-      pango-devel poppler-glib-devel
+      poppler-glib-devel
   else
     echo "Unsupported package manager. Install the native dependencies listed in README.md." >&2
     return 1
