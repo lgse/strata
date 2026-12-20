@@ -12,9 +12,10 @@ use crate::clipboard::book::Book;
 use crate::clipboard::handle::TestRoute;
 use crate::transfer::{self, SelectionOffer, Status, Transfer, Unsupported, windows};
 
+use super::super::rune_device::RuneEvent;
 use super::{
-    Attach, Hub, Inflight, Job, Posters, RemoteOffer, Sink, coalesce_push, read_theirs,
-    register_handle, resolve_route,
+    Attach, Hub, Inflight, Job, Posters, PumpOut, RemoteOffer, Sink, apply_rune_event,
+    coalesce_push, read_theirs, register_handle, resolve_route, use_rune_device,
 };
 
 const C: Selection = Selection::Clipboard;
@@ -150,6 +151,8 @@ fn coalesce_posters_route_rollback_reattach_and_inflight_sharing() {
         route: Route::DataDevice,
         status,
         book: Book::default(),
+        rune: None,
+        rune_offer: None,
         offers: HashMap::new(),
         next_offer: 0,
         inflight: Inflight::default(),
@@ -214,4 +217,104 @@ fn coalesce_posters_route_rollback_reattach_and_inflight_sharing() {
         res.iter()
             .all(|r| r.as_deref() == Ok(&b"file:///tmp/a\r\n"[..]))
     );
+}
+
+#[test]
+fn rune_device_routing_selection() {
+    assert!(use_rune_device(Route::DataDevice, TestRoute::default()));
+    assert!(!use_rune_device(Route::DataControl, TestRoute::default()));
+    assert!(!use_rune_device(Route::X11, TestRoute::default()));
+    assert!(!use_rune_device(
+        Route::DataDevice,
+        TestRoute {
+            as_if_no_data_control: true,
+            as_if_no_shared_display: false,
+        }
+    ));
+}
+
+fn test_rune_hub() -> Hub {
+    let transfer = stub_transfer(true, None);
+    let sub = transfer.subscribe(|| {});
+    let status = ClipStatus {
+        backend: "wayland",
+        route: Route::DataDevice,
+        hears_unfocused: false,
+        primary: false,
+        keeps_after_exit: false,
+        xwayland: false,
+        unsupported: None,
+    };
+    Hub {
+        transfer,
+        sub,
+        route: Route::DataDevice,
+        status,
+        book: Book::default(),
+        rune: None,
+        rune_offer: None,
+        offers: HashMap::new(),
+        next_offer: 0,
+        inflight: Inflight::default(),
+        specs: HashMap::new(),
+        sinks: Vec::new(),
+        window_keys: HashMap::new(),
+        posters: Posters::default(),
+        failed: false,
+    }
+}
+
+#[test]
+fn rune_device_event_transitions() {
+    let mut hub = test_rune_hub();
+    let mut out = PumpOut::default();
+    let mimes = vec![
+        "x-special/gnome-copied-files".to_owned(),
+        "text/uri-list".to_owned(),
+    ];
+    apply_rune_event(
+        &mut hub,
+        RuneEvent::Selection(Some(mimes.clone())),
+        &mut out,
+    );
+    assert_eq!(
+        out.changes.pop_front(),
+        Some(Change::Offered {
+            selection: C,
+            mimes: mimes.clone(),
+        })
+    );
+    assert_eq!(hub.rune_offer.as_ref().map(|(_, m)| m), Some(&mimes));
+
+    for (copy, event, expected_why, clearing) in [
+        (CopyId(11), RuneEvent::Lost(CopyId(11)), Lost::Taken, false),
+        (
+            CopyId(12),
+            RuneEvent::Refused(CopyId(12)),
+            Lost::Refused,
+            false,
+        ),
+        (CopyId(13), RuneEvent::Lost(CopyId(13)), Lost::Cleared, true),
+    ] {
+        hub.book.copied(C, copy, mimes.clone());
+        if clearing {
+            assert!(hub.book.clearing(copy, true));
+        }
+        apply_rune_event(&mut hub, event, &mut out);
+        assert_eq!(
+            out.changes.pop_front(),
+            Some(Change::Lost {
+                selection: C,
+                copy,
+                why: expected_why,
+            })
+        );
+    }
+
+    apply_rune_event(&mut hub, RuneEvent::Selection(None), &mut out);
+    assert_eq!(
+        out.changes.pop_front(),
+        Some(Change::Emptied { selection: C })
+    );
+    assert!(hub.rune_offer.is_none());
 }

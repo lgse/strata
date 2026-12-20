@@ -18,6 +18,7 @@ mod content;
 pub mod files;
 mod handle;
 mod hub;
+mod rune_device;
 
 pub use api::{
     Change, Closed, CopyId, CopyState, Data, Error, HandOff, Limits, Lost, Offered, ReadError,

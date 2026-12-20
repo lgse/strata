@@ -21,6 +21,7 @@ use super::book::Book;
 use super::files::Files;
 #[cfg(any(test, feature = "test-support"))]
 use super::handle::TestRoute;
+use super::rune_device::{self, RuneDevice, RuneEvent};
 
 /// Work for one [`super::Clipboard`], posted from any thread and run on the UI thread.
 pub(super) enum Job {
@@ -80,10 +81,10 @@ struct PosterSlot {
 }
 
 #[derive(Clone, Default)]
-struct Posters(Arc<Mutex<Vec<PosterSlot>>>);
+pub(super) struct Posters(Arc<Mutex<Vec<PosterSlot>>>);
 
 impl Posters {
-    fn set(&self, id: u64, poster: Poster, pending: Arc<AtomicBool>) {
+    pub(super) fn set(&self, id: u64, poster: Poster, pending: Arc<AtomicBool>) {
         let mut all = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         all.retain(|slot| slot.id != id);
         all.push(PosterSlot {
@@ -100,7 +101,7 @@ impl Posters {
         all.len() != before
     }
 
-    fn wake_all(&self) {
+    pub(super) fn wake_all(&self) {
         let due: Vec<Poster> = self
             .0
             .lock()
@@ -126,6 +127,10 @@ struct Hub {
     route: Route,
     status: Status,
     book: Book,
+    /// Shared Rune `wl_data_device` bridge on compositors without data-control (GNOME/Mutter).
+    rune: Option<RuneDevice>,
+    /// Current external offer MIME list heard via `rune`, paired with a monotonic offer id.
+    rune_offer: Option<(u64, Vec<String>)>,
     /// Each selection's current offer and monotonic id on the route, to read from.
     offers: HashMap<Selection, (u64, SelectionOffer)>,
     next_offer: u64,
@@ -210,6 +215,21 @@ fn resolve_route(t: &Transfer, key: &str) -> Result<(Route, Status), Error> {
     }
 }
 
+/// Routes Wayland `Route::DataDevice` through Rune's native clipboard on compositors without
+/// data-control (GNOME/Mutter), sharing Rune's `wl_data_device`. When tests force
+/// `as_if_no_data_control` on a compositor that does advertise data-control (such as headless
+/// Sway), Rune does not bind `hold_clipboard`, so keep exercising the shim's direct route.
+fn use_rune_device(
+    route: Route,
+    #[cfg(any(test, feature = "test-support"))] test: TestRoute,
+) -> bool {
+    #[cfg(any(test, feature = "test-support"))]
+    if test.as_if_no_data_control {
+        return false;
+    }
+    route == Route::DataDevice
+}
+
 fn init_hub(
     window: &WindowHandle,
     #[cfg(any(test, feature = "test-support"))] test: TestRoute,
@@ -229,12 +249,20 @@ fn init_hub(
     let wake = posters.clone();
     let sub = t.subscribe(move || wake.wake_all());
     t.before_shutdown(Box::new(teardown));
+    let rune = use_rune_device(
+        route,
+        #[cfg(any(test, feature = "test-support"))]
+        test,
+    )
+    .then(|| RuneDevice::start(posters.clone()));
     let mut hub = Hub {
         transfer: t.clone(),
         sub,
         route,
         status,
         book: Book::default(),
+        rune,
+        rune_offer: None,
         offers: HashMap::new(),
         next_offer: 0,
         inflight: Arc::default(),
@@ -245,12 +273,14 @@ fn init_hub(
         failed: false,
     };
     // What the substrate heard before the subscription: the offers as they are now.
-    for selection in [Selection::Clipboard, Selection::Primary] {
-        if let Some(offer) = t.selection(selection.into(), route.transfer()) {
-            let mimes = offer.mimes().to_vec();
-            hub.next_offer += 1;
-            hub.offers.insert(selection, (hub.next_offer, offer));
-            hub.book.selection(selection, Some(mimes), &|_| false);
+    if hub.rune.is_none() {
+        for selection in [Selection::Clipboard, Selection::Primary] {
+            if let Some(offer) = t.selection(selection.into(), route.transfer()) {
+                let mimes = offer.mimes().to_vec();
+                hub.next_offer += 1;
+                hub.offers.insert(selection, (hub.next_offer, offer));
+                hub.book.selection(selection, Some(mimes), &|_| false);
+            }
         }
     }
     Ok(hub)
@@ -399,16 +429,45 @@ fn apply_selection_change(
     }
 }
 
+fn apply_rune_event(hub: &mut Hub, event: RuneEvent, out: &mut PumpOut) {
+    match event {
+        RuneEvent::Selection(mimes) => {
+            hub.rune_offer = mimes.as_ref().map(|m| {
+                hub.next_offer += 1;
+                (hub.next_offer, m.clone())
+            });
+            let rune = hub.rune.as_ref();
+            for change in hub.book.selection(Selection::Clipboard, mimes, &|c| {
+                rune.is_some_and(|r| r.is_owned(c))
+            }) {
+                coalesce_push(&mut out.changes, change);
+            }
+        }
+        RuneEvent::Lost(copy) => {
+            hub.specs.remove(&copy);
+            for change in hub.book.cancelled(copy, false) {
+                coalesce_push(&mut out.changes, change);
+            }
+        }
+        RuneEvent::Refused(copy) => {
+            hub.specs.remove(&copy);
+            for change in hub.book.cancelled(copy, true) {
+                coalesce_push(&mut out.changes, change);
+            }
+        }
+    }
+}
+
 fn apply_event(hub: &mut Hub, event: transfer::Event, out: &mut PumpOut) {
     match event {
         transfer::Event::SelectionChanged {
             selection,
             route,
             offer,
-        } if route == hub.route.transfer() => {
+        } if hub.rune.is_none() && route == hub.route.transfer() => {
             apply_selection_change(hub, Selection::from(selection), offer, out);
         }
-        transfer::Event::SourceCancelled { source } => {
+        transfer::Event::SourceCancelled { source } if hub.rune.is_none() => {
             let copy = CopyId(source.get());
             hub.specs.remove(&copy);
             let refused = hub.transfer.write_was_dropped(source);
@@ -422,6 +481,8 @@ fn apply_event(hub: &mut Hub, event: transfer::Event, out: &mut PumpOut) {
             hub.failed = true;
             hub.specs.clear();
             hub.offers.clear();
+            hub.rune = None;
+            hub.rune_offer = None;
             for change in hub.book.failed() {
                 coalesce_push(&mut out.changes, change);
             }
@@ -435,6 +496,11 @@ pub(super) fn pump() {
         let mut out = PumpOut::default();
         for event in hub.sub.drain() {
             apply_event(hub, event, &mut out);
+        }
+        if let Some(rune_events) = hub.rune.as_ref().map(RuneDevice::drain) {
+            for event in rune_events {
+                apply_rune_event(hub, event, &mut out);
+            }
         }
         prune_dead_sinks(hub);
         let sinks: Vec<Rc<dyn Sink>> = hub.sinks.iter().filter_map(|(_, s)| s.upgrade()).collect();
@@ -460,38 +526,72 @@ pub(super) fn copy(
     if spec.is_empty() {
         return Err(Error::Empty);
     }
-    let (t, route) = with(|hub| {
+    let (t, route, rune) = with(|hub| {
         if hub.failed {
             return Err(Error::Platform("the platform connection failed".into()));
         }
-        Ok((hub.transfer.clone(), hub.route))
+        Ok((
+            hub.transfer.clone(),
+            hub.route,
+            hub.rune.as_ref().map(RuneDevice::handle),
+        ))
     })
     .ok_or(Error::NotAttached)??;
-    if route == Route::DataDevice {
-        // The key or click that asked for the copy must be in before its serial is read.
-        let _ = t.dispatch();
-    }
-    let source = t.set_selection(selection.into(), route.transfer(), spec.clone())?;
-    let copy = CopyId(source.get());
+    let (copy, mimes) = if let Some(rune) = rune {
+        if selection != Selection::Clipboard {
+            return Err(Error::Refused("the data device has no primary selection"));
+        }
+        rune.write(&spec)?
+    } else {
+        if route == Route::DataDevice {
+            // The key or click that asked for the copy must be in before its serial is read.
+            let _ = t.dispatch();
+        }
+        let copy = CopyId(
+            t.set_selection(selection.into(), route.transfer(), spec.clone())?
+                .get(),
+        );
+        let mimes = spec.mimes().map(str::to_owned).collect();
+        (copy, mimes)
+    };
     with(|hub| {
-        hub.book
-            .copied(selection, copy, spec.mimes().map(str::to_owned).collect());
+        hub.book.copied(selection, copy, mimes);
         hub.specs.insert(copy, (spec, keep));
     });
     Ok(copy)
 }
 
 pub(super) fn clear(copy: CopyId) -> Result<bool, Error> {
-    let t = with(|hub| hub.book.clearing(copy, true).then(|| hub.transfer.clone()))
-        .ok_or(Error::NotAttached)?;
-    let Some(t) = t else {
+    let target = with(|hub| {
+        hub.book.clearing(copy, true).then(|| {
+            (
+                hub.transfer.clone(),
+                hub.rune.as_ref().map(RuneDevice::handle),
+            )
+        })
+    })
+    .ok_or(Error::NotAttached)?;
+    let Some((t, rune)) = target else {
         return Ok(false);
     };
-    match t.clear_selection(SourceId(copy.0)) {
-        Ok(true) => Ok(true),
+    let is_rune = rune.is_some();
+    let result = match rune {
+        Some(rune) => rune.clear(copy),
+        None => t.clear_selection(SourceId(copy.0)).map_err(Into::into),
+    };
+    match result {
+        Ok(true) => {
+            with(|hub| {
+                hub.specs.remove(&copy);
+                if is_rune {
+                    hub.rune_offer = None;
+                }
+            });
+            Ok(true)
+        }
         other => {
             with(|hub| hub.book.clearing(copy, false));
-            other.map_err(Into::into)
+            other
         }
     }
 }
@@ -510,11 +610,18 @@ struct RemoteOffer {
     inflight: Inflight,
 }
 
+struct RuneOffer {
+    serial: u64,
+    mimes: Vec<String>,
+    inflight: Inflight,
+}
+
 /// Where a read's bytes come from.
 enum Src {
     /// Our own copy: its writers, in process.
     Ours(SourceSpec),
     Theirs(RemoteOffer),
+    Rune(RuneOffer),
 }
 
 impl Src {
@@ -522,6 +629,7 @@ impl Src {
         match self {
             Src::Ours(spec) => spec.mimes().map(str::to_owned).collect(),
             Src::Theirs(remote) => remote.offer.mimes().to_vec(),
+            Src::Rune(remote) => remote.mimes.clone(),
         }
     }
 }
@@ -537,6 +645,18 @@ fn source_of(selection: Selection) -> Result<Option<Src>, ReadError> {
         {
             return Some(Src::Ours(spec));
         }
+        if hub.rune.is_some() {
+            if selection != Selection::Clipboard {
+                return None;
+            }
+            return hub.rune_offer.as_ref().map(|(serial, mimes)| {
+                Src::Rune(RuneOffer {
+                    serial: *serial,
+                    mimes: mimes.clone(),
+                    inflight: hub.inflight.clone(),
+                })
+            });
+        }
         hub.offers.get(&selection).map(|(serial, offer)| {
             Src::Theirs(RemoteOffer {
                 serial: *serial,
@@ -548,37 +668,65 @@ fn source_of(selection: Selection) -> Result<Option<Src>, ReadError> {
     .ok_or(ReadError::NotAttached)
 }
 
+fn enqueue_inflight(inflight: &Inflight, key: &InflightKey, done: Done) -> bool {
+    let mut map = inflight.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(waiters) = map.get_mut(key) {
+        waiters.push(done);
+        return false;
+    }
+    map.insert(key.clone(), vec![done]);
+    true
+}
+
+fn finish_inflight(shared: &Inflight, key: &InflightKey, result: Result<Vec<u8>, ReadError>) {
+    let waiters = shared
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .remove(key)
+        .unwrap_or_default();
+    let mut iter = waiters.into_iter().peekable();
+    while let Some(waiter) = iter.next() {
+        if iter.peek().is_some() {
+            waiter(result.clone());
+        } else {
+            waiter(result);
+            break;
+        }
+    }
+}
+
 fn read_theirs(remote: &RemoteOffer, mime: &str, limits: Limits, done: Done) {
     let key = (remote.serial, mime.to_owned(), limits.max_bytes);
-    {
-        let mut map = remote
-            .inflight
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        if let Some(waiters) = map.get_mut(&key) {
-            waiters.push(done);
-            return;
-        }
-        map.insert(key.clone(), vec![done]);
+    if !enqueue_inflight(&remote.inflight, &key, done) {
+        return;
     }
     let shared = remote.inflight.clone();
     remote.offer.read(mime, limits.into(), move |r| {
-        let waiters = shared
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(&key)
-            .unwrap_or_default();
-        let result: Result<Vec<u8>, ReadError> = r.map_err(Into::into);
-        let mut iter = waiters.into_iter().peekable();
-        while let Some(waiter) = iter.next() {
-            if iter.peek().is_some() {
-                waiter(result.clone());
-            } else {
-                waiter(result);
-                break;
-            }
-        }
+        finish_inflight(&shared, &key, r.map_err(Into::into));
     });
+}
+
+fn read_rune(remote: &RuneOffer, mime: &str, limits: Limits, done: Done) {
+    let key = (remote.serial, mime.to_owned(), limits.max_bytes);
+    if !enqueue_inflight(&remote.inflight, &key, done) {
+        return;
+    }
+    let shared = remote.inflight.clone();
+    let mime = mime.to_owned();
+    let worker_key = key.clone();
+    let spawned = std::thread::Builder::new()
+        .name("clipboard-rune-read".into())
+        .spawn(move || {
+            let result = rune_device::read_format(&mime, limits);
+            finish_inflight(&shared, &worker_key, result);
+        });
+    if let Err(e) = spawned {
+        finish_inflight(
+            &remote.inflight,
+            &key,
+            Err(ReadError::Platform(format!("no thread for the read: {e}"))),
+        );
+    }
 }
 
 fn read_one(src: &Src, mime: &str, limits: Limits, done: Done) {
@@ -612,6 +760,7 @@ fn read_one(src: &Src, mime: &str, limits: Limits, done: Done) {
             }
         }
         Src::Theirs(remote) => read_theirs(remote, mime, limits, done),
+        Src::Rune(remote) => read_rune(remote, mime, limits, done),
     }
 }
 
