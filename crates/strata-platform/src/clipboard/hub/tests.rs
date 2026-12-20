@@ -187,7 +187,7 @@ fn coalesce_posters_route_rollback_reattach_and_inflight_sharing() {
         rune: None,
         rune_offer: None,
         rune_seed_pending: false,
-        rune_refused_rev: None,
+        rune_stale_rev: None,
         offers: HashMap::new(),
         next_offer: 0,
         inflight: Inflight::default(),
@@ -289,7 +289,7 @@ fn test_rune_hub() -> Hub {
         rune: None,
         rune_offer: None,
         rune_seed_pending: false,
-        rune_refused_rev: None,
+        rune_stale_rev: None,
         offers: HashMap::new(),
         next_offer: 0,
         inflight: Inflight::default(),
@@ -482,7 +482,7 @@ fn rune_device_event_transitions() {
 }
 
 #[test]
-fn full_rune_bridge_copy_echo_refused_delayed_and_clear_contract() {
+fn full_rune_bridge_copy_echo_refused_delayed_and_clear() {
     let ops = FakeRuneOps::new();
     let rig = BridgeRig::start(ops.clone());
 
@@ -539,9 +539,6 @@ fn full_rune_bridge_copy_echo_refused_delayed_and_clear_contract() {
     );
     assert_eq!(state(c1), Some(CopyState::Holding));
 
-    // Clear on owned copy returns Refused without revoking writers or faking Emptied.
-    assert!(matches!(clear(c1), Err(Error::Refused(_))));
-    assert_eq!(state(c1), Some(CopyState::Holding));
     assert_eq!(hub_offered(C).and_then(|o| o.ours), Some(c1));
     assert_eq!(
         rig.read_sync(&["text/plain;charset=utf-8"], Limits::default())
@@ -612,6 +609,36 @@ fn full_rune_bridge_copy_echo_refused_delayed_and_clear_contract() {
     );
     assert_eq!(state(c_prev), Some(CopyState::Lost(Lost::Replaced)));
     assert_eq!(state(c_next), Some(CopyState::Holding));
+
+    // Rune cannot take an offer back, so a clear ends the copy here: the selection reads as
+    // empty, and a reattach seed does not bring the dead offer back as someone else's.
+    assert_eq!(clear(c_next), Ok(true));
+    rig.pump_until(|c| {
+        c.contains(&Change::Lost {
+            selection: C,
+            copy: c_next,
+            why: Lost::Cleared,
+        }) && c.contains(&Change::Emptied { selection: C })
+    });
+    assert_eq!(hub_offered(C), None);
+    assert_eq!(
+        rig.read_sync(&["text/plain;charset=utf-8"], Limits::default()),
+        Err(ReadError::NothingOffered)
+    );
+    let seeded = ops.watch_next_formats();
+    rig.rune.request_seed();
+    assert!(seeded.recv_timeout(Duration::from_secs(2)).is_ok());
+    let seeded_again = ops.watch_next_formats();
+    rig.rune.request_seed();
+    assert!(seeded_again.recv_timeout(Duration::from_secs(2)).is_ok());
+    pump();
+    let after_seed = rig.sink.take();
+    assert!(
+        !after_seed
+            .iter()
+            .any(|ch| matches!(ch, Change::Offered { .. })),
+        "a cleared offer must not come back as an external one: {after_seed:?}"
+    );
 
     // 2. Silently refused copy with NO selection event -> revoked as Lost::Refused on sync done,
     // and a subsequent reattach seed at the unchanged revision does not surface the zombie offer.

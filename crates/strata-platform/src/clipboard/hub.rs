@@ -133,15 +133,14 @@ struct Hub {
     route: Route,
     status: Status,
     book: Book,
-    /// Shared Rune `wl_data_device` bridge on compositors without data-control (GNOME/Mutter).
+    /// Rune's `wl_data_device`, shared on compositors without data-control.
     rune: Option<RuneDevice>,
-    /// Current external offer heard via `rune`, paired with a monotonic offer id and token.
     rune_offer: Option<RuneOfferState>,
-    /// Whether a handle attach/reattach requested a deferred snapshot seed on the next pump.
     rune_seed_pending: bool,
-    /// Clipboard revision at which a silently refused copy left an uncancelled offer in Rune;
-    /// suppresses bogus `from_seed` offers until a real selection change or write clears it.
-    rune_refused_rev: Option<Option<u64>>,
+    /// The revision at which Rune still serves an offer we gave up (refused or cleared): Rune
+    /// keeps reporting it as the selection, so seeds at this revision are ignored until a real
+    /// selection change or a new copy.
+    rune_stale_rev: Option<Option<u64>>,
     /// Each selection's current offer and monotonic id on the route, to read from.
     offers: HashMap<Selection, (u64, SelectionOffer)>,
     next_offer: u64,
@@ -226,10 +225,8 @@ fn resolve_route(t: &Transfer, key: &str) -> Result<(Route, Status), Error> {
     }
 }
 
-/// Routes Wayland `Route::DataDevice` through Rune's native clipboard on compositors without
-/// data-control (GNOME/Mutter), sharing Rune's `wl_data_device`. When tests force
-/// `as_if_no_data_control` on a compositor that does advertise data-control (such as headless
-/// Sway), Rune does not bind `hold_clipboard`, so keep exercising the shim's direct route.
+/// Rune holds the display's `wl_data_device` only where data control is absent, so a test that
+/// forces this route on a compositor with data control (headless sway) keeps the shim's own device.
 fn use_rune_device(
     route: Route,
     #[cfg(any(test, feature = "test-support"))] test: TestRoute,
@@ -275,7 +272,7 @@ fn init_hub(
         rune,
         rune_offer: None,
         rune_seed_pending: false,
-        rune_refused_rev: None,
+        rune_stale_rev: None,
         offers: HashMap::new(),
         next_offer: 0,
         inflight: Arc::default(),
@@ -462,62 +459,83 @@ fn is_duplicate_seed(hub: &Hub, token: OfferToken, mimes: Option<&[String]>) -> 
 }
 
 fn apply_rune_event(hub: &mut Hub, event: RuneEvent, out: &mut PumpOut) {
-    match event {
+    let changes = match event {
         RuneEvent::Selection {
             token,
             mimes,
             from_seed,
-        } => {
-            if let Some(refused_rev) = hub.rune_refused_rev {
-                if from_seed && token.revision() == refused_rev {
-                    return;
-                }
-                hub.rune_refused_rev = None;
-            }
-            if from_seed && is_duplicate_seed(hub, token, mimes.as_deref()) {
-                if let Some(cur) = hub.rune_offer.as_mut() {
-                    cur.token = token;
-                }
-                return;
-            }
-            hub.rune_offer = mimes.as_ref().map(|m| {
-                hub.next_offer += 1;
-                RuneOfferState {
-                    serial: hub.next_offer,
-                    token,
-                    mimes: m.clone(),
-                }
-            });
-            let rune = hub.rune.as_ref();
-            for change in hub.book.selection(Selection::Clipboard, mimes, &|c| {
-                rune.is_some_and(|r| r.is_owned(c))
-            }) {
-                coalesce_push(&mut out.changes, change);
-            }
-        }
+        } => apply_rune_selection(hub, token, mimes, from_seed),
         RuneEvent::Lost(copy) => {
             if hub.book.state(copy).is_some() {
-                hub.rune_refused_rev = None;
+                hub.rune_stale_rev = None;
             }
             hub.specs.remove(&copy);
-            for change in hub.book.cancelled(copy, false) {
-                coalesce_push(&mut out.changes, change);
-            }
+            hub.book.cancelled(copy, false)
         }
-        RuneEvent::EchoSyncDone(copy) => {
-            if hub.book.state(copy) != Some(CopyState::Pending) {
-                return;
-            }
-            if let Some(rune) = &hub.rune {
-                rune.revoke_owned(copy);
-                hub.rune_refused_rev = Some(rune.revision());
-            }
-            hub.specs.remove(&copy);
-            for change in hub.book.cancelled(copy, true) {
-                coalesce_push(&mut out.changes, change);
-            }
+        RuneEvent::EchoSyncDone(copy) if hub.book.state(copy) == Some(CopyState::Pending) => {
+            give_up_rune_copy(hub, copy, true)
         }
+        RuneEvent::EchoSyncDone(_) => Vec::new(),
+        RuneEvent::Cleared(copy) => give_up_rune_copy(hub, copy, false),
+    };
+    for change in changes {
+        coalesce_push(&mut out.changes, change);
     }
+}
+
+fn apply_rune_selection(
+    hub: &mut Hub,
+    token: OfferToken,
+    mimes: Option<Vec<String>>,
+    from_seed: bool,
+) -> Vec<Change> {
+    if let Some(stale_rev) = hub.rune_stale_rev {
+        if from_seed && token.revision() == stale_rev {
+            return Vec::new();
+        }
+        hub.rune_stale_rev = None;
+    }
+    if from_seed && is_duplicate_seed(hub, token, mimes.as_deref()) {
+        if let Some(cur) = hub.rune_offer.as_mut() {
+            cur.token = token;
+        }
+        return Vec::new();
+    }
+    hub.rune_offer = mimes.as_ref().map(|m| {
+        hub.next_offer += 1;
+        RuneOfferState {
+            serial: hub.next_offer,
+            token,
+            mimes: m.clone(),
+        }
+    });
+    let rune = hub.rune.as_ref();
+    hub.book.selection(Selection::Clipboard, mimes, &|c| {
+        rune.is_some_and(|r| r.is_owned(c))
+    })
+}
+
+/// Ends a copy whose offer Rune keeps serving (a silently refused write, or a clear, which Rune
+/// cannot take back): its writers answer nothing, and the selection it held reads as empty.
+fn give_up_rune_copy(hub: &mut Hub, copy: CopyId, refused: bool) -> Vec<Change> {
+    hub.specs.remove(&copy);
+    if matches!(hub.book.state(copy), None | Some(CopyState::Lost(_))) {
+        return Vec::new();
+    }
+    if let Some(rune) = &hub.rune {
+        rune.revoke_owned(copy);
+        hub.rune_stale_rev = Some(rune.revision());
+    }
+    let held = hub
+        .book
+        .offered(Selection::Clipboard)
+        .is_some_and(|o| o.ours == Some(copy));
+    let mut changes = hub.book.cancelled(copy, refused);
+    if held {
+        hub.rune_offer = None;
+        changes.extend(hub.book.selection(Selection::Clipboard, None, &|_| false));
+    }
+    changes
 }
 
 fn apply_event(hub: &mut Hub, event: transfer::Event, out: &mut PumpOut) {
@@ -546,7 +564,7 @@ fn apply_event(hub: &mut Hub, event: transfer::Event, out: &mut PumpOut) {
             hub.rune = None;
             hub.rune_offer = None;
             hub.rune_seed_pending = false;
-            hub.rune_refused_rev = None;
+            hub.rune_stale_rev = None;
             for change in hub.book.failed() {
                 coalesce_push(&mut out.changes, change);
             }
@@ -619,7 +637,7 @@ pub(super) fn copy(
         if selection != Selection::Clipboard {
             return Err(Error::Refused("the data device has no primary selection"));
         }
-        // Dispatch queued `wl_keyboard.enter`/leave events before checking focus for echo sync.
+        // The echo check below runs only while focused, so focus events must be in first.
         let _ = t.dispatch();
         let (copy, mimes) = rune.write(&spec)?;
         (copy, mimes, Some(rune))
@@ -636,7 +654,7 @@ pub(super) fn copy(
         (copy, mimes, None)
     };
     with(|hub| {
-        hub.rune_refused_rev = None;
+        hub.rune_stale_rev = None;
         hub.book.copied(selection, copy, mimes);
         hub.specs.insert(copy, (spec, keep));
     });
@@ -665,18 +683,10 @@ pub(super) fn clear(copy: CopyId) -> Result<bool, Error> {
         Some(rune) => rune.clear(copy),
         None => t.clear_selection(SourceId(copy.0)).map_err(Into::into),
     };
-    match result {
-        Ok(true) => {
-            with(|hub| {
-                hub.specs.remove(&copy);
-            });
-            Ok(true)
-        }
-        other => {
-            with(|hub| hub.book.clearing(copy, false));
-            other
-        }
+    if result != Ok(true) {
+        with(|hub| hub.book.clearing(copy, false));
     }
+    result
 }
 
 pub(super) fn state(copy: CopyId) -> Option<CopyState> {

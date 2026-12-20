@@ -115,7 +115,6 @@ impl SourceProxy {
     }
 }
 
-/// What a `wl_display.sync` callback is waiting on.
 enum SyncTarget {
     Echo(u64),
     #[cfg(feature = "clipboard")]

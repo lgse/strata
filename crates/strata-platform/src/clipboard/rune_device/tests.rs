@@ -7,12 +7,12 @@ use std::time::{Duration, Instant};
 
 use rune::clipboard::{ClipboardOffer, ClipboardSubscription, CopyError};
 
-use crate::clipboard::api::{Error, Limits, ReadError};
+use crate::clipboard::api::{Limits, ReadError};
 use crate::clipboard::files::{GNOME_COPIED_FILES, KDE_CUT_SELECTION, URI_LIST};
 use crate::clipboard::hub::{Job, Posters};
 use crate::transfer::{SourceSpec, Writer};
 
-use super::{OfferToken, RuneDevice, RuneEvent, RuneOps, finish_read, map_write_error};
+use super::{RuneDevice, RuneEvent, RuneOps};
 
 type FormatsHook = Box<dyn FnMut(&mut FakeState) -> Vec<String> + Send>;
 type ReadHook = Box<dyn FnMut(&mut FakeState, &str) -> Option<Vec<u8>> + Send>;
@@ -362,7 +362,7 @@ fn start_defers_seed_until_requested_and_retries_mid_fetch_revision_change() {
 }
 
 #[test]
-fn clear_refuses_owned_copy_keeps_writers_alive_and_returns_false_after_loss() {
+fn clear_revokes_owned_writers_once_and_reports_cleared() {
     let ops = FakeRuneOps::new();
     let (posters, pending, rx) = test_posters();
     let dev = RuneDevice::start_with(posters, ops.clone());
@@ -385,30 +385,29 @@ fn clear_refuses_owned_copy_keeps_writers_alive_and_returns_false_after_loss() {
     let (copy, mimes) = handle.write(&spec).expect("write");
     assert_eq!(mimes, vec![GNOME_COPIED_FILES, URI_LIST, KDE_CUT_SELECTION]);
     assert!(handle.is_owned(copy));
-    assert_eq!(calls.load(Ordering::SeqCst), 0);
 
-    // Clearing an owned copy is refused rather than revoking writers under a live Wayland offer.
-    assert!(matches!(handle.clear(copy), Err(Error::Refused(_))));
-    assert!(handle.is_owned(copy));
-    assert!(dev.drain().is_empty());
-
+    // Rune keeps the offer on the compositor, so a paste elsewhere must get nothing from it.
+    assert_eq!(handle.clear(copy), Ok(true));
+    assert!(!handle.is_owned(copy));
+    assert_eq!(
+        wait_events(&dev, &pending, &rx),
+        vec![RuneEvent::Cleared(copy)]
+    );
     let resolved = ops
         .state
         .lock()
         .unwrap()
         .owned_offer
         .as_ref()
-        .expect("live offer")
+        .expect("offer still on the compositor")
         .resolve(GNOME_COPIED_FILES);
-    assert_eq!(resolved.as_deref(), Some(&b"cut\nfile:///tmp/demo.txt"[..]));
-    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert_eq!(resolved, None);
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
 
-    // Once ownership is genuinely lost, Lost fires once and clear returns Ok(false).
+    // Losing the offer afterwards reports nothing more, and a second clear has nothing to do.
     ops.fire_owned_lost();
-    let events = wait_events(&dev, &pending, &rx);
-    assert_eq!(events, vec![RuneEvent::Lost(copy)]);
-    assert!(!handle.is_owned(copy));
     assert_eq!(handle.clear(copy), Ok(false));
+    assert!(dev.drain().is_empty());
 }
 
 #[test]
@@ -565,36 +564,4 @@ fn read_offer_binds_to_token_enforces_limits_and_distinguishes_errors() {
         Err(ReadError::Gone)
     );
     assert_eq!(ops.read_calls(), before);
-}
-
-#[test]
-fn write_error_and_finish_read_mapping() {
-    assert_eq!(
-        map_write_error(CopyError::Failed(
-            "no Wayland input to own the clipboard with yet".into()
-        )),
-        Error::NoSerial
-    );
-    assert_eq!(
-        map_write_error(CopyError::Failed("clipboard worker stopped".into())),
-        Error::Platform("clipboard worker stopped".into())
-    );
-
-    let lim = Limits {
-        max_bytes: 4,
-        ..Limits::default()
-    };
-    assert_eq!(
-        finish_read(Some(b"abcd".to_vec()), lim),
-        Ok(b"abcd".to_vec())
-    );
-    assert_eq!(
-        finish_read(Some(b"abcde".to_vec()), lim),
-        Err(ReadError::TooLarge)
-    );
-    assert!(matches!(
-        finish_read(None, lim),
-        Err(ReadError::Platform(_))
-    ));
-    assert_eq!(OfferToken::for_test(1, 2, Some(3)).revision(), Some(3));
 }

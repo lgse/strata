@@ -1,29 +1,19 @@
 // SPDX-License-Identifier: MIT
 
-//! Wayland `wl_data_device` clipboard bridge backed by Rune's native clipboard.
+//! The `wl_data_device` route through Rune's own clipboard.
 //!
-//! On compositors without `ext_data_control_v1` or `zwlr_data_control_v1` (notably GNOME/Mutter),
-//! Rune's `Host::announce_created` binds a `wl_data_device` on winit's shared `wl_display` right
-//! after `on_window`. Mutter keeps only one `wl_data_device` per client in its selection resource
-//! list and unlinks any earlier device, leaving a second shim-owned `wl_data_device` unable to
-//! receive `wl_data_device.selection` events (which causes write echo checks to destroy the
-//! source). Routing `Route::DataDevice` through Rune's clipboard shares that single
-//! `wl_data_device` (tracking upstream [anomalyco/rune#523](https://github.com/anomalyco/rune/issues/523)).
+//! Without a data-control protocol (GNOME/Mutter), Rune binds a `wl_data_device` for its own
+//! clipboard, and Mutter sends selection events only to a client's newest device, so a second
+//! device of ours would never hear its own copies. This route shares Rune's device instead.
 //!
-//! Pinned Rune (`13c3fb5`) API constraints on this route:
-//! - Rune does not yet expose an owner-scoped `clipboard_clear()` API, so [`RuneHandle::clear`]
-//!   returns [`Error::Refused`] for owned copies (and `Ok(false)` when already lost) instead of
-//!   leaving a live Wayland offer advertising formats with revoked writers.
-//! - [`rune::clipboard::clipboard_read_format`] hardcodes Rune's `MAX_FORMAT_BYTES` (32 MiB) cap
-//!   and 1.5 s pipe read timeout and collapses read failures into `None`. Per-request
-//!   [`Limits::idle`] timeouts and [`Limits::max_bytes`] checks up to 32 MiB are enforced here,
-//!   stale selections are rejected with [`ReadError::Gone`], and `None` on a still-current offered
-//!   MIME is reported as [`ReadError::Platform`] rather than [`ReadError::NothingOffered`].
-//! - Rune's `QueueState::own_selection()` treats an owned offer as active while `newest` is set or
-//!   `selection` is empty. After a silent refusal, seeds at the unchanged revision are suppressed
-//!   so the uncancelled Rune offer cannot surface as an external offer; an external empty clear
-//!   racing the exact sync RTT of a silently refused copy cannot be distinguished from our own
-//!   echo through Rune `13c3fb5`'s public API.
+//! What Rune's API cannot do yet:
+//! - Take an offer back. A clear revokes our writers and reports the copy cleared, but the
+//!   compositor keeps listing the offer, and Rune keeps reporting it as the selection, until
+//!   another copy replaces it.
+//! - Bound a read: Rune reads up to 32 MiB with its own timeout and no typed errors, so limits
+//!   are applied here ([anomalyco/rune#10646](https://github.com/anomalyco/rune/issues/10646)).
+//! - Say whether a write was refused: Rune reports an unechoed offer of ours as the selection, so
+//!   a copy is judged refused when a `wl_display.sync` sent after it returns without an echo.
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -43,7 +33,7 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Platform operations delegated to Rune's clipboard (injectable for full-bridge tests).
+/// Rune's clipboard calls, so tests can stand in for the compositor.
 pub(super) trait RuneOps: Send + Sync + 'static {
     fn subscribe(&self, callback: Arc<dyn Fn() + Send + Sync>) -> Option<ClipboardSubscription>;
     fn available_formats(&self) -> Vec<String>;
@@ -76,7 +66,7 @@ impl RuneOps for SystemRuneOps {
     }
 }
 
-/// Snapshot identity binding a [`RuneEvent::Selection`] and its reads to one observed offer.
+/// The offer a [`RuneEvent::Selection`] saw; a read for an older one fails as gone.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct OfferToken {
     generation: u64,
@@ -99,7 +89,6 @@ impl OfferToken {
     }
 }
 
-/// Events delivered from Rune's clipboard callbacks to the hub's UI-thread pump.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum RuneEvent {
     Selection {
@@ -108,8 +97,9 @@ pub(super) enum RuneEvent {
         from_seed: bool,
     },
     Lost(CopyId),
-    /// A `wl_display.sync` barrier sent after `copy` completed and all earlier probes drained.
+    /// The `wl_display.sync` sent after `copy` came back, and every earlier probe was published.
     EchoSyncDone(CopyId),
+    Cleared(CopyId),
 }
 
 struct OwnedCopy {
@@ -171,7 +161,6 @@ impl Probe {
         self.cvar.notify_one();
     }
 
-    /// Atomically bumps generation and discards any queued selection snapshots.
     fn invalidate_selections(&self) {
         let mut st = lock(&self.state);
         if st.stop {
@@ -194,12 +183,12 @@ impl Probe {
         self.cvar.notify_one();
     }
 
-    fn push_lost(&self, copy: CopyId) {
+    fn push(&self, event: RuneEvent) {
         let mut st = lock(&self.state);
         if st.stop {
             return;
         }
-        st.events.push_back(RuneEvent::Lost(copy));
+        st.events.push_back(event);
     }
 
     fn requeue_echo_if_dirty(&self, copy: CopyId) -> bool {
@@ -226,7 +215,6 @@ impl Probe {
         }
     }
 
-    /// Atomically validates `token` and enqueues the fetched selection under one lock.
     fn publish_selection(
         &self,
         token: OfferToken,
@@ -266,7 +254,7 @@ impl Probe {
             .drain(..)
             .filter(|ev| match ev {
                 RuneEvent::Selection { token, .. } => token.generation == generation,
-                RuneEvent::Lost(_) | RuneEvent::EchoSyncDone(_) => true,
+                RuneEvent::Lost(_) | RuneEvent::EchoSyncDone(_) | RuneEvent::Cleared(_) => true,
             })
             .collect()
     }
@@ -310,7 +298,6 @@ fn revoke_owned_map(owned: &OwnedMap, copy: CopyId) -> bool {
     true
 }
 
-/// Cloneable handle used outside the `HUB` `RefCell` borrow for writes, clears, and reads.
 #[derive(Clone)]
 pub(super) struct RuneHandle {
     ops: Arc<dyn RuneOps>,
@@ -333,14 +320,13 @@ impl RuneHandle {
         self.probe.request_seed();
     }
 
-    /// Called from Transfer's `wl_callback.done` hook on the UI thread (before Rune dispatches
-    /// its own `wl_data_device` queue in the same turn); defers commitment to `hub::pump`.
+    /// Runs in Transfer's `wl_callback.done` hook, where Rune may not have dispatched the
+    /// matching `selection` yet, so `hub::pump` hands the barrier to the probe afterwards.
     pub(super) fn record_echo_sync_done(&self, copy: CopyId) {
         lock(&self.sync_barriers).push_back(copy);
         self.posters.wake_all();
     }
 
-    /// Commits completed `wl_display.sync` barriers after Rune's queue has dispatched for the turn.
     pub(super) fn flush_echo_syncs(&self) {
         let copies: Vec<CopyId> = lock(&self.sync_barriers).drain(..).collect();
         for copy in copies {
@@ -362,9 +348,9 @@ impl RuneHandle {
         lock(&self.owned).insert(copy, OwnedCopy { revoked });
         match self.ops.write_formats(offer) {
             Ok(()) => {
-                // Atomically invalidate any in-flight pre-write probe and discard any pre-write
-                // selection drained inside Rune's `try_write_focused` before `set_selection`, so
-                // a refused copy cannot trigger a self-read via Rune's `own_selection().newest`.
+                // A probe started before this write may read our own offer, which Rune
+                // reports as the selection before any echo; drop it so a refused copy never
+                // looks like someone else's.
                 self.probe.invalidate_selections();
                 Ok((copy, mimes))
             }
@@ -376,12 +362,12 @@ impl RuneHandle {
     }
 
     pub(super) fn clear(&self, copy: CopyId) -> Result<bool, Error> {
-        if !self.is_owned(copy) {
+        if !self.revoke_owned(copy) {
             return Ok(false);
         }
-        Err(Error::Refused(
-            "clearing a selection is not supported on this Wayland data-device route",
-        ))
+        self.probe.push(RuneEvent::Cleared(copy));
+        self.posters.wake_all();
+        Ok(true)
     }
 
     pub(super) fn read_offer(
@@ -450,7 +436,7 @@ impl RuneHandle {
         let posters = self.posters.clone();
         let offer = offer.on_lost(move || {
             if revoke_owned_map(&owned, copy) {
-                probe.push_lost(copy);
+                probe.push(RuneEvent::Lost(copy));
                 posters.wake_all();
             }
         });
@@ -490,11 +476,9 @@ impl RuneHandle {
                             }
                         }
                         ProbeWork::EchoSyncDone(copy) => {
-                            // Pump Rune's `wl_data_device` queue so any `wl_data_device.selection`
-                            // queued before `wl_callback.done` fires `on_changed` even when
-                            // `transfer.dispatch()` ran mid-turn. Ignore the returned formats
-                            // unless `on_changed` marked `dirty`, so Rune's `own_selection()`
-                            // cannot spoof an echo for a silently refused copy.
+                            // Asking for the formats makes Rune dispatch its queue, so an echo
+                            // already received has marked the probe dirty by now. The formats
+                            // themselves prove nothing: Rune reports an unechoed offer of ours.
                             let _ = ops.available_formats();
                             if probe.requeue_echo_if_dirty(copy) {
                                 continue;
@@ -509,7 +493,6 @@ impl RuneHandle {
     }
 }
 
-/// Hub-owned bridge to Rune's native Wayland `wl_data_device` clipboard.
 pub(super) struct RuneDevice {
     handle: RuneHandle,
     _sub: Option<ClipboardSubscription>,
@@ -536,8 +519,8 @@ impl RuneDevice {
         };
         let signal = handle.probe.clone();
         let sub = ops.subscribe(Arc::new(move || signal.mark_dirty()));
-        // Initial seeding is deferred to `hub::pump` via `register_handle` so it runs strictly
-        // after Rune's `Host::hold_wayland_clipboard()` on GNOME/Mutter.
+        // No seed yet: Rune binds its device after `on_window`, so `hub::pump` seeds once a
+        // handle has attached.
         handle.spawn_probe();
         Self { handle, _sub: sub }
     }
