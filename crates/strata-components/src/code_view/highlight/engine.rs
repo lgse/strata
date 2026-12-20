@@ -23,7 +23,7 @@ pub(crate) type LineTokens = Box<[Token]>;
 /// What the engine sends the UI side.
 #[derive(Debug)]
 pub(crate) enum Reply {
-    /// The grammar detection picked.
+    /// The language detection picked.
     Opened {
         syntax: String,
     },

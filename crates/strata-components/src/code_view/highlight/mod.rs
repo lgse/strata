@@ -35,7 +35,7 @@ use worker::{Request, WakerSlot, Worker};
 /// Lines highlighted below the viewport (S4's viewport: 80 visible lines plus 40).
 pub const OVERSCAN: usize = 40;
 
-/// Lines longer than this, in bytes, draw plain (S4: a 100 KB line costs 64–181 ms).
+/// Lines longer than this, in bytes, draw plain.
 pub const LONG_LINE: usize = 16 * 1024;
 
 const CACHED_LINES: usize = 4096;
@@ -80,7 +80,7 @@ impl Theme {
 pub enum Mode {
     #[default]
     Preview,
-    /// A state per line, for the editable variant (scripts: about 3.5 MiB per 5,000 lines).
+    /// Edits update the session in place; a preview re-lexes when its text changes.
     Editable,
 }
 
@@ -89,7 +89,7 @@ pub enum Mode {
 pub struct Source {
     pub text: Arc<str>,
     pub file_name: Option<String>,
-    /// A grammar to use instead of detection: a token (`rs`, `bash`) or a grammar's name.
+    /// A language to use instead of detection: a name or alias (`rs`, `bash`).
     pub syntax: Option<String>,
     pub mode: Mode,
 }
@@ -215,7 +215,6 @@ impl Highlighter {
             let (tx, rx) = mpsc::channel();
             let theme = *lock(&self.inner.theme);
             let (opts, waker) = (self.inner.opts, self.inner.waker.clone());
-            // The worker is built on the thread: it owns the syntax sessions.
             let spawned = std::thread::Builder::new()
                 .name("strata-highlight".into())
                 .spawn(move || worker::run(rx, Worker::new(theme, opts, waker)));
@@ -356,7 +355,7 @@ impl CodeDoc {
         }
     }
 
-    /// The grammar detection picked, once the thread has answered.
+    /// The language detection picked, once the thread has answered.
     pub fn syntax(&self) -> Option<&str> {
         self.syntax.as_deref()
     }
