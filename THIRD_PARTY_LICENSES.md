@@ -109,7 +109,7 @@ The source distribution retains this notice for builds that enable RAR support.
 - Copyright: 2026 Anomaly
 - License: MIT
 
-Strata's UI stack links `rune`, `rune-kit`, and `rune-fx` from this pinned git revision.
+Strata's UI stack links `rune`, `rune-kit`, `rune-fx`, and `rune-highlights` from this pinned git revision.
 `rune` also embeds PNG cursor images derived from Chromium's Windows cursor resources
 (<https://chromium.googlesource.com/chromium/src>, `ui/resources/cursors/*.cur`),
 including the 11 middle-click autoscroll pan cursors compiled on Linux
