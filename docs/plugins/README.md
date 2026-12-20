@@ -43,7 +43,7 @@ Each plugin is a directory containing a `manifest.toml`, an entry script (defaul
 Strata discovers plugins from two tiers:
 
 - **User plugins (`$XDG_CONFIG_HOME/strata/plugins/`, typically `~/.config/strata/plugins/`):** Off until you turn them on in **Settings → Plugins**, where each row lists what the plugin asks for. Turning one on records that list in `plugins.toml`; a plugin whose manifest later asks for more stays off, marked **New permissions**, until you turn it on again. A user plugin with the same `id` always overrides a bundled plugin. Changes to `manifest.toml` and `*.luau` files here hot-reload automatically.
-- **Bundled first-party plugins (`data/plugins/` in the repo, installed in `share/strata/plugins/` under the binary's prefix, such as `/usr/share/strata/plugins/` or `~/.local/share/strata/plugins/`):** Shipped with Strata. Bundled plugins default to disabled unless their manifest sets `default_enabled = true` (as `strata.git-status` and `strata.tailscale-sftp` do).
+- **Bundled first-party plugins (`data/plugins/` in the repo, installed in `share/strata/plugins/` under the binary's prefix, such as `/usr/share/strata/plugins/` or `~/.local/share/strata/plugins/`):** Shipped with Strata. Every bundled plugin is off until you turn it on in **Settings → Plugins**; a manifest can set `default_enabled = true` to start on, and none of the shipped ones does.
 
 Enable state, `override_builtin`, schema setting overrides, List column layout overrides, and sidebar section collapse states are stored separately from `settings.toml` in `$XDG_CONFIG_HOME/strata/plugins.toml`.
 
