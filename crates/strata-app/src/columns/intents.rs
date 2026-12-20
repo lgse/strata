@@ -121,6 +121,9 @@ impl App {
         let Some(entry) = self.entry_at(at) else {
             return;
         };
+        if crate::remote_status::refuse(self, Some(at.0), &[]) {
+            return;
+        }
         let command = if window {
             "open-in-window"
         } else {

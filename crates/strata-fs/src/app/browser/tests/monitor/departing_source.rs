@@ -89,6 +89,7 @@ impl FileSource for DepartingSource {
                 message: "No such file or folder".into(),
                 refused: false,
                 denied: false,
+                not_mounted: false,
             });
         } else {
             self.identities.stamp(&req, &emit);

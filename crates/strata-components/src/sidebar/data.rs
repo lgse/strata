@@ -156,6 +156,8 @@ pub struct Pin {
     pub keycap: Option<String>,
     /// The row's accessible description: Strata gives its location.
     pub description: Option<String>,
+    /// The pinned remote location is in an error/disconnected state: draws a corner danger chip.
+    pub error: bool,
 }
 
 impl Pin {
@@ -169,6 +171,7 @@ impl Pin {
             accepts_drops: true,
             keycap: None,
             description: None,
+            error: false,
         }
     }
 
@@ -203,6 +206,11 @@ impl Pin {
 
     pub fn description(mut self, description: impl Into<String>) -> Pin {
         self.description = Some(description.into());
+        self
+    }
+
+    pub fn error(mut self, error: bool) -> Pin {
+        self.error = error;
         self
     }
 

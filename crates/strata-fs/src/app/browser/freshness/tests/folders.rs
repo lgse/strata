@@ -25,6 +25,7 @@ fn fail_ev(request_id: RequestId, msg: &str, refused: bool) -> DirectoryEvent {
         message: msg.into(),
         refused,
         denied: false,
+        not_mounted: false,
     }
 }
 

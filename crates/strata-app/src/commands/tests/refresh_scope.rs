@@ -50,6 +50,7 @@ impl FileSource for CountingTreeSource {
                 message: "simulated transient error".into(),
                 refused: false,
                 denied: false,
+                not_mounted: false,
             });
             return LoadHandle::new(|| {});
         }

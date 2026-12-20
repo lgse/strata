@@ -89,6 +89,7 @@ impl Browser {
             truncated: column.truncated,
             reveal_pending: state.reveal_pending(depth),
             not_responding: self.column_not_responding(depth),
+            disconnected: self.column_disconnected(depth),
         })
     }
 

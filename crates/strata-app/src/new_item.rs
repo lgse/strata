@@ -202,8 +202,11 @@ pub(crate) fn may_create_in(location: &Location) -> bool {
 
 pub(crate) fn focused_create_parent(app: &App) -> Option<(usize, Location)> {
     let depth = crate::tenxer::focused_listing_depth(app).or_else(|| column(app, &On::Focus))?;
+    if crate::remote_status::out_of_reach(app, Some(depth), &[]) {
+        return None;
+    }
     let parent = app.browser.location_at(depth).filter(may_create_in)?;
-    Some((depth, parent))
+    (!crate::remote_status::is_location_disconnected(app, &parent)).then_some((depth, parent))
 }
 
 fn begin(app: &mut App, on: &On, directory: bool, tx: &mut Tx) -> Outcome {
@@ -212,6 +215,11 @@ fn begin(app: &mut App, on: &On, directory: bool, tx: &mut Tx) -> Outcome {
     else {
         return Outcome::Ran;
     };
+    if crate::remote_status::out_of_reach(app, Some(depth), &[])
+        || crate::remote_status::is_location_disconnected(app, &parent)
+    {
+        return Outcome::Ran;
+    }
     start_pending(
         app,
         depth,
@@ -238,6 +246,9 @@ fn create_for_selection(app: &mut App, tx: &mut Tx) -> bool {
 }
 
 fn begin_group(app: &mut App, depth: usize, entries: &[FileEntry], tx: &mut Tx) -> bool {
+    if crate::remote_status::out_of_reach(app, Some(depth), entries) {
+        return false;
+    }
     let Some(parent) = app.browser.location_at(depth).filter(may_create_in) else {
         return false;
     };

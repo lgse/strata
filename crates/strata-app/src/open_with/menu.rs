@@ -67,7 +67,8 @@ fn supports_folder_open_with(location: &Location) -> bool {
 
 /// Starts the asynchronous Open With lookup for a newly opened context menu.
 pub(crate) fn prepare_menu(app: &mut App, depth: usize, entry: Option<EntryId>) {
-    if !commands::has(app, "open-with") {
+    if !commands::has(app, "open-with") || crate::remote_status::out_of_reach(app, Some(depth), &[])
+    {
         return;
     }
     app.open_with.menu_selection = None;
@@ -307,9 +308,15 @@ pub(super) fn command(app: &mut App, call: &Call<'_>, tx: &mut Tx) -> Outcome {
 }
 
 fn open_row_menu(app: &mut App, depth: usize, id: EntryId, tx: &mut Tx) {
+    if crate::remote_status::refuse(app, Some(depth), &[]) {
+        return;
+    }
     let Some((_, entries)) = menus::context_entries(app, depth, id) else {
         return;
     };
+    if crate::remote_status::refuse(app, None, &entries) {
+        return;
+    }
     if entries
         .iter()
         .any(|entry| entry.location.is_administrator())
@@ -341,6 +348,9 @@ fn open_row_menu(app: &mut App, depth: usize, id: EntryId, tx: &mut Tx) {
 }
 
 fn open_folder_menu(app: &mut App, depth: usize) {
+    if crate::remote_status::refuse(app, Some(depth), &[]) {
+        return;
+    }
     let Some(location) = app
         .browser
         .location_at(depth)
@@ -400,6 +410,9 @@ fn open_targets_with_focus(
         if let Some(report) = report {
             report(app, "Nothing to open", tx);
         }
+        return false;
+    }
+    if crate::remote_status::refuse(app, app.browser.active_depth(), &entries) {
         return false;
     }
     resolve_and_open(app, entries, expected_focus, tx, report);

@@ -111,7 +111,7 @@ impl Listed {
             .filter(|row| matches!(row.item, ItemId::Pin(_)));
         for (pin, row) in pins.zip(rows) {
             if row.location.uri_value().is_some() {
-                pin.description = Some(location_description(&row.location));
+                update_pin_status(pin, &row.location);
             }
         }
     }
@@ -424,6 +424,16 @@ pub(super) fn location_description(location: &Location) -> String {
     }
 }
 
+fn update_pin_status(pin: &mut Pin, location: &Location) {
+    let description = location_description(location);
+    pin.error = crate::remote_status::is_errored(location);
+    pin.description = Some(if pin.error {
+        rust_i18n::t!("%{location} — Disconnected", location = description).into_owned()
+    } else {
+        description
+    });
+}
+
 fn build_pin(
     ordinal: usize,
     id: String,
@@ -431,9 +441,8 @@ fn build_pin(
     settings: &Preferences,
 ) -> Pin {
     let label = super::pin_alias(settings, location).unwrap_or(name);
-    let pin = Pin::new(id, label)
-        .accepts_drops(location.native_path().is_some())
-        .description(location_description(location));
+    let mut pin = Pin::new(id, label).accepts_drops(location.native_path().is_some());
+    update_pin_status(&mut pin, location);
     let pin = match pin_keycap(ordinal) {
         Some(cap) => pin.keycap(cap),
         None => pin,

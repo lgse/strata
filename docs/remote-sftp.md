@@ -65,6 +65,19 @@ inside the share to Home, then unmounts it. If the share stays mounted because
 the unmount failed or was cancelled, each window and tab returns to where it
 was, unless you have moved it since.
 
+## Dropped connections
+
+When a share's mount goes away on its own, because the server stopped answering
+or something outside Strata unmounted it, every window and tab showing a folder
+inside it keeps the last listing, dimmed, under a **Disconnected** banner. File
+operations and opening items are refused there until the share is back. Pins
+inside the share and its entry on the Network screen carry a red alert badge.
+
+**Refresh** (`F5`) or **Retry** reconnects the share and reloads every open
+folder inside it. A failed attempt is reported and leaves the folders as they
+were. A share that is mounted again by other means recovers on its own. The
+same applies to SMB, FTP and WebDAV shares.
+
 ## Disposable test server
 
 `scripts/sftp-fixture.sh` runs an OpenSSH server on `127.0.0.1` whose host key,

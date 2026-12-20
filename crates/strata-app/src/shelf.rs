@@ -265,6 +265,9 @@ fn add_command(app: &mut App, call: &Call<'_>, tx: &mut Tx) -> Outcome {
     if entries.is_empty() {
         return Outcome::Declined;
     }
+    if crate::remote_status::out_of_reach(app, None, &entries) {
+        return Outcome::Ran;
+    }
     let added = add(app, entries);
     keys::flash_added(app, added, tx);
     Outcome::Ran

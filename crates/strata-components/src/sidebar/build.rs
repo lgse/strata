@@ -430,6 +430,7 @@ fn places<S: 'static>(
             description: p.description.as_deref(),
             reorder: Some((i, n)),
             lifted: ctx.state.places_reorder.dragging() == Some(i),
+            error: false,
         };
         let intent: Rc<dyn Fn(usize, Landing) -> SidebarIntent> =
             Rc::new(move |from, landing| SidebarIntent::MovePlace {
@@ -628,6 +629,7 @@ fn pin_row<S: 'static>(
         description: p.description.as_deref(),
         reorder: Some((i, n)),
         lifted: movable && group.drag.dragging() == Some(i),
+        error: p.error,
     };
     // The held pin stays under the pointer while its section makes way; the others open a slot.
     let nudge = if spec.lifted {
