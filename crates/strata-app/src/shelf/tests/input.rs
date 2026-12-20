@@ -116,63 +116,41 @@ fn run_context_preview(host: &mut Offscreen, path: &Path) {
 }
 
 #[test]
-fn context_menu_quick_preview_closes_the_shelf_and_shows_the_file() {
+fn context_menu_quick_preview_takes_the_slot_back_from_the_shelf() {
     hosted_in(
         MODULE,
         "list",
-        "context_menu_quick_preview_closes_the_shelf_and_shows_the_file",
+        "context_menu_quick_preview_takes_the_slot_back_from_the_shelf",
         |mut host| {
             let root = fixture();
             focus_folder(&mut host, root.path());
             focus_entry(&mut host, "todo.txt");
             add_focused_to_shelf(&mut host);
-            show_or_hide(&mut host);
-            assert!(host.run_until(PATIENCE, |h| super::super::is_open(h.app())
-                && drawn(h, LIST_KEY)));
+            for name in ["todo.txt", "readme.md"] {
+                show_or_hide(&mut host);
+                assert!(host.run_until(PATIENCE, |h| {
+                    super::super::is_open(h.app())
+                        && drawn(h, LIST_KEY)
+                        && !drawn(h, "preview-drawer")
+                }));
 
-            run_context_preview(&mut host, &root.path().join("todo.txt"));
-            assert!(!super::super::is_open(host.app()));
-            assert!(host.run_until(PATIENCE, |h| {
-                previews(h, "todo.txt") && !drawn(h, LIST_KEY)
-            }));
+                run_context_preview(&mut host, &root.path().join(name));
+                assert!(!super::super::is_open(host.app()), "{name}");
+                assert!(
+                    host.run_until(PATIENCE, |h| previews(h, name) && !drawn(h, LIST_KEY)),
+                    "{name}"
+                );
+            }
         },
     );
 }
 
 #[test]
-fn context_menu_quick_preview_replaces_a_covered_preview_and_closes_the_shelf() {
+fn previews_other_than_quick_preview_leave_the_shelf_open() {
     hosted_in(
         MODULE,
         "list",
-        "context_menu_quick_preview_replaces_a_covered_preview_and_closes_the_shelf",
-        |mut host| {
-            let root = fixture();
-            focus_folder(&mut host, root.path());
-            focus_entry(&mut host, "todo.txt");
-            press(&mut host, Key::Text(" ".into()), Mods::default());
-            assert!(host.run_until(PATIENCE, |h| previews(h, "todo.txt")));
-
-            add_focused_to_shelf(&mut host);
-            show_or_hide(&mut host);
-            assert!(host.run_until(PATIENCE, |h| {
-                super::super::is_open(h.app()) && drawn(h, LIST_KEY) && !drawn(h, "preview-drawer")
-            }));
-
-            run_context_preview(&mut host, &root.path().join("readme.md"));
-            assert!(!super::super::is_open(host.app()));
-            assert!(host.run_until(PATIENCE, |h| {
-                previews(h, "readme.md") && !drawn(h, LIST_KEY)
-            }));
-        },
-    );
-}
-
-#[test]
-fn automatic_preview_request_leaves_the_shelf_open() {
-    hosted_in(
-        MODULE,
-        "list",
-        "automatic_preview_request_leaves_the_shelf_open",
+        "previews_other_than_quick_preview_leave_the_shelf_open",
         |mut host| {
             let root = fixture();
             focus_folder(&mut host, root.path());
@@ -183,7 +161,7 @@ fn automatic_preview_request_leaves_the_shelf_open() {
                 && drawn(h, LIST_KEY)));
 
             let entry = host.app().browser().focused_entry().unwrap();
-            host.app().browser().request_automatic_preview(entry);
+            host.app().browser().request_preview(entry);
             idle(&mut host);
 
             assert!(super::super::is_open(host.app()));

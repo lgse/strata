@@ -355,6 +355,8 @@ fn toggle_file_from_space(
 
 fn preview_context_row(app: &mut App, depth: usize, id: EntryId, tx: &mut Tx) -> Outcome {
     shell::publish(app);
+    // Quick preview takes the slot back from the shelf; a click's or a reveal's preview does not.
+    session::uncover(app, tx);
     if let Some(entry) = filter::targets::at(app, depth, id) {
         app.browser.request_preview(entry);
     } else if let Some(view) = shell::shown_view(app)

@@ -68,10 +68,6 @@ fn hear_request(entry: FileEntry, automatic: bool, browser: &Browser, heard: &mu
         if automatic && holds_automatic(app) {
             return false;
         }
-        if !automatic {
-            // An explicit preview request shows the file whatever the slot held: the shelf gives it up.
-            let _ = session::uncover(app, tx);
-        }
         session::show(app, entry, active_depth, tx);
         true
     });
