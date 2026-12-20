@@ -98,7 +98,7 @@ strata-test-support = { version = "0.0.0", path = "crates/strata-test-support" }
 # Strata supplies its own fonts and window chrome. Tests enable Rune's embedded fonts.
 # Font hinting and AAT shaping are named because no other feature implies them.
 rune = { version = "0.0.1", git = "https://github.com/anomalyco/rune", rev = "13c3fb5fa7fa2832750038710c40b3d07cf7cb9c", default-features = false, features = ["aat", "accessibility", "autohint", "cpu-boot", "dbus", "desktop-shell", "layer-effects", "media", "partial-damage", "retained-paint", "svg", "svg-raster", "text-edit", "tt-hinting", "virtual-list", "wgsl-compiler", "x11"] }
-rune-kit = { version = "0.0.1", git = "https://github.com/anomalyco/rune", rev = "13c3fb5fa7fa2832750038710c40b3d07cf7cb9c" }
+rune-kit = { version = "0.0.1", git = "https://github.com/anomalyco/rune", rev = "13c3fb5fa7fa2832750038710c40b3d07cf7cb9c", default-features = false, features = ["menu", "shell-layout", "syntax", "table"] }
 rune-fx = { version = "0.0.1", git = "https://github.com/anomalyco/rune", rev = "13c3fb5fa7fa2832750038710c40b3d07cf7cb9c" }
 
 strata-app = { version = "0.0.1", path = "crates/strata-app", default-features = false }
