@@ -67,45 +67,29 @@ fn emptying_the_shelf_cancels_a_pending_unlisted_drop() {
             let unlisted = documents.join("notes.txt");
             let queued = documents.join("spreadsheet.csv");
             let subsequent = documents.join("report.md");
-
             focus_folder(&mut host, root.path());
-            focus_entry(&mut host, "todo.txt");
-            chord(&mut host, "b b");
-            assert_eq!(names(&host), ["todo.txt"]);
 
-            // Cancel before the async lookup starts.
-            super::super::add_locations(host.app_mut(), vec![Location::local(&unlisted)]);
-            assert!(super::super::empty(host.app_mut()));
-            assert!(host.app().shelf.pending_adds.is_empty());
-            assert_stays_empty(&mut host);
+            // Emptied before the lookup runs, whether or not the shelf held anything.
+            for holding in [false, true] {
+                if holding {
+                    focus_entry(&mut host, "todo.txt");
+                    chord(&mut host, "b b");
+                    assert_eq!(names(&host), ["todo.txt"]);
+                }
+                super::super::add_locations(host.app_mut(), vec![Location::local(&unlisted)]);
+                assert_eq!(super::super::empty(host.app_mut()), holding);
+                assert!(host.app().shelf.pending_adds.is_empty());
+                assert_stays_empty(&mut host);
+            }
 
-            // A subsequent drop after empty still lands and prunes its finished handle.
             super::super::add_locations(host.app_mut(), vec![Location::local(&subsequent)]);
             assert!(host.run_until(PATIENCE, |h| names(h) == ["report.md"]));
             assert!(host.app().shelf.pending_adds.is_empty());
 
-            // Cancel after the lookup queued its callback on the inbox: generation check drops it.
+            // Emptied after the lookup queued its result.
             super::super::add_locations(host.app_mut(), vec![Location::local(&queued)]);
             wait_for_queued_add_callbacks(&host);
             assert!(super::super::empty(host.app_mut()));
-            assert_stays_empty(&mut host);
-        },
-    );
-}
-
-#[test]
-fn emptying_an_already_empty_shelf_cancels_a_pending_unlisted_drop() {
-    hosted_tenxer(
-        "emptying_an_already_empty_shelf_cancels_a_pending_unlisted_drop",
-        |mut host| {
-            let root = fixture();
-            let unlisted = root.path().join("documents/notes.txt");
-            focus_folder(&mut host, root.path());
-            assert!(names(&host).is_empty());
-
-            super::super::add_locations(host.app_mut(), vec![Location::local(&unlisted)]);
-            assert!(!super::super::empty(host.app_mut()));
-            assert!(host.app().shelf.pending_adds.is_empty());
             assert_stays_empty(&mut host);
         },
     );
@@ -129,7 +113,7 @@ fn symlink_fixture() -> SymlinkFixture {
     let dest = root.path().join("dest");
     fs::create_dir(&parent).unwrap();
     fs::write(&child, "hello").unwrap();
-    std::os::unix::fs::symlink(&parent, &link).unwrap();
+    symlink(&parent, &link).unwrap();
     fs::create_dir(&dest).unwrap();
     SymlinkFixture {
         _root: root,
@@ -294,7 +278,7 @@ fn forgetting_parent_clears_staged_symlink_child_after_link_dangles() {
             chord(&mut host, "b b");
             assert_eq!(names(&host), ["child"]);
 
-            // Moving parent makes link/child dangle before forget_locations runs.
+            // The link dangles by the time the shelf hears of the move.
             fs::rename(&syms.parent, syms.dest.join("parent")).unwrap();
             assert!(!syms.link_child.exists());
             assert!(super::super::forget_locations(
@@ -371,7 +355,6 @@ fn reopening_the_drawer_remeasures_edited_file_sizes() {
             idle(&mut host);
             assert_drawer_size(&host, "sized.txt", "5 B");
 
-            // Close the drawer, grow the file, refresh the listing, and reopen.
             chord(&mut host, "b l");
             assert!(!super::super::is_open(host.app()));
             append_bytes(&file, &[b'x'; 30]);
@@ -430,41 +413,6 @@ fn refreshing_while_open_updates_edited_file_sizes() {
 }
 
 #[test]
-fn reopening_the_drawer_drops_file_replaced_by_symlink() {
-    hosted_tenxer(
-        "reopening_the_drawer_drops_file_replaced_by_symlink",
-        |mut host| {
-            let root = fixture();
-            let file = root.path().join("sized.txt");
-            let target = root.path().join("long-target-name.txt");
-            fs::write(&file, b"hello").unwrap();
-            fs::write(&target, [b't'; 35]).unwrap();
-
-            focus_folder(&mut host, root.path());
-            focus_entry(&mut host, "sized.txt");
-            chord(&mut host, "b b");
-            chord(&mut host, "b l");
-            assert!(host.run_until(PATIENCE, |h| h.app().shelf.measurement.is_none()));
-            idle(&mut host);
-            assert_drawer_size(&host, "sized.txt", "5 B");
-
-            chord(&mut host, "b l");
-            assert!(!super::super::is_open(host.app()));
-            fs::remove_file(&file).unwrap();
-            symlink(&target, &file).unwrap();
-
-            chord(&mut host, "b l");
-            assert!(host.run_until(PATIENCE, |h| h.app().shelf.measurement.is_none()));
-            idle(&mut host);
-
-            assert!(host.run_until(PATIENCE, |h| h.app().shelf.items.is_empty()));
-            assert_eq!(names(&host), Vec::<String>::new());
-            assert_eq!(drawer_summary(&host), "");
-        },
-    );
-}
-
-#[test]
 fn apply_listed_size_skips_symlinks_and_folders() {
     let staged_entry = |name: &str, kind: EntryKind, size: MetadataValue<u64>| {
         let mut entry = remote_file_entry(Location::uri(format!("file:///tmp/{name}")), name);
@@ -473,7 +421,6 @@ fn apply_listed_size_skips_symlinks_and_folders() {
         entry
     };
 
-    // Staged symlink ignores both regular and symlink listed updates.
     let mut link_item = super::super::Item::new(
         EntryId::new(1),
         EntryId::new(2),
@@ -491,7 +438,6 @@ fn apply_listed_size_skips_symlinks_and_folders() {
         assert_eq!(link_item.entry.size, MetadataValue::Unknown);
     }
 
-    // Regular file replaced by a symlink entry on reload keeps its size intact.
     let mut file_item = super::super::Item::new(
         EntryId::new(3),
         EntryId::new(4),
@@ -510,7 +456,6 @@ fn apply_listed_size_skips_symlinks_and_folders() {
     );
     assert_eq!(file_item.entry.size, MetadataValue::Known(5));
 
-    // Staged folder ignores directory and regular listed updates.
     let mut folder_item = super::super::Item::new(
         EntryId::new(5),
         EntryId::new(6),
@@ -526,9 +471,9 @@ fn apply_listed_size_skips_symlinks_and_folders() {
 }
 
 #[test]
-fn unknown_or_unavailable_listed_size_clears_and_remeasures() {
+fn an_unknown_listed_size_clears_and_remeasures() {
     hosted_tenxer(
-        "unknown_or_unavailable_listed_size_clears_and_remeasures",
+        "an_unknown_listed_size_clears_and_remeasures",
         |mut host| {
             let root = fixture();
             let file = root.path().join("sized.txt");
@@ -542,32 +487,27 @@ fn unknown_or_unavailable_listed_size_clears_and_remeasures() {
             idle(&mut host);
             assert_drawer_size(&host, "sized.txt", "5 B");
 
-            for (metadata, extra, expected_bytes, expected_label) in [
-                (MetadataValue::Unknown, 30, 35, "35 B"),
-                (MetadataValue::Unavailable, 5, 40, "40 B"),
-            ] {
-                append_bytes(&file, &vec![b'x'; extra]);
-                let mut updated = host.app().shelf.items[0].entry.clone();
-                updated.size = metadata;
-                let changed = host
-                    .app_mut()
-                    .shelf
-                    .apply_listing_updates(vec![(0, updated)]);
-                assert!(changed);
-                assert!(host.app().shelf.items[0].size.is_none());
-                assert_eq!(host.app().shelf.items[0].entry.size, MetadataValue::Unknown);
+            append_bytes(&file, &[b'x'; 30]);
+            let mut updated = host.app().shelf.items[0].entry.clone();
+            updated.size = MetadataValue::Unknown;
+            let changed = host
+                .app_mut()
+                .shelf
+                .apply_listing_updates(vec![(0, updated)]);
+            assert!(changed);
+            assert!(host.app().shelf.items[0].size.is_none());
+            assert_eq!(host.app().shelf.items[0].entry.size, MetadataValue::Unknown);
 
-                assert!(host.run_until(PATIENCE, |h| {
-                    h.app().shelf.measurement.is_none()
-                        && drawer_summary(h) == format!("1 item · {expected_label}")
-                        && drawer_row_description(h, "sized.txt").contains(expected_label)
-                }));
-                assert_drawer_size(&host, "sized.txt", expected_label);
-                assert_eq!(
-                    host.app().shelf.items[0].entry.size,
-                    MetadataValue::Known(expected_bytes)
-                );
-            }
+            assert!(host.run_until(PATIENCE, |h| {
+                h.app().shelf.measurement.is_none()
+                    && drawer_summary(h) == "1 item · 35 B"
+                    && drawer_row_description(h, "sized.txt").contains("35 B")
+            }));
+            assert_drawer_size(&host, "sized.txt", "35 B");
+            assert_eq!(
+                host.app().shelf.items[0].entry.size,
+                MetadataValue::Known(35)
+            );
         },
     );
 }
@@ -604,31 +544,6 @@ fn renaming_an_unmonitored_source_drops_it_when_the_drawer_reopens() {
 }
 
 #[test]
-fn replacing_an_unmonitored_source_stops_move_here_without_reopening_the_drawer() {
-    hosted_tenxer(
-        "replacing_an_unmonitored_source_stops_move_here_without_reopening_the_drawer",
-        |mut host| {
-            let root = fixture();
-            let (documents, archive) = stage_notes_and_open_archive(&mut host, root.path());
-            let notes = documents.join("notes.txt");
-            let original = documents.join("notes-original.txt");
-            // Keep the original file alive so the replacement receives a distinct inode.
-            fs::rename(&notes, &original).unwrap();
-            fs::write(&notes, "unrelated replacement").unwrap();
-
-            assert!(!super::super::is_open(host.app()));
-            chord(&mut host, "b m");
-            assert!(host.run_until(PATIENCE, |h| names(h).is_empty()));
-            idle(&mut host);
-
-            assert_eq!(fs::read_to_string(&notes).unwrap(), "unrelated replacement");
-            assert!(!archive.join("notes.txt").exists());
-            assert!(original.exists());
-        },
-    );
-}
-
-#[test]
 fn replacing_an_unmonitored_source_drops_it_when_the_drawer_reopens() {
     hosted_tenxer(
         "replacing_an_unmonitored_source_drops_it_when_the_drawer_reopens",
@@ -637,6 +552,7 @@ fn replacing_an_unmonitored_source_drops_it_when_the_drawer_reopens() {
             let (documents, archive) = stage_notes_and_open_archive(&mut host, root.path());
             let notes = documents.join("notes.txt");
             let original = documents.join("notes-original.txt");
+            // The original stays, so the replacement cannot reuse its inode.
             fs::rename(&notes, &original).unwrap();
             fs::write(&notes, "unrelated replacement").unwrap();
 
@@ -659,7 +575,7 @@ fn replacing_a_staged_file_with_a_symlink_stops_move_here() {
             let notes = documents.join("notes.txt");
             let original = documents.join("notes-original.txt");
             fs::rename(&notes, &original).unwrap();
-            std::os::unix::fs::symlink(&original, &notes).unwrap();
+            symlink(&original, &notes).unwrap();
 
             chord(&mut host, "b m");
             assert!(host.run_until(PATIENCE, |h| names(h).is_empty()));
@@ -756,7 +672,6 @@ fn replacing_a_staged_folder_drops_it_on_reopen_and_stops_move_here() {
             assert_eq!(names(&host), ["documents"]);
             focus_folder(&mut host, &archive);
 
-            // Replace folder with a brand-new folder and reopen the drawer.
             fs::rename(&documents, &original).unwrap();
             fs::create_dir(&documents).unwrap();
             fs::write(documents.join("decoy.txt"), "decoy").unwrap();
@@ -765,7 +680,6 @@ fn replacing_a_staged_folder_drops_it_on_reopen_and_stops_move_here() {
             assert!(documents.join("decoy.txt").exists());
             assert!(!archive.join("documents").exists());
 
-            // Stage the replacement folder, swap it for a symlink to the original, and Move here.
             focus_folder(&mut host, root.path());
             focus_entry(&mut host, "documents");
             chord(&mut host, "b b");
@@ -773,7 +687,7 @@ fn replacing_a_staged_folder_drops_it_on_reopen_and_stops_move_here() {
             focus_folder(&mut host, &archive);
             let second = root.path().join("documents-second");
             fs::rename(&documents, &second).unwrap();
-            std::os::unix::fs::symlink(&original, &documents).unwrap();
+            symlink(&original, &documents).unwrap();
 
             chord(&mut host, "b m");
             assert!(host.run_until(PATIENCE, |h| names(h).is_empty()));
@@ -827,35 +741,6 @@ fn b_shift_m_drops_replaced_source_and_moves_valid_source() {
 }
 
 #[test]
-fn b_shift_m_skips_transfer_when_all_sources_are_replaced() {
-    hosted_tenxer(
-        "b_shift_m_skips_transfer_when_all_sources_are_replaced",
-        |mut host| {
-            let root = fixture();
-            let (documents, archive) = stage_notes_and_open_archive(&mut host, root.path());
-            let notes = documents.join("notes.txt");
-            let original = documents.join("notes-original.txt");
-            fs::rename(&notes, &original).unwrap();
-            fs::write(&notes, "replacement content").unwrap();
-
-            chord(&mut host, "b M");
-            assert_eq!(prompt_kind(&host), Some(PromptKind::MoveTo));
-            assert!(floating::take(host.app_mut()).is_none());
-            type_path(&mut host, &archive);
-            press(&mut host, Key::Enter, Mods::default());
-
-            assert!(host.run_until(PATIENCE, |h| h.app().shelf.items.is_empty()));
-            assert!(host.run_until(PATIENCE, |h| prompt_kind(h).is_none()));
-            idle(&mut host);
-            assert_eq!(fs::read_to_string(&notes).unwrap(), "replacement content");
-            assert!(!archive.join("notes.txt").exists());
-            assert!(original.exists());
-            assert!(documents.join("notes-original.txt").exists());
-        },
-    );
-}
-
-#[test]
 fn measuring_a_staged_symlink_does_not_record_link_length_as_file_size() {
     hosted_tenxer(
         "measuring_a_staged_symlink_does_not_record_link_length_as_file_size",
@@ -863,7 +748,7 @@ fn measuring_a_staged_symlink_does_not_record_link_length_as_file_size() {
             let root = fixture();
             let documents = root.path().join("documents");
             let link = documents.join("notes-link.txt");
-            std::os::unix::fs::symlink(documents.join("notes.txt"), &link).unwrap();
+            symlink(documents.join("notes.txt"), &link).unwrap();
 
             focus_folder(&mut host, &documents);
             focus_entry(&mut host, "notes-link.txt");

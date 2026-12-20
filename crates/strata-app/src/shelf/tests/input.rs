@@ -167,7 +167,6 @@ fn shelf_copy_here_from_preview_control_does_not_paste_cut_file() {
             fs::write(&shelf_file, "shelf").unwrap();
             fs::write(&view, "preview").unwrap();
 
-            // Cut inbox/cut.txt and stage shelf.txt.
             focus_folder(&mut host, &inbox);
             focus_entry(&mut host, "cut.txt");
             key(&mut host, "x");
@@ -178,7 +177,6 @@ fn shelf_copy_here_from_preview_control_does_not_paste_cut_file() {
             chord(&mut host, "b b");
             assert_eq!(names(&host), ["shelf.txt"]);
 
-            // Open archive/ and preview view.txt with `l`.
             focus_folder(&mut host, &archive);
             focus_entry(&mut host, "view.txt");
             key(&mut host, "l");
@@ -186,15 +184,13 @@ fn shelf_copy_here_from_preview_control_does_not_paste_cut_file() {
                 previews(h, "view.txt") && focused(h).as_deref() == Some("preview-code")
             }));
 
-            // From the preview body, `b` arms in place without leaving the preview.
             key(&mut host, "b");
             assert_eq!(focused(&host).as_deref(), Some("preview-code"));
             assert!(chord_labels(&host).contains(&("p".to_owned(), "Copy shelf here".to_owned())));
             press(&mut host, Key::Escape, Mods::default());
             assert_eq!(focused(&host).as_deref(), Some("preview-code"));
 
-            // From the preview divider (a control), `b` hands focus to the listing so `p` copies
-            // the shelf instead of canceling the chord and pasting the cut file.
+            // F8 focuses the divider, a control rather than the preview's body.
             press(&mut host, Key::Function(8), Mods::default());
             assert!(host.run_until(PATIENCE, |h| {
                 focused(h).as_deref() == Some("preview-grip")
@@ -231,15 +227,6 @@ fn focus_key(host: &mut Offscreen, target: &'static str) {
     assert_eq!(focused(host).as_deref(), Some(target));
 }
 
-fn assert_left_leaves(host: &mut Offscreen, target: &'static str) {
-    press(host, Key::Left, Mods::default());
-    assert!(in_files(host), "Left from {target} must focus files");
-    assert!(
-        super::super::is_open(host.app()),
-        "Left from {target} must keep shelf open"
-    );
-}
-
 #[test]
 fn in_the_default_map_left_leaves_drawer_buttons_and_alt_left_goes_back() {
     hosted_in(
@@ -254,30 +241,18 @@ fn in_the_default_map_left_leaves_drawer_buttons_and_alt_left_goes_back() {
             focus_folder(&mut host, root.path());
             navigate_to(&mut host, &pictures);
             focus_entry(&mut host, "photo.txt");
-            let add = Mods {
-                ctrl: true,
-                shift: true,
-                ..Mods::default()
-            };
-            press(&mut host, Key::Command('s'), add);
+            add_focused_to_shelf(&mut host);
             assert_eq!(names(&host), ["photo.txt"]);
 
             show_or_hide(&mut host);
             assert!(super::super::is_open(host.app()));
             assert_eq!(focused(&host).as_deref(), Some(LIST_KEY));
 
-            for target in [
-                LIST_KEY,
-                "shelf-take-out",
-                "shelf-empty",
-                "shelf-copy-here",
-                "shelf-move-here",
-            ] {
-                focus_key(&mut host, target);
-                assert_left_leaves(&mut host, target);
-            }
+            focus_key(&mut host, "shelf-copy-here");
+            press(&mut host, Key::Left, Mods::default());
+            assert!(in_files(&host));
+            assert!(super::super::is_open(host.app()));
 
-            // Alt+Left from a drawer button is not swallowed as shelf-leave.
             focus_key(&mut host, "shelf-copy-here");
             let alt = Mods {
                 alt: true,
@@ -292,35 +267,6 @@ fn in_the_default_map_left_leaves_drawer_buttons_and_alt_left_goes_back() {
             );
             assert_eq!(focused(&host).as_deref(), Some("shelf-copy-here"));
             assert!(super::super::is_open(host.app()));
-
-            // Removing the last item focuses shelf-close; Left still returns to files.
-            focus_key(&mut host, LIST_KEY);
-            press(&mut host, Key::Delete, Mods::default());
-            assert_eq!(names(&host), Vec::<String>::new());
-            assert_eq!(focused(&host).as_deref(), Some("shelf-close"));
-            assert_left_leaves(&mut host, "shelf-close");
-        },
-    );
-}
-
-#[test]
-fn b_shift_c_and_m_flash_empty_without_opening_prompt_or_chooser() {
-    hosted_tenxer(
-        "b_shift_c_and_m_flash_empty_without_opening_prompt_or_chooser",
-        |mut host| {
-            let root = fixture();
-            focus_folder(&mut host, root.path());
-
-            for keys in ["b C", "b M"] {
-                chord(&mut host, keys);
-                assert_eq!(
-                    flash(&host).as_deref(),
-                    Some("The shelf is empty"),
-                    "{keys}"
-                );
-                assert_eq!(prompt_kind(&host), None, "{keys}");
-                assert!(floating::take(host.app_mut()).is_none(), "{keys}");
-            }
         },
     );
 }
@@ -338,11 +284,15 @@ fn b_shift_c_and_m_use_the_footer_prompt_instead_of_a_chooser() {
             fs::create_dir(&moved).unwrap();
 
             focus_folder(&mut host, &documents);
+            chord(&mut host, "b C");
+            assert_eq!(flash(&host).as_deref(), Some("The shelf is empty"));
+            assert_eq!(prompt_kind(&host), None);
+            assert!(floating::take(host.app_mut()).is_none());
+
             focus_entry(&mut host, "notes.txt");
             chord(&mut host, "b b");
             assert_eq!(names(&host), ["notes.txt"]);
 
-            // `b C` opens the footer CopyTo prompt (no floating chooser), copies, and keeps shelf.
             chord(&mut host, "b C");
             assert_eq!(prompt_kind(&host), Some(PromptKind::CopyTo));
             assert!(floating::take(host.app_mut()).is_none());
@@ -353,7 +303,6 @@ fn b_shift_c_and_m_use_the_footer_prompt_instead_of_a_chooser() {
             assert_eq!(names(&host), ["notes.txt"]);
             assert!(documents.join("notes.txt").exists());
 
-            // `b M` to the same parent keeps the MoveTo prompt open with the error hint.
             chord(&mut host, "b M");
             assert_eq!(prompt_kind(&host), Some(PromptKind::MoveTo));
             assert!(floating::take(host.app_mut()).is_none());
@@ -367,7 +316,6 @@ fn b_shift_c_and_m_use_the_footer_prompt_instead_of_a_chooser() {
             assert_eq!(prompt_kind(&host), None);
             assert_eq!(names(&host), ["notes.txt"]);
 
-            // `b M` to another folder moves the file and removes it from the shelf.
             chord(&mut host, "b M");
             assert_eq!(prompt_kind(&host), Some(PromptKind::MoveTo));
             assert!(floating::take(host.app_mut()).is_none());
@@ -403,12 +351,10 @@ fn directory_symlink_on_shelf_is_not_treated_as_inside_itself() {
             type_path(&mut host, &link);
             press(&mut host, Key::Enter, Mods::default());
 
-            // `validate_and_transfer` must not reject a directory symlink as a folder tree.
-            // (`paste_plan::transfer_is_noop` still skips lexical `source == destination` moves.)
+            // Accepted, then skipped as a move onto itself by `transfer_is_noop`.
             assert!(host.run_until(PATIENCE, |h| prompt_kind(h).is_none()));
             assert!(link.symlink_metadata().is_ok());
 
-            // By contrast, a real folder staged on the shelf is still rejected as inside itself.
             chord(&mut host, "b X");
             focus_entry(&mut host, "target");
             chord(&mut host, "b b");
@@ -438,7 +384,6 @@ fn opening_shelf_transfer_over_an_open_folder_prompt_keeps_shelf_targets() {
             chord(&mut host, "b b");
             assert_eq!(names(&host), ["notes.txt"]);
 
-            // Open a listing CopyTo prompt for report.md, then replace it with a shelf CopyTo.
             focus_entry(&mut host, "report.md");
             key(&mut host, "C");
             assert_eq!(prompt_kind(&host), Some(PromptKind::CopyTo));

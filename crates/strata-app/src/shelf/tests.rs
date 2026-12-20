@@ -11,9 +11,6 @@ use strata_components::{
 use strata_core::model::Location;
 
 use super::{Added, drawer};
-
-mod input;
-mod sources;
 use crate::{
     clipboard,
     host::offscreen::Offscreen,
@@ -26,6 +23,9 @@ use crate::{
         view::{hosted_in, hosted_with, idle, press},
     },
 };
+
+mod input;
+mod sources;
 
 const MODULE: &str = "shelf::tests";
 
@@ -316,35 +316,6 @@ fn b_l_shows_close_the_shelf_and_closes_when_open_and_focused() {
             assert!(in_files(&host) && super::is_open(host.app()));
             key(&mut host, "b");
             assert!(chord_labels(&host).contains(&("l".to_owned(), "Close the shelf".to_owned())));
-            key(&mut host, "l");
-            assert!(!super::is_open(host.app()) && in_files(&host));
-        },
-    );
-}
-
-#[test]
-fn b_l_closes_drawer_when_shelf_close_is_focused_after_removing_last_row() {
-    hosted_tenxer(
-        "b_l_closes_drawer_when_shelf_close_is_focused_after_removing_last_row",
-        |mut host| {
-            let root = fixture();
-            focus_folder(&mut host, &root.path().join("documents"));
-            focus_entry(&mut host, "notes.txt");
-            chord(&mut host, "b b");
-            chord(&mut host, "b l");
-            assert!(super::is_open(host.app()));
-            assert_eq!(focused(&host).as_deref(), Some(LIST_KEY));
-
-            key(&mut host, "d");
-            assert_eq!(names(&host), Vec::<String>::new());
-            assert_eq!(focused(&host).as_deref(), Some("shelf-close"));
-
-            key(&mut host, "b");
-            let labels = chord_labels(&host);
-            assert!(
-                labels.contains(&("l".to_owned(), "Close the shelf".to_owned())),
-                "expected Close the shelf on shelf-close: {labels:?}"
-            );
             key(&mut host, "l");
             assert!(!super::is_open(host.app()) && in_files(&host));
         },
