@@ -270,7 +270,7 @@ fn decode(app: &App, id: u64, generation: u64, png: Vec<u8>, mesh: Option<ModelM
     glib::MainContext::default().spawn_local(async move {
         let decoded = gio::spawn_blocking(move || {
             image::load_from_memory(&png)
-                .map(|image| image.to_rgba8())
+                .map(|image| image.into_rgba8())
                 .map_err(|error| error.to_string())
         })
         .await;

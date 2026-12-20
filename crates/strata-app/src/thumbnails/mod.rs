@@ -569,7 +569,7 @@ fn decode(png: &[u8], edge: u32) -> Outcome {
     } else {
         image
     };
-    let rgba = image.to_rgba8();
+    let rgba = image.into_rgba8();
     Outcome::Ready {
         width: rgba.width(),
         height: rgba.height(),
