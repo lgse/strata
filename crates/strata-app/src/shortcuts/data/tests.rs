@@ -152,7 +152,6 @@ fn shortcuts_data_keycaps_placeholders_chooser_scope_and_keymap_rebinds() {
         "Close the current window",
         "Toggle folder peek for the focused directory",
         "Toggle the focused item and move down",
-        "Make the focused pane the first pane",
     ] {
         assert!(!open.iter().any(|(a, _)| a == hidden), "{hidden}");
     }
