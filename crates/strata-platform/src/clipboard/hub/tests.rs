@@ -1,20 +1,29 @@
 // SPDX-License-Identifier: MIT
 
+use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, mpsc};
+use std::time::{Duration, Instant};
 
 use crate::clipboard::api::{
-    Change, CopyId, Error, Limits, Lost, ReadError, Route, Selection, Status as ClipStatus,
+    Change, CopyId, CopyState, Data, Error, Limits, Lost, ReadError, Route, Selection,
+    Status as ClipStatus,
 };
 use crate::clipboard::book::Book;
+use crate::clipboard::files::{Files, GNOME_COPIED_FILES, KDE_CUT_SELECTION, URI_LIST};
 use crate::clipboard::handle::TestRoute;
-use crate::transfer::{self, SelectionOffer, Status, Transfer, Unsupported, windows};
+use crate::transfer::{
+    self, SelectionOffer, SourceSpec, Status, Transfer, Unsupported, Writer, windows,
+};
 
+use super::super::rune_device::tests::{FakeRuneOps, WriteBehavior};
+use super::super::rune_device::{OfferToken, RuneDevice, RuneEvent, RuneHandle};
 use super::{
-    Attach, Hub, Inflight, Job, Posters, RemoteOffer, Sink, coalesce_push, read_theirs,
-    register_handle, resolve_route,
+    Attach, HUB, Hub, Inflight, Job, Posters, PumpOut, RemoteOffer, Sink, apply_rune_event, clear,
+    coalesce_push, copy, offered as hub_offered, pump, read, read_files, read_theirs,
+    register_handle, resolve_route, state, use_rune_device, with,
 };
 
 const C: Selection = Selection::Clipboard;
@@ -23,6 +32,31 @@ const P: Selection = Selection::Primary;
 struct DummySink;
 impl Sink for DummySink {
     fn queue(&self, _: Change) {}
+}
+
+struct RecordingSink(RefCell<Vec<Change>>);
+impl RecordingSink {
+    fn new() -> Rc<Self> {
+        Rc::new(Self(RefCell::new(Vec::new())))
+    }
+
+    fn take(&self) -> Vec<Change> {
+        std::mem::take(&mut *self.0.borrow_mut())
+    }
+}
+impl Sink for RecordingSink {
+    fn queue(&self, change: Change) {
+        self.0.borrow_mut().push(change);
+    }
+}
+
+struct HubGuard;
+impl Drop for HubGuard {
+    fn drop(&mut self) {
+        HUB.with(|h| {
+            *h.borrow_mut() = None;
+        });
+    }
 }
 
 struct GateOffer(Vec<String>, AtomicUsize, Mutex<Vec<transfer::Done>>);
@@ -150,6 +184,10 @@ fn coalesce_posters_route_rollback_reattach_and_inflight_sharing() {
         route: Route::DataDevice,
         status,
         book: Book::default(),
+        rune: None,
+        rune_offer: None,
+        rune_seed_pending: false,
+        rune_stale_rev: None,
         offers: HashMap::new(),
         next_offer: 0,
         inflight: Inflight::default(),
@@ -214,4 +252,592 @@ fn coalesce_posters_route_rollback_reattach_and_inflight_sharing() {
         res.iter()
             .all(|r| r.as_deref() == Ok(&b"file:///tmp/a\r\n"[..]))
     );
+}
+
+#[test]
+fn rune_device_routing_selection() {
+    let forced = TestRoute {
+        as_if_no_data_control: true,
+        as_if_no_shared_display: false,
+    };
+    for (route, test, rune) in [
+        (Route::DataDevice, TestRoute::default(), true),
+        (Route::DataControl, TestRoute::default(), false),
+        (Route::X11, TestRoute::default(), false),
+        (Route::DataDevice, forced, false),
+    ] {
+        assert_eq!(use_rune_device(route, test), rune, "{route:?}");
+    }
+}
+
+fn test_rune_hub() -> Hub {
+    let transfer = stub_transfer(true, None);
+    let sub = transfer.subscribe(|| {});
+    let status = ClipStatus {
+        backend: "wayland",
+        route: Route::DataDevice,
+        hears_unfocused: false,
+        primary: false,
+        keeps_after_exit: false,
+        xwayland: false,
+        unsupported: None,
+    };
+    Hub {
+        transfer,
+        sub,
+        route: Route::DataDevice,
+        status,
+        book: Book::default(),
+        rune: None,
+        rune_offer: None,
+        rune_seed_pending: false,
+        rune_stale_rev: None,
+        offers: HashMap::new(),
+        next_offer: 0,
+        inflight: Inflight::default(),
+        specs: HashMap::new(),
+        sinks: Vec::new(),
+        window_keys: HashMap::new(),
+        posters: Posters::default(),
+        failed: false,
+    }
+}
+
+struct BridgeRig {
+    _guard: HubGuard,
+    rune: RuneHandle,
+    sink: Rc<RecordingSink>,
+    pending: Arc<AtomicBool>,
+    wake_rx: mpsc::Receiver<()>,
+}
+
+impl BridgeRig {
+    fn start(ops: Arc<FakeRuneOps>) -> Self {
+        let guard = HubGuard;
+        let posters = Posters::default();
+        let (tx, wake_rx) = mpsc::channel();
+        let pending = Arc::new(AtomicBool::new(false));
+        posters.set(
+            1,
+            Arc::new(move |_: Job| {
+                let _ = tx.send(());
+            }),
+            pending.clone(),
+        );
+        let rune_dev = RuneDevice::start_with(posters.clone(), ops);
+        let rune = rune_dev.handle();
+        let sink = RecordingSink::new();
+        let sink_dyn: Rc<dyn Sink> = sink.clone();
+        let mut hub = test_rune_hub();
+        hub.posters = posters;
+        hub.rune = Some(rune_dev);
+        // Matches `register_handle`: startup seeding runs on the first `pump()` after attach.
+        hub.rune_seed_pending = true;
+        hub.sinks.push((1, Rc::downgrade(&sink_dyn)));
+        HUB.with(|h| *h.borrow_mut() = Some(hub));
+        Self {
+            _guard: guard,
+            rune,
+            sink,
+            pending,
+            wake_rx,
+        }
+    }
+
+    fn pump_until(&self, mut pred: impl FnMut(&[Change]) -> bool) -> Vec<Change> {
+        let mut all = Vec::new();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        loop {
+            self.pending.store(false, Ordering::SeqCst);
+            pump();
+            all.extend(self.sink.take());
+            if pred(&all) {
+                return all;
+            }
+            let left = deadline.saturating_duration_since(Instant::now());
+            assert!(
+                !left.is_zero(),
+                "timed out waiting for changes; got {all:?}"
+            );
+            let _ = self
+                .wake_rx
+                .recv_timeout(left.min(Duration::from_millis(25)));
+        }
+    }
+
+    fn read_sync(&self, mimes: &[&str], limits: Limits) -> Result<Data, ReadError> {
+        let (tx, rx) = mpsc::channel();
+        read(
+            C,
+            mimes.iter().map(|m| (*m).to_owned()).collect(),
+            limits,
+            Box::new(move |res| {
+                let _ = tx.send(res);
+            }),
+        );
+        rx.recv_timeout(Duration::from_secs(2)).expect("read reply")
+    }
+
+    fn read_files_sync(&self, limits: Limits) -> Result<Files, ReadError> {
+        let (tx, rx) = mpsc::channel();
+        read_files(
+            C,
+            limits,
+            Box::new(move |res| {
+                let _ = tx.send(res);
+            }),
+        );
+        rx.recv_timeout(Duration::from_secs(2))
+            .expect("read_files reply")
+    }
+}
+
+#[test]
+fn rune_device_event_transitions() {
+    let mut hub = test_rune_hub();
+    let mut out = PumpOut::default();
+    let mimes = vec![GNOME_COPIED_FILES.to_owned(), URI_LIST.to_owned()];
+    apply_rune_event(
+        &mut hub,
+        RuneEvent::Selection {
+            token: OfferToken::for_test(0, 1, Some(1)),
+            mimes: Some(mimes.clone()),
+            from_seed: false,
+        },
+        &mut out,
+    );
+    assert_eq!(
+        out.changes.pop_front(),
+        Some(Change::Offered {
+            selection: C,
+            mimes: mimes.clone(),
+        })
+    );
+    assert_eq!(hub.rune_offer.as_ref().map(|o| &o.mimes), Some(&mimes));
+
+    // Seed with matching revision refreshes OfferToken without emitting a duplicate Offered.
+    let refreshed = OfferToken::for_test(2, 5, Some(1));
+    apply_rune_event(
+        &mut hub,
+        RuneEvent::Selection {
+            token: refreshed,
+            mimes: Some(mimes.clone()),
+            from_seed: true,
+        },
+        &mut out,
+    );
+    assert!(out.changes.is_empty());
+    assert_eq!(hub.rune_offer.as_ref().map(|o| o.token), Some(refreshed));
+
+    // Seed without a revision (`None`) cannot prove the selection is unchanged, so it is delivered.
+    apply_rune_event(
+        &mut hub,
+        RuneEvent::Selection {
+            token: OfferToken::for_test(2, 6, None),
+            mimes: Some(mimes.clone()),
+            from_seed: true,
+        },
+        &mut out,
+    );
+    assert_eq!(
+        out.changes.pop_front(),
+        Some(Change::Offered {
+            selection: C,
+            mimes: mimes.clone(),
+        })
+    );
+
+    // Another app emptying the clipboard.
+    apply_rune_event(
+        &mut hub,
+        RuneEvent::Selection {
+            token: OfferToken::for_test(0, 2, Some(2)),
+            mimes: None,
+            from_seed: false,
+        },
+        &mut out,
+    );
+    assert_eq!(
+        out.changes.pop_front(),
+        Some(Change::Emptied { selection: C })
+    );
+    assert!(hub.rune_offer.is_none());
+}
+
+#[test]
+fn rune_bridge_refuses_primary_and_reports_a_missing_serial() {
+    let ops = FakeRuneOps::new();
+    let _rig = BridgeRig::start(ops.clone());
+    let spec = SourceSpec::new().with("text/plain;charset=utf-8", Writer::bytes(*b"hello"));
+
+    // Primary selection is refused on the Wayland data-device route.
+    assert!(matches!(
+        copy(P, spec.clone(), None),
+        Err(Error::Refused(_))
+    ));
+
+    // Missing Wayland input serial maps to Error::NoSerial and leaves no leaked copy.
+    ops.set_write_behavior(WriteBehavior::Fail(
+        "no Wayland input to own the clipboard with yet".into(),
+    ));
+    assert_eq!(copy(C, spec, None), Err(Error::NoSerial));
+}
+
+#[test]
+fn rune_bridge_holds_a_delayed_echo_and_serves_it_in_process() {
+    let ops = FakeRuneOps::new();
+    let rig = BridgeRig::start(ops.clone());
+    let spec = SourceSpec::new().with("text/plain;charset=utf-8", Writer::bytes(*b"hello"));
+
+    // A delayed echo (slow UI thread): stays Pending until echo + sync arrive,
+    // never revoked by a wall-clock timeout, then promotes to Holding.
+    let c1 = copy(C, spec.clone(), None).expect("copy c1");
+    assert_eq!(state(c1), Some(CopyState::Pending));
+    std::thread::sleep(Duration::from_millis(60));
+    pump();
+    assert_eq!(state(c1), Some(CopyState::Pending));
+
+    // Simulate mid-turn wl_callback.done before Rune's queue dispatched wl_data_device.selection:
+    // pumping Rune's queue inside EchoSyncDone surfaces the echo before evaluating refusal.
+    let pumped = Arc::new(AtomicBool::new(false));
+    let pumped_ref = pumped.clone();
+    ops.state.lock().unwrap().formats_hook = Some(Box::new(move |st| {
+        if !pumped_ref.swap(true, Ordering::SeqCst) {
+            st.revision = st.revision.map(|r| r + 1);
+            st.owned_newest = false;
+            st.mimes = vec!["text/plain;charset=utf-8".to_owned()];
+            if let Some(cb) = st.on_changed.clone() {
+                cb();
+            }
+        }
+        st.mimes.clone()
+    }));
+    rig.rune.record_echo_sync_done(c1);
+    let changes = rig.pump_until(|c| {
+        c.contains(&Change::Holding {
+            selection: C,
+            copy: c1,
+        })
+    });
+    ops.state.lock().unwrap().formats_hook = None;
+    assert!(
+        !changes
+            .iter()
+            .any(|c| matches!(c, Change::Lost { copy, .. } if *copy == c1)),
+        "accepted copy with delayed echo must not be revoked: {changes:?}"
+    );
+    assert_eq!(state(c1), Some(CopyState::Holding));
+
+    assert_eq!(hub_offered(C).and_then(|o| o.ours), Some(c1));
+    assert_eq!(
+        rig.read_sync(&["text/plain;charset=utf-8"], Limits::default())
+            .expect("in-process read")
+            .bytes,
+        b"hello"
+    );
+}
+
+#[test]
+fn rune_bridge_reports_another_apps_copy_and_keeps_it_readable() {
+    let ops = FakeRuneOps::new();
+    let rig = BridgeRig::start(ops.clone());
+    let spec = SourceSpec::new().with("text/plain;charset=utf-8", Writer::bytes(*b"hello"));
+    let c1 = copy(C, spec.clone(), None).expect("copy c1");
+    ops.emit_echo_for_owned();
+    rig.rune.record_echo_sync_done(c1);
+    rig.pump_until(|c| {
+        c.contains(&Change::Holding {
+            selection: C,
+            copy: c1,
+        })
+    });
+
+    // External takeover with on_changed firing BEFORE wl_data_source.cancelled (fire_lost):
+    // must still emit Offered + Lost(Taken) and keep the external offer readable.
+    ops.set_external_ordered(
+        vec!["text/plain;charset=utf-8".to_owned()],
+        vec![("text/plain;charset=utf-8", Some(b"theirs".to_vec()))],
+        true,
+        true,
+    );
+    let changes = rig.pump_until(|c| {
+        c.iter()
+            .any(|ch| matches!(ch, Change::Lost { copy, why: Lost::Taken, .. } if *copy == c1))
+            && c.iter().any(|ch| matches!(ch, Change::Offered { .. }))
+    });
+    assert!(changes.contains(&Change::Offered {
+        selection: C,
+        mimes: vec!["text/plain;charset=utf-8".to_owned()],
+    }));
+    assert_eq!(clear(c1), Ok(false));
+    assert_eq!(
+        rig.read_sync(&["text/plain;charset=utf-8"], Limits::default())
+            .expect("external read after takeover")
+            .bytes,
+        b"theirs"
+    );
+
+    // Failed write while holding an external offer must NOT invalidate reads of that offer.
+    ops.set_write_behavior(WriteBehavior::Fail(
+        "no Wayland input to own the clipboard with yet".into(),
+    ));
+    assert_eq!(copy(C, spec, None), Err(Error::NoSerial));
+    assert_eq!(
+        rig.read_sync(&["text/plain;charset=utf-8"], Limits::default())
+            .expect("external offer remains readable after failed copy")
+            .bytes,
+        b"theirs"
+    );
+}
+
+#[test]
+fn rune_bridge_replaces_back_to_back_copies_and_clears_the_last() {
+    let ops = FakeRuneOps::new();
+    let rig = BridgeRig::start(ops.clone());
+    let spec = SourceSpec::new().with("text/plain;charset=utf-8", Writer::bytes(*b"hello"));
+
+    // Back-to-back copies: c_prev is replaced by c_next before c_prev's echo arrives.
+    let c_prev = copy(C, spec.clone(), None).expect("copy c_prev");
+    let spec2 = SourceSpec::new().with("text/plain;charset=utf-8", Writer::bytes(*b"second"));
+    let c_next = copy(C, spec2, None).expect("copy c_next");
+    ops.emit_echo_for_owned();
+    rig.rune.record_echo_sync_done(c_prev);
+    rig.rune.record_echo_sync_done(c_next);
+    let changes = rig.pump_until(|c| {
+        c.contains(&Change::Lost {
+            selection: C,
+            copy: c_prev,
+            why: Lost::Replaced,
+        }) && c.contains(&Change::Holding {
+            selection: C,
+            copy: c_next,
+        })
+    });
+    assert!(
+        !changes
+            .iter()
+            .any(|ch| matches!(ch, Change::Lost { copy, .. } if *copy == c_next))
+    );
+    assert_eq!(state(c_prev), Some(CopyState::Lost(Lost::Replaced)));
+    assert_eq!(state(c_next), Some(CopyState::Holding));
+
+    // Rune cannot take an offer back, so a clear ends the copy here: the selection reads as
+    // empty, and a reattach seed does not bring the dead offer back as someone else's.
+    assert_eq!(clear(c_next), Ok(true));
+    rig.pump_until(|c| {
+        c.contains(&Change::Lost {
+            selection: C,
+            copy: c_next,
+            why: Lost::Cleared,
+        }) && c.contains(&Change::Emptied { selection: C })
+    });
+    assert_eq!(hub_offered(C), None);
+    assert_eq!(
+        rig.read_sync(&["text/plain;charset=utf-8"], Limits::default()),
+        Err(ReadError::NothingOffered)
+    );
+    let seeded = ops.watch_next_formats();
+    rig.rune.request_seed();
+    assert!(seeded.recv_timeout(Duration::from_secs(2)).is_ok());
+    let seeded_again = ops.watch_next_formats();
+    rig.rune.request_seed();
+    assert!(seeded_again.recv_timeout(Duration::from_secs(2)).is_ok());
+    pump();
+    let after_seed = rig.sink.take();
+    assert!(
+        !after_seed
+            .iter()
+            .any(|ch| matches!(ch, Change::Offered { .. })),
+        "a cleared offer must not come back as an external one: {after_seed:?}"
+    );
+}
+
+#[test]
+fn rune_bridge_ends_silently_refused_copies_and_hides_their_offer() {
+    let ops = FakeRuneOps::new();
+    let rig = BridgeRig::start(ops.clone());
+
+    // A silently refused copy with NO selection event -> revoked as Lost::Refused on sync done,
+    // and a subsequent reattach seed at the unchanged revision does not surface the zombie offer.
+    ops.set_write_behavior(WriteBehavior::SilentRefuse);
+    let file_spec = SourceSpec::new()
+        .with(GNOME_COPIED_FILES, Writer::bytes(*b"copy\nfile:///tmp/x"))
+        .with(URI_LIST, Writer::bytes(*b"file:///tmp/x\r\n"));
+    let c2 = copy(C, file_spec.clone(), None).expect("copy c2");
+    rig.rune.record_echo_sync_done(c2);
+    rig.pump_until(|c| {
+        c.contains(&Change::Lost {
+            selection: C,
+            copy: c2,
+            why: Lost::Refused,
+        })
+    });
+    assert_eq!(state(c2), Some(CopyState::Lost(Lost::Refused)));
+    assert!(!rig.rune.is_owned(c2));
+
+    let seed_done = ops.watch_next_formats();
+    rig.rune.request_seed();
+    assert!(seed_done.recv_timeout(Duration::from_secs(2)).is_ok());
+    // Wait until the probe finishes publishing (if it were going to) by sending a second barrier.
+    let done2 = ops.watch_next_formats();
+    rig.rune.request_seed();
+    assert!(done2.recv_timeout(Duration::from_secs(2)).is_ok());
+    pump();
+    assert!(
+        !rig.sink
+            .take()
+            .iter()
+            .any(|ch| matches!(ch, Change::Offered { mimes, .. } if mimes.contains(&GNOME_COPIED_FILES.to_owned()))),
+        "zombie uncancelled Rune offer must not surface as an external Offered after Refused"
+    );
+
+    // A silently refused copy + unrelated external selection before sync completes:
+    // the unrelated change must NOT clear echo tracking or leave c3 owned indefinitely.
+    let c3 = copy(C, file_spec, None).expect("copy c3");
+    ops.set_external(
+        vec!["text/plain;charset=utf-8".to_owned()],
+        vec![("text/plain;charset=utf-8", Some(b"external".to_vec()))],
+        true,
+    );
+    rig.rune.record_echo_sync_done(c3);
+    let changes = rig.pump_until(|c| {
+        c.contains(&Change::Lost {
+            selection: C,
+            copy: c3,
+            why: Lost::Refused,
+        })
+    });
+    assert!(changes.contains(&Change::Offered {
+        selection: C,
+        mimes: vec!["text/plain;charset=utf-8".to_owned()],
+    }));
+    assert_eq!(state(c3), Some(CopyState::Lost(Lost::Refused)));
+    assert!(!rig.rune.is_owned(c3));
+}
+
+fn seeded_files_rig() -> (Arc<FakeRuneOps>, BridgeRig) {
+    let ops = FakeRuneOps::new();
+    ops.set_initial(
+        Some(100),
+        vec![
+            GNOME_COPIED_FILES.to_owned(),
+            URI_LIST.to_owned(),
+            KDE_CUT_SELECTION.to_owned(),
+        ],
+        vec![
+            (GNOME_COPIED_FILES, Some(b"cut\nfile:///tmp/a.txt".to_vec())),
+            (URI_LIST, Some(b"file:///tmp/a.txt\r\n".to_vec())),
+            (KDE_CUT_SELECTION, Some(b"1".to_vec())),
+        ],
+    );
+    let rig = BridgeRig::start(ops.clone());
+    rig.pump_until(|c| c.iter().any(|ch| matches!(ch, Change::Offered { .. })));
+    (ops, rig)
+}
+
+/// Attaches a second window's handle again, as a window that moved does.
+fn reattach(window: &rune::WindowHandle, sink: &Rc<dyn Sink>) -> Vec<Change> {
+    with(|hub| {
+        register_handle(
+            hub,
+            Attach {
+                window,
+                id: 2,
+                sink: Rc::downgrade(sink),
+                poster: Arc::new(|_: Job| {}),
+                pump_pending: Arc::new(AtomicBool::new(false)),
+                test: TestRoute::default(),
+            },
+            false,
+        )
+        .1
+    })
+    .expect("hub")
+}
+
+#[test]
+fn rune_bridge_seeds_at_startup_and_on_reattach() {
+    // The startup seed reported the existing selection without any on_changed event.
+    let (ops, rig) = seeded_files_rig();
+    let files = rig.read_files_sync(Limits::default()).expect("read files");
+    assert_eq!(
+        files,
+        Files {
+            uris: vec!["file:///tmp/a.txt".to_owned()],
+            cut: true,
+        }
+    );
+
+    // Reattach: unchanged selection does not duplicate Offered to existing sink, while a
+    // selection that changed silently (no on_changed) is seeded on reattach + pump.
+    let w2 = win("reattach-w2");
+    let sink2 = RecordingSink::new();
+    let sink2_dyn: Rc<dyn Sink> = sink2.clone();
+    let seed_done = ops.watch_next_formats();
+    let init2 = reattach(&w2, &sink2_dyn);
+    assert!(init2.iter().any(|ch| matches!(ch, Change::Offered { .. })));
+    pump();
+    assert!(seed_done.recv_timeout(Duration::from_secs(2)).is_ok());
+    // Wait for the probe to finish enqueuing the seed Selection, then pump and verify no duplicate.
+    let _ = rig.wake_rx.recv_timeout(Duration::from_secs(2));
+    pump();
+    assert!(
+        rig.sink.take().is_empty(),
+        "unchanged reattach seed must not emit duplicate Offered"
+    );
+
+    // Silently change selection (no on_changed), then reattach again: seed picks it up.
+    ops.set_external(
+        vec![
+            GNOME_COPIED_FILES.to_owned(),
+            URI_LIST.to_owned(),
+            KDE_CUT_SELECTION.to_owned(),
+        ],
+        vec![
+            (
+                GNOME_COPIED_FILES,
+                Some(b"cut\nfile:///tmp/first.txt".to_vec()),
+            ),
+            (URI_LIST, Some(b"file:///tmp/first.txt\r\n".to_vec())),
+            (KDE_CUT_SELECTION, Some(b"1".to_vec())),
+        ],
+        false,
+    );
+    reattach(&w2, &sink2_dyn);
+    rig.pump_until(|c| {
+        c.contains(&Change::Offered {
+            selection: C,
+            mimes: vec![
+                GNOME_COPIED_FILES.to_owned(),
+                URI_LIST.to_owned(),
+                KDE_CUT_SELECTION.to_owned(),
+            ],
+        })
+    });
+}
+
+#[test]
+fn rune_bridge_read_files_fails_gone_when_the_selection_changes_mid_read() {
+    let (ops, rig) = seeded_files_rig();
+    // Stale read_files rejection: selection changes between GNOME_COPIED_FILES and URI_LIST
+    // reads -> returns Err(ReadError::Gone) instead of mixing payloads or losing cut metadata.
+    let switched = Arc::new(AtomicBool::new(false));
+    let switched_ref = switched.clone();
+    ops.state.lock().unwrap().read_hook = Some(Box::new(move |st, mime| {
+        if mime == GNOME_COPIED_FILES {
+            let bytes = st.payloads.get(mime).cloned().flatten();
+            if !switched_ref.swap(true, Ordering::SeqCst) {
+                st.revision = st.revision.map(|r| r + 1);
+                st.payloads.insert(
+                    URI_LIST.to_owned(),
+                    Some(b"file:///tmp/second.txt\r\n".to_vec()),
+                );
+            }
+            bytes
+        } else {
+            st.payloads.get(mime).cloned().flatten()
+        }
+    }));
+    assert_eq!(rig.read_files_sync(Limits::default()), Err(ReadError::Gone));
+    ops.state.lock().unwrap().read_hook = None;
 }
