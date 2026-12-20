@@ -301,3 +301,95 @@ fn external_removal_of_open_folder_or_ancestor_lands_cursor_on_nearest_neighbor(
         Some((0, 1, "charlie".to_owned()))
     );
 }
+
+#[test]
+fn external_removal_notifies_immediately_and_once_across_delivery_modes() {
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Mode {
+        Idle,
+        DuringTransfer,
+        LiveBatching,
+    }
+    let _serial = lock_async();
+    for mode in [Mode::Idle, Mode::DuringTransfer, Mode::LiveBatching] {
+        for is_move in [false, true] {
+            let (browser, root, old, change, expected, relocated) = if is_move {
+                let root = loc("/fixture");
+                let old = loc("/fixture/old");
+                let renamed = entry_at(loc("/fixture/renamed"), EntryKind::Directory);
+                let source = Rc::new(MapSource {
+                    listings: RefCell::new(HashMap::from([
+                        (
+                            root.clone(),
+                            vec![entry_at(old.clone(), EntryKind::Directory)],
+                        ),
+                        (old.clone(), Vec::new()),
+                        (renamed.location.clone(), Vec::new()),
+                    ])),
+                    unmounted: None,
+                    missing_if_absent: true,
+                });
+                let browser = Browser::new(source.clone());
+                browser.navigate(root.clone());
+                browser.descend(0, old.clone());
+                let target = renamed.location.clone();
+                source
+                    .listings
+                    .borrow_mut()
+                    .insert(root.clone(), vec![renamed.clone()]);
+                source.listings.borrow_mut().remove(&old);
+                let change = DirectoryChange::Move {
+                    from: old.clone(),
+                    entry: renamed,
+                };
+                (browser, root, old, change, vec!["renamed"], Some(target))
+            } else {
+                let (browser, _, _) =
+                    scripted_browser(ScriptedSource::scripted(vec!["old"], vec![]));
+                let root = loc("/fixture");
+                browser.navigate(root.clone());
+                let old = loc("/fixture/old");
+                (
+                    browser,
+                    root,
+                    old.clone(),
+                    DirectoryChange::Remove(old),
+                    Vec::new(),
+                    None,
+                )
+            };
+            let events = observe_events(&browser);
+            let flush: Box<dyn FnOnce()> = match mode {
+                Mode::Idle => Box::new(|| {}),
+                Mode::DuringTransfer => {
+                    let id = browser.begin_operation();
+                    browser.transfer_operation.set(Some(false));
+                    browser.transfer_destination.replace(Some(root.clone()));
+                    let done = browser.operation_callback(id, false, HashSet::new());
+                    Box::new(move || done(op_pasted(id, Vec::new())))
+                }
+                Mode::LiveBatching => {
+                    browser.live_changes.batching.set(true);
+                    let browser = browser.clone();
+                    Box::new(move || browser.publish_queued_live_changes())
+                }
+            };
+            events.borrow_mut().clear();
+            browser.handle_monitored_change(0, &root, change);
+            let count = || {
+                count_ev!(
+                    events,
+                    BrowserEvent::ExternalItemRemoved { location } if location == &old
+                )
+            };
+            assert_eq!(count(), 1);
+            if mode != Mode::Idle {
+                assert_eq!(column_names(&browser, 0), ["old"]);
+            }
+            flush();
+            assert_eq!(count(), 1);
+            assert_eq!(column_names(&browser, 0), expected);
+            assert_eq!(browser.location_at(1), relocated);
+        }
+    }
+}

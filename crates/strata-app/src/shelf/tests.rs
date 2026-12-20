@@ -11,11 +11,15 @@ use strata_components::{
 use strata_core::model::Location;
 
 use super::{Added, drawer};
+
+mod input;
+mod sources;
 use crate::{
     clipboard,
     host::offscreen::Offscreen,
     portal::local_uri,
     preview, shell,
+    tenxer::PromptKind,
     test_support::{
         PATIENCE, fixture,
         remote::remote_file_entry,
@@ -25,17 +29,21 @@ use crate::{
 
 const MODULE: &str = "shelf::tests";
 
-fn hosted_tenxer(name: &str, run: impl FnOnce(Offscreen)) {
-    hosted_with(MODULE, "list", "tenxer_mode = true\n".into(), name, run);
+pub(super) fn hosted_tenxer_in(module: &'static str, name: &str, run: impl FnOnce(Offscreen)) {
+    hosted_with(module, "list", "tenxer_mode = true\n".into(), name, run);
 }
 
-fn focus_files(host: &mut Offscreen) {
+fn hosted_tenxer(name: &str, run: impl FnOnce(Offscreen)) {
+    hosted_tenxer_in(MODULE, name, run);
+}
+
+pub(super) fn focus_files(host: &mut Offscreen) {
     host.runtime()
         .update(|app, tx| tx.focus(shell::view_focus(app).unwrap(), true));
     idle(host);
 }
 
-fn focus_folder(host: &mut Offscreen, folder: &Path) {
+pub(super) fn focus_folder(host: &mut Offscreen, folder: &Path) {
     let location = Location::local(folder);
     host.app().open(location.clone());
     assert!(host.run_until(PATIENCE, |h| {
@@ -47,7 +55,7 @@ fn focus_folder(host: &mut Offscreen, folder: &Path) {
     focus_files(host);
 }
 
-fn focus_entry(host: &mut Offscreen, name: &str) {
+pub(super) fn focus_entry(host: &mut Offscreen, name: &str) {
     assert!(
         host.app()
             .browser()
@@ -56,7 +64,7 @@ fn focus_entry(host: &mut Offscreen, name: &str) {
     focus_files(host);
 }
 
-fn key(host: &mut Offscreen, text: &str) {
+pub(super) fn key(host: &mut Offscreen, text: &str) {
     let mods = Mods {
         shift: text.chars().all(char::is_uppercase),
         ..Mods::default()
@@ -65,20 +73,20 @@ fn key(host: &mut Offscreen, text: &str) {
 }
 
 /// Presses the keys of a chord one after another.
-fn chord(host: &mut Offscreen, keys: &str) {
+pub(super) fn chord(host: &mut Offscreen, keys: &str) {
     for text in keys.split(' ') {
         key(host, text);
     }
 }
 
 /// Fills `rows` rows from the cursor down: Space toggles one and moves on.
-fn fill(host: &mut Offscreen, rows: usize) {
+pub(super) fn fill(host: &mut Offscreen, rows: usize) {
     for _ in 0..rows {
         key(host, " ");
     }
 }
 
-fn show_or_hide(host: &mut Offscreen) {
+pub(super) fn show_or_hide(host: &mut Offscreen) {
     let mods = Mods {
         ctrl: true,
         alt: true,
@@ -87,7 +95,7 @@ fn show_or_hide(host: &mut Offscreen) {
     press(host, Key::Command('b'), mods);
 }
 
-fn names(host: &Offscreen) -> Vec<String> {
+pub(super) fn names(host: &Offscreen) -> Vec<String> {
     let items = &host.app().shelf.items;
     items
         .iter()
@@ -95,25 +103,25 @@ fn names(host: &Offscreen) -> Vec<String> {
         .collect()
 }
 
-fn focused(host: &Offscreen) -> Option<String> {
+pub(super) fn focused(host: &Offscreen) -> Option<String> {
     host.elements()
         .into_iter()
         .find(|element| element.focused)
         .and_then(|element| element.key)
 }
 
-fn in_files(host: &Offscreen) -> bool {
+pub(super) fn in_files(host: &Offscreen) -> bool {
     focused(host).as_deref() == shell::view_focus(host.app())
 }
 
-fn drawn(host: &Offscreen, key: &str) -> bool {
+pub(super) fn drawn(host: &Offscreen, key: &str) -> bool {
     host.elements()
         .into_iter()
         .any(|element| !element.exiting && element.key.as_deref() == Some(key))
 }
 
 /// The key of every row drawn, the listing's and the drawer's alike.
-fn row_keys(host: &Offscreen) -> Vec<String> {
+pub(super) fn row_keys(host: &Offscreen) -> Vec<String> {
     host.elements()
         .into_iter()
         .filter(|element| !element.exiting)
@@ -122,17 +130,17 @@ fn row_keys(host: &Offscreen) -> Vec<String> {
         .collect()
 }
 
-fn flash(host: &Offscreen) -> Option<String> {
+pub(super) fn flash(host: &Offscreen) -> Option<String> {
     host.app().tenxer.flash.text().map(str::to_owned)
 }
 
-fn copied_or_cut(host: &Offscreen, path: &Path) -> bool {
+pub(super) fn copied_or_cut(host: &Offscreen, path: &Path) -> bool {
     let id = shell::id_of(host.app(), &Location::local(path));
     let marks = clipboard::marks(host.app(), id);
     marks.copied || marks.cut
 }
 
-fn staged(host: &Offscreen, path: &Path) -> bool {
+pub(super) fn staged(host: &Offscreen, path: &Path) -> bool {
     let id = shell::id_of(host.app(), &Location::local(path));
     super::with_marks(host.app(), id, RowMarks::default()).staged
 }
@@ -218,7 +226,7 @@ fn a_copy_keeps_the_shelf_and_a_move_takes_what_it_moved() {
     );
 }
 
-fn chord_labels(host: &Offscreen) -> Vec<(String, String)> {
+pub(super) fn chord_labels(host: &Offscreen) -> Vec<(String, String)> {
     host.app()
         .tenxer
         .chord
@@ -309,6 +317,63 @@ fn b_l_shows_close_the_shelf_and_closes_when_open_and_focused() {
             key(&mut host, "b");
             assert!(chord_labels(&host).contains(&("l".to_owned(), "Close the shelf".to_owned())));
             key(&mut host, "l");
+            assert!(!super::is_open(host.app()) && in_files(&host));
+        },
+    );
+}
+
+#[test]
+fn b_l_closes_drawer_when_shelf_close_is_focused_after_removing_last_row() {
+    hosted_tenxer(
+        "b_l_closes_drawer_when_shelf_close_is_focused_after_removing_last_row",
+        |mut host| {
+            let root = fixture();
+            focus_folder(&mut host, &root.path().join("documents"));
+            focus_entry(&mut host, "notes.txt");
+            chord(&mut host, "b b");
+            chord(&mut host, "b l");
+            assert!(super::is_open(host.app()));
+            assert_eq!(focused(&host).as_deref(), Some(LIST_KEY));
+
+            key(&mut host, "d");
+            assert_eq!(names(&host), Vec::<String>::new());
+            assert_eq!(focused(&host).as_deref(), Some("shelf-close"));
+
+            key(&mut host, "b");
+            let labels = chord_labels(&host);
+            assert!(
+                labels.contains(&("l".to_owned(), "Close the shelf".to_owned())),
+                "expected Close the shelf on shelf-close: {labels:?}"
+            );
+            key(&mut host, "l");
+            assert!(!super::is_open(host.app()) && in_files(&host));
+        },
+    );
+}
+
+#[test]
+fn b_x_from_shelf_copy_here_moves_focus_to_close_and_b_l_closes() {
+    hosted_tenxer(
+        "b_x_from_shelf_copy_here_moves_focus_to_close_and_b_l_closes",
+        |mut host| {
+            let root = fixture();
+            focus_folder(&mut host, &root.path().join("documents"));
+            focus_entry(&mut host, "notes.txt");
+            chord(&mut host, "b b");
+            chord(&mut host, "b l");
+            assert!(super::is_open(host.app()));
+
+            host.runtime()
+                .update(|_, tx| tx.focus("shelf-copy-here", true));
+            idle(&mut host);
+            assert_eq!(focused(&host).as_deref(), Some("shelf-copy-here"));
+
+            chord(&mut host, "b X");
+            assert_eq!(names(&host), Vec::<String>::new());
+            assert_eq!(flash(&host).as_deref(), Some("Shelf emptied"));
+            assert_eq!(focused(&host).as_deref(), Some("shelf-close"));
+
+            chord(&mut host, "b l");
             assert!(!super::is_open(host.app()) && in_files(&host));
         },
     );
@@ -514,7 +579,7 @@ fn in_columns_the_drawer_takes_the_slot_a_closed_preview_keeps() {
     );
 }
 
-fn previews(host: &Offscreen, name: &str) -> bool {
+pub(super) fn previews(host: &Offscreen, name: &str) -> bool {
     drawn(host, "preview-drawer")
         && preview::current_entry(host.app()).is_some_and(|entry| entry.display_name == name)
 }
@@ -671,4 +736,20 @@ fn a_file_removed_outside_strata_leaves_the_shelf() {
             assert!(host.run_until(PATIENCE, |h| names(h) == ["report.md"]));
         },
     );
+}
+
+pub(super) fn type_path(host: &mut Offscreen, path: &Path) {
+    let text = path.to_string_lossy();
+    for ch in text.chars() {
+        press(host, Key::Text(ch.to_string()), Mods::default());
+    }
+    idle(host);
+}
+
+pub(super) fn prompt_kind(host: &Offscreen) -> Option<PromptKind> {
+    host.app().tenxer.prompt.kind()
+}
+
+pub(super) fn prompt_hint(host: &Offscreen) -> Option<String> {
+    host.app().tenxer.prompt.hint().map(str::to_owned)
 }

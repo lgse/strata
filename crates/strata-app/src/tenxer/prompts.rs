@@ -35,6 +35,7 @@ struct FilterDescent {
 pub(crate) struct State {
     pub(super) rename_target: Option<(usize, FileEntry)>,
     pub(super) destination_targets: Vec<FileEntry>,
+    pub(super) destination_from_shelf: bool,
     pub(crate) completing: folder::Completing,
     pub(crate) find: find::FindState,
     filter_typed: String,
@@ -50,6 +51,7 @@ impl State {
     pub(crate) fn reset_all(&mut self) {
         self.rename_target = None;
         self.destination_targets.clear();
+        self.destination_from_shelf = false;
         self.completing.cancel();
         self.find.clear();
         self.filter_typed.clear();
@@ -105,6 +107,13 @@ impl<'a> Prefill<'a> {
 fn open_prompt(app: &mut App, kind: PromptKind, prefill: Prefill<'_>, tx: &mut Tx) {
     let Prefill { text, select } = prefill;
     super::cancel_chord(app);
+    if !kind.picks_folder() {
+        app.tenxer.prompt_state.destination_targets.clear();
+        app.tenxer.prompt_state.destination_from_shelf = false;
+    }
+    if kind != PromptKind::Rename {
+        app.tenxer.prompt_state.rename_target = None;
+    }
     app.tenxer.prompt_state.filter_typed = if kind == PromptKind::Filter {
         text.to_owned()
     } else {
@@ -150,6 +159,7 @@ pub(crate) fn open_search(app: &mut App, tx: &mut Tx) {
 
 pub(crate) fn open_go(app: &mut App, tx: &mut Tx) {
     app.tenxer.prompt_state.destination_targets.clear();
+    app.tenxer.prompt_state.destination_from_shelf = false;
     open_prompt(app, PromptKind::Go, Prefill::EMPTY, tx);
 }
 
@@ -199,6 +209,12 @@ pub(crate) fn open_rename(app: &mut App, tx: &mut Tx) {
     open_prompt(app, PromptKind::Rename, prefill, tx);
 }
 
+fn can_move(entries: &[FileEntry]) -> bool {
+    entries
+        .iter()
+        .all(|entry| clipboard::paths::can_remove(&entry.location))
+}
+
 pub(crate) fn open_transfer(app: &mut App, moving: bool, tx: &mut Tx) {
     let entries = super::command_targets(app);
     if entries.is_empty() {
@@ -210,17 +226,36 @@ pub(crate) fn open_transfer(app: &mut App, moving: bool, tx: &mut Tx) {
         app.tenxer.flash.show(tr(msg), tx);
         return;
     }
-    if moving
-        && !entries
-            .iter()
-            .all(|entry| clipboard::paths::can_remove(&entry.location))
-    {
+    if moving && !can_move(&entries) {
         app.tenxer
             .flash
             .show(tr("Can\u{2019}t move these items"), tx);
         return;
     }
     app.tenxer.prompt_state.destination_targets = entries;
+    app.tenxer.prompt_state.destination_from_shelf = false;
+    let kind = if moving {
+        PromptKind::MoveTo
+    } else {
+        PromptKind::CopyTo
+    };
+    open_prompt(app, kind, Prefill::EMPTY, tx);
+}
+
+pub(crate) fn open_shelf_transfer(app: &mut App, moving: bool, tx: &mut Tx) {
+    let entries = crate::shelf::entries(app);
+    if entries.is_empty() {
+        app.tenxer.flash.show(tr("The shelf is empty"), tx);
+        return;
+    }
+    if moving && !can_move(&entries) {
+        app.tenxer
+            .flash
+            .show(tr("Can\u{2019}t move these items"), tx);
+        return;
+    }
+    app.tenxer.prompt_state.destination_targets = entries;
+    app.tenxer.prompt_state.destination_from_shelf = true;
     let kind = if moving {
         PromptKind::MoveTo
     } else {
@@ -231,6 +266,7 @@ pub(crate) fn open_transfer(app: &mut App, moving: bool, tx: &mut Tx) {
 
 pub(crate) fn open_extract_to(app: &mut App, entry: FileEntry, tx: &mut Tx) {
     app.tenxer.prompt_state.destination_targets = vec![entry];
+    app.tenxer.prompt_state.destination_from_shelf = false;
     open_prompt(app, PromptKind::ExtractTo, Prefill::EMPTY, tx);
 }
 
@@ -250,6 +286,7 @@ pub(super) fn focus_listing_or_results(app: &App, tx: &mut Tx) {
 pub(super) fn close_and_return(app: &mut App, tx: &mut Tx) {
     app.tenxer.prompt_state.rename_target = None;
     app.tenxer.prompt_state.destination_targets.clear();
+    app.tenxer.prompt_state.destination_from_shelf = false;
     close_only(app, tx);
     focus_listing_or_results(app, tx);
 }
@@ -401,11 +438,14 @@ fn on_submit(app: &mut App, args: folder::SubmitArgs, tx: &mut Tx) {
 fn on_dismissed(app: &mut App, kind: PromptKind, (text, by): (String, By), tx: &mut Tx) {
     app.tenxer.prompt_state.completing.cancel();
     app.tenxer.prompt_state.filter_descent = None;
-    if kind == PromptKind::Rename {
-        app.tenxer.prompt_state.rename_target = None;
-    }
-    if kind.picks_folder() {
-        app.tenxer.prompt_state.destination_targets.clear();
+    if by != By::Replaced {
+        if kind == PromptKind::Rename {
+            app.tenxer.prompt_state.rename_target = None;
+        }
+        if kind.picks_folder() {
+            app.tenxer.prompt_state.destination_targets.clear();
+            app.tenxer.prompt_state.destination_from_shelf = false;
+        }
     }
     if by != By::Escape {
         return;

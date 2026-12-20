@@ -73,6 +73,9 @@ pub(crate) fn complete(app: &mut App, press: &KeyPress, tx: &mut Tx) -> bool {
 
 fn empty_all(app: &mut App, tx: &mut Tx) {
     if empty(app) {
+        if super::drawer::has_keys(app, tx) {
+            super::drawer::keep_keys(app, tx);
+        }
         app.tenxer.flash.show(tr("Shelf emptied"), tx);
     } else {
         flash_empty(app, tx);
@@ -120,9 +123,7 @@ fn transfer(app: &mut App, moving: bool, tx: &mut Tx) {
 }
 
 fn choose(app: &mut App, moving: bool, tx: &mut Tx) {
-    if !super::transfer_to(app, moving) {
-        flash_empty(app, tx);
-    }
+    tenxer::open_shelf_transfer(app, moving, tx);
 }
 
 /// A 10xer key while the drawer has the keyboard. `None` leaves the key to the window's own

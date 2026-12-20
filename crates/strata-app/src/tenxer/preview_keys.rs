@@ -135,7 +135,7 @@ pub(super) fn in_preview(
         arm_default_chord(app, ChordKind::PreviewTop);
         return Some(Outcome::Ran);
     }
-    if press.is(SHELF) && !app.chooser.is_active() {
+    if press.is(SHELF) && !app.chooser.is_active() && !preview::is_control_focus(at) {
         crate::shelf::arm(app, tx);
         return Some(Outcome::Ran);
     }
@@ -256,7 +256,10 @@ fn reaches_listing(app: &App, press: &KeyPress) -> bool {
     if preview::is_searchable(app) && press.is(FIND_IN_PREVIEW) {
         return false;
     }
-    press.is_any(REACHES_LISTING) || press.is(BACKSPACE) || press.is(ENTER)
+    press.is_any(REACHES_LISTING)
+        || press.is(BACKSPACE)
+        || press.is(ENTER)
+        || (!app.chooser.is_active() && press.is(SHELF))
 }
 
 fn handoff_to_listing(app: &mut App, input: Input<'_>, tx: &mut Tx) -> Outcome {

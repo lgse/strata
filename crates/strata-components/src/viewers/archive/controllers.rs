@@ -8,7 +8,7 @@ use crate::collection::element::{
 };
 use crate::collection::keyboard::{Command, KeyMap, KeySettings, Keyboard, Letters, Target};
 use crate::collection::selection::Extend;
-use crate::contract::{Direction, Rect};
+use crate::contract::{Direction, EntryId, Rect};
 
 const DRAG_THRESHOLD: f32 = rune::drag_out::DRAG_THRESHOLD;
 
@@ -41,7 +41,7 @@ pub fn key_settings(letters: bool) -> KeySettings {
 
 #[derive(Debug, Default)]
 pub struct ArchivePointer {
-    pressed: Option<usize>,
+    pressed: Option<EntryId>,
 }
 
 impl ArchivePointer {
@@ -66,10 +66,15 @@ impl ArchivePointer {
 
     fn drag(&mut self, input: &PointerInput, cx: &mut Ctx<'_>) {
         let far = input.travel.x.abs().max(input.travel.y.abs()) > DRAG_THRESHOLD;
-        let Some(i) = self.pressed.filter(|&i| far && i < cx.source.len()) else {
+        if !far {
+            return;
+        }
+        let Some(id) = self.pressed.take() else {
             return;
         };
-        self.pressed = None;
+        let Some(i) = cx.source.index_of(id) else {
+            return;
+        };
         Self::hold(cx, i);
         cx.emit(Effect::Intent(Intent::BeginDrag {
             ids: cx.selection().selected_ids(cx.source),
@@ -81,11 +86,11 @@ impl ArchivePointer {
         let pressed = self.pressed.take();
         let still = input.travel.x.abs() <= CLICK_SLOP && input.travel.y.abs() <= CLICK_SLOP;
         let Some(i) = input.hit.index.filter(|&i| {
-            pressed == Some(i)
+            i < cx.source.len()
+                && pressed == Some(cx.source.id_at(i))
                 && still
                 && !input.cancelled
                 && input.clicks == 1
-                && i < cx.source.len()
         }) else {
             return;
         };
@@ -117,7 +122,13 @@ impl PointerController for ArchivePointer {
             return Flow::Pass;
         }
         match input.phase {
-            PointerPhase::Down => self.pressed = input.hit.index,
+            PointerPhase::Down => {
+                self.pressed = input
+                    .hit
+                    .index
+                    .filter(|&i| i < cx.source.len())
+                    .map(|i| cx.source.id_at(i));
+            }
             PointerPhase::Move => self.drag(input, cx),
             PointerPhase::Up => self.release(input, cx),
         }

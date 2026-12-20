@@ -106,13 +106,14 @@ impl Part for NewItem {
     }
 
     const COMMANDS: &'static [Action<App>] = &[
-        // `file_commands`: read wherever the press lands.
+        // `file_commands`: skip panes beside the files, matching `group`.
         Action::new("new-folder", new_folder)
             .command(NEW_FOLDER)
             .keys(&[Keys::at(
                 Stage::FileCommands,
                 &[NEW_FOLDER.ignoring(Modifiers::empty())],
-            )]),
+            )
+            .when(|_, at| !at.beside_files())]),
         Action::new("new-file", new_file),
         Action::new("group", group)
             .command(NEW_FOLDER_WITH_SELECTION)
