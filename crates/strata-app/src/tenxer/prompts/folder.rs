@@ -270,7 +270,7 @@ fn refused_destinations(kind: PromptKind, targets: &[FileEntry]) -> RefusedFolde
     }
     let trees = targets
         .iter()
-        .filter(|entry| entry.is_directory())
+        .filter(|entry| entry.is_directory() && !entry.is_symbolic_link())
         .filter_map(|entry| entry.location.native_path().map(Path::to_path_buf))
         .collect();
     let mut parents = targets.iter().map(|entry| {
@@ -566,6 +566,7 @@ fn send_to_destination(app: &mut App, pending: Pending, destination: PathBuf) {
     if targets.is_empty() {
         return;
     }
+    let from_shelf = app.tenxer.prompt_state.destination_from_shelf;
     let later = app.tenxer.later.clone();
     glib::MainContext::default().spawn_local(async move {
         let checked = gio::spawn_blocking(move || match std::fs::metadata(&destination) {
@@ -587,6 +588,7 @@ fn send_to_destination(app: &mut App, pending: Pending, destination: PathBuf) {
                         kind,
                         targets,
                         folder,
+                        from_shelf,
                     },
                     tx,
                 )
@@ -609,35 +611,36 @@ struct Placing {
     kind: PromptKind,
     targets: Vec<FileEntry>,
     folder: PathBuf,
+    from_shelf: bool,
 }
 
 /// Extracts the archive into the folder, or moves or copies the targets there.
-fn place_into(app: &mut App, placing: Placing, tx: &mut Tx) -> Result<(), &'static str> {
-    let Placing {
-        kind,
-        mut targets,
-        folder,
-    } = placing;
-    match kind {
+fn place_into(app: &mut App, mut placing: Placing, tx: &mut Tx) -> Result<(), &'static str> {
+    match placing.kind {
         PromptKind::ExtractTo => {
-            archive::extract_entry_to(app, targets.remove(0), Location::local(folder), tx);
+            let target = placing.targets.remove(0);
+            archive::extract_entry_to(app, target, Location::local(placing.folder), tx);
             Ok(())
         }
-        kind => validate_and_transfer(app, targets, folder, kind == PromptKind::MoveTo),
+        _ => validate_and_transfer(app, placing),
     }
 }
 
-fn validate_and_transfer(
-    app: &mut App,
-    entries: Vec<FileEntry>,
-    destination: PathBuf,
-    moving: bool,
-) -> Result<(), &'static str> {
+fn validate_and_transfer(app: &mut App, placing: Placing) -> Result<(), &'static str> {
+    let Placing {
+        kind,
+        targets: entries,
+        folder: destination,
+        from_shelf,
+    } = placing;
+    let moving = kind == PromptKind::MoveTo;
     let dest_loc = Location::local(&destination);
     let dest_file = gio_file_for_location(&dest_loc);
     let inside_self = entries.iter().any(|entry| {
         let source = gio_file_for_location(&entry.location);
-        entry.is_directory() && (dest_file.equal(&source) || dest_file.has_prefix(&source))
+        entry.is_directory()
+            && !entry.is_symbolic_link()
+            && (dest_file.equal(&source) || dest_file.has_prefix(&source))
     });
     if inside_self {
         return Err("Can\u{2019}t put a folder inside itself");
@@ -651,7 +654,19 @@ fn validate_and_transfer(
     if same_parent {
         return Err("Already in this folder");
     }
+    if from_shelf {
+        crate::shelf::transfer_in_place(app, dest_loc, moving);
+        return Ok(());
+    }
     let sources = entries.into_iter().map(|entry| entry.location).collect();
-    transfer::start_in_place_transfer(app, dest_loc, sources, moving);
+    transfer::start_in_place_transfer(
+        app,
+        transfer::InPlaceTransfer {
+            destination: dest_loc,
+            sources,
+            move_sources: moving,
+            replace_cursor: moving,
+        },
+    );
     Ok(())
 }

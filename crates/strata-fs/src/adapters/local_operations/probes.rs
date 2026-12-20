@@ -336,6 +336,23 @@ pub async fn writable_folder(path: &Path) -> Result<Option<PathBuf>, Unanswered>
     .map(Arc::unwrap_or_clone)
 }
 
+/// What `path` names now, without following a final symlink, with how far its mount's inode
+/// numbers can tell it from a replacement. `None` when it cannot be read.
+pub async fn item_identity(path: &Path) -> Option<ItemIdentity> {
+    let item = path.to_owned();
+    mount_lanes::run(path, Class::Interactive, move |progress| {
+        progress.begin_reading();
+        let identity = super::native_fs::identity_at_path(&item);
+        if identity.is_some() {
+            progress.beat();
+        }
+        identity
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
 pub async fn folder_was_deleted(path: &Path) -> bool {
     let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
         return false;

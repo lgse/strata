@@ -1,0 +1,419 @@
+// SPDX-License-Identifier: MIT
+
+use std::{fs, path::Path};
+
+use rune::{Key, Mods};
+use strata_components::shelf_drawer::LIST_KEY;
+use strata_core::model::Location;
+
+use super::{
+    chord, chord_labels, copied_or_cut, drawn, flash, focus_entry, focus_folder, focused,
+    hosted_tenxer_in, idle, in_files, key, names, press, previews, show_or_hide,
+};
+use crate::{
+    chooser::floating,
+    commands::{self, On},
+    host::offscreen::Offscreen,
+    shell,
+    tenxer::{self, PromptKind},
+    test_support::{PATIENCE, fixture, view::hosted_in},
+};
+
+const MODULE: &str = "shelf::tests::input";
+
+fn hosted_tenxer(name: &str, run: impl FnOnce(Offscreen)) {
+    hosted_tenxer_in(MODULE, name, run);
+}
+
+fn dir_names(path: &Path) -> Vec<String> {
+    let mut entries: Vec<_> = fs::read_dir(path)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    entries.sort();
+    entries
+}
+
+#[test]
+fn new_folder_ignores_the_drawer_but_not_the_preview() {
+    hosted_in(
+        MODULE,
+        "list",
+        "new_folder_ignores_the_drawer_but_not_the_preview",
+        |mut host| {
+            let root = fixture();
+            let documents = root.path().join("documents");
+            focus_folder(&mut host, &documents);
+            focus_entry(&mut host, "notes.txt");
+            add_focused_to_shelf(&mut host);
+            show_or_hide(&mut host);
+            assert!(super::super::is_open(host.app()));
+            assert_eq!(focused(&host).as_deref(), Some(LIST_KEY));
+
+            let new_folder = Mods {
+                ctrl: true,
+                shift: true,
+                ..Mods::default()
+            };
+            let before = dir_names(&documents);
+            press(&mut host, Key::Command('n'), new_folder);
+            idle(&mut host);
+            assert!(!host.app().new_item.is_pending());
+            assert_eq!(focused(&host).as_deref(), Some(LIST_KEY));
+            assert_eq!(dir_names(&documents), before);
+
+            press(&mut host, Key::Left, Mods::default());
+            press(&mut host, Key::Text(" ".into()), Mods::default());
+            assert!(host.run_until(PATIENCE, |h| {
+                previews(h, "notes.txt") && drawn(h, "preview-code")
+            }));
+            focus_key(&mut host, "preview-code");
+            press(&mut host, Key::Command('n'), new_folder);
+            assert!(host.app().new_item.is_pending());
+            assert!(host.run_until(PATIENCE, |_| documents.join("new folder").is_dir()));
+        },
+    );
+}
+
+fn add_focused_to_shelf(host: &mut Offscreen) {
+    let add = Mods {
+        ctrl: true,
+        shift: true,
+        ..Mods::default()
+    };
+    press(host, Key::Command('s'), add);
+}
+
+fn run_context_preview(host: &mut Offscreen, path: &Path) {
+    let id = shell::id_of(host.app(), &Location::local(path));
+    host.runtime().update(|app, tx| {
+        let outcome = commands::run(app, "preview", On::Row((0, id)), tx);
+        assert_eq!(outcome, commands::Outcome::Ran);
+    });
+    idle(host);
+}
+
+#[test]
+fn context_menu_quick_preview_takes_the_slot_back_from_the_shelf() {
+    hosted_in(
+        MODULE,
+        "list",
+        "context_menu_quick_preview_takes_the_slot_back_from_the_shelf",
+        |mut host| {
+            let root = fixture();
+            focus_folder(&mut host, root.path());
+            focus_entry(&mut host, "todo.txt");
+            add_focused_to_shelf(&mut host);
+            for name in ["todo.txt", "readme.md"] {
+                show_or_hide(&mut host);
+                assert!(host.run_until(PATIENCE, |h| {
+                    super::super::is_open(h.app())
+                        && drawn(h, LIST_KEY)
+                        && !drawn(h, "preview-drawer")
+                }));
+
+                run_context_preview(&mut host, &root.path().join(name));
+                assert!(!super::super::is_open(host.app()), "{name}");
+                assert!(
+                    host.run_until(PATIENCE, |h| previews(h, name) && !drawn(h, LIST_KEY)),
+                    "{name}"
+                );
+            }
+        },
+    );
+}
+
+#[test]
+fn previews_other_than_quick_preview_leave_the_shelf_open() {
+    hosted_in(
+        MODULE,
+        "list",
+        "previews_other_than_quick_preview_leave_the_shelf_open",
+        |mut host| {
+            let root = fixture();
+            focus_folder(&mut host, root.path());
+            focus_entry(&mut host, "todo.txt");
+            add_focused_to_shelf(&mut host);
+            show_or_hide(&mut host);
+            assert!(host.run_until(PATIENCE, |h| super::super::is_open(h.app())
+                && drawn(h, LIST_KEY)));
+
+            let entry = host.app().browser().focused_entry().unwrap();
+            host.app().browser().request_preview(entry);
+            idle(&mut host);
+
+            assert!(super::super::is_open(host.app()));
+            assert!(drawn(&host, LIST_KEY));
+            assert!(!drawn(&host, "preview-drawer"));
+        },
+    );
+}
+
+#[test]
+fn shelf_copy_here_from_preview_control_does_not_paste_cut_file() {
+    hosted_tenxer(
+        "shelf_copy_here_from_preview_control_does_not_paste_cut_file",
+        |mut host| {
+            let root = tempfile::tempdir().unwrap();
+            let inbox = root.path().join("inbox");
+            let archive = root.path().join("archive");
+            fs::create_dir(&inbox).unwrap();
+            fs::create_dir(&archive).unwrap();
+            let cut = inbox.join("cut.txt");
+            let shelf_file = root.path().join("shelf.txt");
+            let view = archive.join("view.txt");
+            fs::write(&cut, "cut").unwrap();
+            fs::write(&shelf_file, "shelf").unwrap();
+            fs::write(&view, "preview").unwrap();
+
+            focus_folder(&mut host, &inbox);
+            focus_entry(&mut host, "cut.txt");
+            key(&mut host, "x");
+            assert!(copied_or_cut(&host, &cut));
+
+            focus_folder(&mut host, root.path());
+            focus_entry(&mut host, "shelf.txt");
+            chord(&mut host, "b b");
+            assert_eq!(names(&host), ["shelf.txt"]);
+
+            focus_folder(&mut host, &archive);
+            focus_entry(&mut host, "view.txt");
+            key(&mut host, "l");
+            assert!(host.run_until(PATIENCE, |h| {
+                previews(h, "view.txt") && focused(h).as_deref() == Some("preview-code")
+            }));
+
+            key(&mut host, "b");
+            assert_eq!(focused(&host).as_deref(), Some("preview-code"));
+            assert!(chord_labels(&host).contains(&("p".to_owned(), "Copy shelf here".to_owned())));
+            press(&mut host, Key::Escape, Mods::default());
+            assert_eq!(focused(&host).as_deref(), Some("preview-code"));
+
+            // F8 focuses the divider, a control rather than the preview's body.
+            press(&mut host, Key::Function(8), Mods::default());
+            assert!(host.run_until(PATIENCE, |h| {
+                focused(h).as_deref() == Some("preview-grip")
+            }));
+            key(&mut host, "b");
+            assert!(in_files(&host));
+            assert!(chord_labels(&host).contains(&("p".to_owned(), "Copy shelf here".to_owned())));
+            key(&mut host, "p");
+            assert!(host.run_until(PATIENCE, |_| archive.join("shelf.txt").exists()));
+            idle(&mut host);
+            assert!(cut.exists(), "cut file must stay in inbox/");
+            assert!(
+                !archive.join("cut.txt").exists(),
+                "cut file must not move into archive/"
+            );
+        },
+    );
+}
+
+fn navigate_to(host: &mut Offscreen, folder: &Path) {
+    let location = Location::local(folder);
+    host.app().browser().navigate(location.clone());
+    assert!(host.run_until(PATIENCE, |h| {
+        let browser = h.app().browser();
+        browser.active_location().as_ref() == Some(&location)
+            && browser.column_snapshot(0).is_some_and(|c| !c.loading)
+    }));
+    idle(host);
+}
+
+fn focus_key(host: &mut Offscreen, target: &'static str) {
+    host.runtime().update(|_, tx| tx.focus(target, true));
+    idle(host);
+    assert_eq!(focused(host).as_deref(), Some(target));
+}
+
+#[test]
+fn in_the_default_map_left_leaves_drawer_buttons_and_alt_left_goes_back() {
+    hosted_in(
+        MODULE,
+        "list",
+        "in_the_default_map_left_leaves_drawer_buttons_and_alt_left_goes_back",
+        |mut host| {
+            let root = fixture();
+            let pictures = root.path().join("pictures");
+            let root_loc = Location::local(root.path());
+
+            focus_folder(&mut host, root.path());
+            navigate_to(&mut host, &pictures);
+            focus_entry(&mut host, "photo.txt");
+            add_focused_to_shelf(&mut host);
+            assert_eq!(names(&host), ["photo.txt"]);
+
+            show_or_hide(&mut host);
+            assert!(super::super::is_open(host.app()));
+            assert_eq!(focused(&host).as_deref(), Some(LIST_KEY));
+
+            focus_key(&mut host, "shelf-copy-here");
+            press(&mut host, Key::Left, Mods::default());
+            assert!(in_files(&host));
+            assert!(super::super::is_open(host.app()));
+
+            focus_key(&mut host, "shelf-copy-here");
+            let alt = Mods {
+                alt: true,
+                ..Mods::default()
+            };
+            press(&mut host, Key::Left, alt);
+            assert!(
+                host.run_until(PATIENCE, |h| {
+                    h.app().browser().active_location().as_ref() == Some(&root_loc)
+                }),
+                "Alt+Left from shelf-copy-here must navigate back"
+            );
+            assert_eq!(focused(&host).as_deref(), Some("shelf-copy-here"));
+            assert!(super::super::is_open(host.app()));
+        },
+    );
+}
+
+#[test]
+fn b_shift_c_and_m_use_the_footer_prompt_instead_of_a_chooser() {
+    hosted_tenxer(
+        "b_shift_c_and_m_use_the_footer_prompt_instead_of_a_chooser",
+        |mut host| {
+            let root = fixture();
+            let documents = root.path().join("documents");
+            let copied = root.path().join("copied");
+            let moved = root.path().join("moved");
+            fs::create_dir(&copied).unwrap();
+            fs::create_dir(&moved).unwrap();
+
+            focus_folder(&mut host, &documents);
+            chord(&mut host, "b C");
+            assert_eq!(flash(&host).as_deref(), Some("The shelf is empty"));
+            assert_eq!(prompt_kind(&host), None);
+            assert!(floating::take(host.app_mut()).is_none());
+
+            focus_entry(&mut host, "notes.txt");
+            chord(&mut host, "b b");
+            assert_eq!(names(&host), ["notes.txt"]);
+
+            chord(&mut host, "b C");
+            assert_eq!(prompt_kind(&host), Some(PromptKind::CopyTo));
+            assert!(floating::take(host.app_mut()).is_none());
+            type_path(&mut host, &copied);
+            press(&mut host, Key::Enter, Mods::default());
+            assert!(host.run_until(PATIENCE, |_| copied.join("notes.txt").exists()));
+            assert!(host.run_until(PATIENCE, |h| prompt_kind(h).is_none()));
+            assert_eq!(names(&host), ["notes.txt"]);
+            assert!(documents.join("notes.txt").exists());
+
+            chord(&mut host, "b M");
+            assert_eq!(prompt_kind(&host), Some(PromptKind::MoveTo));
+            assert!(floating::take(host.app_mut()).is_none());
+            type_path(&mut host, &documents);
+            press(&mut host, Key::Enter, Mods::default());
+            assert!(host.run_until(PATIENCE, |h| {
+                prompt_hint(h).as_deref() == Some("Already in this folder")
+            }));
+            assert_eq!(prompt_kind(&host), Some(PromptKind::MoveTo));
+            press(&mut host, Key::Escape, Mods::default());
+            assert_eq!(prompt_kind(&host), None);
+            assert_eq!(names(&host), ["notes.txt"]);
+
+            chord(&mut host, "b M");
+            assert_eq!(prompt_kind(&host), Some(PromptKind::MoveTo));
+            assert!(floating::take(host.app_mut()).is_none());
+            type_path(&mut host, &moved);
+            press(&mut host, Key::Enter, Mods::default());
+            assert!(host.run_until(PATIENCE, |h| {
+                moved.join("notes.txt").exists() && h.app().shelf.items.is_empty()
+            }));
+            assert!(host.run_until(PATIENCE, |h| prompt_kind(h).is_none()));
+            assert!(!documents.join("notes.txt").exists());
+        },
+    );
+}
+
+#[test]
+fn directory_symlink_on_shelf_is_not_treated_as_inside_itself() {
+    hosted_tenxer(
+        "directory_symlink_on_shelf_is_not_treated_as_inside_itself",
+        |mut host| {
+            let root = fixture();
+            let target = root.path().join("target");
+            let link = root.path().join("link_dir");
+            fs::create_dir(&target).unwrap();
+            std::os::unix::fs::symlink(&target, &link).unwrap();
+
+            focus_folder(&mut host, root.path());
+            focus_entry(&mut host, "link_dir");
+            chord(&mut host, "b b");
+            assert_eq!(names(&host), ["link_dir"]);
+
+            chord(&mut host, "b M");
+            assert_eq!(prompt_kind(&host), Some(PromptKind::MoveTo));
+            type_path(&mut host, &link);
+            press(&mut host, Key::Enter, Mods::default());
+
+            // Accepted, then skipped as a move onto itself by `transfer_is_noop`.
+            assert!(host.run_until(PATIENCE, |h| prompt_kind(h).is_none()));
+            assert!(link.symlink_metadata().is_ok());
+
+            chord(&mut host, "b X");
+            focus_entry(&mut host, "target");
+            chord(&mut host, "b b");
+            chord(&mut host, "b M");
+            type_path(&mut host, &target);
+            press(&mut host, Key::Enter, Mods::default());
+            assert!(host.run_until(PATIENCE, |h| {
+                prompt_hint(h).as_deref() == Some("Can\u{2019}t put a folder inside itself")
+            }));
+            assert_eq!(prompt_kind(&host), Some(PromptKind::MoveTo));
+        },
+    );
+}
+
+#[test]
+fn opening_shelf_transfer_over_an_open_folder_prompt_keeps_shelf_targets() {
+    hosted_tenxer(
+        "opening_shelf_transfer_over_an_open_folder_prompt_keeps_shelf_targets",
+        |mut host| {
+            let root = fixture();
+            let documents = root.path().join("documents");
+            let dest = root.path().join("dest");
+            fs::create_dir(&dest).unwrap();
+
+            focus_folder(&mut host, &documents);
+            focus_entry(&mut host, "notes.txt");
+            chord(&mut host, "b b");
+            assert_eq!(names(&host), ["notes.txt"]);
+
+            focus_entry(&mut host, "report.md");
+            key(&mut host, "C");
+            assert_eq!(prompt_kind(&host), Some(PromptKind::CopyTo));
+
+            host.runtime()
+                .update(|app, tx| tenxer::open_shelf_transfer(app, false, tx));
+            idle(&mut host);
+            assert_eq!(prompt_kind(&host), Some(PromptKind::CopyTo));
+
+            type_path(&mut host, &dest);
+            press(&mut host, Key::Enter, Mods::default());
+            assert!(host.run_until(PATIENCE, |_| dest.join("notes.txt").exists()));
+            assert!(host.run_until(PATIENCE, |h| prompt_kind(h).is_none()));
+            assert!(!dest.join("report.md").exists());
+            assert_eq!(names(&host), ["notes.txt"]);
+        },
+    );
+}
+
+pub(super) fn type_path(host: &mut Offscreen, path: &Path) {
+    let text = path.to_string_lossy();
+    for ch in text.chars() {
+        press(host, Key::Text(ch.to_string()), Mods::default());
+    }
+    idle(host);
+}
+
+pub(super) fn prompt_kind(host: &Offscreen) -> Option<PromptKind> {
+    host.app().tenxer.prompt.kind()
+}
+
+fn prompt_hint(host: &Offscreen) -> Option<String> {
+    host.app().tenxer.prompt.hint().map(str::to_owned)
+}

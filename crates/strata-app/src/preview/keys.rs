@@ -366,6 +366,8 @@ fn preview_context_row(app: &mut App, depth: usize, id: EntryId, tx: &mut Tx) ->
     if crate::remote_status::refuse(app, Some(depth), &[]) {
         return Outcome::Ran;
     }
+    // Quick preview takes the slot back from the shelf; a click's or a reveal's preview does not.
+    session::uncover(app, tx);
     if let Some(entry) = filter::targets::at(app, depth, id) {
         app.browser.request_preview(entry);
     } else if let Some(view) = shell::shown_view(app)
@@ -377,7 +379,7 @@ fn preview_context_row(app: &mut App, depth: usize, id: EntryId, tx: &mut Tx) ->
     Outcome::Ran
 }
 
-fn is_plain_letter_with_type_to_search(app: &App, press: &KeyPress) -> bool {
+pub(crate) fn is_plain_letter_with_type_to_search(app: &App, press: &KeyPress) -> bool {
     shell::live_keys(app).type_to_search_active()
         && press
             .text()

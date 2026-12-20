@@ -48,7 +48,7 @@ pub(crate) use send_to::{
     SendToTransferContext, send_to, send_to_display_name, send_to_recent_destination,
     send_to_removable_device,
 };
-pub(crate) use tenxer::{paste_preferring, start_in_place_transfer};
+pub(crate) use tenxer::{InPlaceTransfer, paste_preferring, start_in_place_transfer};
 pub(crate) use words::translated as progress_words;
 
 #[derive(Clone, PartialEq, Eq)]
