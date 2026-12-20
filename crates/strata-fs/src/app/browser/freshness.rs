@@ -93,6 +93,7 @@ pub(super) struct ColumnFreshness {
     not_responding: bool,
     listed: bool,
     disconnected: bool,
+    reconnects_left: u8,
     names_may_lag: bool,
     retry_when_answering: bool,
 }
@@ -388,6 +389,7 @@ impl Browser {
         {
             let mut column = column.borrow_mut();
             column.listed = true;
+            column.reconnects_left = 0;
             column.retry_when_answering = false;
             self.learn_blind_mounts(depth, &mut column);
             if let Some(Listing {

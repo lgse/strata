@@ -226,6 +226,7 @@ impl Browser {
             return;
         }
         if let Some(depth) = depth {
+            self.retry_failed_reconnect(depth);
             if not_mounted {
                 self.kept_listings.borrow_mut().remove(&depth);
                 self.preserving_refreshes.borrow_mut().remove(&depth);

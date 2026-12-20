@@ -164,6 +164,7 @@ struct SftpTestSource {
     mounted: Cell<bool>,
     stalled: Cell<bool>,
     hold_open: Cell<bool>,
+    stale_reads: Cell<u32>,
     held: RefCell<Vec<HeldLoad>>,
     listeners: RefCell<Vec<MountListener>>,
     stamp_answer: RefCell<Option<StampAnswer>>,
@@ -175,6 +176,7 @@ impl SftpTestSource {
             mounted: Cell::new(true),
             stalled: Cell::new(false),
             hold_open: Cell::new(false),
+            stale_reads: Cell::new(0),
             held: RefCell::new(Vec::new()),
             listeners: RefCell::new(Vec::new()),
             stamp_answer: RefCell::new(None),
@@ -195,7 +197,9 @@ impl FileSource for SftpTestSource {
     }
 
     fn enumerate(&self, request: DirectoryRequest, emit: Rc<dyn Fn(DirectoryEvent)>) -> LoadHandle {
-        if !self.mounted.get() {
+        let stale = self.stale_reads.get();
+        self.stale_reads.set(stale.saturating_sub(1));
+        if !self.mounted.get() || stale > 0 {
             emit(DirectoryEvent::Failed {
                 request_id: request.id,
                 message: "The location is not mounted".into(),
@@ -453,4 +457,33 @@ fn a_share_nobody_mounted_fails_its_first_load_without_reading_as_dropped() {
         count_ev!(events, BrowserEvent::ColumnDisconnected { .. }),
         0
     );
+}
+
+#[test]
+fn a_read_that_still_reaches_the_dropped_backend_is_tried_again_after_a_remount() {
+    let _serial = lock_async();
+    let source = SftpTestSource::new();
+    let root = Location::uri("sftp://server.test/");
+    let browser = Browser::new(source.clone());
+    browser.navigate(Location::uri("sftp://server.test/a"));
+    let remount_reaching_the_old_backend = || {
+        source.emit_mount(RemoteMountEvent::Removed(root.clone()));
+        source.stale_reads.set(1);
+        source.emit_mount(RemoteMountEvent::Added(root.clone()));
+        assert!(browser.column_disconnected(0));
+    };
+
+    remount_reaching_the_old_backend();
+    assert!(pump_until(|| !browser.column_disconnected(0)));
+    assert_eq!(names_at(&browser, 0), owned(&["readme.txt"]));
+
+    // A share that drops again while a retry is waiting stays disconnected.
+    remount_reaching_the_old_backend();
+    source.emit_mount(RemoteMountEvent::Removed(root.clone()));
+    let waited = Instant::now();
+    while waited.elapsed() < Duration::from_millis(1300) {
+        glib::MainContext::default().iteration(false);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(browser.column_disconnected(0));
 }

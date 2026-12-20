@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-use std::{cell::RefCell, rc::Rc};
+use std::{cell::RefCell, rc::Rc, time::Duration};
 
 use crate::{
     app::{BrowserEvent, navigation::LoadState},
@@ -9,6 +9,12 @@ use crate::{
 };
 
 use super::{Browser, ColumnFreshness, Presence};
+
+/// A client of GVfs keeps reaching a dropped share's old backend, which answers
+/// `NotMounted`, until that process exits a few seconds after the drop. A share mounted
+/// again inside that window fails its first reads.
+const RECONNECT_RETRY: Duration = Duration::from_secs(1);
+const RECONNECT_ATTEMPTS: u8 = 5;
 
 #[derive(Default)]
 struct Sweep {
@@ -128,6 +134,9 @@ impl Browser {
                 .collect()
         };
         for (depth, loading_request) in affected {
+            if let Some(column) = self.column_freshness(depth) {
+                column.borrow_mut().reconnects_left = 0;
+            }
             self.set_column_disconnected(depth, true);
             if let Some(request_id) = loading_request {
                 if let Some(load) = self.loads.borrow_mut().get_mut(depth) {
@@ -153,6 +162,9 @@ impl Browser {
         let has_entries = self
             .column_entry_counts(depth)
             .is_some_and(|counts| counts.total > 0);
+        if let Some(column) = self.column_freshness(depth) {
+            column.borrow_mut().reconnects_left = RECONNECT_ATTEMPTS;
+        }
         self.set_column_disconnected(depth, false);
         if has_entries {
             self.refresh_column_preserving_entries(depth);
@@ -160,6 +172,35 @@ impl Browser {
             self.retry_column(depth);
         }
         true
+    }
+
+    pub(in crate::app::browser) fn retry_failed_reconnect(self: &Rc<Self>, depth: usize) {
+        let Some(column) = self.column_freshness(depth) else {
+            return;
+        };
+        if column.borrow().reconnects_left == 0 {
+            return;
+        }
+        let (browser, column) = (Rc::downgrade(self), Rc::downgrade(&column));
+        glib::timeout_add_local_once(RECONNECT_RETRY, move || {
+            let (Some(browser), Some(column)) = (browser.upgrade(), column.upgrade()) else {
+                return;
+            };
+            let failed = browser
+                .state
+                .borrow()
+                .columns
+                .get(depth)
+                .is_some_and(|shown| matches!(shown.load_state, LoadState::Error(_)))
+                && browser
+                    .column_freshness(depth)
+                    .is_some_and(|now| Rc::ptr_eq(&now, &column));
+            let left = column.borrow().reconnects_left;
+            if failed && left > 0 {
+                column.borrow_mut().reconnects_left = left - 1;
+                browser.refresh_column(depth);
+            }
+        });
     }
 
     fn handle_remote_mount_added(self: &Rc<Self>, root: &Location) {
