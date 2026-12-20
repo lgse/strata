@@ -6,7 +6,6 @@
   wrapGAppsNoGuiHook,
   glib,
   cairo,
-  pango,
   poppler,
   fontconfig,
   gdk-pixbuf,
@@ -109,7 +108,6 @@ rustPlatform.buildRustPackage (finalAttrs: {
   buildInputs = [
     glib
     cairo
-    pango
     poppler
     fontconfig
     gdk-pixbuf

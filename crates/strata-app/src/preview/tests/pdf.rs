@@ -207,6 +207,28 @@ hosted_test!(
     }
 );
 
+fn pending_text_request(
+    h: &mut Offscreen,
+    p: &Recorded,
+    start: usize,
+    texts: &[Option<&str>],
+) -> usize {
+    // Visible pages and prefetch take priority over the fallback search.
+    for i in start..start + texts.len() {
+        p.wait_for(h, i);
+        let req = p.request(i);
+        if req.media_size == MediaPreviewSize::new(16, 16) {
+            assert!(!p.dropped_unanswered(i), "search already cancelled");
+            return i;
+        }
+        let size = req.media_size;
+        let layer = texts[usize::try_from(req.pdf_page).unwrap()]
+            .map(|text| text_layer(text, size.width as f32, size.height as f32));
+        answer_page(p, i, i32::try_from(texts.len()).unwrap(), layer);
+    }
+    panic!("expected an in-flight text-only search request");
+}
+
 hosted_test!(
     pdf_find_per_page_fallback_stepping_offscreen_reveal_cancel_and_guards,
     |h| {
@@ -295,10 +317,9 @@ hosted_test!(
         for action in 0..3 {
             let pc = Recorded::default();
             mount_pdf(&mut h, &pc, 8, ct[0]);
-            let ci = answer_pages(&mut h, &pc, 8, &ct, 0);
+            let start = answer_pages(&mut h, &pc, 8, &ct, 0);
             start_find(&mut h, "missing");
-            pc.wait_for(&mut h, ci);
-            assert_eq!(pc.request(ci).media_size, MediaPreviewSize::new(16, 16));
+            let ci = pending_text_request(&mut h, &pc, start, &ct);
             match action {
                 0 => esc(&mut h),
                 1 => select(&mut h, &Location::local(dir.path().join("readme.md"))),

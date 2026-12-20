@@ -66,7 +66,6 @@ RUNE_DEPENDS = (
     "glibc>=2.39",
     "gvfs",
     "libxkbcommon",
-    "pango",
     "poppler-glib",
     "wayland",
     "xdg-utils",

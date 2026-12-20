@@ -48,7 +48,6 @@ lzma-rust2 = { version = "0.26.0", default-features = false, features = ["std", 
 mermaid-svg = "0.7.0"
 mlua = { version = "0.11", features = ["luau", "vendored", "serialize", "send"] }
 notify = "8.2"
-pango = "0.22.9"
 poppler = { package = "poppler-rs", version = "0.26.0" }
 pulldown-cmark = { version = "0.13", default-features = false }
 quick-xml = "0.41.0"
