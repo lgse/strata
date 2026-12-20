@@ -21,6 +21,30 @@ fn cut_names_device_names_and_smb_private_use_mappings() {
         ),
         (flag.repeat(40), bytes, false, flag.repeat(31)),
         (
+            format!(
+                "{}\u{1f469}\u{200d}\u{1f469}\u{200d}\u{1f467}.txt",
+                "a".repeat(240)
+            ),
+            bytes,
+            false,
+            format!("{}.txt", "a".repeat(240)),
+        ),
+        (
+            format!(
+                "{}\u{dc1}\u{dca}\u{200d}\u{dbb}\u{dd3}.txt",
+                "a".repeat(242)
+            ),
+            bytes,
+            false,
+            format!("{}.txt", "a".repeat(242)),
+        ),
+        (
+            format!("{}\u{e01}\u{e33}.txt", "a".repeat(248)),
+            bytes,
+            false,
+            format!("{}.txt", "a".repeat(248)),
+        ),
+        (
             format!("{}.tar.gz", "a".repeat(300)),
             bytes,
             false,

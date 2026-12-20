@@ -1945,29 +1945,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "pango"
-version = "0.22.9"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0b2022dbbd82e1c42bd950a6f1df9b98c796e725dce5ec275e03cbf9772e4efa"
-dependencies = [
- "gio",
- "glib",
- "pango-sys",
-]
-
-[[package]]
-name = "pango-sys"
-version = "0.22.11"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "dd6be7bdb6cde4c49703315c1818a14382ce500dce57179a8d05f1c5efe4955f"
-dependencies = [
- "glib-sys",
- "gobject-sys",
- "libc",
- "system-deps 9.0.1",
-]
-
-[[package]]
 name = "parking"
 version = "2.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3667,7 +3644,6 @@ dependencies = [
  "image",
  "libc",
  "lzma-rust2 0.26.0",
- "pango",
  "png",
  "resvg",
  "ring",
@@ -3683,6 +3659,7 @@ dependencies = [
  "tempfile",
  "tracing",
  "unicode-normalization",
+ "unicode-segmentation",
  "ureq",
  "zip 9.7.3",
  "zstd",
@@ -3784,7 +3761,6 @@ dependencies = [
  "landlock",
  "libc",
  "mermaid-svg",
- "pango",
  "poppler-rs",
  "pulldown-cmark",
  "quick-xml 0.41.0",

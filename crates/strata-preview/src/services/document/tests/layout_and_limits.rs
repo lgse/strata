@@ -250,6 +250,19 @@ fn parser_and_layout_enforce_all_resource_nul_cancellation_and_time_limits() {
         .expect_err("dl")
         .contains("500 ms")
     );
+
+    let budget = LayoutBudget::new(&cancel, Duration::from_secs(60));
+    for (escaped, decoded) in [
+        ("a &amp; &lt;b&gt; &quot;&apos;", Some("a & <b> \"'")),
+        ("&#x1;&#233;\r\nx\ry&#13;", Some("\u{1}\u{e9}\nx\ny\r")),
+        ("&nbsp;", None),
+        ("a & b", None),
+        ("&#0;", None),
+    ] {
+        let (mut out, mut spans, mut chars) = (String::new(), Vec::<DocumentSpan>::new(), 0);
+        let result = append_styled_text(&mut out, &mut spans, &[], escaped, &mut chars, &budget);
+        assert_eq!(result.ok().map(|()| out.as_str()), decoded, "{escaped:?}");
+    }
 }
 
 #[test]

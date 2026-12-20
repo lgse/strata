@@ -1188,9 +1188,10 @@ failing, which phones refuse or hang on.
 A name that is too long is cut at the end of its stem. A file keeps its extension, the last one or
 `.tar` with up to four letters or digits after it (`.tar.gz`, `.tar.zst`), where that takes at most
 half the limit; otherwise the whole name is cut, as a folder's always is. The cut moves back to the
-start of the grapheme cluster it falls in, by at most eight characters, so flags, emoji sequences,
-accented letters, Hangul syllables and, with Pango 1.54 or later, consonants joined by a virama
-stay whole; a longer cluster is cut inside. The stem keeps at least its first character, so `x.txt`
+start of the extended grapheme cluster (Unicode UAX #29) it falls in, by at most eight characters,
+so flags, emoji sequences, accented letters, Hangul syllables, Thai vowels such as sara am and
+consonants joined by a virama, including through a zero-width joiner or non-joiner, stay whole; a
+longer cluster is cut inside. The stem keeps at least its first character, so `x.txt`
 never becomes the hidden `.txt`, and no marker is added: the name stays a prefix of the original.
 Trailing dots and spaces and device names are then checked again. Every number Strata adds to a
 name, for Keep Both, aliases, names taken meanwhile, new files and folders, archive members and new
