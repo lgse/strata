@@ -229,7 +229,7 @@ pub enum BrowserEvent {
         message: String,
         /// The folder's `admin://` form when only permissions kept the user out.
         administrator: Option<Location>,
-        /// The enclosing remote mount is confirmed absent (`G_IO_ERROR_NOT_MOUNTED`).
+        /// The folder had been reachable and its remote mount is gone.
         not_mounted: bool,
     },
     PeekStarted {

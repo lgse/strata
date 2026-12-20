@@ -421,3 +421,36 @@ fn remote_freshness_stamp_not_mounted_marks_column_disconnected() {
     browser.freshness_tick();
     assert!(browser.column_disconnected(0));
 }
+
+#[test]
+fn a_share_nobody_mounted_fails_its_first_load_without_reading_as_dropped() {
+    let source = SftpTestSource::new();
+    let mounted = Location::uri("sftp://server.test/");
+    let unmounted = Location::uri("sftp://other.test/");
+    let browser = Browser::new(source.clone());
+    browser.navigate(Location::uri("network:///"));
+    let events = recorded(&browser);
+
+    browser.show_child(0, mounted);
+    assert_eq!(names_at(&browser, 1), owned(&["readme.txt"]));
+
+    source.mounted.set(false);
+    browser.show_child(0, unmounted.clone());
+    assert_eq!(browser.location_at(1), Some(unmounted));
+    assert!(!browser.column_disconnected(1));
+    assert_eq!(
+        count_ev!(
+            events,
+            BrowserEvent::LoadFailed {
+                depth: 1,
+                not_mounted: false,
+                ..
+            }
+        ),
+        1
+    );
+    assert_eq!(
+        count_ev!(events, BrowserEvent::ColumnDisconnected { .. }),
+        0
+    );
+}

@@ -45,6 +45,17 @@ impl Browser {
             .is_some_and(|column| column.borrow().disconnected)
     }
 
+    /// `NotMounted` is a dropped mount only for a folder that was reachable: the first load of
+    /// a share nobody mounted fails like any other.
+    pub(in crate::app::browser) fn lost_its_mount(&self, depth: usize) -> bool {
+        self.column_freshness(depth).is_some_and(|column| {
+            let column = column.borrow();
+            column.listed || column.disconnected
+        }) || self
+            .column_entry_counts(depth)
+            .is_some_and(|counts| counts.total > 0)
+    }
+
     pub fn set_column_disconnected(self: &Rc<Self>, depth: usize, disconnected: bool) {
         let Some(column) = self.column_freshness(depth) else {
             return;

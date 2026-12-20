@@ -219,6 +219,7 @@ impl Browser {
             not_mounted,
         } = failure;
         let depth = self.state.borrow().depth_for_request(request_id);
+        let not_mounted = not_mounted && depth.is_some_and(|depth| self.lost_its_mount(depth));
         if !not_mounted
             && depth.is_some_and(|depth| self.keep_listing(depth, request_id, true, refused))
         {

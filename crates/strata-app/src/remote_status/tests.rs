@@ -375,6 +375,51 @@ fn network_screen_shows_error_chip_and_accessible_description_until_recovered() 
 }
 
 #[test]
+fn columns_on_the_network_screen_mirror_shares_without_flagging_unmounted_ones() {
+    const COLD_URI: &str = "sftp://cold.test/";
+    let source = drop_source();
+    source.set_listing(
+        NETWORK_URI,
+        vec![
+            remote_directory_entry(ROOT_URI, "drop.test"),
+            remote_directory_entry(COLD_URI, "cold.test"),
+        ],
+    );
+    source.mark_mounted(ROOT_URI);
+    source.set_listing(ROOT_URI, vec![remote_directory_entry(DOCS_URI, "docs")]);
+    with_source_host(
+        "columns_on_the_network_screen_mirror_shares_without_flagging_unmounted_ones",
+        source,
+        |mut host, _| {
+            run_command(&mut host, "view-columns");
+            open_and_wait(&mut host, &Location::uri(NETWORK_URI), 2);
+
+            for (key, name, uri, listed) in [
+                (Key::Down, "drop.test", ROOT_URI, true),
+                (Key::Up, "cold.test", COLD_URI, false),
+            ] {
+                let share = Location::uri(uri);
+                send_key(&mut host, KeyEvent::from(key));
+                assert!(
+                    host.run_until(PATIENCE, |h| {
+                        let browser = h.app().browser();
+                        browser.location_at(1).as_ref() == Some(&share)
+                            && browser.column_snapshot(1).is_some_and(|child| {
+                                !child.loading && child.error.is_none() == listed
+                            })
+                    }),
+                    "{name} opens beside the Network screen"
+                );
+                idle(&mut host);
+                assert!(!host.app().browser().column_disconnected(1));
+                assert!(!is_errored(&share));
+            }
+            assert_eq!(count_key(&host, ERROR_CHIP), 0);
+        },
+    );
+}
+
+#[test]
 fn refresh_on_disconnected_sftp_reports_failure_and_recovers_all_tabs() {
     with_drop_host(
         "refresh_on_disconnected_sftp_reports_failure_and_recovers_all_tabs",

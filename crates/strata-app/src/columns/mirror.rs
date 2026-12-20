@@ -124,11 +124,7 @@ fn mirror(browser: &Rc<Browser>, depth: usize, position: usize) {
     if browser.pending_navigation_generation().is_some() {
         return;
     }
-    if browser.column_disconnected(depth)
-        || browser
-            .location_at(depth)
-            .is_some_and(|loc| loc.uri_value() == Some("network:///"))
-    {
+    if browser.column_disconnected(depth) {
         return;
     }
     let Some((focused_depth, focused_position, entry)) = browser.focused_item() else {

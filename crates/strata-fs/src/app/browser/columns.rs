@@ -19,11 +19,7 @@ impl Browser {
     }
 
     pub fn show_child(self: &Rc<Self>, parent_depth: usize, location: Location) {
-        if self.column_disconnected(parent_depth)
-            || self
-                .location_at(parent_depth)
-                .is_some_and(|loc| loc.uri_value() == Some("network:///"))
-        {
+        if self.column_disconnected(parent_depth) {
             return;
         }
         let descent = Descent::new(parent_depth, location, LoadSelection::Nothing);
