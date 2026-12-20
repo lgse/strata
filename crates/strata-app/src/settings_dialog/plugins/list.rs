@@ -185,6 +185,10 @@ pub(super) fn trigger_key(id: &str) -> String {
     format!("settings-plugin-select-{id}")
 }
 
+pub(super) fn header_key(id: &str) -> String {
+    format!("settings-plugin-header-{id}")
+}
+
 fn plugin_list_row(
     ctx: PageCtx<'_>,
     desc: &PluginDescriptor,
@@ -213,7 +217,7 @@ fn plugin_list_row(
         .build_parts();
 
     let controls = plugin_row_controls(look, id, &name, desc.enabled);
-    let header = plugin_header(ctx, trigger, controls, expanded);
+    let header = plugin_header(ctx, trigger, controls, expanded).key(header_key(id));
     // Field-only matches still need a trigger. Scope search jumps and flashes to the
     // header, even when the drawer is taller than the viewport.
     let target = plugin_target_id(id);
@@ -245,11 +249,17 @@ fn plugin_header(ctx: PageCtx<'_>, trigger: El, controls: El, expanded: bool) ->
             .child(trigger.grow(1.0))
             .child(controls)
     };
-    header.w_full().min_w(0.0).fill(if expanded {
-        kit.alpha(kit.c.bg_accent, 0.08)
+    // The header owns the hover so it reaches the row's edges, under the controls too.
+    let (rest, hovered) = if expanded {
+        (kit.alpha(kit.c.bg_accent, 0.08), 0.15)
     } else {
-        Color::TRANSPARENT
-    })
+        (Color::TRANSPARENT, 0.08)
+    };
+    header
+        .w_full()
+        .min_w(0.0)
+        .fill(rest)
+        .hover_fill(kit.alpha(kit.c.bg_accent, hovered))
 }
 
 fn plugin_info_button(ctx: PageCtx<'_>, desc: &PluginDescriptor, name: &str, expanded: bool) -> El {
@@ -295,7 +305,6 @@ fn plugin_info_button(ctx: PageCtx<'_>, desc: &PluginDescriptor, name: &str, exp
         .gap(look.space.sm)
         .items_center()
         .cursor(Cursor::Pointer)
-        .hover_fill(look.kit.alpha(c.bg_accent, 0.08))
         .focus_ring(2.0, -2.0, c.border_focus)
         .child(fonts::glyph(look, chevron, 16.0).color(c.icon_accent))
         .child(header)

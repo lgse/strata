@@ -45,8 +45,8 @@ pub(super) struct ServicePaths {
 
 impl ServicePaths {
     /// A hosted test that installs no service of its own gets no bundled plugins and no watcher:
-    /// the plugins enabled by default would run `git` and query the host's tailscaled in every
-    /// test, and their sidebar section would depend on what the machine has installed.
+    /// a bundled plugin a test turned on would run `git` or query the host's tailscaled, and its
+    /// sidebar section would depend on what the machine has installed.
     pub(super) fn standard() -> Self {
         let hosted_test = cfg!(test);
         if !hosted_test {

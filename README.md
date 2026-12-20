@@ -862,7 +862,7 @@ matching rules, storage, examples, and limitations.
 
 Strata supports sandboxed [Luau](https://luau.org/) (`.luau`) plugins for **file previews**, **directory & item annotations**, and **sidebar sections**. Every plugin runs in an isolated background Luau VM with strict memory (32 MiB), CPU/wall-clock, and capability limits, and any external CLI tools run jailed inside `bwrap`.
 
-Bundled first-party plugins include **Git Status** and **Tailscale SFTP** (enabled by default) alongside optional preview plugins for **Fonts**, **Farbfeld images**, **X.509 certificates**, **Hex Inspector**, and **SQLite databases** — all configurable live in **Settings → Plugins**.
+Bundled first-party plugins are all off until you turn them on: **Git Status** and **Tailscale SFTP**, and preview plugins for **Fonts**, **Farbfeld images**, **X.509 certificates**, **Hex Inspector**, and **SQLite databases** — all configurable live in **Settings → Plugins**.
 
 User plugins live in `~/.config/strata/plugins/<plugin-id>/` and hot-reload automatically whenever you save `manifest.toml` or any `.luau` file:
 
