@@ -487,3 +487,23 @@ fn a_read_that_still_reaches_the_dropped_backend_is_tried_again_after_a_remount(
     }
     assert!(browser.column_disconnected(0));
 }
+
+#[test]
+fn refreshing_every_column_leaves_a_dropped_share_to_its_remount() {
+    let source = SftpTestSource::new();
+    let root = Location::uri("sftp://server.test/");
+    let browser = Browser::new(source.clone());
+    browser.navigate(Location::uri("sftp://server.test/a"));
+    browser.show_child(0, Location::uri("sftp://server.test/a/sub"));
+    let events = recorded(&browser);
+
+    assert_eq!(browser.refresh_all(), Vec::<usize>::new());
+    assert_eq!(count_ev!(events, BrowserEvent::LoadFinished { .. }), 2);
+
+    source.mounted.set(false);
+    source.emit_mount(RemoteMountEvent::Removed(root));
+    events.borrow_mut().clear();
+    assert_eq!(browser.refresh_all(), [0, 1]);
+    assert_eq!(count_ev!(events, BrowserEvent::LoadFailed { .. }), 0);
+    assert_eq!(names_at(&browser, 0), owned(&["readme.txt"]));
+}

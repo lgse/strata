@@ -276,18 +276,20 @@ impl Browser {
         }
     }
 
-    pub fn refresh_all(self: &Rc<Self>) {
-        let depths: Vec<usize> = {
-            let state = self.state.borrow();
-            (0..state.columns.len()).collect()
-        };
-        if depths.is_empty() {
+    /// Reloads every open column but the disconnected ones, which it returns: reading a dropped
+    /// share again does not bring it back.
+    pub fn refresh_all(self: &Rc<Self>) -> Vec<usize> {
+        let open = self.state.borrow().columns.len();
+        if open == 0 {
             self.reload_active();
-            return;
+            return Vec::new();
         }
-        for depth in depths {
+        let (disconnected, reachable): (Vec<usize>, Vec<usize>) =
+            (0..open).partition(|depth| self.column_disconnected(*depth));
+        for depth in reachable {
             self.refresh_column(depth);
         }
+        disconnected
     }
 }
 

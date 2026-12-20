@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: MIT
 
-use std::{cell::Cell, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
 
 use rune::{Key, KeyEvent, PointerButton};
 use serde_json::Value;
@@ -497,6 +500,54 @@ fn a_listing_kept_through_a_stall_leaves_the_share_flagged() {
             source.set_stalled(false);
             run_command(&mut host, "refresh");
             assert!(host.run_until(PATIENCE, |_| !is_errored(&docs)));
+        },
+    );
+}
+
+#[test]
+fn refresh_in_columns_remounts_a_dropped_share_from_its_first_column() {
+    let source = drop_source();
+    source.mark_mounted(SUB_URI);
+    source.set_listing(DOCS_URI, vec![remote_directory_entry(SUB_URI, "sub")]);
+    source.set_listing(
+        SUB_URI,
+        vec![remote_file_entry(Location::uri(REPORT_URI), "report.txt")],
+    );
+    with_source_host(
+        "refresh_in_columns_remounts_a_dropped_share_from_its_first_column",
+        source,
+        |mut host, source| {
+            run_command(&mut host, "view-columns");
+            open_and_wait(&mut host, &Location::uri(DOCS_URI), 1);
+            send_key(&mut host, KeyEvent::from(Key::Down));
+            assert!(host.run_until(PATIENCE, |h| {
+                h.app()
+                    .browser()
+                    .column_entry_counts(1)
+                    .is_some_and(|child| child.total == 1)
+            }));
+            source.mark_unmounted(SUB_URI);
+            drop_mount(&mut host, &source, DOCS_URI);
+            assert!(host.app().browser().column_disconnected(1));
+
+            let mounts = Rc::new(RefCell::new(Vec::new()));
+            let (asked, mounted) = (Rc::clone(&mounts), source.clone());
+            let runner: MountRunner = Rc::new(move |location, _, _| {
+                asked.borrow_mut().push(location);
+                mounted.mark_mounted(DOCS_URI);
+                mounted.mark_mounted(SUB_URI);
+                Box::pin(async { Ok(None) })
+            });
+            host.runtime()
+                .update(move |app, _| set_mount_runner(app, Some(runner)));
+            run_command(&mut host, "refresh");
+            idle(&mut host);
+            remote_mounts::emit_for_test(RemoteMountEvent::Added(Location::uri(ROOT_URI)));
+            assert!(host.run_until(PATIENCE, |h| {
+                let browser = h.app().browser();
+                !browser.column_disconnected(0) && !browser.column_disconnected(1)
+            }));
+            assert_eq!(*mounts.borrow(), [Location::uri(DOCS_URI)]);
         },
     );
 }

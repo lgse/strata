@@ -40,23 +40,16 @@ fn refresh_depth_or_remount(app: &mut App, depth: usize) {
     }
 }
 
+/// One remount brings back every column of the share it serves.
 fn refresh_all_columns(app: &mut App) {
-    let depths: Vec<usize> = (0..)
-        .take_while(|depth| app.browser.location_at(*depth).is_some())
-        .collect();
-    if depths.is_empty() {
-        app.browser.reload_active();
-        return;
-    }
-    let mut started_remount = false;
-    for depth in depths {
-        if !app.browser.column_disconnected(depth) {
+    let mut remounting = false;
+    for depth in app.browser.refresh_all() {
+        if remounting {
+            continue;
+        }
+        remounting = crate::open_failed::retry_disconnected(app, depth);
+        if !remounting {
             app.browser.retry_column(depth);
-        } else if !started_remount {
-            started_remount = crate::open_failed::retry_disconnected(app, depth);
-            if !started_remount {
-                app.browser.retry_column(depth);
-            }
         }
     }
 }
