@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MIT
 
 use std::fmt::Write as _;
-use std::sync::Arc;
 use std::time::Duration;
 
 use rune::{Cx, El, KeyEvent, TextEdit, Tx, col, el, text};
@@ -13,7 +12,6 @@ use strata_components::preview_drawer::{
 };
 use strata_kit::icons::IconName;
 use strata_kit::look::Look;
-use strata_kit::theme::syntax::syntect_theme;
 
 use crate::{Gallery, Scene, SyntaxKey};
 
@@ -62,7 +60,7 @@ pub struct Live {
 impl Live {
     fn new(look: &Look) -> Live {
         Live {
-            highlighter: Highlighter::new(Arc::new(syntect_theme(look))),
+            highlighter: Highlighter::new(look.syntax),
             syntax: SyntaxKey::of(look),
             waker: false,
         }
@@ -495,7 +493,7 @@ pub fn poll(g: &mut Gallery, _t: f64, tx: &mut Tx) -> bool {
             live.waker = true;
         }
         if live.syntax != SyntaxKey::of(&g.look) {
-            live.highlighter.set_theme(Arc::new(syntect_theme(&g.look)));
+            live.highlighter.set_theme(g.look.syntax);
             live.syntax = SyntaxKey::of(&g.look);
         }
     }

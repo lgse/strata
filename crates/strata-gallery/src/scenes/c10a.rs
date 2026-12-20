@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: MIT
 
-use std::sync::Arc;
 use std::time::Duration;
 
 use rune::{Cx, El, KeyEvent, ScrollSpec, TextEdit, Tx, col, row, text};
@@ -9,14 +8,13 @@ use strata_components::code_view::highlight::{
     CodeBlocks, CodeDoc, Highlighter, LineEdit, Mode as DocMode, Source,
 };
 use strata_kit::look::Look;
-use strata_kit::theme::syntax::syntect_theme;
 
 use crate::{Gallery, Scene, SyntaxKey};
 
 /// How long a golden scene waits for the highlighter (debug builds parse slowly).
 const GOLDEN_WAIT: Duration = Duration::from_secs(30);
 
-const MARKDOWN: &str = r#"Code blocks coloured by **syntect** on the highlighter thread, through rune-kit's
+const MARKDOWN: &str = r#"Code blocks coloured by Rune's built-in lexers on the highlighter thread, through rune-kit's
 `Markdown` highlight hook. TOML is a language rune-kit's own scanners don't know.
 
 ```rust
@@ -81,7 +79,7 @@ pub struct Live {
 
 impl Live {
     fn new(look: &Look, script: &str, wait: bool) -> Live {
-        let highlighter = Highlighter::new(Arc::new(syntect_theme(look)));
+        let highlighter = Highlighter::new(look.syntax);
         let mut blocks = highlighter.blocks();
         let mut doc = highlighter.open(
             Source::new(script)
@@ -264,7 +262,7 @@ pub fn poll(g: &mut Gallery, _t: f64, _tx: &mut Tx) -> bool {
         live.waker = true;
     }
     if live.syntax != SyntaxKey::of(&g.look) {
-        live.highlighter.set_theme(Arc::new(syntect_theme(&g.look)));
+        live.highlighter.set_theme(g.look.syntax);
         live.syntax = SyntaxKey::of(&g.look);
     }
     changed |= live.blocks.poll();

@@ -100,6 +100,7 @@ strata-test-support = { version = "0.0.0", path = "crates/strata-test-support" }
 rune = { version = "0.0.1", git = "https://github.com/anomalyco/rune", rev = "13c3fb5fa7fa2832750038710c40b3d07cf7cb9c", default-features = false, features = ["aat", "accessibility", "autohint", "cpu-boot", "dbus", "desktop-shell", "layer-effects", "media", "partial-damage", "retained-paint", "svg", "svg-raster", "text-edit", "tt-hinting", "virtual-list", "wgsl-compiler", "x11"] }
 rune-kit = { version = "0.0.1", git = "https://github.com/anomalyco/rune", rev = "13c3fb5fa7fa2832750038710c40b3d07cf7cb9c" }
 rune-fx = { version = "0.0.1", git = "https://github.com/anomalyco/rune", rev = "13c3fb5fa7fa2832750038710c40b3d07cf7cb9c" }
+rune-highlights = { version = "0.0.1", git = "https://github.com/anomalyco/rune", rev = "13c3fb5fa7fa2832750038710c40b3d07cf7cb9c" }
 
 strata-app = { version = "0.0.1", path = "crates/strata-app", default-features = false }
 strata-components = { version = "0.0.1", path = "crates/strata-components" }
@@ -111,9 +112,7 @@ strata-test-peer = { version = "0.0.1", path = "crates/strata-platform/tests/sup
 # Third-party crates the Rune interface and its platform shims use.
 png = "0.18"
 swash = "0.2.10"
-syntect = { version = "5.3.0", default-features = false }
 tokio = { version = "1", default-features = false }
-two-face = { version = "0.5.2", default-features = false }
 unicode-segmentation = "1.13"
 unicode-width = "0.2"
 wayland-backend = "0.3"

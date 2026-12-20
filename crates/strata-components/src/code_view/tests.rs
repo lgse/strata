@@ -8,7 +8,6 @@ use std::time::Duration;
 use rune::rune_a11y::{Action as AkAction, Orientation as AkOrientation, Role as AkRole};
 use rune::{Cx, Env, Key, KeyEvent, Mods, Runtime, Span, TextEdit, Tx, clipboard};
 use strata_kit::look::Look;
-use strata_kit::theme::syntax::syntect_theme;
 
 use super::copy::locate;
 use super::editor::{indent, newline, outdent};
@@ -437,7 +436,7 @@ fn code_view_selection_leave_divider_scrollbar_a11y_sticky_gutter_and_editor() {
         look: Look,
     }
     let look = Look::fallback(true);
-    let hl = Highlighter::new(Arc::new(syntect_theme(&look)));
+    let hl = Highlighter::new(look.syntax);
     let mut script = format!("#!/usr/bin/env bash\necho \"{}\"", "x".repeat(120));
     for i in 0..40 {
         script.push_str(&format!("\necho line_{i}"));

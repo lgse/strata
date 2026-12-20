@@ -14,7 +14,6 @@ use strata_components::preview_drawer::{
 };
 use strata_kit::icons::IconName;
 use strata_kit::look::Look;
-use strata_kit::theme::syntax::syntect_theme;
 
 use crate::{Gallery, Scene, SyntaxKey};
 
@@ -48,7 +47,7 @@ pub struct Live {
 
 impl Live {
     fn new(look: &Look, wait: bool) -> Live {
-        let highlighter = Highlighter::new(Arc::new(syntect_theme(look)));
+        let highlighter = Highlighter::new(look.syntax);
         let mut blocks = highlighter.blocks();
         if wait {
             blocks.wait_on_miss(Some(GOLDEN_WAIT));
@@ -615,7 +614,7 @@ pub fn poll(g: &mut Gallery, t: f64, tx: &mut Tx) -> bool {
         live.waker = true;
     }
     if live.syntax != SyntaxKey::of(&g.look) {
-        live.highlighter.set_theme(Arc::new(syntect_theme(&g.look)));
+        live.highlighter.set_theme(g.look.syntax);
         live.syntax = SyntaxKey::of(&g.look);
     }
     changed |= live.blocks.poll();

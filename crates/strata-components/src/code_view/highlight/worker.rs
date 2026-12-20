@@ -7,7 +7,7 @@ use std::sync::mpsc::{Receiver, Sender, TryRecvError};
 use std::sync::{Arc, Mutex};
 
 use rune::Waker;
-use syntect::highlighting::Theme;
+use rune_kit::syntax::SyntaxTheme;
 
 use super::engine::{Engine, OpenArgs, Reply};
 use super::{LineEdit, Options};
@@ -52,7 +52,7 @@ pub(crate) enum Request {
     Close {
         id: u64,
     },
-    SetTheme(Arc<Theme>),
+    SetTheme(Box<SyntaxTheme>),
 }
 
 /// The waker the thread calls after sending replies, settable after the thread starts.
@@ -66,7 +66,7 @@ pub(crate) struct Worker {
 }
 
 impl Worker {
-    pub(crate) fn new(theme: Arc<Theme>, opts: Options, waker: WakerSlot) -> Worker {
+    pub(crate) fn new(theme: SyntaxTheme, opts: Options, waker: WakerSlot) -> Worker {
         Worker {
             engine: Engine::new(theme, opts),
             replies: HashMap::new(),
@@ -110,7 +110,7 @@ impl Worker {
                 self.replies.remove(&id);
                 e.close(id);
             }
-            Request::SetTheme(theme) => e.set_theme(theme),
+            Request::SetTheme(theme) => e.set_theme(*theme),
         }
     }
 

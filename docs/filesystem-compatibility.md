@@ -1936,8 +1936,8 @@ The exceptions are:
   later mount changes did not block it.
 - GIO's checks of an application's program while it lists or launches applications
   (`GDesktopAppInfo`), and system resources (fonts, desktop icons, MIME data) from
-  system paths. Syntax highlighting uses bundled `syntect` definitions compiled into
-  `strata-components` and never reads user syntax directories.
+  system paths. Syntax highlighting uses Rune's built-in lexers compiled into the
+  binary and never reads user syntax directories.
 - On a GVfs location, a stream whose open or create succeeds just as it is cancelled (a text
   preview, a camera thumbnail, New File, a copy's hidden stage). GLib then frees it itself, and its
   close is one request to the GVfs backend on the interface thread. These opens keep their cancel,

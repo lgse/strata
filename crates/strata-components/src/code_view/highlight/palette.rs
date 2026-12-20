@@ -1,94 +1,40 @@
 // SPDX-License-Identifier: MIT
 
-use std::collections::HashMap;
+//! Token classes: Rune's syntax kinds, by index, and their colours under a theme.
 
 use rune::Color;
-use rune::color::srgb_decode;
-use syntect::highlighting::{Highlighter, Theme};
-use syntect::parsing::Scope;
+use rune_kit::syntax::{Syntax, SyntaxTheme};
 
-/// A distinct scope stack, by index into its interner. Class 0 is the empty stack.
+/// A token's class: its kind's index in [`KINDS`].
 pub(crate) type Class = u32;
 
-pub(crate) struct Interner {
-    by_stack: HashMap<Vec<Scope>, Class>,
-    push: HashMap<(Class, Scope), Class>,
-    parent: Vec<Class>,
-    stacks: Vec<Vec<Scope>>,
+/// Rune's kinds in class order. `Syntax` is non-exhaustive: a kind missing here draws in the
+/// text colour.
+const KINDS: [Syntax; 17] = [
+    Syntax::Keyword,
+    Syntax::String,
+    Syntax::Number,
+    Syntax::Comment,
+    Syntax::Type,
+    Syntax::Function,
+    Syntax::Property,
+    Syntax::Punctuation,
+    Syntax::Inserted,
+    Syntax::Deleted,
+    Syntax::Parameter,
+    Syntax::Heading,
+    Syntax::Link,
+    Syntax::Operator,
+    Syntax::Regex,
+    Syntax::Attribute,
+    Syntax::Variable,
+];
+
+pub(crate) fn class_of(kind: Syntax) -> Option<Class> {
+    KINDS.iter().position(|&k| k == kind).map(|i| i as Class)
 }
 
-impl Interner {
-    pub(crate) fn new() -> Interner {
-        let mut by_stack = HashMap::new();
-        by_stack.insert(Vec::new(), 0);
-        Interner {
-            by_stack,
-            push: HashMap::new(),
-            parent: vec![0],
-            stacks: vec![Vec::new()],
-        }
-    }
-
-    /// The class of `stack`, interning it and its prefixes when new.
-    pub(crate) fn class_of(&mut self, stack: &[Scope]) -> Class {
-        if let Some(&c) = self.by_stack.get(stack) {
-            return c;
-        }
-        let parent = match stack.split_last() {
-            Some((_, rest)) => self.class_of(rest),
-            None => 0,
-        };
-        let c = Class::try_from(self.stacks.len()).unwrap_or(Class::MAX);
-        self.stacks.push(stack.to_vec());
-        self.parent.push(parent);
-        self.by_stack.insert(stack.to_vec(), c);
-        c
-    }
-
-    /// The class after pushing `scope` onto `from`, where `after` is the stack with it pushed.
-    pub(crate) fn push(&mut self, from: Class, scope: Scope, after: &[Scope]) -> Class {
-        if let Some(&c) = self.push.get(&(from, scope)) {
-            return c;
-        }
-        let c = self.class_of(after);
-        self.push.insert((from, scope), c);
-        c
-    }
-
-    /// The class one scope shorter: what a pop leaves.
-    pub(crate) fn parent(&self, c: Class) -> Class {
-        self.parent.get(c as usize).copied().unwrap_or(0)
-    }
-
-    pub(crate) fn len(&self) -> usize {
-        self.stacks.len()
-    }
-
-    /// The colours of classes `from..` under `theme` (see [`resolve`]).
-    pub(crate) fn resolve_from(&self, theme: &Theme, from: usize) -> Vec<Option<Color>> {
-        resolve(theme, self.stacks.get(from..).unwrap_or_default())
-    }
-}
-
-pub(crate) fn resolve(theme: &Theme, stacks: &[Vec<Scope>]) -> Vec<Option<Color>> {
-    let hl = Highlighter::new(theme);
-    let default = hl.get_default().foreground;
-    stacks
-        .iter()
-        .map(|s| {
-            let fg = hl.style_for_stack(s).foreground;
-            (fg != default).then(|| to_rune(fg))
-        })
-        .collect()
-}
-
-/// A syntect colour (sRGB bytes) as a Rune colour (linear light).
-pub(crate) fn to_rune(c: syntect::highlighting::Color) -> Color {
-    let ch = |v: u8| srgb_decode(f32::from(v) / 255.0);
-    Color {
-        r: ch(c.r),
-        g: ch(c.g),
-        b: ch(c.b),
-        a: f32::from(c.a) / 255.0,
-    }
+/// Every class's colour under `theme`.
+pub(crate) fn palette(theme: &SyntaxTheme) -> Vec<Option<Color>> {
+    KINDS.iter().map(|&k| Some(theme.color(k))).collect()
 }

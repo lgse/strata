@@ -1,12 +1,8 @@
 // SPDX-License-Identifier: MIT
 
-use std::str::FromStr;
-
 use rune::Color;
-use rune::color::srgb_encode;
 use rune_kit::Kit;
 use rune_kit::syntax::{Syntax, SyntaxTheme};
-use syntect::highlighting::{ScopeSelectors, StyleModifier, Theme, ThemeItem, ThemeSettings};
 
 use super::color::{Rgba8, blend, contrast, readable};
 use super::colors::Colors;
@@ -166,108 +162,6 @@ impl Role {
             Role::Inserted => s.color(Syntax::Inserted),
             Role::Deleted => s.color(Syntax::Deleted),
         }
-    }
-}
-
-pub const SCOPES: &[(&str, Role)] = &[
-    ("comment", Role::Comment),
-    ("punctuation.definition.comment", Role::Comment),
-    ("string", Role::String),
-    ("markup.underline.link", Role::String),
-    ("string.other.link", Role::String),
-    ("constant", Role::Constant),
-    ("constant.numeric", Role::Constant),
-    ("constant.language", Role::Constant),
-    ("constant.character", Role::Constant),
-    ("constant.character.escape", Role::Constant),
-    ("constant.other", Role::Constant),
-    ("support.constant", Role::Constant),
-    ("keyword", Role::Keyword),
-    ("keyword.operator", Role::Keyword),
-    ("storage", Role::Keyword),
-    ("storage.modifier", Role::Keyword),
-    ("storage.type", Role::Type),
-    ("storage.type.function", Role::Keyword),
-    ("storage.type.class", Role::Keyword),
-    ("storage.type.struct", Role::Keyword),
-    ("storage.type.enum", Role::Keyword),
-    ("storage.type.trait", Role::Keyword),
-    ("storage.type.impl", Role::Keyword),
-    ("storage.type.module", Role::Keyword),
-    ("storage.type.type", Role::Keyword),
-    ("storage.type.extends", Role::Keyword),
-    // JavaScript has no type keywords: Babel's `storage.type.js` is `const`, `let`, `async`.
-    ("storage.type.js", Role::Keyword),
-    // Luau's `storage.type.luau` is the `type` declaration keyword.
-    ("storage.type.luau", Role::Keyword),
-    ("storage.type.keyword", Role::Keyword),
-    ("storage.type.keyword.map", Role::Type),
-    ("storage.type.keyword.chan", Role::Type),
-    ("storage.type.string", Role::String),
-    ("entity.name.type", Role::Type),
-    ("entity.name.class", Role::Type),
-    ("entity.other.inherited-class", Role::Type),
-    ("support.type", Role::Type),
-    ("support.class", Role::Type),
-    (
-        "entity.other.attribute-name - entity.other.attribute-name.class.css",
-        Role::Type,
-    ),
-    ("entity.other.attribute-name.id.css", Role::Keyword),
-    ("meta.preprocessor", Role::Preprocessor),
-    ("keyword.control.import", Role::Preprocessor),
-    ("keyword.control.directive", Role::Preprocessor),
-    ("punctuation.definition.directive", Role::Preprocessor),
-    ("meta.attribute", Role::Preprocessor),
-    ("meta.annotation", Role::Preprocessor),
-    ("markup.heading", Role::Heading),
-    ("entity.name.section", Role::Heading),
-    ("invalid", Role::Error),
-    ("markup.inserted", Role::Inserted),
-    ("markup.deleted", Role::Deleted),
-];
-
-pub fn syntect_theme(look: &Look) -> Theme {
-    let scopes = SCOPES
-        .iter()
-        .filter_map(|&(selector, role)| {
-            Some(ThemeItem {
-                scope: ScopeSelectors::from_str(selector).ok()?,
-                style: StyleModifier {
-                    foreground: Some(to_syntect(role.color(look))),
-                    background: None,
-                    font_style: None,
-                },
-            })
-        })
-        .collect();
-    let e = editor(look);
-    Theme {
-        name: Some("Strata".into()),
-        author: None,
-        settings: ThemeSettings {
-            foreground: Some(to_syntect(e.foreground)),
-            background: Some(to_syntect(e.background)),
-            caret: Some(to_syntect(e.caret)),
-            selection: Some(to_syntect(e.selection)),
-            selection_foreground: Some(to_syntect(e.selection_foreground)),
-            gutter: Some(to_syntect(e.gutter_background)),
-            gutter_foreground: Some(to_syntect(e.gutter)),
-            line_highlight: Some(to_syntect(e.line_highlight)),
-            ..ThemeSettings::default()
-        },
-        scopes,
-    }
-}
-
-/// A Rune colour (linear light) as a syntect colour (sRGB bytes, straight alpha).
-fn to_syntect(c: Color) -> syntect::highlighting::Color {
-    let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
-    syntect::highlighting::Color {
-        r: byte(srgb_encode(c.r)),
-        g: byte(srgb_encode(c.g)),
-        b: byte(srgb_encode(c.b)),
-        a: byte(c.a),
     }
 }
 
