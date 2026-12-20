@@ -5,7 +5,7 @@ use std::time::Duration;
 use rune::{Cx, El, KeyEvent, ScrollSpec, TextEdit, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant, Markdown, TextArea};
 use strata_components::code_view::highlight::{
-    CodeBlocks, CodeDoc, Highlighter, LineEdit, Mode as DocMode, Source,
+    CodeBlocks, CodeDoc, Highlighter, LineEdit, Mode as DocMode, Source, Theme,
 };
 use strata_kit::look::Look;
 
@@ -79,7 +79,7 @@ pub struct Live {
 
 impl Live {
     fn new(look: &Look, script: &str, wait: bool) -> Live {
-        let highlighter = Highlighter::new(look.syntax);
+        let highlighter = Highlighter::new(Theme::new(look.syntax, look.syntax_extra.preprocessor));
         let mut blocks = highlighter.blocks();
         let mut doc = highlighter.open(
             Source::new(script)
@@ -262,7 +262,8 @@ pub fn poll(g: &mut Gallery, _t: f64, _tx: &mut Tx) -> bool {
         live.waker = true;
     }
     if live.syntax != SyntaxKey::of(&g.look) {
-        live.highlighter.set_theme(g.look.syntax);
+        live.highlighter
+            .set_theme(Theme::new(g.look.syntax, g.look.syntax_extra.preprocessor));
         live.syntax = SyntaxKey::of(&g.look);
     }
     changed |= live.blocks.poll();

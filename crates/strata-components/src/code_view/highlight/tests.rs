@@ -7,7 +7,8 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::Duration;
 
 use rune::{Color, Span};
-use rune_kit::syntax::{Highlight, LineStatus, Paint, SessionConfig, SyntaxSession, SyntaxTheme};
+use rune_highlights::{HighlightSession, LineStatus, SessionConfig};
+use rune_kit::syntax::{Highlight, Paint};
 use strata_kit::look::Look;
 
 use super::detect::detect;
@@ -25,11 +26,14 @@ fn head(name: &str, n: usize) -> String {
         .take(n)
         .collect()
 }
-pub(super) fn light() -> SyntaxTheme {
-    Look::fallback(false).syntax
+fn theme_of(look: &Look) -> Theme {
+    Theme::new(look.syntax, look.syntax_extra.preprocessor)
 }
-fn dark() -> SyntaxTheme {
-    Look::fallback(true).syntax
+pub(super) fn light() -> Theme {
+    theme_of(&Look::fallback(false))
+}
+fn dark() -> Theme {
+    theme_of(&Look::fallback(true))
 }
 
 type Runs = Vec<(Range<usize>, Color)>;
@@ -37,29 +41,31 @@ type Runs = Vec<(Range<usize>, Color)>;
 pub(super) fn reference(
     text: &str,
     lang: Option<&str>,
-    theme: &SyntaxTheme,
+    theme: &Theme,
     long_line: usize,
 ) -> Vec<Runs> {
     let config = SessionConfig::default().with_max_line_bytes(Some(long_line));
-    let mut session = SyntaxSession::with_config(lang, &super::engine::lexed(text), config);
+    let mut session = HighlightSession::with_config(
+        super::engine::resolve_lang(lang),
+        &super::engine::lexed(text),
+        config,
+    );
     session.flush();
     let colors = palette(theme);
     let lines = Lines::new(text.into());
     (0..lines.len())
         .map(|i| {
-            let mut highlights = Vec::new();
+            let mut tokens = Vec::new();
             if matches!(
-                session.line_highlights_into(i, &mut highlights),
+                session.line_tokens_into(i, &mut tokens),
                 None | Some(LineStatus::Plain)
             ) {
                 return Vec::new();
             }
             let mut runs: Runs = Vec::new();
-            for (range, paint) in &highlights {
-                let Paint::Kind(kind) = paint else {
-                    continue;
-                };
-                let Some(Some(color)) = class_of(*kind).and_then(|c| colors.get(c as usize)) else {
+            for (range, token) in &tokens {
+                let Some(Some(color)) = class_of(*token).and_then(|c| colors.get(c as usize))
+                else {
                     continue;
                 };
                 match runs.last_mut() {
@@ -91,7 +97,7 @@ struct Pump {
     blocks_asked: usize,
 }
 impl Pump {
-    fn new(theme: SyntaxTheme) -> Self {
+    fn new(theme: Theme) -> Self {
         let (tx, rx) = mpsc::channel();
         Self {
             worker: Worker::new(theme, Options::default(), Arc::default()),
@@ -106,7 +112,7 @@ impl Pump {
     fn blocks(&self) -> CodeBlocks {
         CodeBlocks::new(Some(self.tx.clone()))
     }
-    fn set_theme(&self, theme: SyntaxTheme) {
+    fn set_theme(&self, theme: Theme) {
         self.tx.send(Request::SetTheme(Box::new(theme))).unwrap();
     }
     fn requests(&mut self) {
@@ -156,7 +162,7 @@ fn hl_runs(h: &[Highlight]) -> Runs {
         })
         .collect()
 }
-fn block_ref(lang: &str, code: &str, theme: &SyntaxTheme) -> Runs {
+fn block_ref(lang: &str, code: &str, theme: &Theme) -> Runs {
     let lines = Lines::new(code.into());
     reference(code, super::detect::by_token(lang), theme, LONG_LINE)
         .into_iter()
@@ -552,4 +558,55 @@ end
     assert_eq!(kw_type, kw_export);
     assert_eq!(ty_counter, ty_number);
     assert_ne!(kw_type, ty_counter);
+}
+
+#[test]
+fn short_editable_document_settles_after_edit() {
+    let before = "echo one\necho two\n";
+    let after = "echo one\nprintf two\n";
+    for name in ["s.sh", "notes.txt"] {
+        let mut pump = Pump::new(light());
+        let mut doc = pump.open(Source::new(before).file_name(name).mode(Mode::Editable));
+        let _ = all_lines(&mut pump, &mut doc);
+        doc.edit(after.into(), LineEdit::diff(before, after), 0..2);
+        pump.run();
+        doc.poll();
+        assert_eq!(doc.provisional_from(), None, "{name}");
+        assert!(
+            (0..doc.line_count()).all(|i| !doc.is_provisional(i)),
+            "{name}"
+        );
+        assert_eq!(
+            all_lines(&mut pump, &mut doc),
+            reference(after, syntax_for(name, after), &light(), LONG_LINE),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn preprocessor_tokens_keep_their_theme_colour() {
+    let custom = strata_kit::theme::parse_custom(
+        "pink",
+        "name = \"Pink\"\nbackground = \"#0c1a2b\"\nsurface = \"#122438\"\ntext = \"#c9deed\"\naccent = \"#4fd6ff\"\nmuted = \"#1e3a52\"\nhighlight = \"#244d68\"\nborder = \"#315b75\"\ndim_text = \"#6f8da3\"\nsyntax_preprocessor = \"#ff0080\"\n",
+    )
+    .unwrap();
+    let look = custom.look();
+    let expected = look.syntax_extra.preprocessor;
+    assert_ne!(
+        expected,
+        look.syntax.color(rune_kit::syntax::Syntax::Keyword)
+    );
+    let theme = Theme::new(look.syntax, expected);
+    let mut pump = Pump::new(theme);
+    let mut doc =
+        pump.open(Source::new("#include <stdio.h>\nint main(void) {}\n").file_name("main.c"));
+    let lines = all_lines(&mut pump, &mut doc);
+    assert!(
+        lines[0]
+            .iter()
+            .any(|(range, color)| range.start == 0 && *color == expected),
+        "preprocessor token not coloured: {:?}",
+        lines[0]
+    );
 }

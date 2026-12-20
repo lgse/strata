@@ -6,11 +6,9 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::mpsc::{Receiver, Sender, TryRecvError};
 use std::sync::{Arc, Mutex};
 
-use rune::Waker;
-use rune_kit::syntax::SyntaxTheme;
-
 use super::engine::{Engine, OpenArgs, Reply};
-use super::{LineEdit, Options};
+use super::{LineEdit, Options, Theme};
+use rune::Waker;
 
 /// What the UI side asks the highlighter thread.
 pub(crate) enum Request {
@@ -52,7 +50,7 @@ pub(crate) enum Request {
     Close {
         id: u64,
     },
-    SetTheme(Box<SyntaxTheme>),
+    SetTheme(Box<Theme>),
 }
 
 /// The waker the thread calls after sending replies, settable after the thread starts.
@@ -66,7 +64,7 @@ pub(crate) struct Worker {
 }
 
 impl Worker {
-    pub(crate) fn new(theme: SyntaxTheme, opts: Options, waker: WakerSlot) -> Worker {
+    pub(crate) fn new(theme: Theme, opts: Options, waker: WakerSlot) -> Worker {
         Worker {
             engine: Engine::new(theme, opts),
             replies: HashMap::new(),

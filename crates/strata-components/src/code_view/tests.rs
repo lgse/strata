@@ -12,7 +12,7 @@ use strata_kit::look::Look;
 use super::copy::locate;
 use super::editor::{indent, newline, outdent};
 use super::find::Found;
-use super::highlight::Highlighter;
+use super::highlight::{Highlighter, Theme};
 use super::rows::{CHUNK, Rows, columns_of};
 use super::state::{CodeState, Request};
 use super::{CodeEditor, CodeIntent, CodeView, EditorState};
@@ -436,7 +436,7 @@ fn code_view_selection_leave_divider_scrollbar_a11y_sticky_gutter_and_editor() {
         look: Look,
     }
     let look = Look::fallback(true);
-    let hl = Highlighter::new(look.syntax);
+    let hl = Highlighter::new(Theme::new(look.syntax, look.syntax_extra.preprocessor));
     let mut script = format!("#!/usr/bin/env bash\necho \"{}\"", "x".repeat(120));
     for i in 0..40 {
         script.push_str(&format!("\necho line_{i}"));

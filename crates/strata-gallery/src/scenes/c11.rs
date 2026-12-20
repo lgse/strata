@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use rune::{Cx, El, KeyEvent, Pixels, Tx, col, el, text};
-use strata_components::code_view::highlight::{CodeBlocks, Highlighter};
+use strata_components::code_view::highlight::{CodeBlocks, Highlighter, Theme};
 use strata_components::document_view::{
     Cell, Document, DocumentIntent, DocumentState, DocumentView, ListChildKind, Media, MediaState,
     Span, SpanStyle, Unit, UnitKind,
@@ -47,7 +47,7 @@ pub struct Live {
 
 impl Live {
     fn new(look: &Look, wait: bool) -> Live {
-        let highlighter = Highlighter::new(look.syntax);
+        let highlighter = Highlighter::new(Theme::new(look.syntax, look.syntax_extra.preprocessor));
         let mut blocks = highlighter.blocks();
         if wait {
             blocks.wait_on_miss(Some(GOLDEN_WAIT));
@@ -614,7 +614,8 @@ pub fn poll(g: &mut Gallery, t: f64, tx: &mut Tx) -> bool {
         live.waker = true;
     }
     if live.syntax != SyntaxKey::of(&g.look) {
-        live.highlighter.set_theme(g.look.syntax);
+        live.highlighter
+            .set_theme(Theme::new(g.look.syntax, g.look.syntax_extra.preprocessor));
         live.syntax = SyntaxKey::of(&g.look);
     }
     changed |= live.blocks.poll();

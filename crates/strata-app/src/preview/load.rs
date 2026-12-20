@@ -11,7 +11,7 @@ use std::{
 
 use rune::Tx;
 use strata_components::{
-    code_view::highlight::{CodeBlocks, Highlighter},
+    code_view::highlight::{CodeBlocks, Highlighter, Theme},
     preview_drawer::{DocumentView, HeaderInfo, HostedPreview},
     viewers::archive::PromptState,
 };
@@ -78,7 +78,7 @@ fn shared_highlighter(look: &Look, waiter: &Rc<Later<App>>) -> Highlighter {
         if let Some(existing) = slot.as_ref() {
             return existing.clone();
         }
-        let highlighter = Highlighter::new(look.syntax);
+        let highlighter = Highlighter::new(Theme::new(look.syntax, look.syntax_extra.preprocessor));
         highlighter.set_waker(Arc::new(|| {
             glib::MainContext::default().invoke(notify_highlight_waiters);
         }));
@@ -233,7 +233,7 @@ impl Loader {
         }
         self.last_editor = Some(current);
         if let Some(highlighter) = &self.highlighter {
-            highlighter.set_theme(look.syntax);
+            highlighter.set_theme(Theme::new(look.syntax, look.syntax_extra.preprocessor));
         }
     }
 

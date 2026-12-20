@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: MIT
 
-//! Token classes: Rune's syntax kinds, by index, and their colours under a theme.
+//! Token classes: Rune's syntax kinds, by index, plus preprocessor tokens, and their colours.
 
 use rune::Color;
-use rune_kit::syntax::{Syntax, SyntaxTheme};
+use rune_highlights::Token;
+use rune_kit::syntax::{Syntax, kind};
 
-/// A token's class: its kind's index in [`KINDS`].
+use super::Theme;
+
+/// A token's class: its kind's index in [`KINDS`], or [`PREPROCESSOR`].
 pub(crate) type Class = u32;
 
 /// Rune's kinds in class order. `Syntax` is non-exhaustive: a kind missing here draws in the
@@ -30,11 +33,23 @@ const KINDS: [Syntax; 17] = [
     Syntax::Variable,
 ];
 
-pub(crate) fn class_of(kind: Syntax) -> Option<Class> {
+/// Rune maps preprocessor tokens to [`Syntax::Keyword`]; Strata keeps their own colour.
+pub(crate) const PREPROCESSOR: Class = KINDS.len() as Class;
+
+pub(crate) fn class_of(token: Token) -> Option<Class> {
+    let name = token.name();
+    if name == "preproc" || name.starts_with("preproc.") {
+        return Some(PREPROCESSOR);
+    }
+    let kind = kind(token)?;
     KINDS.iter().position(|&k| k == kind).map(|i| i as Class)
 }
 
 /// Every class's colour under `theme`.
-pub(crate) fn palette(theme: &SyntaxTheme) -> Vec<Option<Color>> {
-    KINDS.iter().map(|&k| Some(theme.color(k))).collect()
+pub(crate) fn palette(theme: &Theme) -> Vec<Option<Color>> {
+    KINDS
+        .iter()
+        .map(|&k| Some(theme.syntax.color(k)))
+        .chain(std::iter::once(Some(theme.preprocessor)))
+        .collect()
 }

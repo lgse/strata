@@ -2,7 +2,10 @@
 
 use rune::Pixels;
 use strata_components::{
-    code_view::{CodeState, highlight::Highlighter},
+    code_view::{
+        CodeState,
+        highlight::{Highlighter, Theme},
+    },
     document_view::MediaState,
     preview_drawer::DocumentView,
 };
@@ -84,7 +87,7 @@ fn mixed_doc(
         wrap: Some(true),
         source_available: true,
         document_path: None,
-        blocks: Highlighter::new(look.syntax).blocks(),
+        blocks: Highlighter::new(Theme::new(look.syntax, look.syntax_extra.preprocessor)).blocks(),
         later,
         image_cache: None,
         palette: diagram_palette(look),

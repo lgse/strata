@@ -59,6 +59,22 @@ impl Default for Options {
     }
 }
 
+/// The colours a highlighter draws with.
+#[derive(Clone, Copy, Debug, PartialEq, Hash)]
+pub struct Theme {
+    pub syntax: SyntaxTheme,
+    pub preprocessor: Color,
+}
+
+impl Theme {
+    pub fn new(syntax: SyntaxTheme, preprocessor: Color) -> Theme {
+        Theme {
+            syntax,
+            preprocessor,
+        }
+    }
+}
+
 /// How a text is kept on the highlighter thread.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Mode {
@@ -147,7 +163,7 @@ pub struct Highlighter {
 
 struct Inner {
     opts: Options,
-    theme: Mutex<SyntaxTheme>,
+    theme: Mutex<Theme>,
     waker: WakerSlot,
     thread: Mutex<Thread>,
 }
@@ -161,11 +177,11 @@ struct Thread {
 }
 
 impl Highlighter {
-    pub fn new(theme: SyntaxTheme) -> Highlighter {
+    pub fn new(theme: Theme) -> Highlighter {
         Highlighter::with_options(theme, Options::default())
     }
 
-    pub fn with_options(theme: SyntaxTheme, opts: Options) -> Highlighter {
+    pub fn with_options(theme: Theme, opts: Options) -> Highlighter {
         Highlighter {
             inner: Arc::new(Inner {
                 opts,
@@ -180,7 +196,7 @@ impl Highlighter {
         *lock(&self.inner.waker) = Some(waker);
     }
 
-    pub fn set_theme(&self, theme: SyntaxTheme) {
+    pub fn set_theme(&self, theme: Theme) {
         *lock(&self.inner.theme) = theme;
         let tx = lock(&self.inner.thread).tx.clone();
         if let Some(tx) = tx {

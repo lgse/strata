@@ -19,7 +19,7 @@ use strata_kit::look::Look;
 use super::find::match_ranges;
 use super::shown::{Shown, math_inserts};
 use super::*;
-use crate::code_view::highlight::{CodeBlocks, Highlighter};
+use crate::code_view::highlight::{CodeBlocks, Highlighter, Theme};
 use crate::preview_drawer::{FindStatus, HostedPreview};
 
 const DT: f64 = 1.0 / 60.0;
@@ -436,7 +436,8 @@ fn links_find_copy_buttons_viewport_highlighting_and_position_scrollbar() {
             }
         })
         .collect();
-    let hl = Highlighter::new(Look::fallback(false).syntax);
+    let look = Look::fallback(false);
+    let hl = Highlighter::new(Theme::new(look.syntax, look.syntax_extra.preprocessor));
     let blocks = hl.blocks();
     let mut rt = runtime_sized(doc(units), Some(blocks.clone()), (700.0, 500.0), false);
     let asked = blocks.entry_count();

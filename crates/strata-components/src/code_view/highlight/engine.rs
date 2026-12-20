@@ -7,13 +7,13 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 
 use rune::Color;
-use rune_kit::syntax::{
-    Highlight, LineStatus, Paint, SessionConfig, StepBudget, SyntaxSession, SyntaxTheme,
+use rune_highlights::{
+    HighlightSession, Lang, LineStatus, SessionConfig, StepBudget, Token as LexToken,
 };
 
 use super::detect;
 use super::palette::{Class, class_of, palette};
-use super::{LineEdit, Mode, Options};
+use super::{LineEdit, Mode, Options, Theme};
 
 /// A run of a line: its byte range within the line's content (no line break) and its class.
 pub(crate) type Token = (u32, u32, Class);
@@ -93,15 +93,17 @@ pub(super) fn lexed(text: &str) -> Cow<'_, str> {
     )
 }
 
-/// `highlights` as the UI's tokens, shifted by `at` bytes.
-fn tokens_of(highlights: &[Highlight], at: u32) -> LineTokens {
-    highlights
+/// The language `lang` names, or plain text; unknown code tags use Rune's generic lexer.
+pub(super) fn resolve_lang(lang: Option<&str>) -> Lang {
+    lang.map_or(Lang::PLAIN, Lang::from_name_or_auto)
+}
+
+/// `tokens` as the UI's classes, shifted by `at` bytes.
+fn tokens_of(tokens: &[(Range<usize>, LexToken)], at: u32) -> LineTokens {
+    tokens
         .iter()
-        .filter_map(|(range, paint)| {
-            let Paint::Kind(kind) = paint else {
-                return None;
-            };
-            let class = class_of(*kind)?;
+        .filter_map(|(range, token)| {
+            let class = class_of(*token)?;
             Some((range.start as u32 + at, range.end as u32 + at, class))
         })
         .collect()
@@ -110,7 +112,7 @@ fn tokens_of(highlights: &[Highlight], at: u32) -> LineTokens {
 /// One open text.
 pub(crate) struct Doc {
     lines: Lines,
-    session: SyntaxSession,
+    session: HighlightSession,
     editable: bool,
     generation: u64,
     /// A show request not yet served.
@@ -124,7 +126,7 @@ pub(crate) struct Doc {
     seq: u64,
     idle_owed: bool,
     outbox: Vec<Reply>,
-    scratch: Vec<Highlight>,
+    scratch: Vec<(Range<usize>, LexToken)>,
     /// Lines parsed, for tests.
     pub(crate) parsed: u64,
 }
@@ -135,12 +137,15 @@ impl Doc {
     }
 
     fn has_work(&self) -> bool {
-        self.show.is_some() || self.foreground.is_some() || self.session.is_pending()
+        self.show.is_some()
+            || self.foreground.is_some()
+            || self.provisional
+            || self.session.is_pending()
     }
 
     /// Line `line`'s tokens, as the UI's classes.
     fn tokens(&mut self, line: usize) -> LineTokens {
-        match self.session.line_highlights_into(line, &mut self.scratch) {
+        match self.session.line_tokens_into(line, &mut self.scratch) {
             None | Some(LineStatus::Plain) => Box::default(),
             Some(_) => tokens_of(&self.scratch, 0),
         }
@@ -288,7 +293,7 @@ pub(crate) struct OpenArgs {
 pub(crate) struct Engine {
     /// False when Rune's lexers are unavailable: everything answers plain at once.
     available: bool,
-    theme: SyntaxTheme,
+    theme: Theme,
     opts: Options,
     docs: HashMap<u64, Doc>,
     pools: HashMap<u64, Pool>,
@@ -300,7 +305,7 @@ pub(crate) struct Engine {
 }
 
 impl Engine {
-    pub(crate) fn new(theme: SyntaxTheme, opts: Options) -> Engine {
+    pub(crate) fn new(theme: Theme, opts: Options) -> Engine {
         Engine {
             available: true,
             theme,
@@ -314,7 +319,7 @@ impl Engine {
     }
 
     #[cfg(test)]
-    pub(crate) fn unavailable(theme: SyntaxTheme, opts: Options) -> Engine {
+    pub(crate) fn unavailable(theme: Theme, opts: Options) -> Engine {
         Engine {
             available: false,
             ..Engine::new(theme, opts)
@@ -335,7 +340,7 @@ impl Engine {
                     args.file_name.as_deref(),
                     &args.text,
                 );
-                SyntaxSession::with_config(lang, &lexed(&args.text), cfg)
+                HighlightSession::with_config(resolve_lang(lang), &lexed(&args.text), cfg)
             }))
             .ok()
         } else {
@@ -362,7 +367,7 @@ impl Engine {
             scratch: Vec::new(),
             parsed: 0,
         };
-        let syntax = doc.session.lang_name().to_owned();
+        let syntax = doc.session.lang().name().to_owned();
         doc.outbox.push(Reply::Opened { syntax });
         doc.outbox.push(Reply::Palette {
             from: 0,
@@ -446,7 +451,7 @@ impl Engine {
     }
 
     /// Re-colours every document and pool, with no re-lex.
-    pub(crate) fn set_theme(&mut self, theme: SyntaxTheme) {
+    pub(crate) fn set_theme(&mut self, theme: Theme) {
         self.theme = theme;
         for doc in self.docs.values_mut() {
             doc.outbox.push(Reply::Palette {
@@ -527,13 +532,14 @@ impl Engine {
             return;
         };
         let tokens = catch_unwind(AssertUnwindSafe(|| {
-            let mut session = SyntaxSession::with_config(Some(job.lang), &lexed(&job.code), cfg);
+            let mut session =
+                HighlightSession::with_config(resolve_lang(Some(job.lang)), &lexed(&job.code), cfg);
             session.flush();
             let lines = Lines::new(job.code.clone());
             let mut scratch = Vec::new();
             let mut tokens = Vec::new();
             for line in 0..lines.len() {
-                match session.line_highlights_into(line, &mut scratch) {
+                match session.line_tokens_into(line, &mut scratch) {
                     None | Some(LineStatus::Plain) => {}
                     Some(_) => {
                         let at = lines.start(line) as u32;
