@@ -6,13 +6,13 @@ use gio::prelude::*;
 use strata_components::contract::EntryId;
 use strata_core::{
     i18n::{file_size, tr},
-    model::{Location, MetadataValue},
+    model::{FileEntry, Location, MetadataValue},
 };
 use strata_fs::adapters::{
     directory_summary::summarize_directory, gio_file_for_location, query_file_entry,
 };
 
-use super::{Shelf, add, take_out};
+use super::{Item, Shelf, add, plain_file, take_out};
 use crate::{App, slots::Later, transfer};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -167,7 +167,7 @@ async fn probe(location: &Location) -> Probe {
     }
 }
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(super) struct Size {
     bytes: u64,
     pub(super) incomplete: bool,
@@ -270,25 +270,28 @@ pub(super) fn add_queried(shelf: &mut Shelf, locations: Vec<Location>) {
     let generation = shelf.add_generation;
     let later = shelf.later.downgrade();
     let handle = glib::MainContext::default().spawn_local(async move {
-        let mut entries = Vec::with_capacity(locations.len());
-        for location in locations {
-            if let Ok(entry) = query_file_entry(location).await {
-                entries.push(entry);
-            }
-        }
-        if !entries.is_empty()
-            && let Some(later) = later.upgrade()
-        {
-            later.then(move |app, _| {
-                app.shelf.prune_pending_adds();
-                if generation != app.shelf.add_generation {
-                    return false;
-                }
-                add(app, entries).added > 0
-            });
+        let entries = query_entries(locations).await;
+        if let Some(later) = later.upgrade().filter(|_| !entries.is_empty()) {
+            later.then(move |app, _| add_queried_entries(app, generation, entries));
         }
     });
     shelf.pending_adds.push(handle);
+}
+
+async fn query_entries(locations: Vec<Location>) -> Vec<FileEntry> {
+    let mut entries = Vec::with_capacity(locations.len());
+    for location in locations {
+        if let Ok(entry) = query_file_entry(location).await {
+            entries.push(entry);
+        }
+    }
+    entries
+}
+
+/// Adds what a lookup found, unless the shelf was emptied since it began.
+fn add_queried_entries(app: &mut App, generation: u64, entries: Vec<FileEntry>) -> bool {
+    app.shelf.prune_pending_adds();
+    generation == app.shelf.add_generation && add(app, entries).added > 0
 }
 
 struct VerifyTarget {
@@ -340,20 +343,12 @@ fn apply_verification(
     checked: Vec<Verified>,
     on_ready: impl FnOnce(&mut App, Vec<Location>),
 ) -> bool {
-    let mut stale_ids = Vec::new();
-    let mut valid = Vec::new();
-    for entry in checked {
-        if entry.stale {
-            stale_ids.push(entry.id);
-            continue;
-        }
-        if let Some(item) = app.shelf.items.iter_mut().find(|item| item.id == entry.id) {
-            if item.identity.is_none() {
-                item.identity = entry.identity;
-            }
-            valid.push(entry.location);
-        }
-    }
+    let (stale, fresh): (Vec<_>, Vec<_>) = checked.into_iter().partition(|entry| entry.stale);
+    let stale_ids: Vec<EntryId> = stale.iter().map(|entry| entry.id).collect();
+    let valid: Vec<Location> = fresh
+        .into_iter()
+        .filter_map(|entry| app.shelf.confirm(entry))
+        .collect();
     let removed = !stale_ids.is_empty() && take_out(app, &stale_ids) > 0;
     let started = !valid.is_empty();
     if started {
@@ -483,23 +478,10 @@ fn apply_measurements(app: &mut App, generation: u64, measured: Vec<(EntryId, Me
     for (id, result) in measured {
         if result.missing {
             missing.push(id);
-            continue;
-        }
-        let Some(item) = shelf.items.iter_mut().find(|item| item.id == id) else {
-            continue;
-        };
-        if let Some(size) = result.size {
-            item.size = Some(size);
-            if !item.folder && !item.entry.is_symbolic_link() && !size.incomplete {
-                item.entry.size = MetadataValue::Known(size.bytes());
-            }
+        } else if let Some(item) = shelf.items.iter_mut().find(|item| item.id == id)
+            && let Some(size) = item.take_measurement(result)
+        {
             shelf.total.include(size);
-        }
-        if item.identity.is_none() {
-            item.identity = result.identity;
-        }
-        if let Some(count) = result.children {
-            item.entry.child_count = MetadataValue::Known(count);
         }
     }
     shelf.measurement = None;
@@ -508,6 +490,32 @@ fn apply_measurements(app: &mut App, generation: u64, measured: Vec<(EntryId, Me
         take_out(app, &missing);
     }
     true
+}
+
+impl Shelf {
+    /// Where the verified `entry` is while it is still on the shelf. An item staged without an
+    /// identity takes the one just read.
+    fn confirm(&mut self, entry: Verified) -> Option<Location> {
+        let item = self.items.iter_mut().find(|item| item.id == entry.id)?;
+        item.identity = item.identity.take().or(entry.identity);
+        Some(entry.location)
+    }
+}
+
+impl Item {
+    /// Records what measuring found, and answers the size it adds to the total.
+    fn take_measurement(&mut self, result: Measured) -> Option<Size> {
+        self.identity = self.identity.take().or(result.identity);
+        if let Some(count) = result.children {
+            self.entry.child_count = MetadataValue::Known(count);
+        }
+        let size = result.size?;
+        self.size = Some(size);
+        if plain_file(&self.entry) && !size.incomplete {
+            self.entry.size = MetadataValue::Known(size.bytes());
+        }
+        Some(size)
+    }
 }
 
 impl Drop for Shelf {

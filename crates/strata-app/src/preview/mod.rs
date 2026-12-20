@@ -43,6 +43,7 @@ pub(crate) use follow::{
     clear_press_opening, dismiss_for_blank_press, follow_active_column, follow_filter_close,
     follow_filter_pick, follow_reclick, note_click_opening, note_press_opening,
 };
+pub(crate) use keys::is_plain_letter_with_type_to_search;
 pub(crate) use layout::draws_divider;
 use load::Loader;
 use operations::ensure_operations_watch;

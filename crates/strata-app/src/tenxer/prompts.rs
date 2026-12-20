@@ -48,6 +48,16 @@ impl State {
         self.filter_descent = None;
     }
 
+    fn forget_targets(&mut self, kind: PromptKind) {
+        if kind == PromptKind::Rename {
+            self.rename_target = None;
+        }
+        if kind.picks_folder() {
+            self.destination_targets.clear();
+            self.destination_from_shelf = false;
+        }
+    }
+
     pub(crate) fn reset_all(&mut self) {
         self.rename_target = None;
         self.destination_targets.clear();
@@ -430,14 +440,9 @@ fn on_submit(app: &mut App, args: folder::SubmitArgs, tx: &mut Tx) {
 fn on_dismissed(app: &mut App, kind: PromptKind, (text, by): (String, By), tx: &mut Tx) {
     app.tenxer.prompt_state.completing.cancel();
     app.tenxer.prompt_state.filter_descent = None;
+    // A prompt that replaces this one has already set its own targets.
     if by != By::Replaced {
-        if kind == PromptKind::Rename {
-            app.tenxer.prompt_state.rename_target = None;
-        }
-        if kind.picks_folder() {
-            app.tenxer.prompt_state.destination_targets.clear();
-            app.tenxer.prompt_state.destination_from_shelf = false;
-        }
+        app.tenxer.prompt_state.forget_targets(kind);
     }
     if by != By::Escape {
         return;

@@ -9,13 +9,14 @@
 mod drawer;
 mod keys;
 mod measure;
+mod overlap;
 #[cfg(test)]
 mod tests;
 
 use std::{
     cell::RefCell,
     collections::{HashMap, HashSet},
-    path::{Path, PathBuf},
+    path::PathBuf,
     rc::Rc,
 };
 
@@ -31,10 +32,12 @@ use strata_core::{
     model::{FileEntry, Location, MetadataValue},
 };
 use strata_desktop::keys::{
-    Active, KeyPress, Map, Modifiers,
+    KeyPress, Map, Modifiers,
     bindings::{ADD_TO_SHELF, ESCAPE, ESCAPE_ANY_SHIFT, LEFT, MOVE_TO_TRASH, OPEN_SHELF},
 };
 use strata_fs::app::{Browser, BrowserEvent};
+
+use overlap::{Canonical, LocationSet};
 
 use crate::{
     App,
@@ -120,29 +123,25 @@ impl Item {
     /// A regular file takes its size from the listing's refreshed `entry`; an unknown one clears
     /// it for the drawer to measure. Answers whether anything changed.
     fn apply_listed_size(&mut self, entry: &FileEntry) -> bool {
-        if self.folder
-            || self.entry.is_symbolic_link()
-            || entry.is_directory()
-            || entry.is_symbolic_link()
-        {
+        if !plain_file(&self.entry) || !plain_file(entry) {
             return false;
         }
-        let MetadataValue::Known(bytes) = entry.size else {
-            let cleared_size = self.size.take().is_some();
-            let cleared_entry = std::mem::replace(&mut self.entry.size, MetadataValue::Unknown)
-                != MetadataValue::Unknown;
-            return cleared_size || cleared_entry;
+        let size = match entry.size {
+            MetadataValue::Known(bytes) => Some(measure::Size::known(bytes)),
+            _ => None,
         };
-        let differs = self
-            .size
-            .is_none_or(|size| size.bytes() != bytes || size.incomplete)
-            || self.entry.size != MetadataValue::Known(bytes);
-        if differs {
-            self.size = Some(measure::Size::known(bytes));
-            self.entry.size = MetadataValue::Known(bytes);
-        }
-        differs
+        let listed = size.map_or(MetadataValue::Unknown, |size| {
+            MetadataValue::Known(size.bytes())
+        });
+        let changed = self.size != size || self.entry.size != listed;
+        self.size = size;
+        self.entry.size = listed;
+        changed
     }
+}
+
+fn plain_file(entry: &FileEntry) -> bool {
+    !entry.is_directory() && !entry.is_symbolic_link()
 }
 
 /// What adding entries did.
@@ -252,11 +251,9 @@ fn in_shelf(_: &App, at: &Situation) -> bool {
 }
 
 fn leave_command(app: &mut App, call: &Call<'_>, tx: &mut Tx) -> Outcome {
-    if let Some(press) = call.press
-        && shell::live_keys(app).type_to_search_active()
-        && press
-            .text()
-            .is_some_and(|ch| !ch.is_whitespace() && !ch.is_control())
+    if call
+        .press
+        .is_some_and(|press| crate::preview::is_plain_letter_with_type_to_search(app, press))
     {
         return Outcome::Declined;
     }
@@ -694,97 +691,4 @@ fn refresh_from_listing(app: &mut App, depth: usize, folder: &Location) -> bool 
         return false;
     };
     app.shelf.apply_listing_updates(updates)
-}
-
-/// Locations as given, and as `Canonical` resolves them, so a path through a symlinked folder
-/// meets the real one.
-#[derive(Clone)]
-struct LocationSet {
-    locations: HashSet<Location>,
-    paths: HashSet<PathBuf>,
-}
-
-impl LocationSet {
-    fn from_items<'a>(items: impl Iterator<Item = &'a Item>) -> Self {
-        let mut locations = HashSet::new();
-        let mut paths = HashSet::new();
-        for item in items {
-            locations.insert(item.entry.location.clone());
-            if let Some(path) = &item.canonical {
-                paths.insert(path.clone());
-            }
-        }
-        Self { locations, paths }
-    }
-
-    fn from_locations(raw: &[Location]) -> Self {
-        let mut canonical = Canonical::default();
-        let mut locations = HashSet::new();
-        let mut paths = HashSet::new();
-        for location in raw {
-            locations.insert(location.clone());
-            if let Some(path) = canonical.of(location) {
-                paths.insert(path);
-            }
-        }
-        Self { locations, paths }
-    }
-
-    fn is_empty(&self) -> bool {
-        self.locations.is_empty() && self.paths.is_empty()
-    }
-
-    fn contains(&self, location: &Location, canonical: Option<&Path>) -> bool {
-        self.locations.contains(location) || canonical.is_some_and(|path| self.paths.contains(path))
-    }
-
-    fn covers(&self, location: &Location, canonical: Option<&Path>) -> bool {
-        has_ancestor(location, &self.locations)
-            || canonical.is_some_and(|path| has_path_ancestor(path, &self.paths))
-    }
-
-    fn insert(&mut self, location: &Location, canonical: Option<&Path>) -> bool {
-        if self.contains(location, canonical) {
-            return false;
-        }
-        self.locations.insert(location.clone());
-        if let Some(path) = canonical {
-            self.paths.insert(path.to_path_buf());
-        }
-        true
-    }
-}
-
-/// Native paths with their parent folder resolved: a path through a symlinked folder becomes
-/// the real one, while a staged symlink stays itself. Each folder is resolved once, since a
-/// drag over the shelf asks again on every move.
-#[derive(Default)]
-struct Canonical(HashMap<PathBuf, Option<PathBuf>>);
-
-impl Canonical {
-    fn of(&mut self, location: &Location) -> Option<PathBuf> {
-        let path = location.native_path()?;
-        let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
-            return std::fs::canonicalize(path).ok();
-        };
-        self.0
-            .entry(parent.to_path_buf())
-            .or_insert_with(|| std::fs::canonicalize(parent).ok())
-            .as_ref()
-            .map(|parent| parent.join(name))
-    }
-}
-
-fn has_ancestor(location: &Location, candidates: &HashSet<Location>) -> bool {
-    !candidates.is_empty()
-        && std::iter::successors(location.parent(), Location::parent)
-            .any(|parent| candidates.contains(&parent))
-}
-
-fn has_path_ancestor(path: &Path, candidates: &HashSet<PathBuf>) -> bool {
-    !candidates.is_empty()
-        && path
-            .ancestors()
-            .skip(1)
-            .any(|parent| candidates.contains(parent))
 }

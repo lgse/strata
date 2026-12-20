@@ -368,7 +368,7 @@ fn preview_context_row(app: &mut App, depth: usize, id: EntryId, tx: &mut Tx) ->
     Outcome::Ran
 }
 
-fn is_plain_letter_with_type_to_search(app: &App, press: &KeyPress) -> bool {
+pub(crate) fn is_plain_letter_with_type_to_search(app: &App, press: &KeyPress) -> bool {
     shell::live_keys(app).type_to_search_active()
         && press
             .text()
