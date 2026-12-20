@@ -110,6 +110,7 @@ impl StallingMount {
             message: msg.into(),
             refused: false,
             denied: false,
+            not_mounted: false,
         });
     }
     fn finish_disk(&self) -> LoadHandle {
@@ -152,6 +153,7 @@ impl FileSource for StallingMount {
                 message: "Mount failed".into(),
                 refused: false,
                 denied: false,
+                not_mounted: false,
             });
             return LoadHandle::new(|| {});
         }

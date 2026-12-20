@@ -267,14 +267,23 @@ pub(crate) fn confirms_focused(app: &mut App, tx: &mut Tx) -> bool {
     if !app.browser.is_chooser_mode() {
         return false;
     }
-    let entry = if filter::targets::selected(app).is_some() {
-        filter::targets::under_cursor(app).map(|(_, entry)| entry)
+    let (depth, entry) = if filter::targets::selected(app).is_some() {
+        let Some((depth, entry)) = filter::targets::under_cursor(app) else {
+            return false;
+        };
+        (Some(depth), entry)
     } else {
-        app.browser.focused_entry()
+        let Some(entry) = app.browser.focused_entry() else {
+            return false;
+        };
+        (app.browser.active_depth(), entry)
     };
-    let Some(entry) = entry.filter(|entry| !entry.is_directory()) else {
+    if entry.is_directory() {
         return false;
-    };
+    }
+    if crate::remote_status::refuse(app, depth, &[]) {
+        return true;
+    }
     accept::confirm_file(app, &entry, tx);
     true
 }
@@ -324,6 +333,9 @@ pub(crate) fn confirm_key_activation(
     };
     if entry.is_directory() {
         return false;
+    }
+    if crate::remote_status::refuse(app, Some(depth), &[]) {
+        return true;
     }
     accept::confirm_file(app, &entry, tx);
     true

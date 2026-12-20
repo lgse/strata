@@ -83,6 +83,9 @@ pub const GLYPH: &str = "glyph";
 /// The key of an optional corner badge over the part.
 pub const BADGE: &str = "badge";
 
+/// The key of an optional corner error chip over the part.
+pub const ERROR_CHIP: &str = "error-chip";
+
 /// The key of a symbolic link's emblem over the part.
 pub const SYMLINK: &str = "symlink";
 
@@ -94,6 +97,53 @@ const SYMLINK_STROKE: f32 = 1.8;
 pub(crate) fn badge_size(points: f32) -> f32 {
     let floor = (points * 0.65).min(10.0);
     (points * 0.55).clamp(floor, 24.0).max(1.0)
+}
+
+/// Anchor the alert on the folder's lower-right corner, inside the glyph's padding.
+pub(crate) fn overlay_error_chip(
+    look: &Look,
+    base: El,
+    (inset, side): (f32, f32),
+    cutout: Color,
+) -> El {
+    let (diameter, ring) = if side > 30.0 {
+        (22.0, 2.0)
+    } else {
+        (11.5, 1.0)
+    };
+    let radius = diameter / 2.0;
+    let x = inset + side * 0.91 - radius;
+    let y = inset + side * 0.84 - radius;
+    let fill = look.kit.c.danger.icon;
+    base.child(
+        row()
+            .key(ERROR_CHIP)
+            .absolute(x, y)
+            .size(diameter, diameter)
+            .center()
+            .radius(radius)
+            .fill(fill)
+            .border(ring, cutout)
+            .a11y_hidden()
+            .child(exclamation_mark(diameter * 0.56, look.ink_on(fill))),
+    )
+}
+
+// Keep the stem and dot distinct even at sidebar size, independent of the UI font.
+fn exclamation_mark(size: f32, ink: Color) -> El {
+    let stroke = (size * 0.21).max(1.4);
+    let x = (size - stroke) / 2.0;
+    let segment = |top, height| {
+        el().absolute(x, top)
+            .size(stroke, height)
+            .radius(stroke / 2.0)
+            .fill(ink)
+    };
+    row()
+        .size(size, size)
+        .a11y_hidden()
+        .child(segment(0.0, size * 0.58))
+        .child(segment(size - stroke, stroke))
 }
 
 /// Overlays `badge` in the bottom-right corner of a `(inset, slot_points)` box.
@@ -361,6 +411,13 @@ impl<S: 'static> From<IconSlot<S>> for Slot<S> {
                     .as_ref()
                     .map_or(0, |ver| ver(s, rcx))
                     .hash(&mut h);
+                rcx.state.marks.error_chip.hash(&mut h);
+                if rcx.state.marks.error_chip {
+                    rcx.state.selected.hash(&mut h);
+                    rcx.state.drop_target.hash(&mut h);
+                    rcx.state.marks.active_path.hash(&mut h);
+                    rcx.state.marks.active_parent.hash(&mut h);
+                }
                 rcx.entry.kind.is_symlink().hash(&mut h);
                 h.finish()
             },
@@ -386,6 +443,20 @@ impl<S: 'static> From<IconSlot<S>> for Slot<S> {
                         .child(glyph),
                 };
                 let built = overlay_symlink(built, rcx.entry, rcx.look, (0.0, points), 1.0);
+                if rcx.state.marks.error_chip {
+                    let container = el()
+                        .key(ICON)
+                        .w(points)
+                        .h(points)
+                        .a11y_hidden()
+                        .child(dim_hidden(built, rcx));
+                    return overlay_error_chip(
+                        rcx.look,
+                        container,
+                        (0.0, points),
+                        row_chip_cutout(rcx),
+                    );
+                }
                 let badge = build_badge.as_ref().and_then(|f| f(s, rcx));
                 attach_list_badge(built, badge, points, rcx)
             },

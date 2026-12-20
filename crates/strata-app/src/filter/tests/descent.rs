@@ -85,6 +85,7 @@ impl DeferredRemoteSource {
             message: msg.into(),
             refused: false,
             denied: false,
+            not_mounted: false,
         });
     }
 }

@@ -36,8 +36,9 @@ pub use dropped_content::{
 pub use file_source::{
     DirectoryChange, DirectoryEvent, DirectoryRequest, DirectoryStamp, FileSource, LoadHandle,
     LocationValidationError, MetadataOutcome, MetadataRequest, MetadataUpdate, MountToken,
-    RequestId, Responsiveness, StampAnswer, UriCredentials, WatchRequest, Watching,
-    backend_unavailable_message, sanitize_uri_credentials, validate_uri_credentials,
+    NETWORK_SHARE_SCHEMES, RemoteMountEvent, RequestId, Responsiveness, StampAnswer,
+    UriCredentials, WatchRequest, Watching, backend_unavailable_message, is_network_share,
+    remote_mount_root, sanitize_uri_credentials, validate_uri_credentials,
 };
 pub use file_source::{
     INVALID_NAME_REASON, UNEXPECTED_SYSTEM_ERROR, describes_refused_credentials, error_detail,

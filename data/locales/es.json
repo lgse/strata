@@ -1952,5 +1952,8 @@
   "rows": "filas",
   "ms": "ms",
   "px": "px",
-  "pt": "pt"
+  "pt": "pt",
+  "Disconnected": "Desconectado",
+  "%{location} — Disconnected": "%{location} — Desconectado",
+  "Disconnected. This location is no longer mounted.": "Desconectado. Esta ubicación ya no está montada."
 }

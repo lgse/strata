@@ -1952,5 +1952,8 @@
   "rows": "satır",
   "ms": "ms",
   "px": "px",
-  "pt": "pt"
+  "pt": "pt",
+  "Disconnected": "Bağlantı kesildi",
+  "%{location} — Disconnected": "%{location} — Bağlantı kesildi",
+  "Disconnected. This location is no longer mounted.": "Bağlantı kesildi. Bu konum artık bağlı değil."
 }

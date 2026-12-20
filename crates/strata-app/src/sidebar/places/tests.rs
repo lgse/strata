@@ -242,6 +242,35 @@ fn pin_prefers_a_local_path_without_changing_its_destination() {
     }
 }
 
+#[test]
+fn disconnected_pin_keeps_its_alias_and_redacted_path_across_mount_changes() {
+    let _reset = crate::remote_status::ResetGuard::new();
+    let uri = "sftp://bob@nas/work?token=secret#part";
+    let location = Location::uri(uri);
+    let prefs = Preferences {
+        pin_aliases: [(uri.into(), "Studio".into())].into(),
+        ..Preferences::default()
+    };
+    let pins = [(location.clone(), "Work".into())];
+    crate::remote_status::mark_error(&location);
+    let mut out = list(&prefs, &pins, &env(false, false));
+    assert_eq!(out.pins[0].label, "Studio");
+    assert!(out.pins[0].error);
+    let expected = rust_i18n::t!(
+        "%{location} — Disconnected",
+        location = "sftp://bob@nas/work"
+    );
+    assert_eq!(out.pins[0].description.as_deref(), Some(expected.as_ref()));
+
+    crate::remote_status::clear_error(&location);
+    out.refresh_pin_paths();
+    assert!(!out.pins[0].error);
+    assert_eq!(
+        out.pins[0].description.as_deref(),
+        Some("sftp://bob@nas/work")
+    );
+}
+
 fn compiled_schema(xml: &str) -> (tempfile::TempDir, gio::SettingsSchemaSource) {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("test.gschema.xml"), xml).unwrap();

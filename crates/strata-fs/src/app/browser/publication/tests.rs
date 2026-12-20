@@ -244,7 +244,8 @@ fn drain_stale_cancel_observer_metadata_retry_leaving_sorts_and_background_flag(
         e[2],
         BrowserEvent::LoadFinished {
             depth: 0,
-            truncated: true
+            truncated: true,
+            kept: false,
         }
     ));
     drop(e);

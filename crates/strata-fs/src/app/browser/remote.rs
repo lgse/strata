@@ -17,6 +17,7 @@ pub(super) enum RemoteTerminal {
     Failed {
         request_id: RequestId,
         message: String,
+        not_mounted: bool,
     },
 }
 
@@ -231,7 +232,11 @@ impl Browser {
                         self.publish_completed_selection(depth);
                     }
                     self.note_listing_finished(depth);
-                    self.emit(BrowserEvent::LoadFinished { depth, truncated });
+                    self.emit(BrowserEvent::LoadFinished {
+                        depth,
+                        truncated,
+                        kept: false,
+                    });
                     self.report_unresolved_location_reveal(depth, request_id);
                     self.ensure_sorted_after_load(depth);
                     self.check_unlisted_open_child(depth);
@@ -240,16 +245,21 @@ impl Browser {
             RemoteTerminal::Failed {
                 request_id,
                 message,
+                not_mounted,
             } => {
                 let failed = self
                     .state
                     .borrow_mut()
                     .fail(request_id, message.clone(), None);
                 if let Some(depth) = failed {
+                    if not_mounted {
+                        self.set_column_disconnected(depth, true);
+                    }
                     self.emit(BrowserEvent::LoadFailed {
                         depth,
                         message,
                         administrator: None,
+                        not_mounted,
                     });
                 }
             }

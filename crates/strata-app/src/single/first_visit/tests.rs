@@ -51,6 +51,7 @@ fn run_visit(steps: &[Step]) -> Option<String> {
             grouping: None,
             reveal: false,
             not_responding: false,
+            disconnected: false,
         })
     };
     let rows = |depth, dir: &Location, ns: &[&str]| Change::Rows {
@@ -141,6 +142,7 @@ fn run_visit(steps: &[Step]) -> Option<String> {
                         marks: Marks::default(),
                         grouping: None,
                         not_responding: false,
+                        disconnected: false,
                     }],
                 },
             ),

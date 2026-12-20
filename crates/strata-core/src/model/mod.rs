@@ -509,7 +509,7 @@ impl Location {
                     gio::File::for_uri(&root.with_placeholder_normalized()),
                 )
             }
-            (None, None) => (gio::File::for_uri(uri), gio::File::for_uri(parent_uri)),
+            (None, None) => return plain_uri_is_within(uri, parent_uri),
             _ => return false,
         };
         file.equal(&parent) || file.has_prefix(&parent)
@@ -612,6 +612,44 @@ impl Location {
         locations.reverse();
         locations
     }
+}
+
+fn file_matches_or_under(file: &gio::File, parent_uri: &str) -> bool {
+    let parent = gio::File::for_uri(parent_uri);
+    file.equal(&parent) || file.has_prefix(&parent)
+}
+
+fn trim_root(uri: &str) -> &str {
+    if uri.ends_with('/') && !uri.ends_with(":///") {
+        uri.trim_end_matches('/')
+    } else {
+        uri
+    }
+}
+
+fn plain_uri_is_within(uri: &str, parent_uri: &str) -> bool {
+    let file = gio::File::for_uri(uri);
+    if file_matches_or_under(&file, parent_uri) {
+        return true;
+    }
+    if parent_uri.ends_with(":///")
+        && uri
+            .get(..parent_uri.len())
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case(parent_uri))
+    {
+        return true;
+    }
+    if !parent_uri.ends_with('/')
+        && !parent_uri.contains(['?', '#'])
+        && file_matches_or_under(&file, &format!("{parent_uri}/"))
+    {
+        return true;
+    }
+    let (t_uri, t_parent) = (trim_root(uri), trim_root(parent_uri));
+    if t_uri == uri && t_parent == parent_uri {
+        return false;
+    }
+    file_matches_or_under(&gio::File::for_uri(t_uri), t_parent)
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
