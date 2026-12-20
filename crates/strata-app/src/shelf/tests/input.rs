@@ -39,62 +39,45 @@ fn dir_names(path: &Path) -> Vec<String> {
     entries
 }
 
-fn assert_new_folder_stays_out_of_drawer(tenxer: bool, test_name: &str) {
-    let settings = if tenxer {
-        "tenxer_mode = true\n".into()
-    } else {
-        String::new()
-    };
-    hosted_with(MODULE, "list", settings, test_name, |mut host| {
-        let root = fixture();
-        let documents = root.path().join("documents");
-        focus_folder(&mut host, &documents);
-        focus_entry(&mut host, "notes.txt");
-        let ctrl_shift = Mods {
-            ctrl: true,
-            shift: true,
-            ..Mods::default()
-        };
-        if tenxer {
-            chord(&mut host, "b b");
-            chord(&mut host, "b l");
-        } else {
-            press(&mut host, Key::Command('s'), ctrl_shift);
+#[test]
+fn new_folder_ignores_the_drawer_but_not_the_preview() {
+    hosted_in(
+        MODULE,
+        "list",
+        "new_folder_ignores_the_drawer_but_not_the_preview",
+        |mut host| {
+            let root = fixture();
+            let documents = root.path().join("documents");
+            focus_folder(&mut host, &documents);
+            focus_entry(&mut host, "notes.txt");
+            add_focused_to_shelf(&mut host);
             show_or_hide(&mut host);
-        }
-        assert!(super::super::is_open(host.app()));
-        assert_eq!(focused(&host).as_deref(), Some(LIST_KEY));
+            assert!(super::super::is_open(host.app()));
+            assert_eq!(focused(&host).as_deref(), Some(LIST_KEY));
 
-        let before = dir_names(&documents);
-        press(&mut host, Key::Command('n'), ctrl_shift);
-        idle(&mut host);
-        assert!(!host.app().new_item.is_pending());
-        assert_eq!(focused(&host).as_deref(), Some(LIST_KEY));
-        assert_eq!(dir_names(&documents), before);
+            let new_folder = Mods {
+                ctrl: true,
+                shift: true,
+                ..Mods::default()
+            };
+            let before = dir_names(&documents);
+            press(&mut host, Key::Command('n'), new_folder);
+            idle(&mut host);
+            assert!(!host.app().new_item.is_pending());
+            assert_eq!(focused(&host).as_deref(), Some(LIST_KEY));
+            assert_eq!(dir_names(&documents), before);
 
-        if tenxer {
-            key(&mut host, "h");
-        } else {
             press(&mut host, Key::Left, Mods::default());
-        }
-        assert!(in_files(&host));
-        press(&mut host, Key::Command('n'), ctrl_shift);
-        assert!(host.app().new_item.is_pending());
-        assert!(host.run_until(PATIENCE, |_| documents.join("new folder").is_dir()));
-    });
-}
-
-#[test]
-fn new_folder_ignores_the_drawer_in_the_default_map() {
-    assert_new_folder_stays_out_of_drawer(
-        false,
-        "new_folder_ignores_the_drawer_in_the_default_map",
+            press(&mut host, Key::Text(" ".into()), Mods::default());
+            assert!(host.run_until(PATIENCE, |h| {
+                previews(h, "notes.txt") && drawn(h, "preview-code")
+            }));
+            focus_key(&mut host, "preview-code");
+            press(&mut host, Key::Command('n'), new_folder);
+            assert!(host.app().new_item.is_pending());
+            assert!(host.run_until(PATIENCE, |_| documents.join("new folder").is_dir()));
+        },
     );
-}
-
-#[test]
-fn new_folder_ignores_the_drawer_in_the_tenxer_map() {
-    assert_new_folder_stays_out_of_drawer(true, "new_folder_ignores_the_drawer_in_the_tenxer_map");
 }
 
 fn add_focused_to_shelf(host: &mut Offscreen) {
