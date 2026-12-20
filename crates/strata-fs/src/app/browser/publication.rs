@@ -168,7 +168,11 @@ impl Browser {
                 retry_metadata,
             } => {
                 self.note_listing_finished(depth);
-                self.emit(BrowserEvent::LoadFinished { depth, truncated });
+                self.emit(BrowserEvent::LoadFinished {
+                    depth,
+                    truncated,
+                    kept: false,
+                });
                 self.report_unresolved_location_reveal(depth, plan.request_id);
                 if retry_metadata {
                     self.ensure_sorted_after_load(depth);

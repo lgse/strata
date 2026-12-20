@@ -115,7 +115,8 @@ fn native_and_remote_loading_capabilities_stale_filtering_failures_and_peek() {
             f.events.borrow().last(),
             Some(BrowserEvent::LoadFinished {
                 depth: 0,
-                truncated: true
+                truncated: true,
+                kept: false,
             })
         ));
 

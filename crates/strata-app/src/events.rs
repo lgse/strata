@@ -489,7 +489,9 @@ impl Reader<'_> {
                     disconnected: *disconnected,
                 });
             }
-            BrowserEvent::LoadFinished { depth, truncated } => {
+            BrowserEvent::LoadFinished {
+                depth, truncated, ..
+            } => {
                 self.loaded(*depth, Load::Listed, *truncated);
             }
             BrowserEvent::LoadFailed { depth, message, .. } => {

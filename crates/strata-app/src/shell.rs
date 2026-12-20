@@ -268,7 +268,9 @@ fn follow_item_lifecycle(
             }
             on_load_failed(*depth, browser, queue);
         }
-        BrowserEvent::LoadFinished { depth, .. } => {
+        BrowserEvent::LoadFinished {
+            depth, kept: false, ..
+        } => {
             if let Some(b) = browser.upgrade()
                 && !b.column_disconnected(*depth)
                 && let Some(location) = b.location_at(*depth)

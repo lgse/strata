@@ -223,6 +223,8 @@ pub enum BrowserEvent {
     LoadFinished {
         depth: usize,
         truncated: bool,
+        /// The folder was not read through: the listing shown before stays.
+        kept: bool,
     },
     LoadFailed {
         depth: usize,

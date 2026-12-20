@@ -332,6 +332,7 @@ impl Browser {
         self.emit(BrowserEvent::LoadFinished {
             depth,
             truncated: kept.truncated,
+            kept: true,
         });
         match kept.background {
             true => self.owe_refresh(depth, owed),

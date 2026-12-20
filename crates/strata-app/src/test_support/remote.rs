@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::{HashMap, HashSet},
     ffi::OsString,
     future::Future,
@@ -14,7 +14,10 @@ use gio::prelude::*;
 use strata_core::model::{EntryKind, FileEntry, Location, MetadataValue};
 use strata_fs::{
     adapters::LocalFileSource,
-    services::{DirectoryEvent, DirectoryRequest, FileSource, LoadHandle, LocationValidationError},
+    services::{
+        DirectoryEvent, DirectoryRequest, FileSource, LoadHandle, LocationValidationError,
+        Responsiveness,
+    },
 };
 
 /// Test `FileSource` that delegates local paths to [`LocalFileSource`] and simulates
@@ -25,6 +28,7 @@ pub(crate) struct RemoteFileSource {
     mountables: Rc<RefCell<HashSet<String>>>,
     validation_errors: Rc<RefCell<HashMap<String, LocationValidationError>>>,
     listings: Rc<RefCell<HashMap<String, Vec<FileEntry>>>>,
+    stalled: Rc<Cell<bool>>,
 }
 
 impl RemoteFileSource {
@@ -53,6 +57,11 @@ impl RemoteFileSource {
 
     pub(crate) fn set_listing(&self, uri: &str, entries: Vec<FileEntry>) {
         self.listings.borrow_mut().insert(normalize(uri), entries);
+    }
+
+    /// A stalled remote stops answering: reads fail, and not as a dropped mount.
+    pub(crate) fn set_stalled(&self, stalled: bool) {
+        self.stalled.set(stalled);
     }
 }
 
@@ -123,6 +132,16 @@ impl FileSource for RemoteFileSource {
             return LocalFileSource.enumerate(request, emit);
         }
         let key = normalize(request.location.uri_value().unwrap_or_default());
+        if self.stalled.get() {
+            emit(DirectoryEvent::Failed {
+                request_id: request.id,
+                message: "Timed out".into(),
+                refused: false,
+                denied: false,
+                not_mounted: false,
+            });
+            return LoadHandle::new(|| {});
+        }
         if !self.mounted.borrow().contains(&key) {
             emit(DirectoryEvent::Failed {
                 request_id: request.id,
@@ -152,6 +171,13 @@ impl FileSource for RemoteFileSource {
             can_delete: Some(false),
         });
         LoadHandle::new(|| {})
+    }
+
+    fn responsiveness(&self, location: &Location) -> Responsiveness {
+        match self.stalled.get() && location.native_path().is_none() {
+            true => Responsiveness::NotResponding,
+            false => Responsiveness::Answering,
+        }
     }
 
     fn follow_remote_mounts(

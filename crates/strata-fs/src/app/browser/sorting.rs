@@ -194,6 +194,7 @@ impl Browser {
             self.emit(BrowserEvent::LoadFinished {
                 depth: task.depth,
                 truncated: task.plan.completion.truncated,
+                kept: false,
             });
             self.report_unresolved_location_reveal(task.depth, task.request_id);
             self.ensure_sorted_after_load(task.depth);

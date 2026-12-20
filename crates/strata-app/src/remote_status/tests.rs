@@ -472,3 +472,31 @@ fn refresh_on_disconnected_sftp_reports_failure_and_recovers_all_tabs() {
         },
     );
 }
+
+#[test]
+fn a_listing_kept_through_a_stall_leaves_the_share_flagged() {
+    with_drop_host(
+        "a_listing_kept_through_a_stall_leaves_the_share_flagged",
+        |mut host, source| {
+            let docs = Location::uri(DOCS_URI);
+            open_and_wait(&mut host, &docs, 1);
+            mark_error(&docs);
+
+            source.set_stalled(true);
+            run_command(&mut host, "refresh");
+            idle(&mut host);
+            let browser = host.app().browser();
+            let shown = browser.column_snapshot(0).expect("the folder stays open");
+            assert_eq!((shown.count, shown.loading), (1, false));
+            assert!(shown.error.is_none() && !browser.column_disconnected(0));
+            assert!(
+                is_errored(&docs),
+                "a folder nobody read again proves nothing"
+            );
+
+            source.set_stalled(false);
+            run_command(&mut host, "refresh");
+            assert!(host.run_until(PATIENCE, |_| !is_errored(&docs)));
+        },
+    );
+}
