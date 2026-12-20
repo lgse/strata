@@ -181,12 +181,18 @@ pub(crate) fn extract_to(app: &mut App, call: &Call<'_>, _: &mut Tx) -> Outcome 
     let On::Row((depth, id)) = call.on else {
         return Outcome::Declined;
     };
+    if app.browser.column_disconnected(depth) {
+        return Outcome::Ran;
+    }
     let archive = menus::context_entries(app, depth, id)
         .map(|(entry, _)| entry)
         .filter(|entry| ArchiveFormat::for_entry(entry).is_some());
     let Some(entry) = archive.filter(|entry| entry.location.native_path().is_some()) else {
         return Outcome::Ran;
     };
+    if crate::remote_status::is_location_disconnected(app, &entry.location) {
+        return Outcome::Ran;
+    }
     let base = entry
         .location
         .parent()

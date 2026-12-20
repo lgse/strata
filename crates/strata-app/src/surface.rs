@@ -340,7 +340,7 @@ fn administrator(app: &App, depth: usize) -> Option<Location> {
 /// Retry: the column's folder is read again (`install_pane_surface`'s `retry_column`).
 fn retry(app: &mut App, depth: usize, tx: &mut Tx) {
     shell::publish(app);
-    if !crate::open_failed::retry_disconnected(app, depth, tx) {
+    if !crate::open_failed::retry_disconnected(app, depth) {
         app.browser.retry_column(depth);
     }
     shell::settle(app, tx);

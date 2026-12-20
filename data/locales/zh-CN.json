@@ -1954,5 +1954,6 @@
   "px": "px",
   "pt": "pt",
   "Disconnected": "已断开连接",
+  "%{location} — Disconnected": "%{location}（已断开连接）",
   "Disconnected. This location is no longer mounted.": "已断开连接。该位置已不再挂载。"
 }

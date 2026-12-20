@@ -287,6 +287,7 @@ fn follow_item_lifecycle(
                     crate::remote_status::clear_error(&location);
                 }
             }
+            crate::host::queues::wake_pending();
         }
         BrowserEvent::LocationNavigationRejected { error, .. } => {
             on_location_navigation_rejected(key, error, browser, queue);

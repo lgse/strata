@@ -30,6 +30,7 @@ const INTENTIONAL_DISCONNECT_WINDOW: Duration = Duration::from_secs(5);
 #[derive(Default)]
 struct State {
     errored: HashSet<Location>,
+    revision: u64,
     in_flight_disconnects: Vec<Location>,
     recent_intentional: Vec<(Location, Instant)>,
     _watch: Option<LoadHandle>,
@@ -39,15 +40,16 @@ thread_local! {
     static STATE: RefCell<State> = RefCell::default();
 }
 
+/// Monotonically advancing counter bumped whenever the errored remote root set changes.
+pub(crate) fn revision() -> u64 {
+    STATE.with(|cell| cell.borrow().revision)
+}
+
 fn normalized_root(location: &Location) -> Option<Location> {
     if !is_network_share(location) {
         return None;
     }
     remote_mount_root(location).or_else(|| Some(location.clone()))
-}
-
-fn roots_overlap(a: &Location, b: &Location) -> bool {
-    a.is_within(b) || b.is_within(a)
 }
 
 fn prune_recent_intentional(state: &mut State, now: Instant) {
@@ -61,11 +63,11 @@ fn is_intentional_disconnect(state: &mut State, root: &Location) -> bool {
     state
         .in_flight_disconnects
         .iter()
-        .any(|planned| roots_overlap(root, planned))
+        .any(|planned| root.is_within(planned))
         || state
             .recent_intentional
             .iter()
-            .any(|(planned, _)| roots_overlap(root, planned))
+            .any(|(planned, _)| root.is_within(planned))
 }
 
 /// Starts listening to process-wide GVfs remote mount events if not already listening.
@@ -91,10 +93,11 @@ fn handle_mount_event(event: RemoteMountEvent) {
             }
         }
         RemoteMountEvent::Added(root) => {
+            let normalized = normalized_root(&root).unwrap_or_else(|| root.clone());
             STATE.with(|cell| {
                 cell.borrow_mut()
                     .recent_intentional
-                    .retain(|(planned, _)| !roots_overlap(&root, planned));
+                    .retain(|(planned, _)| !normalized.is_within(planned));
             });
             clear_error(&root);
         }
@@ -111,7 +114,11 @@ pub(crate) fn mark_error(location: &Location) {
         if is_intentional_disconnect(&mut state, &root) {
             return false;
         }
-        state.errored.insert(root)
+        let inserted = state.errored.insert(root);
+        if inserted {
+            state.revision = state.revision.wrapping_add(1);
+        }
+        inserted
     });
     if changed {
         notify_windows();
@@ -126,10 +133,12 @@ pub(crate) fn clear_error(location: &Location) {
     let changed = STATE.with(|cell| {
         let mut state = cell.borrow_mut();
         let before = state.errored.len();
-        state
-            .errored
-            .retain(|errored| !roots_overlap(&root, errored));
-        state.errored.len() != before
+        state.errored.retain(|errored| !root.is_within(errored));
+        let removed = state.errored.len() != before;
+        if removed {
+            state.revision = state.revision.wrapping_add(1);
+        }
+        removed
     });
     if changed {
         notify_windows();
@@ -157,7 +166,7 @@ pub(crate) fn finish_intentional_disconnect(root: &Location, failed_still_mounte
         if let Some(index) = state
             .in_flight_disconnects
             .iter()
-            .position(|planned| roots_overlap(&normalized, planned))
+            .position(|planned| normalized == *planned || normalized.is_within(planned))
         {
             state.in_flight_disconnects.remove(index);
         }
@@ -177,7 +186,7 @@ pub(crate) fn clear_intentional_disconnect(location: &Location) {
     STATE.with(|cell| {
         cell.borrow_mut()
             .recent_intentional
-            .retain(|(planned, _)| !roots_overlap(&normalized, planned));
+            .retain(|(planned, _)| !normalized.is_within(planned));
     });
 }
 
@@ -222,6 +231,19 @@ pub(crate) fn with_marks(app: &App, depth: usize, id: EntryId, mut marks: RowMar
     marks
 }
 
+/// Returns the localized accessible state description when `id` in `network:///` is errored.
+pub(crate) fn network_entry_description(app: &App, depth: usize, id: EntryId) -> Option<String> {
+    is_network_entry_errored(app, depth, id).then(|| strata_core::i18n::tr("Disconnected"))
+}
+
+/// Returns the localized accessible state description for `id` in any open `network:///` column.
+pub(crate) fn network_entry_description_by_id(app: &App, id: EntryId) -> Option<String> {
+    (0..)
+        .map_while(|depth| app.browser.location_at(depth).map(|loc| (depth, loc)))
+        .filter(|(_, loc)| loc.uri_value() == Some("network:///"))
+        .find_map(|(depth, _)| network_entry_description(app, depth, id))
+}
+
 fn is_network_entry_errored(app: &App, depth: usize, id: EntryId) -> bool {
     let in_network = app
         .browser
@@ -264,7 +286,26 @@ pub(crate) fn reset_for_test() {
         state.errored.clear();
         state.in_flight_disconnects.clear();
         state.recent_intentional.clear();
+        state.revision = state.revision.wrapping_add(1);
     });
+}
+
+#[cfg(test)]
+pub(crate) struct ResetGuard;
+
+#[cfg(test)]
+impl ResetGuard {
+    pub(crate) fn new() -> Self {
+        reset_for_test();
+        Self
+    }
+}
+
+#[cfg(test)]
+impl Drop for ResetGuard {
+    fn drop(&mut self) {
+        reset_for_test();
+    }
 }
 
 #[cfg(test)]

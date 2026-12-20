@@ -281,7 +281,12 @@ fn divider_focusable(app: &App, _: &Situation) -> bool {
 fn toggle_panel(app: &mut App, _: &Call<'_>, tx: &mut Tx) -> Outcome {
     shell::publish(app);
     let (depth, entry) = session::selected_entry(app);
-    session::toggle_panel(app, super::preview_target(entry), depth, tx);
+    let target = if depth.is_some_and(|d| app.browser.column_disconnected(d)) {
+        None
+    } else {
+        super::preview_target(entry)
+    };
+    session::toggle_panel(app, target, depth, tx);
     Outcome::Ran
 }
 
@@ -347,6 +352,10 @@ fn toggle_file_from_space(
     plain_space: bool,
     tx: &mut Tx,
 ) {
+    if !app.preview.enabled && app.browser.column_disconnected(depth) {
+        crate::open_failed::report_disconnected(app);
+        return;
+    }
     if plain_space && !app.preview.enabled {
         app.preview.loader.focus_archive_on_ready = true;
     }
@@ -355,6 +364,10 @@ fn toggle_file_from_space(
 
 fn preview_context_row(app: &mut App, depth: usize, id: EntryId, tx: &mut Tx) -> Outcome {
     shell::publish(app);
+    if app.browser.column_disconnected(depth) {
+        crate::open_failed::report_disconnected(app);
+        return Outcome::Ran;
+    }
     if let Some(entry) = filter::targets::at(app, depth, id) {
         app.browser.request_preview(entry);
     } else if let Some(view) = shell::shown_view(app)
@@ -381,6 +394,10 @@ fn preview_or_enter_filtered(
 ) -> Outcome {
     if entry.is_directory() {
         if plain_space {
+            if app.browser.column_disconnected(depth) {
+                crate::open_failed::report_disconnected(app);
+                return Outcome::Ran;
+            }
             app.browser.navigate(entry.location);
             shell::settle(app, tx);
         } else if app.preview.enabled {
@@ -412,6 +429,10 @@ fn open_archive_in_columns(app: &mut App, call: &Call<'_>, tx: &mut Tx) -> Outco
     let Some((depth, _, entry)) = app.browser.focused_item() else {
         return Outcome::Declined;
     };
+    if app.browser.column_disconnected(depth) {
+        crate::open_failed::report_disconnected(app);
+        return Outcome::Ran;
+    }
     enter_entry(app, entry, Some(depth), tx);
     Outcome::Ran
 }

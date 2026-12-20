@@ -19,6 +19,13 @@ impl Browser {
     }
 
     pub fn show_child(self: &Rc<Self>, parent_depth: usize, location: Location) {
+        if self.column_disconnected(parent_depth)
+            || self
+                .location_at(parent_depth)
+                .is_some_and(|loc| loc.uri_value() == Some("network:///"))
+        {
+            return;
+        }
         let descent = Descent::new(parent_depth, location, LoadSelection::Nothing);
         self.descend_with_selection(descent.keeping_parent_active());
     }
@@ -140,6 +147,9 @@ impl Browser {
     }
 
     pub fn begin_peek(self: &Rc<Self>, origin_depth: usize, location: Location) {
+        if self.column_disconnected(origin_depth) {
+            return;
+        }
         self.close_peek();
         if self.is_open_child(origin_depth, &location) {
             return;

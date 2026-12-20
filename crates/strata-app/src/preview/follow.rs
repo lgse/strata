@@ -68,6 +68,15 @@ fn hear_request(entry: FileEntry, automatic: bool, browser: &Browser, heard: &mu
         if automatic && holds_automatic(app) {
             return false;
         }
+        if active_depth.is_some_and(|d| app.browser.column_disconnected(d))
+            || crate::remote_status::is_location_disconnected(app, &entry.location)
+        {
+            if automatic {
+                return false;
+            }
+            crate::open_failed::report_disconnected(app);
+            return true;
+        }
         session::show(app, entry, active_depth, tx);
         true
     });
@@ -100,6 +109,10 @@ pub(super) fn follow_focus(
 ) -> bool {
     if !follows_selection(app) {
         return false;
+    }
+    if app.browser.column_disconnected(depth) {
+        session::clear_target(app, tx);
+        return true;
     }
     if let Some(target) = preview_target(entry.clone()) {
         session::show_after_focus_change(app, target, Some(depth), tx);

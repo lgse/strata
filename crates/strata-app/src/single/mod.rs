@@ -307,6 +307,7 @@ pub(crate) fn collection<V: SinglePane>(app: &App) -> Collection<App> {
                 .listing()
                 .map_or(0, |listing| app.plugins.annotation_rev(listing.location()))
                 .hash(&mut hasher);
+            crate::remote_status::revision().hash(&mut hasher);
             hasher.finish()
         },
         |app: &App, row| {
@@ -315,6 +316,10 @@ pub(crate) fn collection<V: SinglePane>(app: &App) -> Collection<App> {
             let base = listing
                 .and_then(|listing| listing.description(row.index, &single.words))
                 .map(str::to_owned);
+            let remote = single.pane.depth().and_then(|d| {
+                crate::remote_status::network_entry_description(app, d, row.entry.id)
+            });
+            let base = crate::file_providers::combine_description(base, remote.as_deref());
             let ann_a11y = listing
                 .and_then(|listing| {
                     crate::plugins::annotations::ui::item_at(app, listing, row.index)
@@ -374,13 +379,18 @@ pub(crate) fn results<V: SinglePane>(app: &App) -> Collection<App> {
             let mut hasher = DefaultHasher::new();
             crate::filter::pane::relative_path_of(app, row.entry.id).hash(&mut hasher);
             crate::file_providers::badge_version(app, row.entry.id).hash(&mut hasher);
+            crate::remote_status::revision().hash(&mut hasher);
             hasher.finish()
         },
         |app: &App, row| {
-            crate::file_providers::combine_description(
+            let base = crate::file_providers::combine_description(
                 crate::filter::pane::path_of(app, row.entry.id),
                 crate::file_providers::badge_description(app, row.entry.id),
-            )
+            );
+            let remote = app.browser.active_depth().and_then(|d| {
+                crate::remote_status::network_entry_description(app, d, row.entry.id)
+            });
+            crate::file_providers::combine_description(base, remote.as_deref())
         },
     ))
     .on_drag_phase(|app: &mut App, d, key, tx| crate::dnd::drag_phase(app, d, key, tx))
@@ -633,6 +643,10 @@ fn open_in_new<V: SinglePane>(app: &mut App, (depth, id): At, window: bool, tx: 
     let Some(entry) = app.browser.entry_at(depth, position) else {
         return;
     };
+    if app.browser.column_disconnected(depth) {
+        crate::open_failed::report_disconnected(app);
+        return;
+    }
     let command = if window {
         "open-in-window"
     } else {

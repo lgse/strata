@@ -265,14 +265,24 @@ fn gvfs_authority_isolation_and_dropped_vs_unanswered_remote_calls() {
     // Confirmed NotMounted counts as progress and clears a stalled remote lane;
     // drop_remote clears a stalled remote lane and wakes followers immediately.
     let err = glib::Error::new(gio::IOErrorEnum::NotMounted, "not mounted");
-    assert!(super::Outcome::made_progress(&Err::<(), _>(err.clone())));
+    let outcome = Err::<(), _>(err);
+    assert!(super::Outcome::made_progress(&outcome));
     let auth = "sftp://@strata-not-mounted-lane.invalid:-1";
-    let mut lanes = Lanes::default();
-    let t0 = Instant::now();
-    lanes.stalls.insert(LaneKey::Remote(auth.into()), t0);
-    let ticket = lanes.admit(LaneKey::Remote(auth.into()), t0);
-    lanes.beat(ticket, t0 + Duration::from_secs(1));
-    assert!(!lanes.stalls.contains_key(&LaneKey::Remote(auth.into())));
+    super::lanes().stalls.insert(
+        LaneKey::Remote(auth.into()),
+        Instant::now() - super::NOT_RESPONDING_AFTER,
+    );
+    assert_eq!(
+        super::remote_responsiveness(auth.into()),
+        Responsiveness::NotResponding
+    );
+    let admitted = super::admit_remote(auth.into(), Class::Interactive).expect("probe admitted");
+    admitted.progress().answered(&outcome);
+    drop(admitted);
+    assert_eq!(
+        super::remote_responsiveness(auth.into()),
+        Responsiveness::Answering
+    );
 
     let notified = std::rc::Rc::new(Cell::new(false));
     let flag = notified.clone();

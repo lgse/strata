@@ -1954,5 +1954,6 @@
   "px": "px",
   "pt": "pt",
   "Disconnected": "Leválasztva",
+  "%{location} — Disconnected": "%{location} — Leválasztva",
   "Disconnected. This location is no longer mounted.": "Leválasztva. Ez a hely már nincs csatolva."
 }

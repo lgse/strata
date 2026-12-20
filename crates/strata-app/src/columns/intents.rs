@@ -121,6 +121,10 @@ impl App {
         let Some(entry) = self.entry_at(at) else {
             return;
         };
+        if self.browser.column_disconnected(at.0) {
+            crate::open_failed::report_disconnected(self);
+            return;
+        }
         let command = if window {
             "open-in-window"
         } else {

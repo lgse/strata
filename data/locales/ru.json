@@ -1954,5 +1954,6 @@
   "px": "пикс.",
   "pt": "пт",
   "Disconnected": "Отключено",
+  "%{location} — Disconnected": "%{location} — Отключено",
   "Disconnected. This location is no longer mounted.": "Отключено. Это расположение больше не подключено."
 }

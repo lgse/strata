@@ -1954,5 +1954,6 @@
   "px": "px",
   "pt": "pt",
   "Disconnected": "切断されました",
+  "%{location} — Disconnected": "%{location}（切断されました）",
   "Disconnected. This location is no longer mounted.": "切断されました。この場所はマウントされていません。"
 }

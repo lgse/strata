@@ -267,9 +267,14 @@ async fn race_with_drop(
     use std::future::Future;
     let mut run = std::pin::pin!(run);
     let mut dropped = std::pin::pin!(dropped);
+    let mut watch_ended = false;
     std::future::poll_fn(|cx| {
-        if let std::task::Poll::Ready(Ok(())) = dropped.as_mut().poll(cx) {
-            return std::task::Poll::Ready(true);
+        if !watch_ended {
+            match dropped.as_mut().poll(cx) {
+                std::task::Poll::Ready(Ok(())) => return std::task::Poll::Ready(true),
+                std::task::Poll::Ready(Err(_)) => watch_ended = true,
+                std::task::Poll::Pending => {}
+            }
         }
         match run.as_mut().poll(cx) {
             std::task::Poll::Ready(()) => std::task::Poll::Ready(false),
@@ -281,21 +286,22 @@ async fn race_with_drop(
 
 fn watch_remote_drop(
     location: &Location,
-) -> (Option<LoadHandle>, futures_channel::oneshot::Receiver<()>) {
+) -> Option<(LoadHandle, futures_channel::oneshot::Receiver<()>)> {
+    if !crate::services::is_network_share(location) {
+        return None;
+    }
     let (drop_tx, drop_rx) = futures_channel::oneshot::channel();
     let drop_tx = Rc::new(RefCell::new(Some(drop_tx)));
-    let watch = crate::services::is_network_share(location).then(|| {
-        let watched = location.clone();
-        crate::adapters::volume::remote_mounts::follow(Rc::new(move |event| {
-            if let crate::services::RemoteMountEvent::Removed(root) = event
-                && watched.is_within(&root)
-                && let Some(tx) = drop_tx.borrow_mut().take()
-            {
-                let _ = tx.send(());
-            }
-        }))
-    });
-    (watch, drop_rx)
+    let watched = location.clone();
+    let watch = crate::adapters::volume::remote_mounts::follow(Rc::new(move |event| {
+        if let crate::services::RemoteMountEvent::Removed(root) = event
+            && watched.is_within(&root)
+            && let Some(tx) = drop_tx.borrow_mut().take()
+        {
+            let _ = tx.send(());
+        }
+    }));
+    Some((watch, drop_rx))
 }
 
 fn emit_admit_refusal(request_id: RequestId, emit: &Rc<dyn Fn(DirectoryEvent)>) {
@@ -325,7 +331,7 @@ pub(super) fn enumerate_remote(
             emit_admit_refusal(request_id, &emit);
             return;
         };
-        let (_mount_watch, drop_rx) = watch_remote_drop(&location);
+        let drop_watch = watch_remote_drop(&location);
         let mut load = RemoteLoad {
             request: &request,
             location: &location,
@@ -341,7 +347,14 @@ pub(super) fn enumerate_remote(
             names_digest: 0,
             first_batch: true,
         };
-        if race_with_drop(load.run(), drop_rx).await {
+        let dropped = match drop_watch {
+            Some((_watch, drop_rx)) => race_with_drop(load.run(), drop_rx).await,
+            None => {
+                load.run().await;
+                false
+            }
+        };
+        if dropped {
             tracing::warn!(
                 request_id = request_id.0,
                 entries = load.total_entries,

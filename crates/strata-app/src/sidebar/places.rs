@@ -428,7 +428,7 @@ fn update_pin_status(pin: &mut Pin, location: &Location) {
     let description = location_description(location);
     pin.error = crate::remote_status::is_errored(location);
     pin.description = Some(if pin.error {
-        format!("{description} — {}", tr("Disconnected"))
+        rust_i18n::t!("%{location} — Disconnected", location = description).into_owned()
     } else {
         description
     });

@@ -219,10 +219,12 @@ fn extra_description_version(app: &App, id: EntryId) -> u64 {
     if let Some((loc, _)) = app.columns.listings.location_and_row_for_id(id) {
         app.plugins.annotation_rev(loc).hash(&mut hasher);
     }
+    crate::remote_status::revision().hash(&mut hasher);
     hasher.finish()
 }
 
 fn extra_description_text(app: &App, id: EntryId) -> Option<String> {
+    let remote = crate::remote_status::network_entry_description_by_id(app, id);
     let provider = crate::file_providers::badge_description(app, id);
     let ann_a11y = app
         .columns
@@ -236,7 +238,7 @@ fn extra_description_text(app: &App, id: EntryId) -> Option<String> {
                 .a11y_label
                 .as_deref()
         });
-    crate::plugins::annotations::ui::combine_a11y(None, provider, ann_a11y)
+    crate::plugins::annotations::ui::combine_a11y(remote, provider, ann_a11y)
 }
 
 fn column_collection(app: &App, depth: usize, collection: Collection<App>) -> Collection<App> {

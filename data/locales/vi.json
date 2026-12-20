@@ -1954,5 +1954,6 @@
   "px": "px",
   "pt": "pt",
   "Disconnected": "Đã ngắt kết nối",
+  "%{location} — Disconnected": "%{location} — Đã ngắt kết nối",
   "Disconnected. This location is no longer mounted.": "Đã ngắt kết nối. Vị trí này không còn được gắn kết."
 }

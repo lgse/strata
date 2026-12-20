@@ -1954,5 +1954,6 @@
   "px": "px",
   "pt": "pt",
   "Disconnected": "Desconectado",
+  "%{location} — Disconnected": "%{location} — Desconectado",
   "Disconnected. This location is no longer mounted.": "Desconectado. Esta ubicación ya no está montada."
 }

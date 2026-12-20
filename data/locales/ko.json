@@ -1954,5 +1954,6 @@
   "px": "px",
   "pt": "pt",
   "Disconnected": "연결 끊김",
+  "%{location} — Disconnected": "%{location} — 연결 끊김",
   "Disconnected. This location is no longer mounted.": "연결이 끊어졌습니다. 이 위치는 더 이상 마운트되어 있지 않습니다."
 }

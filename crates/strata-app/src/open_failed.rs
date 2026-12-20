@@ -315,7 +315,7 @@ pub(crate) fn report_disconnected(app: &mut App) {
 
 /// Retries a disconnected remote column by attempting to remount its enclosing volume.
 /// Returns `true` when a remount attempt was started.
-pub(crate) fn retry_disconnected(app: &mut App, depth: usize, tx: &mut Tx) -> bool {
+pub(crate) fn retry_disconnected(app: &mut App, depth: usize) -> bool {
     if !app.browser.column_disconnected(depth) {
         return false;
     }
@@ -325,7 +325,6 @@ pub(crate) fn retry_disconnected(app: &mut App, depth: usize, tx: &mut Tx) -> bo
     if !strata_fs::services::is_network_share(&location) {
         return false;
     }
-    let _ = tx;
     mounting::mount_then_retry_column(app, depth, location);
     true
 }

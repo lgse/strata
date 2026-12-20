@@ -1954,5 +1954,6 @@
   "px": "px",
   "pt": "pt",
   "Disconnected": "Getrennt",
+  "%{location} — Disconnected": "%{location} — Getrennt",
   "Disconnected. This location is no longer mounted.": "Getrennt. Dieser Speicherort ist nicht mehr eingehängt."
 }

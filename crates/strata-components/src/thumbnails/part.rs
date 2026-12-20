@@ -100,7 +100,12 @@ pub(crate) fn badge_size(points: f32) -> f32 {
 }
 
 /// Anchor the alert on the folder's lower-right corner, inside the glyph's padding.
-pub(crate) fn overlay_error_chip(look: &Look, base: El, (inset, side): (f32, f32)) -> El {
+pub(crate) fn overlay_error_chip(
+    look: &Look,
+    base: El,
+    (inset, side): (f32, f32),
+    cutout: Color,
+) -> El {
     let (diameter, ring) = if side > 30.0 {
         (22.0, 2.0)
     } else {
@@ -118,7 +123,7 @@ pub(crate) fn overlay_error_chip(look: &Look, base: El, (inset, side): (f32, f32
             .center()
             .radius(radius)
             .fill(fill)
-            .border(ring, look.kit.c.bg_base)
+            .border(ring, cutout)
             .a11y_hidden()
             .child(exclamation_mark(diameter * 0.56, look.ink_on(fill))),
     )
@@ -407,6 +412,12 @@ impl<S: 'static> From<IconSlot<S>> for Slot<S> {
                     .map_or(0, |ver| ver(s, rcx))
                     .hash(&mut h);
                 rcx.state.marks.error_chip.hash(&mut h);
+                if rcx.state.marks.error_chip {
+                    rcx.state.selected.hash(&mut h);
+                    rcx.state.drop_target.hash(&mut h);
+                    rcx.state.marks.active_path.hash(&mut h);
+                    rcx.state.marks.active_parent.hash(&mut h);
+                }
                 rcx.entry.kind.is_symlink().hash(&mut h);
                 h.finish()
             },
@@ -433,10 +444,17 @@ impl<S: 'static> From<IconSlot<S>> for Slot<S> {
                 };
                 let built = overlay_symlink(built, rcx.entry, rcx.look, (0.0, points), 1.0);
                 if rcx.state.marks.error_chip {
+                    let container = el()
+                        .key(ICON)
+                        .w(points)
+                        .h(points)
+                        .a11y_hidden()
+                        .child(dim_hidden(built, rcx));
                     return overlay_error_chip(
                         rcx.look,
-                        dim_hidden(built.key(ICON), rcx),
+                        container,
                         (0.0, points),
+                        row_chip_cutout(rcx),
                     );
                 }
                 let badge = build_badge.as_ref().and_then(|f| f(s, rcx));

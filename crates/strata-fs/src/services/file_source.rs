@@ -516,8 +516,9 @@ pub fn is_network_share(location: &Location) -> bool {
 
 /// Normalizes a network-share location to its enclosing mount root URI.
 ///
-/// For `smb://host/share/sub`, keeps the share segment (`smb://host/share/`); for other
-/// network schemes (`sftp://`, `ftp://`, `dav://`, …), normalizes to the root (`/`).
+/// For `smb://host/share/sub` and `afp://host/volume/sub`, keeps the first path segment
+/// (`smb://host/share/`, `afp://host/volume/`); for other network schemes
+/// (`sftp://`, `ftp://`, `dav://`, …), normalizes to the root (`/`).
 pub fn remote_mount_root(location: &Location) -> Option<Location> {
     if !is_network_share(location) {
         return None;
@@ -525,7 +526,7 @@ pub fn remote_mount_root(location: &Location) -> Option<Location> {
     let uri = location.uri_value()?;
     let parsed = glib::Uri::parse(uri, GIO_URI_PARSE_FLAGS | glib::UriFlags::NON_DNS).ok()?;
     let scheme = parsed.scheme();
-    let root_path = if scheme.eq_ignore_ascii_case("smb") {
+    let root_path = if scheme.eq_ignore_ascii_case("smb") || scheme.eq_ignore_ascii_case("afp") {
         match parsed.path().split('/').find(|segment| !segment.is_empty()) {
             Some(share) => format!("/{share}/"),
             None => "/".to_owned(),

@@ -45,7 +45,21 @@ pub(crate) fn action_icon_size(look: &Look) -> f32 {
 /// controls while keeping the trailing status spinner at full contrast.
 const DISABLED_CONTENT_OPACITY: f32 = 0.5;
 
-fn icon_slot(look: &Look, icon_el: El, dimmed: bool, error: bool) -> El {
+fn icon_cutout(look: &Look, selected: bool, lifted: bool) -> rune::Color {
+    let c = &look.kit.c;
+    let base = if lifted {
+        over(c.pressed, c.bg_deep)
+    } else {
+        c.bg_deep
+    };
+    if selected {
+        over(slot::selected_fill(look), base)
+    } else {
+        base
+    }
+}
+
+fn icon_slot(look: &Look, icon_el: El, dimmed: bool, error_cutout: Option<rune::Color>) -> El {
     let size = slot::icon_box(look);
     let mut slot = row()
         .key("icon")
@@ -53,9 +67,14 @@ fn icon_slot(look: &Look, icon_el: El, dimmed: bool, error: bool) -> El {
         .center()
         .child(icon_el)
         .a11y_hidden();
-    if error {
+    if let Some(cutout) = error_cutout {
         let glyph = slot::icon_glyph(look);
-        slot = crate::thumbnails::overlay_error_chip(look, slot, ((size - glyph) / 2.0, glyph));
+        slot = crate::thumbnails::overlay_error_chip(
+            look,
+            slot,
+            ((size - glyph) / 2.0, glyph),
+            cutout,
+        );
     }
     if dimmed {
         slot.layer_opacity(DISABLED_CONTENT_OPACITY)
@@ -85,9 +104,12 @@ fn row_shell(look: &Look, leading: El, selected: bool, interactive: bool) -> El 
 
 /// A rail row: the icon alone, where the full row has it, so a step moves no icon.
 fn rail_row(look: &Look, icon: El, selected: bool, spec: &Spec<'_>) -> El {
+    let error_cutout = spec
+        .error
+        .then(|| icon_cutout(look, spec.selected, spec.lifted));
     row_shell(
         look,
-        icon_slot(look, icon, spec.disabled, spec.error),
+        icon_slot(look, icon, spec.disabled, error_cutout),
         selected,
         !spec.disabled,
     )
@@ -98,7 +120,7 @@ struct FullRow<'a> {
     label: &'a str,
     selected: bool,
     dimmed: bool,
-    error: bool,
+    error_cutout: Option<rune::Color>,
     trailing: Option<El>,
 }
 
@@ -116,7 +138,7 @@ fn full_row(look: &Look, spec: FullRow<'_>) -> El {
     }
     let mut r = row_shell(
         look,
-        icon_slot(look, spec.icon, spec.dimmed, spec.error),
+        icon_slot(look, spec.icon, spec.dimmed, spec.error_cutout),
         spec.selected,
         !spec.dimmed,
     )
@@ -522,6 +544,9 @@ pub(crate) fn folder_row<S: 'static>(
             ),
             _ => None,
         };
+        let error_cutout = spec
+            .error
+            .then(|| icon_cutout(look, spec.selected, spec.lifted));
         full_row(
             look,
             FullRow {
@@ -529,7 +554,7 @@ pub(crate) fn folder_row<S: 'static>(
                 label: spec.label,
                 selected: focus_selected,
                 dimmed: false,
-                error: spec.error,
+                error_cutout,
                 trailing,
             },
         )
@@ -733,7 +758,7 @@ fn pending_device_el<S>(ctx: &Ctx<'_, S>, d: &Device, selected: bool, focus_sele
             label: d.label.as_str(),
             selected: focus_selected,
             dimmed: true,
-            error: false,
+            error_cutout: None,
             trailing,
         },
     )
@@ -782,7 +807,7 @@ pub(crate) fn device_row<S: 'static>(
                 label: d.label.as_str(),
                 selected: focus_selected,
                 dimmed: false,
-                error: false,
+                error_cutout: None,
                 trailing,
             },
         )
@@ -1019,7 +1044,7 @@ pub(crate) fn custom_row<S: 'static>(
                 label: &entry.label,
                 selected: focus_selected,
                 dimmed: entry.disabled,
-                error: false,
+                error_cutout: None,
                 trailing,
             },
         )
