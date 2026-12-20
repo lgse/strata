@@ -20,6 +20,8 @@ DISCORD_API = "https://discord.com/api/v10"
 GITHUB_API = "https://api.github.com"
 GUILD_ID = "1546233919609774181"
 CHECKED_FOOTER = "Strata triage · checked"
+DUPLICATE_TITLE = "Possible duplicate found"
+UNIQUE_TITLE = "No likely duplicate found"
 LINK_MARKER = "strata-discord-thread"
 STOP_WORDS = {
     "about",
@@ -240,15 +242,15 @@ def unarchived(client: Client, thread: dict[str, Any]) -> Iterator[None]:
         client.discord(f"/channels/{thread['id']}", "PATCH", {"archived": True})
 
 
-def has_triage_message(messages: list[dict[str, Any]], bot_id: str) -> bool:
-    return any(
-        message.get("author", {}).get("id") == bot_id
-        and any(
-            embed.get("footer", {}).get("text") == CHECKED_FOOTER
-            for embed in message.get("embeds", [])
-        )
+def triage_checks(messages: list[dict[str, Any]], bot_id: str) -> set[str]:
+    """Titles of the duplicate checks the bot has already posted in a thread."""
+    return {
+        embed.get("title", "")
         for message in messages
-    )
+        if message.get("author", {}).get("id") == bot_id
+        for embed in message.get("embeds", [])
+        if embed.get("footer", {}).get("text") == CHECKED_FOOTER
+    }
 
 
 def post_checked(
@@ -261,15 +263,16 @@ def post_checked(
             f"• [#{issue['number']} · {issue['title']}]({issue['html_url']}) ({issue['state']})"
             for issue in candidates
         ]
-        title = "Possible duplicate found"
+        title = DUPLICATE_TITLE
         description = (
             "This report resembles existing GitHub issues:\n\n"
             + "\n".join(lines)
-            + "\n\nA moderator can remove **Potential Duplicate** after reviewing these matches."
+            + "\n\nAfter reviewing these matches, a moderator can remove **Potential Duplicate** "
+            "and mark this report **Confirmed** or **Planned** to create an issue."
         )
         color = 0xE0AF68
     else:
-        title = "No likely duplicate found"
+        title = UNIQUE_TITLE
         description = (
             "All open and closed GitHub issues were checked. "
             "A moderator can now mark this report **Confirmed** or **Planned** to create an issue."
@@ -320,6 +323,21 @@ def post_linked(client: Client, thread: dict[str, Any], issue: dict[str, Any]) -
     )
 
 
+def triage_step(approved: bool, checks: set[str], has_candidates: bool) -> str | None:
+    """Decide what to do with an unlinked report that is not tagged as a duplicate.
+
+    A report is checked before any issue is created for it. Once the bot has
+    posted a check, the approval tag is the moderator's decision and wins over
+    matches; the bot flags a report again only when matches appear after it was
+    posted as unique.
+    """
+    if approved and (checks or not has_candidates):
+        return "create"
+    if has_candidates and DUPLICATE_TITLE not in checks:
+        return "duplicate"
+    return None if checks else "unique"
+
+
 def triage_thread(
     client: Client,
     bot_id: str,
@@ -332,44 +350,33 @@ def triage_thread(
         return None
     tags = forum_tags(forum)
     applied_names = {name for name, tag_id in tags.items() if tag_id in thread.get("applied_tags", [])}
+    if "Potential Duplicate" in applied_names:
+        return None
     messages = client.discord(f"/channels/{thread['id']}/messages?limit=100")
     starter = next((message for message in messages if message["id"] == thread["id"]), None)
     if starter is None:
         return None
 
     candidates = duplicate_candidates(thread["name"], issues)
-    if "Potential Duplicate" in applied_names:
-        return None
-    if candidates:
-        with unarchived(client, thread):
-            if not has_triage_message(messages, bot_id):
-                post_checked(client, thread, candidates)
-            set_thread_tags(
-                client,
-                thread,
-                tags,
-                "Potential Duplicate",
-                ("New", "Ready for Review", config.approval_tag),
-            )
-        return None
-
-    if config.approval_tag in applied_names:
+    step = triage_step(
+        config.approval_tag in applied_names, triage_checks(messages, bot_id), bool(candidates)
+    )
+    if step == "create":
         issue = create_github_issue(client, config, thread, starter)
         issues.insert(0, issue)
         with unarchived(client, thread):
             post_linked(client, thread, issue)
         return issue
+    if step is None:
+        return None
 
-    if not has_triage_message(messages, bot_id):
-        with unarchived(client, thread):
-            post_checked(client, thread, [])
-            set_thread_tags(
-                client,
-                thread,
-                tags,
-                "Ready for Review",
-                ("New", "Potential Duplicate"),
-            )
+    if step == "duplicate":
+        add, remove = "Potential Duplicate", ("New", "Ready for Review", config.approval_tag)
+    else:
+        add, remove = "Ready for Review", ("New", "Potential Duplicate")
+    with unarchived(client, thread):
+        post_checked(client, thread, candidates)
+        set_thread_tags(client, thread, tags, add, remove)
     return None
 
 
