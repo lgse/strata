@@ -74,6 +74,7 @@ installer_locale() {
       it*) printf it; return ;;
       tr*) printf tr; return ;;
       ru*) printf ru; return ;;
+      sv*) printf sv; return ;;
       zh[-_]hant* | zh[-_]tw* | zh[-_]hk* | zh[-_]mo*) printf zh-TW; return ;;
       zh*) printf zh-CN; return ;;
     esac
@@ -1044,6 +1045,70 @@ case "$(installer_locale)" in
     [verbose_help]='Pokaż szczegółowe dane pobierania i weryfikacji'
     [udiskie_requires]='Opcja --with-udiskie-unlock wymaga systemu opartego na Arch z udiskie w PATH.'
     [progress]='%{percent}%'
+  ) ;;
+  sv) INSTALLER_MESSAGES=(
+    [binary_conflict]='Det går inte att identifiera %{path} som filhanteraren Strata. Kontrollera vad som äger filen och flytta eller byt namn på den innan du försöker igen.'
+    [setup]='Interaktivt installationsprogram'
+    [tagline]='Navigera varje lager.'
+    [partial]='Strata är installerat, men konfigurationen slutfördes inte.'
+    [failed]='Installationen slutfördes inte.'
+    [details]='Detaljerad utdata: %{path}'
+    [cancelled]='Installationen avbröts. Inga ändringar gjordes.'
+    [task_failed]='Misslyckades: %{task}'
+    [read_failed]='Kunde inte läsa ditt val.'
+    [keys_toggle]='↑/↓ flytta · Mellanslag växla · Enter installera · Esc avbryt'
+    [keys_choose]='↑/↓ välj · Enter fortsätt · Esc avbryt'
+    [plain_toggle]='Växla ett alternativ med siffra; Enter för att installera, q för att avbryta:'
+    [plain_choose]='Välj [1], eller q för att avbryta:'
+    [invalid_selection]='Välj ett av de listade alternativen.'
+    [standard]='Installera Strata (rekommenderas)'
+    [custom]='Anpassa installationen'
+    [standard_hint]='Allt som systemet stöder: programstartare, mappar, filväljare och valfria integrationer.'
+    [custom_hint]='Välj skrivbordsintegrering och valfritt stöd.'
+    [setup_title]='Välj konfiguration'
+    [launcher]=Programstartare
+    [folders]=Standardfilhanterare
+    [reveal]='Öppna filplats'
+    [chooser]='Dialogrutorna Öppna och Spara'
+    [launcher_hint]='Lägg till Strata i programmenyn.'
+    [folders_hint]='Använd Strata för mappar och ”Öppna filplats”. Inkluderar programstartaren.'
+    [reveal_hint]='Visa filer från andra program utan att ändra standardvalet för mappar.'
+    [reveal_ready]='Strata hanterar nu begäranden om ”Öppna filplats”.'
+    [reveal_relogin]='Installerade tjänsten FileManager1, men kunde inte läsa in sessionsbussen igen. Logga ut och in igen för att använda Strata för begäranden om ”Öppna filplats”.'
+    [chooser_hint]='Använd Strata i portaldialoger. Startar om portaltjänsten; stäng fildialoger först.'
+    [smb]='Windows-nätverksutdelningar'
+    [smb_hint]='Installera valfritt SMB-stöd för att bläddra i nätverksutdelningar.'
+    [raw]='Stöd för kamera-RAW'
+    [raw_hint]='Installera valfria bildavkodare för bredare stöd vid förhandsgranskning.'
+    [omarchy]='Omarchy-kortkommandon för filhanterare'
+    [omarchy_hint]='Ersätt kortkommandona för filhanteraren. En säkerhetskopia sparas.'
+    [udiskie]='Upplåsning av krypterade enheter'
+    [udiskie_hint]='Ändra inställningarna för udiskie, inaktivera automatisk LUKS-montering och starta om udiskie. Återställ med strata --uninstall-udiskie-unlock.'
+    [custom_title]='Anpassa Strata'
+    [plan]=Installationsplan
+    [destination]='Installera i %{path}'
+    [defaults_unchanged]='Dina standardprogram och kortkommandon förblir oförändrade.'
+    [dependencies_ready]='Alla valda körtidspaket är redan installerade.'
+    [dependencies]='Installera beroenden'
+    [packages]='Paket att installera: %{packages}'
+    [reinstall]='Detta ersätter %{path}. Dina sparade inställningar behålls.'
+    [installing]='Installerar Strata'
+    [download]='Ladda ner Strata %{version}'
+    [download_manifest]='Ladda ner det signerade utgåvemanifestet'
+    [download_signatures]='Ladda ner utgåvans signaturer'
+    [signature]='Verifiera utgåvans signatur'
+    [digest]='Verifiera den signerade SHA-256-kontrollsumman'
+    [unpack]='Packa upp den verifierade utgåvan'
+    [application]='Installera programmet'
+    [ready]='Redo att utforska'
+    [installed_notices]='Installerat — granska konfigurationsdetaljerna'
+    [installed_warnings]='Installerat med varningar'
+    [installed]='Strata %{version} är installerat.'
+    [launch]='Kör %{command} för att komma igång.'
+    [usage_intro]='Utan flaggor kan du välja rekommenderad installation eller anpassa skrivbordsintegreringen.'
+    [verbose_help]='Visa detaljerad utdata för nedladdning och verifiering'
+    [udiskie_requires]='--with-udiskie-unlock kräver ett Arch-baserat system med udiskie i PATH.'
+    [progress]='%{percent} %'
   ) ;;
 esac
 # installer-translations:end

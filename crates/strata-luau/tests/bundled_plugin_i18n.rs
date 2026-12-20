@@ -13,8 +13,8 @@ use strata_plugin_ir::{
     SettingFieldKind, SettingFieldSchema,
 };
 
-const LOCALES: [&str; 15] = [
-    "en", "pl", "fr", "hu", "de", "es", "ja", "pt-BR", "ko", "vi", "it", "tr", "ru", "zh-CN",
+const LOCALES: [&str; 16] = [
+    "en", "pl", "fr", "hu", "de", "es", "ja", "pt-BR", "ko", "vi", "it", "tr", "ru", "sv", "zh-CN",
     "zh-TW",
 ];
 

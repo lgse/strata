@@ -33,6 +33,8 @@ pub enum Language {
     Turkish,
     #[serde(rename = "ru")]
     Russian,
+    #[serde(rename = "sv")]
+    Swedish,
     #[serde(rename = "zh-CN")]
     SimplifiedChinese,
     #[serde(rename = "zh-TW")]
@@ -43,7 +45,7 @@ pub enum Language {
 }
 
 impl Language {
-    pub const CHOICES: [(&'static str, Self); 16] = [
+    pub const CHOICES: [(&'static str, Self); 17] = [
         ("Auto-detect", Self::Auto),
         ("English", Self::English),
         ("Polski", Self::Polish),
@@ -58,6 +60,7 @@ impl Language {
         ("Italiano", Self::Italian),
         ("Türkçe", Self::Turkish),
         ("Русский", Self::Russian),
+        ("Svenska", Self::Swedish),
         ("简体中文", Self::SimplifiedChinese),
         ("正體中文", Self::TraditionalChinese),
     ];
@@ -78,6 +81,7 @@ impl Language {
             Self::Italian => "it",
             Self::Turkish => "tr",
             Self::Russian => "ru",
+            Self::Swedish => "sv",
             Self::SimplifiedChinese => "zh-CN",
             Self::TraditionalChinese => "zh-TW",
         }
@@ -105,6 +109,7 @@ fn supported_locale(value: &str) -> Option<&'static str> {
         "it" => Some("it"),
         "tr" => Some("tr"),
         "ru" => Some("ru"),
+        "sv" => Some("sv"),
         "zh" => match value.split('-').nth(1) {
             Some("hant" | "tw" | "hk" | "mo") => Some("zh-TW"),
             _ => Some("zh-CN"),
@@ -312,7 +317,7 @@ fn group_separator(locale: &str) -> &'static str {
     match locale {
         "en" | "ja" | "ko" | "zh-CN" | "zh-TW" => ",",
         "fr" => "\u{202f}",
-        "hu" | "ru" | "pl" => "\u{a0}",
+        "hu" | "ru" | "pl" | "sv" => "\u{a0}",
         _ => ".",
     }
 }
