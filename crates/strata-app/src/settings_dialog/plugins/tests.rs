@@ -31,6 +31,7 @@ use crate::{
 
 mod consent;
 mod discovery;
+mod hover;
 mod units;
 
 const PLUGIN_SETTINGS_BTN_KEY: &str = "preview-plugin-settings";
@@ -1335,7 +1336,10 @@ after = "size"
             let enabled_sw = view::all(&tree, &|n| {
                 n["key"] == "settings-plugin-enabled-strata.git-status"
             });
-            assert!(has_state(enabled_sw[0], "checked"));
+            assert!(
+                !has_state(enabled_sw[0], "checked"),
+                "a bundled plugin starts off"
+            );
 
             assert!(!is_mounted(
                 &host,

@@ -45,7 +45,7 @@ Strata discovers plugins as direct subdirectories containing a `manifest.toml` f
 
 | Source | Default Enabled | Search Locations (in scan order) |
 | --- | --- | --- |
-| **Bundled** (`PluginSource::Bundled`) | `manifest.default_enabled` (default `false`; `true` for `strata.git-status` and `strata.tailscale-sftp`) | 1. `STRATA_BUNDLED_PLUGINS_DIR` (colon-separated path list, if set)<br>2. Executable-relative `../share/strata/plugins`<br>3. In a development build only, up to 4 ancestor directories of the executable containing `data/plugins` (a source checkout)<br>4. `$XDG_DATA_DIRS/strata/plugins` (`XDG_DATA_DIRS` defaults to `/usr/local/share:/usr/share` when unset or empty)<br>Relative entries in either variable are ignored. |
+| **Bundled** (`PluginSource::Bundled`) | `manifest.default_enabled` (default `false`; no shipped plugin sets it, so all start off) | 1. `STRATA_BUNDLED_PLUGINS_DIR` (colon-separated path list, if set)<br>2. Executable-relative `../share/strata/plugins`<br>3. In a development build only, up to 4 ancestor directories of the executable containing `data/plugins` (a source checkout)<br>4. `$XDG_DATA_DIRS/strata/plugins` (`XDG_DATA_DIRS` defaults to `/usr/local/share:/usr/share` when unset or empty)<br>Relative entries in either variable are ignored. |
 | **User** (`PluginSource::User`) | `false` (`default_enabled` ignored): off until the user turns it on, see [Consent for user plugins](#consent-for-user-plugins) | `$XDG_CONFIG_HOME/strata/plugins` (typically `~/.config/strata/plugins`) |
 
 Within each existing root directory, subdirectories are scanned in lexicographical order. All bundled roots are scanned before the user root.
