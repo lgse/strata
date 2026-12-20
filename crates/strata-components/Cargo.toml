@@ -15,16 +15,15 @@ publish = false
 [dependencies]
 rune.workspace = true
 rune-kit.workspace = true
+rune-highlights.workspace = true
+serde_json.workspace = true
 strata-kit.workspace = true
+strata-plugin-ir.workspace = true
 
 # Shared by two or more work packages.
 
 # C3 IconsGrid: captions cut between grapheme clusters
 unicode-segmentation.workspace = true
-
-# C10a highlighter: syntect and two-face
-syntect = { workspace = true, features = ["parsing", "yaml-load"] }
-two-face.workspace = true
 
 # C10b CodeView: drawn widths of wide characters
 unicode-width.workspace = true
@@ -39,17 +38,8 @@ unicode-width.workspace = true
 
 # C25 ThumbnailStore
 
-# onig_sys (C) does not build for Rune's browser target, so wasm32 uses pure-Rust fancy-regex.
-[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-syntect = { workspace = true, features = ["regex-onig"] }
-two-face = { workspace = true, features = ["syntect-onig"] }
-
-[target.'cfg(target_arch = "wasm32")'.dependencies]
-syntect = { workspace = true, features = ["regex-fancy"] }
-two-face = { workspace = true, features = ["syntect-fancy"] }
-
 [dev-dependencies]
-rune = { workspace = true, features = ["embedded-fonts"] }
+rune = { workspace = true, features = ["embedded-fonts", "headless", "json"] }
 
 [lints]
 workspace = true

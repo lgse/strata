@@ -106,13 +106,15 @@ impl Part for NewItem {
     }
 
     const COMMANDS: &'static [Action<App>] = &[
-        // `file_commands`: read wherever the press lands.
+        // `file_commands`: read wherever the press lands but the shelf's drawer, whose keys never
+        // reach the files.
         Action::new("new-folder", new_folder)
             .command(NEW_FOLDER)
             .keys(&[Keys::at(
                 Stage::FileCommands,
                 &[NEW_FOLDER.ignoring(Modifiers::empty())],
-            )]),
+            )
+            .when(|_, at| !at.within(crate::shelf::PART))]),
         Action::new("new-file", new_file),
         Action::new("group", group)
             .command(NEW_FOLDER_WITH_SELECTION)
@@ -120,7 +122,7 @@ impl Part for NewItem {
                 Stage::FileCommands,
                 &[NEW_FOLDER_WITH_SELECTION.ignoring(Modifiers::empty())],
             )
-            .when(|_, at| !at.within("preview"))]),
+            .when(|_, at| !at.beside_files())]),
         // `inline_editing`: Escape gives up a naming that waits (`cancel_new_entry`).
         Action::new("new-item-cancel", cancelled)
             .command(ESCAPE)
@@ -200,8 +202,11 @@ pub(crate) fn may_create_in(location: &Location) -> bool {
 
 pub(crate) fn focused_create_parent(app: &App) -> Option<(usize, Location)> {
     let depth = crate::tenxer::focused_listing_depth(app).or_else(|| column(app, &On::Focus))?;
+    if crate::remote_status::out_of_reach(app, Some(depth), &[]) {
+        return None;
+    }
     let parent = app.browser.location_at(depth).filter(may_create_in)?;
-    Some((depth, parent))
+    (!crate::remote_status::is_location_disconnected(app, &parent)).then_some((depth, parent))
 }
 
 fn begin(app: &mut App, on: &On, directory: bool, tx: &mut Tx) -> Outcome {
@@ -210,6 +215,11 @@ fn begin(app: &mut App, on: &On, directory: bool, tx: &mut Tx) -> Outcome {
     else {
         return Outcome::Ran;
     };
+    if crate::remote_status::out_of_reach(app, Some(depth), &[])
+        || crate::remote_status::is_location_disconnected(app, &parent)
+    {
+        return Outcome::Ran;
+    }
     start_pending(
         app,
         depth,
@@ -236,6 +246,9 @@ fn create_for_selection(app: &mut App, tx: &mut Tx) -> bool {
 }
 
 fn begin_group(app: &mut App, depth: usize, entries: &[FileEntry], tx: &mut Tx) -> bool {
+    if crate::remote_status::out_of_reach(app, Some(depth), entries) {
+        return false;
+    }
     let Some(parent) = app.browser.location_at(depth).filter(may_create_in) else {
         return false;
     };

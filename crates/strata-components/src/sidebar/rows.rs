@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: MIT
 
-use rune::{Cursor, El, Key, KeyEvent, PointerPress, Side, Tx, icon, row, text};
+use rune::{Cursor, El, Key, KeyEvent, PointerPress, Side, Tx, col, el, icon, row, text};
 use rune_kit::{Keybind, Spinner};
 use strata_kit::icons::IconName;
 use strata_kit::look::Look;
 use strata_kit::slots::sidebar as slot;
 
 use super::across::PinSpans;
-use super::data::{Device, ItemId, LockState, PlaceKind, RowIcon, SidebarLabels};
+use super::data::{
+    CustomBadge, CustomItem, Device, ItemId, LockState, PlaceKind, RowIcon, SidebarLabels,
+};
 use super::drag::{self, Block, Landing, RowDrag};
 use super::intent::{DropSite, SidebarIntent, Via};
 use super::state::SidebarState;
@@ -43,14 +45,37 @@ pub(crate) fn action_icon_size(look: &Look) -> f32 {
 /// controls while keeping the trailing status spinner at full contrast.
 const DISABLED_CONTENT_OPACITY: f32 = 0.5;
 
-fn icon_slot(look: &Look, icon: El, dimmed: bool) -> El {
+fn icon_cutout(look: &Look, selected: bool, lifted: bool) -> rune::Color {
+    let c = &look.kit.c;
+    let base = if lifted {
+        over(c.pressed, c.bg_deep)
+    } else {
+        c.bg_deep
+    };
+    if selected {
+        over(slot::selected_fill(look), base)
+    } else {
+        base
+    }
+}
+
+fn icon_slot(look: &Look, icon_el: El, dimmed: bool, error_cutout: Option<rune::Color>) -> El {
     let size = slot::icon_box(look);
-    let slot = row()
+    let mut slot = row()
         .key("icon")
         .size(size, size)
         .center()
-        .child(icon)
+        .child(icon_el)
         .a11y_hidden();
+    if let Some(cutout) = error_cutout {
+        let glyph = slot::icon_glyph(look);
+        slot = crate::thumbnails::overlay_error_chip(
+            look,
+            slot,
+            ((size - glyph) / 2.0, glyph),
+            cutout,
+        );
+    }
     if dimmed {
         slot.layer_opacity(DISABLED_CONTENT_OPACITY)
     } else {
@@ -78,8 +103,16 @@ fn row_shell(look: &Look, leading: El, selected: bool, interactive: bool) -> El 
 }
 
 /// A rail row: the icon alone, where the full row has it, so a step moves no icon.
-fn rail_row(look: &Look, icon: El, selected: bool) -> El {
-    row_shell(look, icon_slot(look, icon, false), selected, true)
+fn rail_row(look: &Look, icon: El, selected: bool, spec: &Spec<'_>) -> El {
+    let error_cutout = spec
+        .error
+        .then(|| icon_cutout(look, spec.selected, spec.lifted));
+    row_shell(
+        look,
+        icon_slot(look, icon, spec.disabled, error_cutout),
+        selected,
+        !spec.disabled,
+    )
 }
 
 struct FullRow<'a> {
@@ -87,6 +120,7 @@ struct FullRow<'a> {
     label: &'a str,
     selected: bool,
     dimmed: bool,
+    error_cutout: Option<rune::Color>,
     trailing: Option<El>,
 }
 
@@ -104,7 +138,7 @@ fn full_row(look: &Look, spec: FullRow<'_>) -> El {
     }
     let mut r = row_shell(
         look,
-        icon_slot(look, spec.icon, spec.dimmed),
+        icon_slot(look, spec.icon, spec.dimmed, spec.error_cutout),
         spec.selected,
         !spec.dimmed,
     )
@@ -189,6 +223,8 @@ pub(crate) struct Spec<'a> {
     pub reorder: Option<(usize, usize)>,
     /// The row is lifted by its reorder drag.
     pub lifted: bool,
+    /// The row's primary icon wears a corner danger error chip.
+    pub error: bool,
 }
 
 pub(crate) fn over(top: rune::Color, bottom: rune::Color) -> rune::Color {
@@ -215,6 +251,15 @@ pub(crate) fn over(top: rune::Color, bottom: rune::Color) -> rune::Color {
 pub(crate) fn row_icon(look: &Look, i: &RowIcon, tint: Option<rune::Color>, selected: bool) -> El {
     let badge_fill = tint.unwrap_or(look.kit.c.icon_accent);
     let size = slot::icon_glyph(look);
+    let glyph_color = || {
+        tint.unwrap_or_else(|| {
+            if selected {
+                slot::selected_icon(look)
+            } else {
+                look.kit.c.icon_accent
+            }
+        })
+    };
     match i {
         RowIcon::Catalog(name) => crate::thumbnails::folder_badge(
             look,
@@ -228,15 +273,11 @@ pub(crate) fn row_icon(look: &Look, i: &RowIcon, tint: Option<rune::Color>, sele
             size,
             badge_fill,
         ),
-        RowIcon::Name(n) => {
-            let colour = tint.unwrap_or_else(|| {
-                if selected {
-                    slot::selected_icon(look)
-                } else {
-                    look.kit.c.icon_accent
-                }
-            });
-            icon(look.icon(*n), size).color(colour)
+        RowIcon::Name(n) => icon(look.icon(*n), size).color(glyph_color()),
+        RowIcon::Named(name) => {
+            let glyph = crate::luau_view::style::resolve_named_icon(name, look)
+                .unwrap_or_else(|| look.icon(IconName::Network));
+            icon(glyph, size).color(glyph_color())
         }
     }
 }
@@ -284,7 +325,7 @@ fn activate<S: 'static>(ctx: &Ctx<'_, S>, el: El, handlers: RowHandlers) -> El {
             access(s).boxes.insert(laid_out.clone(), rect);
             tx.live_only();
         })
-        .on_press_tx(move |s: &mut S, tx: &mut Tx| {
+        .on_press(move |s: &mut S, tx: &mut Tx| {
             let cancelled = access(s).cancelled_press.take();
             if !tx.by_keys() && cancelled.as_ref() == Some(&press_item) {
                 return;
@@ -441,11 +482,10 @@ fn dress<S>(ctx: &Ctx<'_, S>, el: El, spec: &Spec<'_>) -> El {
         // No focus ring while a drag is over the sidebar.
         el = el.focus_ring(0.0, 0.0, rune::Color::TRANSPARENT);
     }
+    let (hover, rail) = help_detail(spec);
     if ctx.rail {
-        let help = match spec.description {
-            Some(desc) if spec.disabled && !desc.is_empty() => {
-                format!("{} — {desc}", spec.label)
-            }
+        let help = match rail {
+            Some(desc) if desc != spec.label => format!("{} — {desc}", spec.label),
             _ => spec.label.to_owned(),
         };
         el = el
@@ -454,8 +494,24 @@ fn dress<S>(ctx: &Ctx<'_, S>, el: El, spec: &Spec<'_>) -> El {
         if spec.description.is_none_or(str::is_empty) {
             el = el.description("");
         }
+    } else if let Some(path) = hover {
+        el = el
+            .help(crate::tooltip::wrappable(path).into_owned())
+            .help_side(Side::Right);
     }
     el
+}
+
+/// What a row's help adds to its name: hovered in the full sidebar, and on the rail. A pin or a
+/// device gives where it is. A plugin's row gives the plugin's words only when it is off, where
+/// they say why.
+fn help_detail<'a>(spec: &Spec<'a>) -> (Option<&'a str>, Option<&'a str>) {
+    let described = spec.description.filter(|desc| !desc.is_empty());
+    match spec.item {
+        ItemId::Place(_) => (None, None),
+        ItemId::Pin(_) | ItemId::Device(_) => (described.filter(|_| !spec.disabled), described),
+        ItemId::Custom { .. } => (None, described.filter(|_| spec.disabled)),
+    }
 }
 
 /// How a row drags to reorder.
@@ -477,7 +533,7 @@ pub(crate) fn folder_row<S: 'static>(
     let look = ctx.look;
     let focus_selected = ctx.focus_selected(&spec.item, spec.selected);
     let built = if ctx.rail {
-        rail_row(look, icon, focus_selected)
+        rail_row(look, icon, focus_selected, &spec)
     } else {
         let trailing = match (spec.keycap, ctx.state.keycaps) {
             (Some(cap), true) => Some(
@@ -488,6 +544,9 @@ pub(crate) fn folder_row<S: 'static>(
             ),
             _ => None,
         };
+        let error_cutout = spec
+            .error
+            .then(|| icon_cutout(look, spec.selected, spec.lifted));
         full_row(
             look,
             FullRow {
@@ -495,6 +554,7 @@ pub(crate) fn folder_row<S: 'static>(
                 label: spec.label,
                 selected: focus_selected,
                 dimmed: false,
+                error_cutout,
                 trailing,
             },
         )
@@ -698,6 +758,7 @@ fn pending_device_el<S>(ctx: &Ctx<'_, S>, d: &Device, selected: bool, focus_sele
             label: d.label.as_str(),
             selected: focus_selected,
             dimmed: true,
+            error_cutout: None,
             trailing,
         },
     )
@@ -726,6 +787,7 @@ pub(crate) fn device_row<S: 'static>(
         }),
         reorder: None,
         lifted: false,
+        error: false,
     };
     let focus_selected = ctx.focus_selected(&item, selected);
     if d.pending {
@@ -734,7 +796,7 @@ pub(crate) fn device_row<S: 'static>(
     }
     let icon = row_icon(look, &RowIcon::Name(d.icon), None, selected);
     let el = if ctx.rail {
-        rail_row(look, icon, focus_selected)
+        rail_row(look, icon, focus_selected, &spec)
     } else {
         let trailing =
             (d.lock.is_some() || d.release.is_some()).then(|| device_actions(ctx, d, nav));
@@ -745,6 +807,7 @@ pub(crate) fn device_row<S: 'static>(
                 label: d.label.as_str(),
                 selected: focus_selected,
                 dimmed: false,
+                error_cutout: None,
                 trailing,
             },
         )
@@ -799,7 +862,7 @@ fn device_action_button<S: 'static>(ctx: &Ctx<'_, S>, nav: &RowNav, spec: Action
         .keyboard_focus_only()
         .preserve_focus_on_press(true)
         .press_on_return()
-        .on_press_tx(move |s: &mut S, tx: &mut Tx| press_emit(s, press_intent.clone(), tx))
+        .on_press(move |s: &mut S, tx: &mut Tx| press_emit(s, press_intent.clone(), tx))
         .on_key(move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| {
             device_action_key(s, ev, tx, &action_key)
         })
@@ -878,4 +941,132 @@ pub(crate) fn trash_full(kind: PlaceKind) -> Option<bool> {
         PlaceKind::Trash { full } => Some(full),
         _ => None,
     }
+}
+
+fn activate_disabled<S: 'static>(ctx: &Ctx<'_, S>, el: El, item: ItemId) -> El {
+    let access = ctx.access;
+    let laid_out = item.clone();
+    let mut el = el.on_layout_tx(move |s: &mut S, rect, tx: &mut Tx| {
+        access(s).boxes.insert(laid_out.clone(), rect);
+        tx.live_only();
+    });
+    if ctx.tenxer {
+        let key_emit = ctx.emit.clone();
+        let row_key = item.key(ctx.key);
+        el = el.on_key(move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| {
+            if tx.focused() != Some(row_key.as_str()) {
+                return false;
+            }
+            tenxer_key(s, ev, tx, &key_emit, |_, _| true)
+        });
+    }
+    el
+}
+
+/// Rune sends no secondary press, from the pointer or the Menu key, to an `aria_disabled`
+/// element, so a disabled row's menu opens from an enabled element around it.
+fn disabled_row_menu<S: 'static>(ctx: &Ctx<'_, S>, row: El, item: ItemId) -> El {
+    let emit = ctx.emit.clone();
+    col().w_full().child(row).on_secondary_press(
+        move |s: &mut S, point: PointerPress, tx: &mut Tx| {
+            emit(
+                s,
+                SidebarIntent::ContextMenu {
+                    item: Some(item.clone()),
+                    point,
+                },
+                tx,
+            );
+        },
+    )
+}
+
+fn custom_badge(look: &Look, badge: &CustomBadge) -> Option<El> {
+    let label = badge.text.as_deref().filter(|s| !s.is_empty());
+    if !badge.dot && label.is_none() {
+        return None;
+    }
+    let mut r = row()
+        .key("badge")
+        .center_y()
+        .gap(look.space.xs)
+        .a11y_hidden();
+    if let Some(txt) = label {
+        r = r.child(
+            text(txt)
+                .key("badge-text")
+                .font(look.kit.ty.small)
+                .color(look.kit.c.text_muted),
+        );
+    }
+    if badge.dot {
+        r = r.child(
+            el().key("badge-dot")
+                .size(6.0, 6.0)
+                .radius(3.0)
+                .fill(badge.color),
+        );
+    }
+    Some(r)
+}
+
+pub(crate) fn custom_row<S: 'static>(
+    ctx: &Ctx<'_, S>,
+    section_id: &str,
+    entry: &CustomItem,
+    selected: bool,
+) -> El {
+    let look = ctx.look;
+    let item = entry.item(section_id);
+    let spec = Spec {
+        item: item.clone(),
+        label: &entry.label,
+        selected,
+        disabled: entry.disabled,
+        accepts_drops: false,
+        new_tab: ctx.new_tabs && !entry.disabled,
+        keycap: None,
+        description: entry.description.as_deref(),
+        reorder: None,
+        lifted: false,
+        error: false,
+    };
+    let focus_selected = ctx.focus_selected(&item, selected);
+    let icon = row_icon(look, &entry.icon, entry.tint, selected);
+    let el = if ctx.rail {
+        rail_row(look, icon, focus_selected, &spec)
+    } else {
+        let trailing = entry.badge.as_ref().and_then(|b| custom_badge(look, b));
+        full_row(
+            look,
+            FullRow {
+                icon,
+                label: &entry.label,
+                selected: focus_selected,
+                dimmed: entry.disabled,
+                error_cutout: None,
+                trailing,
+            },
+        )
+    };
+    if entry.disabled {
+        // Keep disabled custom rows focusable via `aria_disabled(true)` so keyboard users
+        // can inspect and open context menus on them without clickable press highlights.
+        let el = el
+            .focusable(true)
+            .focus_selected(focus_selected)
+            .aria_disabled(true);
+        let row = dress(ctx, activate_disabled(ctx, el, item.clone()), &spec);
+        return disabled_row_menu(ctx, row, item);
+    }
+    let el = activate(
+        ctx,
+        el,
+        RowHandlers {
+            item,
+            new_tab: spec.new_tab,
+            first_action: None,
+        },
+    );
+    dress(ctx, el, &spec)
 }

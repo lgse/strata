@@ -2,7 +2,7 @@
 
 use std::cell::Cell;
 
-use rune::accesskit::{Role, Toggled};
+use rune::rune_a11y::{Role, Toggled};
 use rune::{Cx, El, Env, Runtime, Tx};
 use strata_kit::look::Look;
 

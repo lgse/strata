@@ -253,5 +253,22 @@
     "Files submitted to {device}: {count}. KDE Connect handles transfer progress and results.": "Pliki przesłane do {device}: {count}. Postępem i wynikami przesyłania zarządza KDE Connect.",
     "Invalid provider request.": "Nieprawidłowe żądanie dostawcy.",
     "Unsupported provider method.": "Nieobsługiwana metoda dostawcy."
+  },
+  "sv": {
+    "Device": "Enhet",
+    "Select regular files, without folders or symbolic links.": "Markera vanliga filer, utan mappar eller symboliska länkar.",
+    "KDE Connect did not respond in time.": "KDE Connect svarade inte i tid.",
+    "Too many devices to fit in Strata's device menu.": "För många enheter för att rymmas i enhetsmenyn i Strata.",
+    "KDE Connect is unavailable or the device list changed.": "KDE Connect är inte tillgängligt eller så har enhetslistan ändrats.",
+    "The device is unavailable or file sharing was disabled.": "Enheten är inte tillgänglig eller så är fildelning inaktiverat.",
+    "KDE Connect did not confirm the submission. Check your device before retrying.": "KDE Connect bekräftade inte sändningen. Kontrollera enheten innan du försöker igen.",
+    "This device menu expired. Reopen the right-click menu.": "Den här enhetsmenyn har löpt ut. Öppna högerklicksmenyn igen.",
+    "The selected files changed. Reopen the right-click menu.": "De markerade filerna ändrades. Öppna högerklicksmenyn igen.",
+    "One or more selected files cannot be read.": "En eller flera markerade filer går inte att läsa.",
+    "The selected device disconnected or file sharing was disabled.": "Den valda enheten kopplades från eller så inaktiverades fildelning.",
+    "The selected files are no longer available.": "De markerade filerna är inte längre tillgängliga.",
+    "Files submitted to {device}: {count}. KDE Connect handles transfer progress and results.": "Filer inskickade till {device}: {count}. KDE Connect hanterar överföringens förlopp och resultat.",
+    "Invalid provider request.": "Ogiltig leverantörsbegäran.",
+    "Unsupported provider method.": "Leverantörsmetoden stöds inte."
   }
 }

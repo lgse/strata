@@ -51,6 +51,7 @@ mod integrations;
 mod keyboard;
 mod notice;
 mod pages;
+mod plugins;
 mod responsive;
 mod search_index;
 mod slider_field;
@@ -92,6 +93,7 @@ pub(super) enum PageId {
     General,
     Appearance,
     Actions,
+    Plugins,
     Keyboard,
     Integrations,
     Updates,
@@ -108,7 +110,7 @@ struct NavEntry {
     icon: IconName,
 }
 
-const NAVIGATION: [NavEntry; 8] = [
+const NAVIGATION: [NavEntry; 9] = [
     NavEntry {
         id: PageId::General,
         key: "general",
@@ -132,6 +134,14 @@ const NAVIGATION: [NavEntry; 8] = [
         subtitle: "Custom actions",
         accessible: "Actions",
         icon: IconName::Play,
+    },
+    NavEntry {
+        id: PageId::Plugins,
+        key: "plugins",
+        label: "Plugins",
+        subtitle: "Previews and extensions",
+        accessible: "Plugins",
+        icon: IconName::Puzzle,
     },
     NavEntry {
         id: PageId::Keyboard,
@@ -187,6 +197,7 @@ impl PageId {
             Self::General => "general",
             Self::Appearance => "theme",
             Self::Actions => "actions",
+            Self::Plugins => "plugins",
             Self::Keyboard => "keyboard",
             Self::Integrations => "integrations",
             Self::Updates => "updates",
@@ -200,6 +211,7 @@ impl PageId {
             Self::General => "General",
             Self::Appearance => "Appearance",
             Self::Actions => "Actions",
+            Self::Plugins => "Plugins",
             Self::Keyboard => "Keyboard",
             Self::Integrations => "Integrations",
             Self::Updates => "Updates",
@@ -249,6 +261,7 @@ pub(crate) struct SettingsDialog {
     terminal: terminal_section::TerminalState,
     updates: updates::UpdatesState,
     actions: actions::ActionsState,
+    plugins: plugins::PluginsPageState,
     keyboard: keyboard::KeyboardState,
     integrations: integrations::IntegrationsState,
     diagnostics: diagnostics::DiagnosticsState,
@@ -318,8 +331,8 @@ impl SettingsDialog {
             update_notes: updates.has_release_notes(),
         };
         let keymap = strata_desktop::keys::Keymap::defaults();
-        let index = search_index::build_index(1, avail, &keymap, None);
-        let index_stamp = search_index::IndexStamp::new(locale, avail, None, None);
+        let index = search_index::build_index(1, avail, &keymap, None, None);
+        let index_stamp = search_index::IndexStamp::new(locale, avail, None, None, 0);
         let fields = InitialFields::from_preferences(prefs);
         Self {
             open: false,
@@ -351,6 +364,7 @@ impl SettingsDialog {
             terminal: terminal_section::TerminalState::new(),
             updates,
             actions: actions::ActionsState::new(later.clone()),
+            plugins: plugins::PluginsPageState::new(later.clone()),
             keyboard: keyboard::KeyboardState::default(),
             integrations: integrations::IntegrationsState::new(later.clone()),
             diagnostics: diagnostics::DiagnosticsState::new(later.clone()),
@@ -399,10 +413,12 @@ impl SettingsDialog {
             self.open_choice = None;
             self.font_picker.close();
             self.updates.close_release_picker();
+            self.plugins.close_popovers();
             self.page_bar.release();
             self.theme_bar.release();
             self.choice_bar.release();
             self.exclusions.release_bar();
+            self.plugins.release_bars();
             self.keyboard.end_capture();
             if page != PageId::Integrations {
                 self.integrations.clear_pending_focus();
@@ -418,6 +434,7 @@ impl SettingsDialog {
         self.font_picker.release_bar();
         self.updates.release_picker_bar();
         self.exclusions.release_bar();
+        self.plugins.release_bars();
     }
 
     fn hold_number_fields(&mut self, held: bool) {
@@ -428,6 +445,7 @@ impl SettingsDialog {
         self.scrollbar_hover_width.hold(held);
         self.transparency.hold(held);
         self.theme_editor.hold_fields(held);
+        self.plugins.hold_fields(held);
     }
 
     fn numeric_field_focused(&self) -> bool {
@@ -457,6 +475,7 @@ impl SettingsDialog {
             || self.numeric_field_focused()
             || self.keyboard.query.focused
             || self.actions.has_focused_field()
+            || (self.page == PageId::Plugins && self.plugins.has_focused_field())
     }
 
     /// Whether one of the pages' choice menus is open over Settings, with no message over it.
@@ -468,6 +487,7 @@ impl SettingsDialog {
         self.choice_menu_open()
             || (self.open
                 && (self.actions.popover_open()
+                    || (self.page == PageId::Plugins && self.plugins.popover_open())
                     || (self.page == PageId::Appearance
                         && (self.theme_editor.popover_open() || self.font_picker.is_open()))
                     || (self.page == PageId::Updates && self.updates.release_picker_open())))
@@ -514,6 +534,7 @@ pub(crate) fn open_settings_tx(app: &mut App, tx: &mut Tx) {
     }
     let return_focus = crate::filter::focused_field_key(app, tx.focused());
     actions::ensure_observing(app);
+    plugins::ensure_observing(app);
     if updater_enabled() {
         updates::ensure_method_detected(app);
     }
@@ -559,6 +580,22 @@ pub(crate) fn open_diagnostics_tx(app: &mut App, tx: &mut Tx) {
     );
 }
 
+pub(crate) fn open_plugins_settings_tx(app: &mut App, plugin_id: Option<&str>, tx: &mut Tx) {
+    // A previous Settings search can hide the plugin that reported a preview error.
+    if plugin_id.is_some() && app.settings_dialog.search.searching() {
+        app.settings_dialog.search.set_text("");
+    }
+    open_settings_tx(app, tx);
+    on_nav_press(app, PageId::Plugins, tx);
+    if let Some(id) = plugin_id {
+        plugins::reveal_plugin(app, id, tx);
+    }
+    tx.focus_when_shown(
+        PageId::Plugins.nav_key(),
+        tx.focus_visible() || tx.by_keys(),
+    );
+}
+
 pub(crate) fn open_update_dialog_tx(app: &mut App, opener: Option<String>, tx: &mut Tx) {
     if !updater_enabled() {
         return;
@@ -582,6 +619,7 @@ pub(super) fn close_settings(app: &mut App) {
     state.exclusions.closed();
     state.updates.closed();
     state.actions.closed();
+    state.plugins.closed();
     state.keyboard.closed();
     state.integrations.closed();
     state.diagnostics.closed();
@@ -608,6 +646,9 @@ fn dismiss_settings_or_notice(app: &mut App, tx: &mut Tx) {
         return;
     }
     if app.settings_dialog.page == PageId::Updates && updates::close_release_picker(app, true, tx) {
+        return;
+    }
+    if app.settings_dialog.page == PageId::Plugins && plugins::close_open_popover(app, true, tx) {
         return;
     }
     if app.settings_dialog.search_popover_open {
@@ -669,6 +710,7 @@ impl Part for SettingsDialog {
         changed |= theme_editor::poll(app, tx);
         changed |= transparency_section::poll(app, tx);
         changed |= actions::poll(app, tx);
+        changed |= plugins::poll(app, tx);
         changed |= keyboard::poll(app, tx);
         changed |= integrations::poll(app, clock, tx);
         changed |= diagnostics::poll(app, clock, tx);
@@ -712,6 +754,9 @@ fn sync_search_index(app: &mut App) {
         .custom_actions
         .catalog()
         .or_else(|| app.settings_dialog.actions.loaded_catalog());
+    let plugin_service = crate::plugins::service(app);
+    let plugins_list = plugin_service.descriptors();
+    let plugins_revision = plugin_service.revision();
     let state = &mut app.settings_dialog;
     controls::sync_search_index_if_needed(
         &mut state.index,
@@ -720,6 +765,8 @@ fn sync_search_index(app: &mut App) {
             avail,
             keymap: &keymap,
             catalog: catalog.as_ref(),
+            plugins: Some(&plugins_list),
+            plugins_revision,
         },
     );
 }
@@ -772,6 +819,9 @@ fn sync_open_settings(app: &mut App) -> bool {
     match app.settings_dialog.page {
         PageId::Actions | PageId::Keyboard if !app.settings_dialog.actions.is_observing() => {
             actions::ensure_observing(app);
+        }
+        PageId::Plugins if !app.settings_dialog.plugins.is_observing() => {
+            plugins::ensure_observing(app);
         }
         PageId::Integrations => integrations::ensure_scanned(app),
         PageId::Updates => updates::on_updates_page_shown(app),
@@ -990,7 +1040,7 @@ fn compact_search_button(app: &App) -> El {
                 .color(kit.alpha(c.icon_accent, 0.65))
                 .a11y_hidden(),
         )
-        .on_press_tx(|app: &mut App, tx: &mut Tx| {
+        .on_press(|app: &mut App, tx: &mut Tx| {
             if app.settings_dialog.search_popover_open {
                 app.settings_dialog.search_popover_open = false;
             } else {
@@ -1010,6 +1060,7 @@ fn open_compact_search_popover(app: &mut App, tx: &mut Tx) {
     app.settings_dialog.open_choice = None;
     app.settings_dialog.font_picker.close();
     app.settings_dialog.updates.close_release_picker();
+    app.settings_dialog.plugins.close_popovers();
     tx.focus_when_shown(controls::search_handle().field_key(), true);
 }
 
@@ -1096,7 +1147,7 @@ fn nav_button(app: &App, entry: &NavEntry, compact: bool) -> El {
         .focusable(true)
         .focus_ring(2.0, -2.0, kit.c.border_focus)
         .cursor(Cursor::Pointer)
-        .on_press_tx(move |app: &mut App, tx: &mut Tx| on_nav_press(app, page, tx));
+        .on_press(move |app: &mut App, tx: &mut Tx| on_nav_press(app, page, tx));
     if entry.id == app.settings_dialog.page {
         btn = btn.autofocus();
     }
@@ -1182,6 +1233,7 @@ fn on_nav_press(app: &mut App, page: PageId, tx: &mut Tx) {
     match page {
         PageId::General => desktop_integration::on_page_selected(app, page),
         PageId::Actions => actions::ensure_observing(app),
+        PageId::Plugins => plugins::ensure_observing(app),
         PageId::Keyboard => {
             keyboard::on_shown(app, false);
         }
@@ -1215,7 +1267,7 @@ fn close_button(look: &strata_kit::look::Look) -> El {
                     .color(kit.alpha(c.icon_accent, 0.65))
                     .a11y_hidden(),
             )
-            .on_press_tx(|app: &mut App, _: &mut Tx| close_settings(app)),
+            .on_press(|app: &mut App, _: &mut Tx| close_settings(app)),
     )
 }
 
@@ -1324,6 +1376,7 @@ fn build_page_content(ctx: PageCtx<'_>, page: PageId, menu_layer: &mut Vec<El>) 
         PageId::General => general::build(ctx, menu_layer),
         PageId::Appearance => appearance_page::build(ctx, menu_layer),
         PageId::Actions => actions::build(ctx),
+        PageId::Plugins => plugins::build(ctx, menu_layer),
         PageId::Keyboard => keyboard::build(ctx),
         PageId::Integrations => integrations::build(ctx),
         PageId::Updates => pages::updates_page(ctx, menu_layer),

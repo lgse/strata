@@ -457,6 +457,62 @@ Switching views with **Ctrl+1**, **Ctrl+2**, or **Ctrl+3** keeps keyboard focus 
 
 During a List heading drag, **Escape** cancels the reorder without clearing the file selection or changing the sort. Releasing the mouse afterward does not save a new column order. The file chooser uses the same behavior: Escape cancels the heading drag, not the chooser.
 
+## Shelf
+
+The shelf sets files and folders aside from any number of folders, to copy or
+move together later. It is not a dialog: its drawer sits at the window's
+trailing edge, beside the files, and browsing goes on while it is open. Each
+window has its own shelf. It holds references, not copies, and is empty again
+when the window closes. The selection is never the shelf: adding leaves the
+selection as it is, and selecting does not add.
+
+| Input | Effect |
+| --- | --- |
+| **Ctrl+Shift+S**, or **Add to shelf** in a file's or folder's menu | Add the selection |
+| Drag onto the drawer, or onto the header's shelf pill | Add what is dragged, from this window, another window or another application. The files stay where they are. |
+| **Ctrl+Alt+B**, or the shelf pill | Show the drawer and move the keyboard into it. Pressed from inside, or with nothing on the shelf, it hides the drawer. |
+| Drag rows out of the drawer | Drop them on a folder, a tab, a sidebar place, another window or another application, as a drag from a file list. Dragging several selected rows carries them all. |
+| **Copy here** / **Move here** | Copy or move everything on the shelf into the folder a paste would use, named above the buttons |
+
+The pill shows how many items the shelf holds. It appears while the shelf
+holds anything, while the drawer is open, and while files are being dragged in
+the window, so an empty shelf still has somewhere to drop. An item already on
+the shelf, or inside a folder already there, is not added twice, and a folder
+taken in replaces what the shelf held from inside it. Items in Trash are
+refused. A row on the shelf shows the shelf mark in place of its icon wherever
+a listing shows it.
+
+A copy leaves the shelf as it is, so the same items can go to several folders.
+A move takes each item out as it lands, and an item that is renamed, moved,
+trashed or deleted by anything else leaves the shelf too. Name conflicts ask as
+they do for a paste. Closing the drawer keeps what the shelf holds.
+
+In the drawer, each row names the item and the folder it is in, with its size or
+item count. The header gives the total and has **Take off the shelf**,
+**Empty the shelf** and **Close the shelf**.
+
+| Key | In the drawer |
+| --- | --- |
+| **Up** / **Down**, **Home** / **End**, **Page Up** / **Page Down** | Move through the items |
+| **Shift** with those keys, **Ctrl+Space**, **Ctrl+A** | Extend, toggle, or select everything |
+| **Enter** | Show the item in its folder |
+| **Delete** | Take the selected items off the shelf. Nothing is trashed. |
+| **Left** | Return the keyboard to the files; the drawer stays open |
+| **Tab** / **Shift+Tab** | Move through the drawer's buttons |
+| **Esc** | Narrow a selection of several items to the focused one; otherwise close the drawer |
+
+While the keyboard is in the drawer, the commands that act on the file list
+(copy, cut, paste, rename, trash, new folder, filter, Properties and copy path)
+do not run, so nothing happens to the files behind it. Window commands such as
+**Ctrl+T**, **F5** and the view shortcuts still work. With **Type to search**
+off, **j** / **k** move and **h** returns to the files.
+
+The drawer takes the preview's place while it is open, and a preview key
+takes the place back; see
+[Preview panel and column layout](preview-panel-layout.md#shelf-drawer). The
+file chooser has no shelf. [10xer mode](10xer-mode.md#shelf) adds the **b**
+chord, which fills and empties the shelf without leaving the file list.
+
 ## Closing dialogs and overlays
 
 Closing an overlay or dialog by any route (Escape, its close or Cancel button, or a

@@ -70,12 +70,23 @@ impl Default for FooterLabels {
     }
 }
 
+/// Localized sort indicator shown in the footer (`Sorted by <Column>`), split around the field
+/// so the field name renders in the accent colour regardless of locale word order.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SortIndicator {
+    pub prefix: String,
+    pub field: String,
+    pub suffix: String,
+    pub accessible: String,
+}
+
 type Toggle<S> = (fn(&S) -> &ReferenceState, fn(&mut S) -> &mut ReferenceState);
 
 pub struct Footer<S> {
     key: String,
     shortcuts: Option<Toggle<S>>,
     count: Option<Count>,
+    sort_indicator: Option<SortIndicator>,
     clipboard: bool,
     tenxer: bool,
     mark: Option<FilterMark>,
@@ -95,6 +106,7 @@ impl<S: 'static> Footer<S> {
             key: key.into(),
             shortcuts: None,
             count: None,
+            sort_indicator: None,
             clipboard: false,
             tenxer: false,
             mark: None,
@@ -116,6 +128,11 @@ impl<S: 'static> Footer<S> {
     /// The item and selection count ([`summary`](super::summary)).
     pub fn count(mut self, count: Option<Count>) -> Self {
         self.count = count;
+        self
+    }
+
+    pub fn sort_indicator(mut self, indicator: Option<SortIndicator>) -> Self {
+        self.sort_indicator = indicator;
         self
     }
 
@@ -265,6 +282,9 @@ impl<S: 'static> Footer<S> {
         if let Some(count) = &self.count {
             right.push(count_el(look, format!("{key}-count"), count));
         }
+        if let Some(sort) = &self.sort_indicator {
+            right.push(sort_el(look, format!("{key}-sort"), sort));
+        }
         right.extend(self.jobs);
         right.extend(self.chord);
         if self.tenxer {
@@ -322,6 +342,50 @@ fn count_el(look: &Look, key: String, count: &Count) -> El {
         )
 }
 
+fn sort_el(look: &Look, key: String, sort: &SortIndicator) -> El {
+    let k = &look.kit;
+    let style = font(look);
+    let mut node = row()
+        .key(key.clone())
+        .role("status")
+        .label(sort.accessible.clone())
+        .items_center()
+        .shrink()
+        .min_w(0.0)
+        .clip_soft(0.0);
+    if !sort.prefix.is_empty() {
+        node = node.child(
+            text(sort.prefix.clone())
+                .key(format!("{key}-prefix"))
+                .font(style)
+                .color(k.c.text_muted)
+                .a11y_hidden(),
+        );
+    }
+    if !sort.field.is_empty() {
+        node = node.child(
+            text(sort.field.clone())
+                .key(format!("{key}-field"))
+                .font(style)
+                .color(k.c.text_accent)
+                .truncate()
+                .shrink()
+                .min_w(0.0)
+                .a11y_hidden(),
+        );
+    }
+    if !sort.suffix.is_empty() {
+        node = node.child(
+            text(sort.suffix.clone())
+                .key(format!("{key}-suffix"))
+                .font(style)
+                .color(k.c.text_muted)
+                .a11y_hidden(),
+        );
+    }
+    node
+}
+
 fn space_items(items: Vec<El>, gap: f32, lead_first: bool) -> impl Iterator<Item = El> {
     items.into_iter().enumerate().map(move |(i, item)| {
         if i > 0 || lead_first {
@@ -367,7 +431,7 @@ fn button<S: 'static>(
         .press(k.alpha(accent, BUTTON_CHECKED_ALPHA))
         .focus_ring(BUTTON_RING, -BUTTON_RING, accent)
         .press_on_return()
-        .on_press_tx(move |s: &mut S, _tx: &mut Tx| get_mut(s).toggle())
+        .on_press(move |s: &mut S, _tx: &mut Tx| get_mut(s).toggle())
         .child(
             text(labels.shortcuts.clone())
                 .font(font(look))

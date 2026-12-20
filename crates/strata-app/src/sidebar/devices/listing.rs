@@ -7,6 +7,7 @@ use strata_components::sidebar::LockState;
 use strata_core::model::Location;
 use strata_fs::adapters::location_for_file;
 
+use super::super::places::location_description;
 use super::{
     MediaRelease,
     crypto::{
@@ -130,7 +131,7 @@ fn volume_row(volume: &gio::Volume) -> Seen {
     let uri = mount.as_ref().map(|mount| mount.root().uri());
     let description = root
         .as_ref()
-        .map(Location::display_path)
+        .map(location_description)
         .or_else(|| unix_device(volume).map(String::from))
         .unwrap_or_default();
     let lock = gio_volume_is_encrypted(volume).then_some(if gio_volume_is_locked(volume) {
@@ -149,7 +150,12 @@ fn volume_row(volume: &gio::Volume) -> Seen {
         has_properties: true,
         root,
         description,
-        release: release_action(volume.can_eject(), mount_can_eject, mount_can_unmount),
+        release: release_action(
+            drive_can_power_off(volume.drive()),
+            volume.can_eject(),
+            mount_can_eject,
+            mount_can_unmount,
+        ),
         lock,
         network: false,
         can_disconnect: false,
@@ -163,11 +169,11 @@ fn password_drive_row(drive: gio::Drive) -> Seen {
     let name = drive.name().to_string();
     Seen {
         id: drive_identity(&drive).unwrap_or_else(|| format!("drive:{name}")),
-        description: name.clone(),
+        description: String::new(),
         name,
         label_id: None,
         root: None,
-        release: release_action(drive.can_eject(), false, false),
+        release: release_action(false, drive.can_eject(), false, false),
         lock: Some(LockState::Locked),
         can_mount: false,
         can_format: false,
@@ -183,20 +189,35 @@ fn password_drive_row(drive: gio::Drive) -> Seen {
 pub(super) fn mount_release_capabilities(
     network: bool,
     can_eject: bool,
+    can_power_off: bool,
     can_unmount: bool,
 ) -> (Option<MediaRelease>, bool) {
     if network {
         // A share is disconnected from its menu, never ejected (`append_network_share`).
         (None, can_unmount)
     } else {
-        (release_action(false, can_eject, can_unmount), false)
+        (
+            release_action(can_power_off, false, can_eject, can_unmount),
+            false,
+        )
     }
+}
+
+/// GVfs's "Safely Remove": a drive that stops by shutting down (UDisks2 `CanPowerOff`).
+fn drive_can_power_off(drive: Option<gio::Drive>) -> bool {
+    drive.is_some_and(|drive| {
+        drive.can_stop() && drive.start_stop_type() == gio::DriveStartStopType::Shutdown
+    })
 }
 
 fn mount_row(location: Location, mount: gio::Mount, network: bool) -> Seen {
     let uri = mount.root().uri();
-    let (release, can_disconnect) =
-        mount_release_capabilities(network, mount.can_eject(), mount.can_unmount());
+    let (release, can_disconnect) = mount_release_capabilities(
+        network,
+        mount.can_eject(),
+        drive_can_power_off(mount.drive()),
+        mount.can_unmount(),
+    );
     let lock = (!network && gio_mount_is_encrypted(&mount)).then_some(LockState::Unlocked);
     let can_format = !network && crate::drive_ops::is_eligible(mount.volume().as_ref());
     let system_mount = !network && mounted_by_system(&location);
@@ -204,7 +225,7 @@ fn mount_row(location: Location, mount: gio::Mount, network: bool) -> Seen {
         id: uri.to_string(),
         name: mount.name().to_string(),
         label_id: label_identity(mount.uuid().as_deref(), Some(&uri)),
-        description: location.display_path(),
+        description: location_description(&location),
         root: Some(location),
         release,
         lock,
@@ -423,15 +444,6 @@ pub(super) fn label_identity(uuid: Option<&str>, root_uri: Option<&str>) -> Opti
         })
 }
 
-/// GVfs network backends: their mounts are shares to disconnect, not drives to eject.
-const NETWORK_SHARE_SCHEMES: &[&str] = &["smb", "sftp", "ftp", "ftps", "dav", "davs", "afp", "nfs"];
-
 pub(super) fn is_network_share(location: &Location) -> bool {
-    location.uri_value().is_some_and(|uri| {
-        glib::Uri::parse_scheme(uri).is_some_and(|scheme| {
-            NETWORK_SHARE_SCHEMES
-                .iter()
-                .any(|known| scheme.eq_ignore_ascii_case(known))
-        })
-    })
+    strata_fs::services::is_network_share(location)
 }

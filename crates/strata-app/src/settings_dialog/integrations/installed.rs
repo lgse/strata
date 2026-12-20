@@ -323,7 +323,7 @@ fn borderless_icon_button(look: &Look, spec: IconActionSpec) -> El {
         .press_border(Color::TRANSPARENT)
         .cursor(Cursor::Pointer)
         .focus_ring(2.0, 1.0, ring)
-        .on_press_tx(move |app: &mut App, tx: &mut Tx| on_press(app, tx));
+        .on_press(move |app: &mut App, tx: &mut Tx| on_press(app, tx));
     buttons::on_return(spec.key, btn)
 }
 
@@ -383,7 +383,7 @@ fn confirm_button(look: &Look, spec: ConfirmButtonSpec) -> El {
         form_button(spec.label)
     };
     let built = button
-        .on_press_tx(move |app: &mut App, tx: &mut Tx| on_press(app, tx))
+        .on_press(move |app: &mut App, tx: &mut Tx| on_press(app, tx))
         .build(&look.kit)
         .label(spec.accessible);
     let surface = if spec.primary {

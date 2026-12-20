@@ -91,6 +91,9 @@ pub(super) struct ColumnFreshness {
     unchanged: u32,
     checking: bool,
     not_responding: bool,
+    listed: bool,
+    disconnected: bool,
+    reconnects_left: u8,
     names_may_lag: bool,
     retry_when_answering: bool,
 }
@@ -118,6 +121,7 @@ pub(super) struct Freshness {
     following: Cell<bool>,
     follow_timer: RefCell<Option<glib::SourceId>>,
     lanes: RefCell<Option<LoadHandle>>,
+    remote_mounts: RefCell<Option<LoadHandle>>,
     #[cfg(any(test, feature = "test-support"))]
     clock: Cell<Option<(Instant, Duration)>>,
 }
@@ -378,11 +382,14 @@ impl Browser {
     }
 
     pub(super) fn note_listing_finished(self: &Rc<Self>, depth: usize) {
+        self.set_column_disconnected(depth, false);
         let Some(column) = self.column_freshness(depth) else {
             return;
         };
         {
             let mut column = column.borrow_mut();
+            column.listed = true;
+            column.reconnects_left = 0;
             column.retry_when_answering = false;
             self.learn_blind_mounts(depth, &mut column);
             if let Some(Listing {
@@ -425,23 +432,26 @@ impl Browser {
     }
 
     fn qualifies(&self, depth: usize, column: &ColumnFreshness) -> bool {
-        !matches!(
-            self.state
-                .borrow()
-                .columns
-                .get(depth)
-                .map(|column| &column.load_state),
-            Some(LoadState::Error(_) | LoadState::Denied { .. })
-        ) && column.baseline.as_ref().is_some_and(|baseline| {
-            if baseline.outside_writers {
-                self.freshness.input.get().watch_network_folders
-            } else {
-                !self.column_has_monitor(depth)
+        !column.disconnected
+            && !matches!(
+                self.state
+                    .borrow()
+                    .columns
+                    .get(depth)
+                    .map(|column| &column.load_state),
+                Some(LoadState::Error(_) | LoadState::Denied { .. })
+            )
+            && column.baseline.as_ref().is_some_and(|baseline| {
+                if baseline.outside_writers {
+                    self.freshness.input.get().watch_network_folders
+                } else {
+                    !self.column_has_monitor(depth)
+                }
+            })
+            && match self.freshness.input.get().scope {
+                VisibleDepths::All => true,
+                VisibleDepths::Active => self.active_depth() == Some(depth),
             }
-        }) && match self.freshness.input.get().scope {
-            VisibleDepths::All => true,
-            VisibleDepths::Active => self.active_depth() == Some(depth),
-        }
     }
 
     pub(super) fn settled(&self, depth: usize) -> bool {

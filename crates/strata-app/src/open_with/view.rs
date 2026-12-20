@@ -482,7 +482,7 @@ fn app_row(look: &Look, icons: &RowIcons<'_>, form: &Form, index: usize) -> El {
             icon_key(form.generation, index),
         ))
         .child(app_labels(look, entry))
-        .on_press_tx(move |app: &mut App, tx: &mut Tx| super::select_row(app, index, tx))
+        .on_press(move |app: &mut App, tx: &mut Tx| super::select_row(app, index, tx))
         .on_double_press(move |app: &mut App| super::activate_row(app, index))
         .on_key(move |app: &mut App, ev: &KeyEvent, tx: &mut Tx| {
             super::list_key_pressed(app, index, ev, tx)

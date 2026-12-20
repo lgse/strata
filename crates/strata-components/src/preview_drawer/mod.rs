@@ -17,6 +17,7 @@ use strata_kit::look::Look;
 
 use crate::contract::{Dnd, DragSource};
 
+pub(crate) use header::{Action as HeaderAction, action_button as header_action_button};
 pub use hosted::{DocumentView, FindStatus, HostedPreview, NoPreview};
 pub use layout::{
     Arrangement, ColumnsFit, DrawerRules, RightPane, Solved, columns_reserved_width, right_pane,
@@ -206,6 +207,7 @@ pub struct PreviewDrawer<'a, S> {
     body: Body,
     focused: bool,
     open_allowed: bool,
+    covered: bool,
     labels: Rc<DrawerLabels>,
     files_key: String,
     find_keys: fn(&KeyEvent) -> bool,
@@ -228,6 +230,7 @@ impl<'a, S: 'static> PreviewDrawer<'a, S> {
             body: Body::Empty,
             focused: false,
             open_allowed: true,
+            covered: false,
             labels: Rc::new(DrawerLabels::default()),
             files_key: "files".into(),
             find_keys: default_find_keys,
@@ -297,6 +300,13 @@ impl<'a, S: 'static> PreviewDrawer<'a, S> {
         self
     }
 
+    /// Another panel has the slot: the pane and its reserved width give way, and the hosted
+    /// view is suspended as it is when the window is too narrow.
+    pub fn covered(mut self, on: bool) -> Self {
+        self.covered = on;
+        self
+    }
+
     pub fn labels(mut self, labels: DrawerLabels) -> Self {
         self.labels = Rc::new(labels);
         self
@@ -344,6 +354,7 @@ impl<'a, S: 'static> PreviewDrawer<'a, S> {
             body,
             focused,
             open_allowed,
+            covered,
             labels,
             files_key,
             find_keys,
@@ -355,10 +366,15 @@ impl<'a, S: 'static> PreviewDrawer<'a, S> {
         let solved = solve(&rules, &arrangement, available, st.manual_width());
         let columns = matches!(arrangement, Arrangement::Columns(_));
         let has_body = !matches!(body, Body::Empty);
+        let fits = solved.fits && !covered;
         // The pane shows while the drawer is open, has something to show, and fits.
-        let shown = st.is_open() && has_body && solved.fits;
+        let shown = st.is_open() && has_body && fits;
         let narrow = columns && st.is_open() && matches!(body, Body::View(_)) && !solved.fits;
-        let slot_width = compute_slot_width(solved, rules.line, shown, (columns, st));
+        let slot_width = if covered {
+            0.0
+        } else {
+            compute_slot_width(solved, rules.line, shown, (columns, st))
+        };
         let shared = Shared {
             access,
             hosted,
@@ -409,7 +425,7 @@ impl<'a, S: 'static> PreviewDrawer<'a, S> {
             SlotMarkers {
                 shown,
                 has_body,
-                fits: solved.fits,
+                fits,
                 searchable: caps.searchable,
             },
         );
@@ -741,7 +757,7 @@ fn empty_reserved_slot<S: 'static>(
                 }
             })
     } else {
-        slot.on_background_press_tx(move |s: &mut S, tx: &mut Tx| {
+        slot.on_background_press(move |s: &mut S, tx: &mut Tx| {
             empty_slot_press(&empty, s, tx);
         })
     };

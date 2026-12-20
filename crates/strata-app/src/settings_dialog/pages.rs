@@ -76,7 +76,7 @@ fn about_identity(ctx: PageCtx<'_>) -> Option<El> {
         )
         .children(prerelease_badge(look, build_kind()));
     let copy_btn = form_button(tr("Copy version info"))
-        .on_press_tx(|app: &mut App, _: &mut Tx| {
+        .on_press(|app: &mut App, _: &mut Tx| {
             app.clipboard.write_text(&version_info_string());
         })
         .build(kit);
@@ -222,7 +222,7 @@ fn about_link_row(ctx: PageCtx<'_>, spec: AboutLink) -> Option<El> {
         .child(leading)
         .child(title)
         .child(trailing)
-        .on_press_tx(move |app: &mut App, _: &mut Tx| {
+        .on_press(move |app: &mut App, _: &mut Tx| {
             let _ = super::updates::open_uri(app, &uri);
         });
     if !spec.detail.is_empty() {

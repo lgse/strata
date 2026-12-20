@@ -193,7 +193,7 @@ impl Part for Trash {
                     .in_map(Map::Default)
                     .ignoring(DELETE_MODIFIERS)],
             )
-            .when(|_, at| !at.text() && !at.within("preview"))]),
+            .when(|_, at| !at.text() && !at.beside_files())]),
         Action::new("delete", deleted)
             .command(DELETE_PERMANENTLY)
             .keys(&[Keys::at(
@@ -202,7 +202,7 @@ impl Part for Trash {
                     .in_map(Map::Default)
                     .ignoring(DELETE_MODIFIERS)],
             )
-            .when(|_, at| !at.text() && !at.within("preview"))]),
+            .when(|_, at| !at.text() && !at.beside_files())]),
         // No key empties the Trash: the sidebar's Trash menu asks for it.
         Action::new("empty-trash", empty::run),
         // No default key restores from Trash: Trash menus and 10xer's R verb ask for it.
@@ -481,7 +481,9 @@ pub(crate) fn request_restore(app: &mut App, entries: Vec<FileEntry>) {
 
 /// `request_delete`.
 fn request(app: &mut App, entries: Vec<FileEntry>, permanent: bool, tx: &mut Tx) -> Outcome {
-    if entries.iter().any(|entry| !can_remove(&entry.location)) {
+    if crate::remote_status::out_of_reach(app, None, &entries)
+        || entries.iter().any(|entry| !can_remove(&entry.location))
+    {
         return Outcome::Ran;
     }
     if permanent {

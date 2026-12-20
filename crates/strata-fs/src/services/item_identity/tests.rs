@@ -156,3 +156,45 @@ fn an_item_is_known_again_only_by_what_its_mount_proves() {
         false,
     );
 }
+
+#[test]
+fn an_item_edited_in_place_could_still_be_itself_but_a_replacement_could_not() {
+    let kept = tr(InodeNumbers::Kept, true, false);
+    let ren = tr(InodeNumbers::Renewed, true, false);
+    let smb = tr(InodeNumbers::Renewed, true, true);
+    let edited = |e: Evidence| Evidence {
+        attributes: Some(Attributes {
+            size: 6,
+            mtime: (91, 0),
+            ..ATTRS
+        }),
+        ..e
+    };
+    let link = Evidence {
+        kind: FileType::Symlink,
+        ..no_b(FILE)
+    };
+    for (traits, recorded, now, could_be) in [
+        (kept, FILE, edited(FILE), true),
+        (kept, FILE, renum(FILE), false),
+        (kept, FILE, reborn(FILE), false),
+        (ren, no_b(FILE), no_b(renum(FILE)), true),
+        (ren, no_b(FILE), edited(no_b(FILE)), true),
+        (ren, no_b(FILE), edited(no_b(renum(FILE))), false),
+        (ren, no_b(FOLDER), no_b(renum(FOLDER)), true),
+        (ren, no_b(FILE), link, false),
+        (smb, no_b(FILE), edited(no_b(FILE)), false),
+    ] {
+        let (recorded, now) = (
+            ItemIdentity {
+                evidence: recorded,
+                traits,
+            },
+            ItemIdentity {
+                evidence: now,
+                traits,
+            },
+        );
+        assert_eq!(recorded.could_be(&now), could_be, "{traits:?} {now:?}");
+    }
+}

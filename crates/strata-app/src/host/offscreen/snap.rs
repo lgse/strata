@@ -27,14 +27,14 @@ pub(super) struct OffscreenGpu {
     gpu: Gpu,
     renderer: Renderer,
     target: RenderTarget,
-    format: wgpu::TextureFormat,
+    format: rune::gpu::TextureFormat,
     compositor: FxCompositor<App>,
 }
 
 #[derive(Clone, Copy)]
 struct TargetSpec {
     size: (u32, u32),
-    format: wgpu::TextureFormat,
+    format: rune::gpu::TextureFormat,
     srgb_blend: bool,
 }
 
@@ -56,7 +56,7 @@ impl OffscreenGpu {
             let mut renderer = Renderer::try_new(&gpu.device, spec.format)
                 .map_err(|error| format!("cannot initialize offscreen renderer: {error}"))?;
             renderer.set_srgb_blend(spec.srgb_blend);
-            renderer.attach_text(&mut rt.text.atlas);
+            renderer.attach_text(rt.paint_buffers_mut().atlas);
             let target =
                 RenderTarget::with_format(&gpu.device, spec.size.0, spec.size.1, spec.format);
             *slot = Some(Self {
@@ -84,16 +84,19 @@ impl OffscreenGpu {
                 RenderTarget::with_format(&self.gpu.device, spec.size.0, spec.size.1, spec.format);
         }
         self.renderer.set_srgb_blend(spec.srgb_blend);
-        self.renderer.attach_text(&mut rt.text.atlas);
+        self.renderer.attach_text(rt.paint_buffers_mut().atlas);
         Ok(())
     }
 
     fn render_composited(&mut self, rt: &mut Runtime<App>) {
         let size = (self.target.width, self.target.height);
+        self.renderer.upload_images(
+            &self.gpu.device,
+            &self.gpu.queue,
+            rt.paint_buffers_mut().images,
+        );
         self.renderer
-            .upload_images(&self.gpu.device, &self.gpu.queue, &mut rt.images);
-        self.renderer
-            .prepare_surfaces(&self.gpu.device, &self.gpu.queue, &rt.surfaces, size);
+            .prepare_surfaces(&self.gpu.device, &self.gpu.queue, rt.surfaces(), size);
         self.renderer.set_fade_stops(rt.fade_stops());
         let mut encoder = self.gpu.device.create_command_encoder(&Default::default());
         let mut frame = Frame {
@@ -114,7 +117,7 @@ impl OffscreenGpu {
     }
 
     fn capture_rgba(&mut self, rt: &mut Runtime<App>, srgb_blend: bool) -> Vec<u8> {
-        if has_effect_instances(&rt.instances) {
+        if has_effect_instances(rt.instances()) {
             self.render_composited(rt);
         } else {
             self.renderer.render_runtime_to_offscreen(
@@ -125,7 +128,7 @@ impl OffscreenGpu {
             );
         }
         let mut rgba = self.target.read(&self.gpu.device);
-        if rt.transparent {
+        if rt.transparent() {
             unpremultiply_rgba(&mut rgba, srgb_blend);
         }
         rgba

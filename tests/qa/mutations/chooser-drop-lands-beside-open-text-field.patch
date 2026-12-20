@@ -1,0 +1,9 @@
+diff --git a/crates/strata-app/src/host/mod.rs b/crates/strata-app/src/host/mod.rs
+--- a/crates/strata-app/src/host/mod.rs
++++ b/crates/strata-app/src/host/mod.rs
+@@ -25,5 +25,4 @@ pub(crate) fn window_options() -> WindowOptions {
+     WindowOptions::default()
+         .borderless(true)
+         .transparent(true)
+-        .text_drag_and_drop(false)
+ }

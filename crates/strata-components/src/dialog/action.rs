@@ -1198,7 +1198,7 @@ fn close_button<S: 'static>(look: &Look, label: String, dismiss: Handler<S>) -> 
                 .color(c.icon_accent)
                 .a11y_hidden(),
         )
-        .on_press_tx(move |s: &mut S, tx: &mut Tx| dismiss(s, tx))
+        .on_press(move |s: &mut S, tx: &mut Tx| dismiss(s, tx))
 }
 
 fn subtitle_el(key: &str, sub: &str, look: &Look, expose: bool) -> El {

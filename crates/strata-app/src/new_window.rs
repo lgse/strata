@@ -41,6 +41,9 @@ fn opened(app: &mut App, call: &Call<'_>, tx: &mut Tx) -> Outcome {
     match &call.on {
         On::Place(location) => application::ask_for_window(location.clone()),
         On::Row((depth, id)) => {
+            if crate::remote_status::refuse(app, Some(*depth), &[]) {
+                return Outcome::Ran;
+            }
             let Some((_, entries)) = menus::context_entries(app, *depth, *id) else {
                 return Outcome::Declined;
             };
@@ -57,17 +60,23 @@ fn opened(app: &mut App, call: &Call<'_>, tx: &mut Tx) -> Outcome {
 
 /// Shift+Enter: a folder in a new window; a file as Enter opens it, a result at its location.
 fn open_focused(app: &mut App, tx: &mut Tx) -> Outcome {
-    match focused(app) {
-        None => Outcome::Declined,
-        Some(Focused::Result(entry) | Focused::Entry(entry)) if entry.is_directory() => {
+    let Some(focused) = focused(app) else {
+        return Outcome::Declined;
+    };
+    let (Focused::Result(depth, _) | Focused::Entry(depth, _)) = &focused;
+    if crate::remote_status::refuse(app, Some(*depth), &[]) {
+        return Outcome::Ran;
+    }
+    match focused {
+        Focused::Result(_, entry) | Focused::Entry(_, entry) if entry.is_directory() => {
             application::ask_for_window(entry.location);
             Outcome::Ran
         }
-        Some(Focused::Result(file)) => {
+        Focused::Result(_, file) => {
             app.browser.open_location(file.location);
             Outcome::Ran
         }
-        Some(Focused::Entry(_)) => {
+        Focused::Entry(..) => {
             commands::run(app, "activate", On::Focus, tx);
             Outcome::Ran
         }

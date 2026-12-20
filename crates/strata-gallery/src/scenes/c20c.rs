@@ -590,7 +590,7 @@ fn editor_view(g: &Gallery, look: &Look) -> El {
         .child(
             Button::new("Save changes")
                 .variant(ButtonVariant::Submit)
-                .on_press_tx(|g: &mut Gallery, tx: &mut Tx| {
+                .on_press(|g: &mut Gallery, tx: &mut Tx| {
                     if let Some((page, field)) = validate(&mut g.c20c) {
                         g.c20c.tabs.show_error(page, field, tx);
                     }

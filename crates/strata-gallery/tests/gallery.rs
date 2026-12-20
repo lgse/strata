@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 
 mod gallery {
+    use rune::rune_json::Value;
     use rune::{Env, Key, KeyEvent, Mods, Runtime};
-    use serde_json::Value;
     use strata_components::contract::EntrySource;
     use strata_gallery::{Gallery, scenes};
 
@@ -14,9 +14,18 @@ mod gallery {
         rt.frame(1.0 / 60.0);
     }
 
-    fn from_index(id: &'static str) -> Runtime<Gallery> {
-        let mut rt = strata_gallery::runtime(Gallery::default(), Env::new(false, 1.0));
+    /// Boxed: a test thread's stack cannot hold several gallery runtimes at once.
+    fn opened() -> Box<Runtime<Gallery>> {
+        let mut rt = Box::new(strata_gallery::runtime(
+            Gallery::default(),
+            Env::new(false, 1.0),
+        ));
         rt.frame(0.0);
+        rt
+    }
+
+    fn from_index(id: &'static str) -> Box<Runtime<Gallery>> {
+        let mut rt = opened();
         rt.update(|g, _| g.page = Some(id));
         for _ in 0..30 {
             rt.frame(1.0 / 60.0);
@@ -36,8 +45,7 @@ mod gallery {
 
     #[test]
     fn keyboard_opens_and_escapes_pages_and_listings_populate() {
-        let mut rt = strata_gallery::runtime(Gallery::default(), Env::new(false, 1.0));
-        rt.frame(0.0);
+        let mut rt = opened();
         press(&mut rt, Key::Tab);
         press(&mut rt, Key::Enter);
         assert_eq!(rt.state.page, Some(scenes::PAGES[0].id));

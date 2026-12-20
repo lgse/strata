@@ -38,6 +38,7 @@ Strata combines spatial Miller-column navigation with familiar Icons and List vi
   - [Unlock encrypted volumes on Omarchy](#unlock-encrypted-volumes-on-omarchy)
   - [Network shares](#network-shares)
 - [Custom actions and script authoring](#custom-actions-and-script-authoring)
+- [Plugins and plugin development](#plugins-and-plugin-development)
 - [Theming](#theming)
   - [Follow Omarchy Quattro](#follow-omarchy-quattro)
   - [Bundled themes](#bundled-themes)
@@ -53,11 +54,11 @@ Strata combines spatial Miller-column navigation with familiar Icons and List vi
 
 - **Three browser modes:** navigable Columns, an Icons grid, and a sortable List table.
 - **Keyboard-first control:** directional-key movement, navigation history, location entry, pane filtering, fuzzy search, file operations, and quick previews. An optional footer and F1 shortcut reference help you learn each mode; the footer also shows clipboard status. See [keyboard navigation and paste destinations](docs/keyboard-navigation.md). Optional [10xer mode](docs/10xer-mode.md) hides window and pane chrome, uses Yazi-style keys, and greets you with a GPU plasma/electricity splash. Change, add, or remove shortcuts, separately for each mode, in **Settings → Keyboard**; see [Keymap](docs/keymap.md).
-- **Fast recursive search:** press <kbd>Ctrl</kbd>+<kbd>K</kbd> to find files and directories by name or path while the tree is still being indexed. Global search covers Home and the mounted local drives listed under **Devices** in the sidebar, regardless of the current folder; system mounts that Devices hides, such as a btrfs subvolume for a package cache, are not searched. The dialog warns when results are incomplete; raise or remove the indexing time and entry limits under **Settings → General → Search & filtering** for slow or network mounts. Folder-scoped filtering/search remains separate. URI-native remote shares are not yet included.
-- **Rich previews and thumbnails:** native rendered Markdown (including interactive tables) and static HTML, plus bounded previews for text, source code (highlighted via `syntect`), images, animated GIF and WebP playback, camera RAW, PDF (with full-document search backed by single-pass sandboxed text indexing), audio, and video, with native parser-backed formats isolated from the application. Audio opens in a now-playing view with album artwork and a live waveform/spectrum; video gets technical badges, a keyframe storyboard while scrubbing, ambient glow around the frame, silent autoplay that eases its sound in, and <kbd>Enter</kbd> hands the position to your default player. File Properties shows available media resolution, duration, bitrate, codecs, HDR, subtitle and chapter counts, and audio/video rates. RAW previews and Properties also show dimensions, camera, lens, focal length, shutter speed, ISO, and GPS coordinates, with `N/A` for unavailable values.
+- **Fast recursive search:** press <kbd>Ctrl</kbd>+<kbd>K</kbd> to find files and directories by name or path while the tree is still being indexed. Global search covers Home, the mounted local drives listed under **Devices** in the sidebar, and mounted NFS, CIFS/SMB, sshfs, and rclone shares, regardless of the current folder; local system mounts that Devices hides, such as a btrfs subvolume for a package cache, and other FUSE mounts are not searched. The dialog warns when results are incomplete; raise or remove the indexing time and entry limits under **Settings → General → Search & filtering** for slow or network mounts. Folder-scoped filtering/search remains separate. GVfs remote shares are not yet included.
+- **Rich previews and thumbnails:** native rendered Markdown (including interactive tables) and static HTML, plus bounded previews for text, source code (highlighted by Rune's built-in lexers), images, animated GIF and WebP playback, camera RAW, PDF (with full-document search backed by single-pass sandboxed text indexing), audio, and video, with native parser-backed formats isolated from the application. Audio opens in a now-playing view with album artwork and a live waveform/spectrum; video gets technical badges, a keyframe storyboard while scrubbing, ambient glow around the frame, silent autoplay that eases its sound in, and <kbd>Enter</kbd> hands the position to your default player. File Properties shows available media resolution, duration, bitrate, codecs, HDR, subtitle and chapter counts, and audio/video rates. RAW previews and Properties also show dimensions, camera, lens, focal length, shutter speed, ISO, and GPS coordinates, with `N/A` for unavailable values.
 - **Drives kept together in Devices:** each drive's volumes stay next to each other in the system's drive order, with fixed disks before removable ones, a divider between drives, and network shares last. A filesystem that `/etc/fstab` mounts for the system (no `user` or `users` option) has no Unmount button on its row, since unmounting it takes administrator rights; Unmount stays in its context menu and in Properties.
 - **Sidebar sections of your own:** right-click a sidebar heading or the sidebar's empty space and choose **New Section…** to group pinned folders under a name such as Work. Move a pin from its menu's **Move to Section** or drag it among another section's pins, or drop a folder under the section's heading; rename, reorder, fold, or remove a section from its heading. The pins stay in the shared bookmarks file, so other file managers still list them.
-- **Shared storage properties:** volumes and mounted storage entries in Devices use the same Properties dialog for name, device, filesystem, mount status, and available capacity/usage. **Set label…** saves a display label only in Strata; it never changes the filesystem label, mounts/unmounts a drive, or alters system configuration. Labels update the sidebar and Properties live and can be cleared to restore the normal device name. Formatting remains restricted to eligible removable drives; release actions follow the device's reported capabilities.
+- **Shared storage properties:** volumes and mounted storage entries in Devices use the same Properties dialog for name, device, filesystem, mount status, and available capacity/usage. **Set label…** saves a display label only in Strata; it never changes the filesystem label, mounts/unmounts a drive, or alters system configuration. Labels update the sidebar and Properties live and can be cleared to restore the normal device name. Formatting remains restricted to eligible removable drives; release actions follow the device's reported capabilities. A USB disk plugged in after login that can power off offers **Safely Remove**, which unmounts all of its volumes and turns it off.
 - **Responsive filesystem work:** cancellable directory loading, bounded streaming, incremental monitoring, stable selection, and virtualized large directories.
 - **Everyday file operations:** create folders, rename, cut, copy, paste, trash, permanent delete, sorting, hidden files, pins, and history. [Drop images, selected text, and web links](docs/content-drops.md) from a browser into a folder to save them as files; a dropped link is saved as a link file and never fetched.
 - **Remote locations:** browse GIO/GVfs locations such as authenticated SMB shares and SFTP servers from the location field, with explicit host-key decisions.
@@ -65,6 +66,7 @@ Strata combines spatial Miller-column navigation with familiar Icons and List vi
 - **Adaptive appearance:** compact or airy density, 95 bundled themes, custom themes, live Omarchy Quattro theme following, and live variable surface transparency with frosted glass (Wayland `ext_background_effect_v1` / KWin compositor blur and GPU backdrop blur).
 - **Updates in the app:** automatic update checks (on by default; turn them off in **Settings → Updates**), release notes, verified downloads, and in-place installation for release binaries.
 - **Custom actions:** add your own scripts to the file and folder context menus, with a manager in **Settings → Actions** and background progress in the Jobs dashboard. See [Custom actions](docs/custom-actions.md).
+- **Sandboxed Luau plugins:** extend Strata with `.luau` plugins for custom file previews (simple metadata/image cards or interactive panels with 2D canvas charts and `Ctrl+F` search), directory & item annotations (such as bundled Git status badges and sortable columns), and dynamic sidebar sections (such as bundled Tailscale SFTP discovery), managed live in **Settings → Plugins**. See [Plugins and plugin development](docs/plugins/README.md).
 - **Integrations:** opt-in providers maintained in the repository's [`integrations/`](integrations/README.md) catalog, installed, updated and removed from **Settings → Integrations**; they plug services and devices into the context menu and the **Send to…** menu. See [External file providers](docs/file-providers.md).
 - **System file chooser:** opt in through **Settings → General → Desktop integration → System file manager**, the installer, or `strata --install-portal`; see [portal setup](docs/portal-file-chooser.md).
 - **Encrypted-volume unlock:** opt in through the installer, **Settings → General → Desktop integration** on Omarchy, or `strata --install-udiskie-unlock`; restore with `strata --uninstall-udiskie-unlock` (Settings **Restore default** on Omarchy only).
@@ -265,13 +267,13 @@ access, follow [Connecting phones](#connecting-phones) after installation.
 
 ### Uninstalling
 
-`uninstall.sh` removes what `install.sh` installed: the binary, launcher entry,
-icon, FileManager1 service, Omarchy file-manager shortcuts, and the portal and
-udiskie integrations it enabled. It asks before changing anything, and keeps
+`uninstall.sh` removes what `install.sh` installed: the binary, its bundled plugins,
+launcher entry, icon, FileManager1 service, Omarchy file-manager shortcuts, and the
+portal and udiskie integrations it enabled. It asks before changing anything, and keeps
 your settings and files unless you pass `--purge`. Use `--dry-run --purge` to
 preview the exact file list. Purging removes known file-manager settings, state
 and cache files, not entire `strata` directories. It leaves custom themes,
-actions, providers, symlinked settings and unrelated files in place.
+actions, providers, your own plugins, symlinked settings and unrelated files in place.
 Use `--yes` to skip the confirmation. Installs owned by a package
 manager (COPR, AUR, Nix) are refused with a hint to remove them there.
 
@@ -313,6 +315,9 @@ Then:
   archive, and do not fall back to the .sha256 file.
 - Extract it and install `strata` to ~/.local/bin/strata without overwriting an
   unrelated file. Ensure ~/.local/bin is on PATH.
+- Replace ~/.local/share/strata/plugins with the archive's plugins directory.
+  Strata reads its bundled plugins from ../share/strata/plugins beside its
+  binary, so both must come from the same release.
 - Ask whether I want a per-user desktop entry and inode/directory association;
   if yes, install the archive's io.github.lgse.Strata.desktop and io.github.lgse.Strata.svg
   under ~/.local/share, pointing Exec at the installed binary, then refresh the
@@ -348,7 +353,7 @@ On Arch Linux or Omarchy:
 
 ```bash
 sudo pacman -S --needed bubblewrap cairo ffmpeg ffmpegthumbnailer fontconfig \
-  gdk-pixbuf2 glib2 gvfs libpulse libxkbcommon pango poppler-glib \
+  gdk-pixbuf2 glib2 gvfs libpulse libxkbcommon poppler-glib \
   vulkan-icd-loader wayland
 # On an X11 session:
 sudo pacman -S --needed libx11 libxcursor libxi libxkbcommon-x11
@@ -360,7 +365,7 @@ On Fedora (prefer the [COPR package](#fedora), which installs these itself):
 
 ```bash
 sudo dnf install bubblewrap cairo ffmpeg-free ffmpegthumbnailer fontconfig \
-  gdk-pixbuf2 glib2 gvfs libwayland-client libxkbcommon pango poppler-glib \
+  gdk-pixbuf2 glib2 gvfs libwayland-client libxkbcommon poppler-glib \
   pulseaudio-libs vulkan-loader
 # On an X11 session:
 sudo dnf install libX11 libXcursor libXi libxkbcommon-x11
@@ -413,11 +418,14 @@ that `~/.local/bin/strata` is absent or is your existing file manager. The
 ```bash
 tar -xzf "$archive"
 install -Dm755 "${archive%.tar.gz}/strata" "$HOME/.local/bin/strata"
+rm -rf "$HOME/.local/share/strata/plugins"
+mkdir -p "$HOME/.local/share/strata"
+cp -R "${archive%.tar.gz}/plugins" "$HOME/.local/share/strata/plugins"
 command -v strata
 strata
 ```
 
-If `command -v` fails, add `$HOME/.local/bin` to your shell's `PATH`. Every archive contains `SOURCE_COMMIT`, identifying the exact source revision used by GitHub Actions.
+Strata reads its bundled plugins from `../share/strata/plugins` relative to its binary, whatever `XDG_DATA_HOME` is, so the archive's `plugins` directory replaces the installed one together with the binary. If `command -v` fails, add `$HOME/.local/bin` to your shell's `PATH`. Every archive contains `SOURCE_COMMIT`, identifying the exact source revision used by GitHub Actions.
 
 #### Debug a release crash
 
@@ -427,7 +435,7 @@ Download the matching `strata-<version>-<target>.debug` asset from the same rele
 
 In-app updates verify [signed release manifests](docs/signed-updates.md) inside Strata, without `gh`, a GitHub account, or a token. Releases published before signed manifests were introduced require manual installation; the updater never falls back to checksum-only verification.
 
-For a manual installation, use **Settings → Updates** for verified in-app updates, or repeat the download, verification, and `install` steps for a newer release. An in-app update also refreshes an already installed desktop entry and application icon from the new archive; it never creates desktop metadata that was not installed before. If the user opted into Strata's system file chooser, the update restarts the portal frontend so subsequent dialogs use the newly installed build. Package-managed installations are updated only by their system package manager.
+For a manual installation, use **Settings → Updates** for verified in-app updates, or repeat the download, verification, and installation steps for a newer release. An in-app update replaces the bundled plugins beside the binary with those of the new release. It also refreshes an already installed desktop entry and application icon from the new archive; it never creates desktop metadata that was not installed before. If the user opted into Strata's system file chooser, the update restarts the portal frontend so subsequent dialogs use the newly installed build. Package-managed installations are updated only by their system package manager.
 
 For a per-user installation, prefer the [uninstaller](#uninstalling). To remove
 it manually, first verify that `~/.local/bin/strata` is still the file manager.
@@ -439,6 +447,7 @@ rm -f ~/.local/bin/strata \
   ~/.local/share/applications/io.github.lgse.Strata.desktop \
   ~/.local/share/dbus-1/services/io.github.lgse.Strata.FileManager1.service \
   ~/.local/share/icons/hicolor/scalable/apps/io.github.lgse.Strata.svg
+rm -rf ~/.local/share/strata/plugins
 update-desktop-database ~/.local/share/applications 2>/dev/null || true
 gtk-update-icon-cache -qtf ~/.local/share/icons/hicolor 2>/dev/null || true
 ```
@@ -489,7 +498,7 @@ xdg-mime query default inode/directory
 
 The final command should print `io.github.lgse.Strata.desktop`. The desktop entry's filename matches the `io.github.lgse.Strata` application ID that Strata's windows report, so desktop shells match a running window to this entry and draw its `Icon` value. Log out and back in if a shell caches launcher icons.
 
-When building from source, `mise run install-local` installs the binary, icon, and desktop entry in the same locations, and `mise run uninstall-local` removes them.
+When building from source, `mise run install-local` installs the binary, bundled plugins, icon, and desktop entry in the same locations, and `mise run uninstall-local` removes them.
 
 ### "Open file location" from other applications
 
@@ -849,6 +858,18 @@ failure. Cancelling stops remaining work but does not undo filesystem changes.
 The [full custom-actions guide](docs/custom-actions.md) documents validation,
 matching rules, storage, examples, and limitations.
 
+## Plugins and plugin development
+
+Strata supports sandboxed [Luau](https://luau.org/) (`.luau`) plugins for **file previews**, **directory & item annotations**, and **sidebar sections**. Every plugin runs in an isolated background Luau VM with strict memory (32 MiB), CPU/wall-clock, and capability limits, and any external CLI tools run jailed inside `bwrap`.
+
+Bundled first-party plugins are all off until you turn them on: **Git Status** and **Tailscale SFTP**, and preview plugins for **Fonts**, **Farbfeld images**, **X.509 certificates**, **Hex Inspector**, and **SQLite databases** — all configurable live in **Settings → Plugins**.
+
+User plugins live in `~/.config/strata/plugins/<plugin-id>/` and hot-reload automatically whenever you save `manifest.toml` or any `.luau` file:
+
+- **[Plugins overview & bundled catalog](docs/plugins/README.md)** — discovery paths, Settings management, editor tooling (`types/strata.d.luau`), and how plugins compare to custom actions.
+- **[Plugin walkthrough](docs/plugins/walkthrough.md)** — step-by-step tutorial building a working `.luau` plugin from scratch (Tier 1 preview → live settings → Tier 2 interactive panel with `Ctrl+F` search and 2D canvas → annotations, sidebar, and sandboxed CLI recipes).
+- **[Luau plugin reference guide](docs/plugins/reference.md)** — complete specification for `manifest.toml`, lifecycle hooks, `ui.*` & `ui.draw.*`, semantic color tokens, `strata.*` host APIs, and sandbox limits.
+
 ## Theming
 
 Open **Settings → Appearance** from the gear menu or with <kbd>Ctrl</kbd>+<kbd>,</kbd>. Theme changes apply immediately across the interface.
@@ -919,21 +940,21 @@ Plain-text and source previews are different: they stay in process because they 
 | --- | --- |
 | Platform | 64-bit Linux with glibc 2.39+; designed for Omarchy and Wayland, with X11 support. |
 | Release architectures | `x86_64-unknown-linux-gnu` and `aarch64-unknown-linux-gnu` |
-| UI and runtime | Rust 2024, [Rune](https://github.com/anomalyco/rune) (`wgpu` GPU-accelerated UI and `rune::AudioOutput` Linux PCM audio), GIO/GLib, `syntect` syntax highlighting, Poppler GLib (sandboxed PDF rendering & text indexing), GDK Pixbuf (sandboxed image decoding), and Fontconfig |
+| UI and runtime | Rust 2024, [Rune](https://github.com/anomalyco/rune) (Vulkan rendering with CPU fallback and `rune::AudioOutput` Linux PCM audio), GIO/GLib, Rune's built-in syntax highlighting (`rune-highlights`), Poppler GLib (sandboxed PDF rendering & text indexing), GDK Pixbuf (sandboxed image decoding), and Fontconfig |
 | Filesystems | Native Linux paths (including non-UTF-8 names) and GIO/GVfs locations; remote protocol availability depends on installed GVfs backends |
 | Preview boundary | Bubblewrap is mandatory for native parser-backed previews; helpers have no network and fail closed. Plain text is read in process with a 1 MiB cap. |
 | Optional preview tools | `ffmpegthumbnailer`/`ffmpeg` for video; ImageMagick, classic `dcraw`, and LibRaw `simple_dcraw` expand camera RAW support; `squashfs-tools` (`unsquashfs`) extracts icons embedded in AppImages |
-| Hardware acceleration | GPU-accelerated UI rendering (`wgpu`); media-only VA-API or Vulkan decoding with software fallback; GPU and codec support depend on host drivers |
+| Hardware acceleration | Vulkan UI rendering with CPU fallback; media-only VA-API or Vulkan decoding with software fallback; GPU and codec support depend on host drivers |
 | Scale targets | Virtualized browser models and bounded asynchronous updates are tested with deterministic directories up to 100,000 entries |
 | Packaging | Dynamically linked release archive with a signed update manifest, SHA-256 digest, GitHub build-provenance attestation, and `SOURCE_COMMIT` |
 
 ## Development and documentation
 
-Build requirements are the Rust toolchain pinned in `mise.toml`, a C toolchain, `pkg-config`, Fontconfig, Poppler GLib, Pango, Cairo, libxkbcommon, and GDK Pixbuf (for sandboxed image decoding). [mise](https://mise.jdx.dev) pins the Rust and script tooling locally (`mise install`). On Arch:
+Build requirements are the Rust toolchain pinned in `mise.toml`, a C toolchain, `pkg-config`, Fontconfig, Poppler GLib, Cairo, libxkbcommon, and GDK Pixbuf (for sandboxed image decoding). [mise](https://mise.jdx.dev) pins the Rust and script tooling locally (`mise install`). On Arch:
 
 ```bash
 sudo pacman -S --needed base-devel bubblewrap cairo ffmpeg ffmpegthumbnailer fontconfig \
-  gdk-pixbuf2 glib2 gvfs libxkbcommon pango poppler-glib
+  gdk-pixbuf2 glib2 gvfs libxkbcommon poppler-glib
 cargo build               # build the debug `strata` binary
 cargo run                 # launch Strata
 mise run install-local    # build an optimized release and install it for your user
@@ -990,6 +1011,7 @@ Start with [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request. Dee
 - [Hardened configuration](docs/hardened-configuration.md)
 - [Performance baseline](docs/performance-baseline.md)
 - [Custom actions](docs/custom-actions.md)
+- [Plugins and plugin development](docs/plugins/README.md) ([Walkthrough](docs/plugins/walkthrough.md) · [Reference guide](docs/plugins/reference.md))
 - [External file providers and bundled integrations](docs/file-providers.md)
 - [Themes and Omarchy integration](docs/themes.md)
 - [Unsafe code policy](docs/unsafe-code.md)

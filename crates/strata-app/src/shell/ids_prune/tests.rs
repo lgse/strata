@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-use strata_components::contract::EntrySource;
+use strata_components::{collection::element::RowMarks, contract::EntrySource};
 use strata_core::model::Location;
 
 use super::prune_now;
@@ -8,9 +8,9 @@ use crate::{
     columns::Columns,
     events::Change,
     icons::Icons,
-    shell,
+    shelf, shell,
     slots::{Part, Place},
-    test_support::{PATIENCE, fixture, hosted},
+    test_support::{PATIENCE, fixture, hosted, remote::remote_file_entry},
 };
 
 #[test]
@@ -82,6 +82,26 @@ fn pending_rename_target_id_survives_pruning() {
             assert_eq!(ids.of(&col_loc), col_id);
             assert_eq!(ids.of(&pane_loc), pane_id);
             assert_ne!(ids.of(&stale_loc), stale_id);
+        },
+    );
+}
+
+#[test]
+fn a_shelved_file_keeps_its_mark_when_it_is_listed_after_pruning() {
+    hosted(
+        "shell::ids_prune::tests",
+        "a_shelved_file_keeps_its_mark_when_it_is_listed_after_pruning",
+        |mut host| {
+            // On the shelf from a folder no view lists: only the shelf holds the file's id.
+            let shelved = Location::uri("sftp://host/reports/summary.txt");
+            let entry = remote_file_entry(shelved.clone(), "summary.txt");
+            assert_eq!(shelf::add(host.app_mut(), vec![entry]).added, 1);
+
+            prune_now(host.app());
+
+            // Listing the folder asks for the file's id again, and its row shows the mark.
+            let id = shell::id_of(host.app(), &shelved);
+            assert!(shelf::with_marks(host.app(), id, RowMarks::default()).staged);
         },
     );
 }

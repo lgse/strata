@@ -118,7 +118,7 @@ fn segment<S: 'static>(look: &Look, item: SegmentItem<'_>, on_pick: &OnPick<S>) 
         .press(alpha(look, c.bg_accent, 0.28))
         .focus_ring(2.0, -2.0, c.bg_accent)
         .cursor(Cursor::Pointer)
-        .on_press_tx(move |s: &mut S, tx: &mut Tx| on_pick(s, index, tx))
+        .on_press(move |s: &mut S, tx: &mut Tx| on_pick(s, index, tx))
 }
 
 fn alpha(look: &Look, color: Color, factor: f32) -> Color {

@@ -73,16 +73,19 @@ mod open_with;
 mod palette;
 mod pane_header;
 mod peek;
+mod plugins;
 mod pointer;
 mod popover;
 mod preview;
 mod properties;
 mod raw_details;
+mod remote_status;
 mod removable;
 mod rename;
 mod rename_failed;
 mod run;
 mod settings_dialog;
+mod shelf;
 mod shortcuts;
 mod sidebar;
 mod sort;
@@ -128,6 +131,7 @@ slots::parts! {
     sort: sort::Sort,
     tenxer: tenxer::Tenxer,
     peek: peek::Peek,
+    shelf: shelf::Shelf,
     clipboard: clipboard::Clipboard,
     transfer: transfer::Transfer,
     motion: motion::Motion,
@@ -136,6 +140,7 @@ slots::parts! {
     conflict_dialog: conflict_dialog::ConflictDialog,
     archive: archive::Archive,
     file_providers: file_providers::FileProviders,
+    plugins: plugins::Plugins,
     custom_actions: custom_actions::CustomActions,
     open_with: open_with::OpenWith,
     terminal: terminal::Terminal,

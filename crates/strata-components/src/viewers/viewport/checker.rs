@@ -14,7 +14,9 @@ pub fn checkerboard(key: impl Into<String>, size: [f32; 2], look: &Look) -> El {
         light,
         dark,
     );
-    memo(key, version, move || board(size, square, light, dark))
+    memo(key.into(), version, move || {
+        board(size, square, light, dark)
+    })
 }
 
 fn board(size: [f32; 2], square: f32, light: Color, dark: Color) -> El {

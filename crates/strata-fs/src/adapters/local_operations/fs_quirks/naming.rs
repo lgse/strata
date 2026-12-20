@@ -34,6 +34,9 @@ impl Scope {
     }
 
     pub fn alias(&self, entry: Entry<'_>) -> Option<OsString> {
+        if let Some(long) = self.short_name_of(entry) {
+            return Some(long);
+        }
         let (case_insensitive, stored_as) =
             self.quirk(|quirks| (quirks.case_insensitive, quirks.stored_as.is_some()));
         let compares_names = case_insensitive || stored_as;
@@ -163,6 +166,24 @@ impl Scope {
             }),
             None => exact,
         }
+    }
+
+    fn short_name_of(&self, entry: Entry<'_>) -> Option<OsString> {
+        let (_, long) = self
+            .quirk(|quirks| quirks.short_names)
+            .iter()
+            .find(|(short, _)| entry.name.eq_ignore_ascii_case(short))?;
+        let long = OsStr::new(long);
+        System
+            .stat(
+                Entry {
+                    dir: entry.dir,
+                    name: long,
+                },
+                true,
+            )
+            .is_ok()
+            .then(|| long.to_os_string())
     }
 
     pub fn alias_if_missing<T>(&self, at: Entry<'_>, exact: &Result<T, Errno>) -> Option<OsString> {

@@ -512,7 +512,7 @@ pub fn view(g: &Gallery, cx: &mut Cx<Gallery>) -> El {
                         "Go to Documents"
                     })
                     .variant(ButtonVariant::Ghost)
-                    .on_press_tx(|g: &mut Gallery, tx: &mut Tx| g.c5.go(tx))
+                    .on_press(|g: &mut Gallery, tx: &mut Tx| g.c5.go(tx))
                     .build(kit)
                     .key("c5-go"),
                 ),

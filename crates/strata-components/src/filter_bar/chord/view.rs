@@ -41,14 +41,37 @@ pub fn pill<A: Clone>(look: &Look, key: &str, state: &ChordState<A>) -> Option<E
     )
 }
 
+/// A pane on the window's trailing edge that the chord's panel sits beside, not over.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TrailingPane<'a> {
+    pub key: &'a str,
+    pub width: f32,
+}
+
+/// The room the chord's panel has.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct PanelRoom<'a> {
+    /// The window's width, when known.
+    pub viewport_width: Option<f32>,
+    pub beside: Option<TrailingPane<'a>>,
+}
+
+impl PanelRoom<'_> {
+    /// The width left for the panel, beside the trailing pane when there is one.
+    fn width(&self) -> Option<f32> {
+        let taken = self.beside.map_or(0.0, |pane| pane.width);
+        self.viewport_width.map(|width| width - taken)
+    }
+}
+
 struct PanelLayout {
     panel_max_w: Option<f32>,
     column_max_w: Option<f32>,
     column_count: usize,
 }
 
-fn panel_layout(look: &Look, option_count: usize, viewport_width: Option<f32>) -> PanelLayout {
-    let panel_max_w = viewport_width
+fn panel_layout(look: &Look, option_count: usize, room_width: Option<f32>) -> PanelLayout {
+    let panel_max_w = room_width
         .filter(|w| w.is_finite() && *w > 0.0)
         .map(|w| (w - 2.0 * VIEWPORT_MARGIN).max(1.0));
     let chrome_x = look.space.sm * 2.0 + PANEL_BORDER_X;
@@ -120,17 +143,18 @@ fn build_column<A>(
 }
 
 pub fn panel<A: Clone>(look: &Look, key: &str, state: &ChordState<A>) -> Option<El> {
-    panel_in(look, key, state, None)
+    panel_in(look, key, state, PanelRoom::default())
 }
 
-/// Builds the chord panel bounded to `viewport_width` when known, falling back to a single
-/// column when two columns cannot fit comfortably and scrolling vertically if taller than
-/// the room above the pill.
+/// Builds the chord panel bounded to the width `room` leaves it when known, falling back to a
+/// single column when two columns cannot fit comfortably and scrolling vertically if taller
+/// than the room above the pill. It sits above the pill, or against the leading edge of the
+/// trailing pane `room` names so that it does not cover it.
 pub fn panel_in<A: Clone>(
     look: &Look,
     key: &str,
     state: &ChordState<A>,
-    viewport_width: Option<f32>,
+    room: PanelRoom<'_>,
 ) -> Option<El> {
     let map = state.armed()?;
     let k = &look.kit;
@@ -140,7 +164,7 @@ pub fn panel_in<A: Clone>(
         key,
         total: n,
     };
-    let layout = panel_layout(look, n, viewport_width);
+    let layout = panel_layout(look, n, room.width());
     let rows = n.div_ceil(layout.column_count).max(1);
     let body = if layout.column_count == 1 {
         build_column(&ctx, &map.options, 0, layout.column_max_w).w_full()
@@ -177,11 +201,17 @@ pub fn panel_in<A: Clone>(
     if let Some(max_w) = layout.panel_max_w {
         content = content.max_w(max_w);
     }
+    let surface = strata_kit::transparency::raised_popover(look, content, k.radius.md);
+    let pill = pill_key(key);
+    let (anchor, placement) = match room.beside {
+        Some(pane) => (pane.key, Placement::LeftEnd),
+        None => (pill.as_str(), Placement::TopEnd),
+    };
     Some(popover::anchored(
         k,
-        strata_kit::transparency::raised_popover(look, content, k.radius.md),
-        &pill_key(key),
-        Placement::TopEnd,
+        surface,
+        anchor,
+        placement,
         look.space.xs,
     ))
 }

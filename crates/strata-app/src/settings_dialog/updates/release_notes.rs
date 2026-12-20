@@ -148,7 +148,7 @@ pub(super) fn link_button(look: &Look, key: &'static str, label: String, url: St
                 ])
                 .a11y_hidden(),
         )
-        .on_press_tx(move |app: &mut App, _: &mut Tx| {
+        .on_press(move |app: &mut App, _: &mut Tx| {
             let _ = open_uri(app, &url);
         });
     buttons::on_return(key, btn)
@@ -274,7 +274,7 @@ fn current_notes_toggle(ctx: PageCtx<'_>, (title, summary): (&str, &str), expand
                 .color(kit.alpha(kit.c.icon_accent, 0.65))
                 .a11y_hidden(),
         )
-        .on_press_tx(on_toggle_current_notes);
+        .on_press(on_toggle_current_notes);
     buttons::on_return(CURRENT_NOTES_TOGGLE_KEY, btn)
 }
 

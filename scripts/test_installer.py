@@ -18,6 +18,7 @@ import sys
 import tarfile
 import tempfile
 import termios
+import textwrap
 import threading
 import time
 import unittest
@@ -70,6 +71,36 @@ int main(int argc, char **argv) {{
 ''',
         )
         return binary.read_bytes() + b"io.github.lgse.Strata.FileChooser\0io.github.lgse.Strata.FileManager1.service\0"
+
+
+@functools.cache
+def packaged_plugins() -> dict[str, tuple[int, bytes | None]]:
+    """What the release workflow's packaging step archives under `plugins/`: mode and file content."""
+    workflow = (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
+    step = workflow.split("- name: Package binary", 1)[1].split("\n      - name:", 1)[0]
+    script = textwrap.dedent(step.split("        run: |\n", 1)[1])
+    target, version = "x86_64-unknown-linux-gnu", "1.0.0"
+    with tempfile.TemporaryDirectory() as directory:
+        work = pathlib.Path(directory)
+        for name in ("README.md", "LICENSE", "THIRD_PARTY_LICENSES.md", "data", "docs"):
+            (work / name).symlink_to(ROOT / name)
+        binary = work / "target" / target / "release/strata"
+        binary.parent.mkdir(parents=True)
+        binary.write_bytes(file_manager_binary())
+        binary.chmod(0o755)
+        subprocess.run(
+            [BASH, "-ec", script], cwd=work, check=True, capture_output=True, text=True,
+            env={**os.environ, "SOURCE_SHA": "b" * 40, "TARGET": target, "VERSION": version},
+        )
+        prefix = f"strata-{version}-{target}/"
+        with tarfile.open(work / "dist" / f"{prefix.rstrip('/')}.tar.gz") as bundle:
+            return {
+                member.name.removeprefix(prefix): (
+                    member.mode, bundle.extractfile(member).read() if member.isfile() else None,
+                )
+                for member in bundle.getmembers()
+                if member.name.startswith(prefix + "plugins")
+            }
 
 
 class InstallerTerminal:
@@ -147,7 +178,7 @@ class InstallerFixture:
         for name in (
             "bash", "uname", "getconf", "awk", "sort", "head", "install", "sed", "grep",
             "dirname", "mkdir", "cp", "rm", "tar", "gzip", "sha256sum", "mktemp", "sleep", "cat",
-            "tee", "stty", "date", "tail", "wc", "openssl", "timeout", "cmp",
+            "tee", "stty", "date", "tail", "wc", "openssl", "timeout", "cmp", "find",
         ):
             (self.commands / name).symlink_to(shutil.which(name))
         distro = self.root / "os-release"
@@ -250,10 +281,10 @@ exec "$@"
         (self.release / signing.MANIFEST_NAME).write_bytes(manifest)
         (self.release / signing.SIGNATURES_NAME).write_bytes(signatures)
 
-    def run(self, *arguments: str) -> subprocess.CompletedProcess[str]:
+    def run(self, *arguments: str, umask: int = -1) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             [BASH, str(self.installer), *arguments], env=self.environment,
-            check=False, capture_output=True, text=True, timeout=20,
+            check=False, capture_output=True, text=True, timeout=20, umask=umask,
         )
 
     def terminal(self, stdout: pathlib.Path | None = None, *, piped: bool = False) -> InstallerTerminal:
@@ -429,6 +460,42 @@ class InstallerTests(unittest.TestCase):
                 self.assertEqual((fixture.home / ".local/bin/strata").exists(), succeeds)
                 if not succeeds:
                     self.assertFalse(any(call.startswith("sudo") for call in fixture.recorded_calls()))
+
+    def test_bundled_plugins_follow_the_release_beside_the_binary(self) -> None:
+        packaged = packaged_plugins()
+        shipped = {name: content for name, (_, content) in packaged.items() if content is not None}
+        plugin_ids = [path.name for path in (ROOT / "data/plugins").iterdir() if path.is_dir()]
+        self.assertTrue(plugin_ids)
+        for plugin in plugin_ids:
+            self.assertIn(f"plugins/{plugin}/manifest.toml", shipped)
+        self.assertEqual(
+            {(mode, content is None) for mode, content in packaged.values()},
+            {(0o755, True), (0o644, False)},
+        )
+        for name, stale, release_files, expected in (
+            ("first install", False, shipped, shipped),
+            ("an earlier version's plugins", True, shipped, shipped),
+            ("a release without plugins", True, {}, {}),
+        ):
+            with self.subTest(name), InstallerFixture(release_files=release_files) as fixture:
+                installed = fixture.home / ".local/share/strata"
+                if stale:
+                    for relative in ("strata.retired/manifest.toml", f"{plugin_ids[0]}/retired.luau"):
+                        path = installed / "plugins" / relative
+                        path.parent.mkdir(parents=True, exist_ok=True)
+                        path.write_text("stale\n", encoding="utf-8")
+                result = fixture.run("--non-interactive", umask=0o077)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                found = list(installed.rglob("*"))
+                self.assertEqual(
+                    {str(path.relative_to(installed)): path.read_bytes() for path in found if path.is_file()},
+                    expected,
+                )
+                self.assertEqual(
+                    {(path.stat().st_mode & 0o777, path.is_dir()) for path in found},
+                    {(0o755, True), (0o644, False)} if expected else set(),
+                )
+                self.assertFalse((fixture.home / "data/strata/plugins").exists())
 
     def test_non_interactive_mode_installs_everything_unless_declined(self) -> None:
         for name, arguments, integrated, packages in (
@@ -1078,6 +1145,7 @@ printf '#!/bin/bash\\necho unexpected >> "$CALLS"\\n' > "$binary"
             ("tr_TR.UTF-8", "C.UTF-8", f"Kurulacak konum: {path}"),
             ("pl_PL.UTF-8", "C.UTF-8", f"Zainstaluj w {path}"),
             ("ru", "C.UTF-8", f"Установить в {path}"),
+            ("sv_SE.UTF-8", "C.UTF-8", f"Installera i {path}"),
             ("zh_CN", "C.UTF-8", f"安装到 {path}"),
             ("zh_TW", "C.UTF-8", f"安裝到 {path}"),
             ("zh-Hant-HK", "C.UTF-8", f"安裝到 {path}"),

@@ -209,7 +209,7 @@ fn category_tab<S: 'static>(
             }
             tx.live_only();
         })
-        .on_press_tx(move |s: &mut S, tx: &mut Tx| {
+        .on_press(move |s: &mut S, tx: &mut Tx| {
             get_mut(s).set_category(pick.clone());
             tx.scroll_to_instant(results.clone(), 0.0, 0.0);
         });

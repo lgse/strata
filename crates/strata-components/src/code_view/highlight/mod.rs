@@ -18,26 +18,24 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use rune::{Color, Span, Waker};
-use syntect::highlighting::Theme;
+use rune_kit::syntax::SyntaxTheme;
 
 pub use blocks::CodeBlocks;
-pub(crate) use detect::syntaxes;
+#[cfg(test)]
+pub(crate) use detect::by_token;
 
-/// Number of bundled syntax definitions loaded for code previews.
+/// Number of built-in lexers available for code previews.
 pub fn language_count() -> usize {
-    syntaxes().map_or(0, detect::Syntaxes::len)
+    rune_highlights::Lang::all().count()
 }
 
 use engine::{LineTokens, Lines, OpenArgs, Reply};
 use worker::{Request, WakerSlot, Worker};
 
-/// The checkpoint interval for a preview, in lines (S4's decision: the 8 ms reading at p95).
-pub const CHECKPOINT_EVERY: usize = 64;
-
 /// Lines highlighted below the viewport (S4's viewport: 80 visible lines plus 40).
 pub const OVERSCAN: usize = 40;
 
-/// Lines longer than this, in bytes, draw plain (S4: a 100 KB line costs 64–181 ms).
+/// Lines longer than this, in bytes, draw plain.
 pub const LONG_LINE: usize = 16 * 1024;
 
 const CACHED_LINES: usize = 4096;
@@ -46,23 +44,33 @@ const CACHED_LINES: usize = 4096;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Options {
-    /// A preview's checkpoint interval, in lines.
-    pub checkpoint_every: usize,
     /// Lines highlighted below the viewport.
     pub overscan: usize,
     /// The longest line highlighted, in bytes.
     pub long_line: usize,
-    /// How long one background slice runs before the thread looks at its queue again.
-    pub slice: Duration,
 }
 
 impl Default for Options {
     fn default() -> Options {
         Options {
-            checkpoint_every: CHECKPOINT_EVERY,
             overscan: OVERSCAN,
             long_line: LONG_LINE,
-            slice: Duration::from_millis(2),
+        }
+    }
+}
+
+/// The colours a highlighter draws with.
+#[derive(Clone, Copy, Debug, PartialEq, Hash)]
+pub struct Theme {
+    pub syntax: SyntaxTheme,
+    pub preprocessor: Color,
+}
+
+impl Theme {
+    pub fn new(syntax: SyntaxTheme, preprocessor: Color) -> Theme {
+        Theme {
+            syntax,
+            preprocessor,
         }
     }
 }
@@ -72,7 +80,7 @@ impl Default for Options {
 pub enum Mode {
     #[default]
     Preview,
-    /// A state per line, for the editable variant (scripts: about 3.5 MiB per 5,000 lines).
+    /// Edits update the session in place; a preview re-lexes when its text changes.
     Editable,
 }
 
@@ -81,7 +89,7 @@ pub enum Mode {
 pub struct Source {
     pub text: Arc<str>,
     pub file_name: Option<String>,
-    /// A grammar to use instead of detection: a token (`rs`, `bash`) or a grammar's name.
+    /// A language to use instead of detection: a name or alias (`rs`, `bash`).
     pub syntax: Option<String>,
     pub mode: Mode,
 }
@@ -155,7 +163,7 @@ pub struct Highlighter {
 
 struct Inner {
     opts: Options,
-    theme: Mutex<Arc<Theme>>,
+    theme: Mutex<Theme>,
     waker: WakerSlot,
     thread: Mutex<Thread>,
 }
@@ -169,11 +177,11 @@ struct Thread {
 }
 
 impl Highlighter {
-    pub fn new(theme: Arc<Theme>) -> Highlighter {
+    pub fn new(theme: Theme) -> Highlighter {
         Highlighter::with_options(theme, Options::default())
     }
 
-    pub fn with_options(theme: Arc<Theme>, opts: Options) -> Highlighter {
+    pub fn with_options(theme: Theme, opts: Options) -> Highlighter {
         Highlighter {
             inner: Arc::new(Inner {
                 opts,
@@ -188,11 +196,11 @@ impl Highlighter {
         *lock(&self.inner.waker) = Some(waker);
     }
 
-    pub fn set_theme(&self, theme: Arc<Theme>) {
-        *lock(&self.inner.theme) = theme.clone();
+    pub fn set_theme(&self, theme: Theme) {
+        *lock(&self.inner.theme) = theme;
         let tx = lock(&self.inner.thread).tx.clone();
         if let Some(tx) = tx {
-            let _ = tx.send(Request::SetTheme(theme));
+            let _ = tx.send(Request::SetTheme(Box::new(theme)));
         }
     }
 
@@ -205,9 +213,8 @@ impl Highlighter {
         if !t.started {
             t.started = true;
             let (tx, rx) = mpsc::channel();
-            let theme = lock(&self.inner.theme).clone();
+            let theme = *lock(&self.inner.theme);
             let (opts, waker) = (self.inner.opts, self.inner.waker.clone());
-            // The worker is built on the thread: it holds parse states, which can't cross.
             let spawned = std::thread::Builder::new()
                 .name("strata-highlight".into())
                 .spawn(move || worker::run(rx, Worker::new(theme, opts, waker)));
@@ -348,7 +355,7 @@ impl CodeDoc {
         }
     }
 
-    /// The grammar detection picked, once the thread has answered.
+    /// The language detection picked, once the thread has answered.
     pub fn syntax(&self) -> Option<&str> {
         self.syntax.as_deref()
     }

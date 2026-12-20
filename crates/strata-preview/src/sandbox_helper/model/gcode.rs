@@ -468,7 +468,7 @@ fn jpeg_pixmap(bytes: &[u8]) -> Result<Pixmap, String> {
     }
     let image = image::load_from_memory_with_format(bytes, image::ImageFormat::Jpeg)
         .map_err(|_| invalid())?;
-    pixmap_from_rgba(image.to_rgba8()).ok_or_else(invalid)
+    pixmap_from_rgba(image.into_rgba8()).ok_or_else(invalid)
 }
 
 fn qoi_pixmap(data: &[u8]) -> Result<Pixmap, String> {

@@ -98,6 +98,24 @@ impl Listed {
             .collect()
     }
 
+    pub(super) fn refresh_pin_paths(&mut self) {
+        let pins = self.pins.iter_mut().chain(
+            self.sections
+                .iter_mut()
+                .flat_map(|section| &mut section.pins),
+        );
+        // list_pins appends the rows in the same order as the sections.
+        let rows = self
+            .rows
+            .iter()
+            .filter(|row| matches!(row.item, ItemId::Pin(_)));
+        for (pin, row) in pins.zip(rows) {
+            if row.location.uri_value().is_some() {
+                update_pin_status(pin, &row.location);
+            }
+        }
+    }
+
     pub(super) fn pin_locations(&self) -> Vec<Location> {
         self.rows
             .iter()
@@ -391,15 +409,40 @@ fn unique_pin_id(
     }
 }
 
+// GVfs can expose a local mount path while navigation still needs the original URI.
+pub(super) fn location_description(location: &Location) -> String {
+    let Some(uri) = location.uri_value() else {
+        return location.display_path();
+    };
+    if let Some(path) = gio::File::for_uri(uri).path() {
+        return path.to_string_lossy().into_owned();
+    }
+    // Keep account names, but omit any query tokens or fragments.
+    match uri.split_once(['?', '#']) {
+        Some((address, _)) => Location::uri(address).display_path(),
+        None => location.display_path(),
+    }
+}
+
+fn update_pin_status(pin: &mut Pin, location: &Location) {
+    let description = location_description(location);
+    pin.error = crate::remote_status::is_errored(location);
+    pin.description = Some(if pin.error {
+        rust_i18n::t!("%{location} — Disconnected", location = description).into_owned()
+    } else {
+        description
+    });
+}
+
 fn build_pin(
     ordinal: usize,
     id: String,
     (location, name): &(Location, String),
     settings: &Preferences,
 ) -> Pin {
-    let pin = Pin::new(id, name.as_str())
-        .accepts_drops(location.native_path().is_some())
-        .description(location.display_path());
+    let label = super::pin_alias(settings, location).unwrap_or(name);
+    let mut pin = Pin::new(id, label).accepts_drops(location.native_path().is_some());
+    update_pin_status(&mut pin, location);
     let pin = match pin_keycap(ordinal) {
         Some(cap) => pin.keycap(cap),
         None => pin,

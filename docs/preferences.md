@@ -110,6 +110,7 @@ not from another control that might be midway through synchronization.
 | Sidebar expanded | Browser windows bind their header toggle at construction: a saved collapsed state starts closed without animation. The header toggle, `Ctrl+B`, or `Ctrl+N` in 10xer mode steps the sidebar from full to compact to hidden and back to full; each step persists and updates all open browser windows live. Expanded by default; not exposed in Settings. The portal chooser keeps its own unsaved sidebar state. |
 | Sidebar compact | The second step of the header toggle shows the icon rail and persists it; existing sidebars bind to it and change live, and a saved compact state starts as the rail at any window width. When the full sidebar does not fit beside the content (one column, or the preview and its minimum when a preview is present), a sidebar that is not compact by choice rails automatically; stepping from hidden to full shows the full sidebar anyway, and that stays until the window or the preview next runs out of room. Space that returns releases only an automatic rail. Off by default; not exposed in Settings. The portal chooser keeps its own unsaved compact state. |
 | Sidebar collapsed sections | Existing sidebars bind to the shared PINNED and DEVICES collapsed state (`sidebar_pinned_collapsed`, `sidebar_devices_collapsed`, both expanded by default) and fold or unfold in place without rebuilding. A collapsed section hides its rows except the selected pinned place, which stays under its header; the header shows the hidden count while collapsed. `g 1..9` chords and pin keycaps keep their numbers while a section is collapsed. The icon rail keeps the same state and each header's row, showing only its chevron, so toggling the sidebar moves no icon. Toggle with the section header. A section the user made folds the same way, saved with it in `sidebar_sections`. Not exposed in Settings. |
+| Pinned names | Right-click a pin and choose **Rename…** to give it a name in Strata. Clear the field to restore the bookmark name. Strata saves each name in `pin_aliases` against the bookmark URI and removes it when you unpin the folder. Other file managers still see the original GTK bookmark. |
 | Sidebar sections | `sidebar_sections` lists the sections the user made, in sidebar order: each has an `id`, a `name` (1–40 characters, unique without regard to case), the URIs of the pinned folders under it (`pins`), and whether it is folded (`collapsed`). Empty by default and omitted from `settings.toml` then. Existing sidebars, the chooser's included, bind to it and list again live. A section groups pins the bookmarks file still holds and orders: a pin outside every section stays under PINNED, a section draws between PINNED and DEVICES even while empty, and removing a section returns its pins to PINNED. Unpinning a folder drops it from its section. A hand-edited list is tidied when it loads, and saved that way by the next save: an entry that repeats an id or has no name is dropped, and a pin stays under the first section that lists it. Edited from the sidebar: **New Section…** on a heading or the empty space, a section heading's menu (rename, move up or down, remove), a pin's **Move to Section** menu, a pin dragged out of its section and dropped among another's pins (it lists where it was dropped, and the bookmarks' order follows), and a folder dropped under a section's heading. Not exposed in Settings. |
 | Modified date format | Modified-time labels read the saved format at every render; already-open labels re-render live. Properties uses full absolute local timestamps for Relative, while preserving ISO 8601 and Long. |
 | Folder colors/custom icons | Icon resolution reads the manager; existing customization refreshes notify rendered icons, including local sidebar folders, customization previews, and Properties. Sidebar folder icons retain their customization in collapsed mode and across row rebuilds. Local sidebar folders expose the shared Customize action. Entries are keyed by absolute local path, and file operations performed in Strata update them item by item as each item lands, saving once the burst of changes settles. Renames, moves, and their undo/redo carry the item's entries and those of everything under it to the real destination (including a Keep both name), even when a later operation superseded the one that moved them, or a failure or cancel stopped it partway. A move to a remote location drops them. Replace, for a move or a copy, takes the replaced item's entries at and under the destination with it to Trash; a moved item then brings its own. Merge keeps the destination folder's own entry; destination files it moves to Trash take their entries with them, as Replace does, and a merged move carries the merged folder's descendants over same-named destination entries. Trash removes the entries from `settings.toml` and keeps them in memory for the session, at most 10,000 entries (the oldest go first). Put back or undo re-applies them only to the same item, recognised by its mount's [identity rule](filesystem-compatibility.md#identity), at exactly the path it was trashed from; another item that left that path stays plain. Permanent delete removes them. Copies, including duplicates, start uncustomized, and a new item at a path whose item Strata moved or removed starts plain; entries left behind by changes outside Strata, or by an uncustomized item replacing another where Trash is unsupported, still apply to whatever appears at that path. Changes made outside Strata (shell commands, other applications, batch-rename actions, or an open folder renamed underneath a window) are not followed, nor are items that land after the operation's window closed, entries for missing paths are not pruned at startup, so unmounted volumes keep theirs, and a FAT-family destination that renames a moved folder's descendants leaves their entries at names that cannot exist there. |
@@ -117,16 +118,18 @@ not from another control that might be midway through synchronization.
 | Recent Send-to destinations | `send_to_recent_destinations` stores up to three relative directory paths per stable removable-device ID. The selection menu lists those that a check on the device's lane last found inside its current canonical root, checks again each time it opens, and activation checks again; no Settings control is exposed. |
 | Restore open tabs | Plain launches reopen the previous tabs in strip order with the previously active tab selected, when the Startup toggle is on (the default). Explicit folder arguments, reveal requests, and unlock flows bypass restore. Toggle it under General → Startup; the toggle binds live across Settings windows. |
 | Window buttons (minimize, maximize, close) | Every window header binds at construction and updates live. When no choice is saved, all three buttons are hidden on recognized tiling sessions (Hyprland, Sway, i3 and niri) and shown on other desktops, including KDE, GNOME and unknown sessions. Detection matches complete, case-insensitive names in the colon-separated `XDG_CURRENT_DESKTOP`; any recognized tiler takes precedence in a mixed list. Missing or unrecognized desktop names keep the controls visible. Each explicitly saved choice, whether visible or hidden, is unchanged. The maximize button also restores a maximized window. |
+| Enable plugins | `plugins_enabled` (on by default) gates Luau plugins of every kind (previews, directory annotations and sidebar sections) across all browser windows and the portal file chooser. Bound at startup before Settings opens and synchronized live across windows via **Settings → Plugins**: turning it off immediately stops dispatching preview plugins, removes plugin annotations and sidebar sections, and reloads any open plugin preview through the built-in previewer; turning it back on re-evaluates matching plugins live. |
 | Terminal (`terminal`, `terminal_custom_command`) | `terminal` is `"auto"` (the default), `"custom"`, or the program name of a known terminal command; `terminal_custom_command` is read only for `"custom"`. Every launch — Open terminal, shell scripts, install and update commands — resolves it when the launch is asked for, so a change applies live in every window without opening Settings. Auto shell-parses `$TERMINAL` first; without it, resolution probes `xdg-terminal-exec`, Debian's `x-terminal-emulator` alternative, then konsole, gnome-terminal, xfce4-terminal, kitty, ghostty, alacritty, foot, wezterm, tilix, terminator, xterm and st, using the first executable found on `PATH`, else a "No terminal emulator was found" error. An unlisted program inherits the working directory and runs commands behind `-e`; a listed one keeps its own flags. A non-auto choice resolves before `$TERMINAL`, parsed the same way: an empty custom command falls back to auto resolution, while a choice whose program cannot be launched fails with an error naming that terminal and never silently opens a different one. The dropdown under General → Terminal offers Auto, the detected installed terminals, and a custom command line. |
 
 Tab locations persist in a separate session store (`$XDG_CONFIG_HOME/strata/tabs.toml`),
 saved whenever tabs change and validated on load.
 
 Reading the files that build the first window happens on the interface thread
-before that window shows: `settings.toml`, `folder-views.toml`, `tabs.toml`, custom
+before that window shows: `settings.toml`, `folder-views.toml`, `tabs.toml`, `plugins.toml`, custom
 themes, the Omarchy theme state, and the shared `gtk-3.0/bookmarks` file. These startup reads are an
 exception to keeping file calls off the interface thread. Every later save goes
-through the settings writer: preferences, folder settings, the tabs session, folder
+through the settings writer: preferences, folder settings, the tabs session, plugin
+settings (`plugins.toml`), folder
 history, recent applications, custom themes, pinned folders and custom actions. The
 source-preview syntax theme is synthesized in memory from the active palette. Open With reads recent applications on the writer
 too, so a launch that is still being recorded is listed. Every later re-read after
@@ -150,7 +153,7 @@ Synchronization between independently running application processes, or manual
 external edits to `settings.toml` while Strata runs, is not supported by this
 in-process binding mechanism. Browser windows read external edits on the next
 launch; the background portal daemon (`strata --portal`) reloads `settings.toml`
-from disk each time a chooser opens.
+and `plugins.toml` (plus discovered plugin manifests) from disk each time a chooser opens.
 A save writes only the settings this process changed or repaired at startup since
 its last successful save, over the file as it is on disk, so it keeps what another
 process, such as the portal chooser, wrote to the other settings, and keys this
@@ -343,8 +346,8 @@ without resetting other preferences.
 
 **Settings → General → Language** offers **Auto-detect** (the default) and
 English, Polish, French, Hungarian, German, Spanish, Japanese, Brazilian
-Portuguese, Korean, Vietnamese, Italian, Turkish, Russian, Simplified Chinese,
-and Traditional Chinese.
+Portuguese, Korean, Vietnamese, Italian, Turkish, Russian, Swedish, Simplified
+Chinese, and Traditional Chinese.
 Language names use their native spelling so the selector remains recognizable
 after an accidental choice.
 Save a manual choice as `language = "fr"` or `language = "zh-CN"`, for example,
@@ -620,6 +623,26 @@ through `strata-kit::Look` density tokens. **Frame** adds vertical inset in lock
 to the browser header, tab strip, Icons/List pane header, Miller column headers, preview
 header, and sidebar rows so their heights stay aligned.
 
+## Plugins
+
+Global plugin execution is controlled by `plugins_enabled` (default `true`) in
+`settings.toml`. Per-plugin state lives independently in
+`$XDG_CONFIG_HOME/strata/plugins.toml` (normally `~/.config/strata/plugins.toml`)
+under `[plugins.<id>]`, storing explicit `enabled` overrides, `override_builtin`
+preview precedence overrides, and schema-driven user setting overrides under
+`[plugins.<id>.settings]`. Keeping plugin overrides in their own store prevents
+arbitrary plugin schema values from polluting `settings.toml` or triggering
+preference salvage.
+
+`plugins.toml` is loaded once at startup before the first window renders, and
+changes made in **Settings → Plugins** are written atomically through
+`storage::writer` (preserving user-owned symlinks and permissions). Live updates
+propagate immediately across all open browser windows, active preview drawers,
+and open Settings dialogs via `PluginService` observers, while a debounced
+watcher on `$XDG_CONFIG_HOME/strata/plugins/` hot-reloads edited manifests and
+Luau scripts. When a portal file chooser (`strata --portal`) opens, it reloads
+`plugins.toml` and discovered manifests from disk.
+
 ## Adding a preference
 
 1. Add its backward-compatible serialized field and default in `strata_desktop::settings`
@@ -627,7 +650,7 @@ header, and sidebar rows so their heights stay aligned.
 2. Wire live reading and updates in `crates/strata-app/src/settings/` and its UI control
    in `crates/strata-app/src/settings_dialog/`. Do not add behavior initialization to a
    Settings page.
-3. Add localized strings and `settings_keywords.<id>` entries across all fifteen catalogs
+3. Add localized strings and `settings_keywords.<id>` entries across all sixteen catalogs
    under `data/locales/`.
 4. Test the effective behavior with a saved non-default value before opening Settings, a
    live change across windows, and any relevant view rebuild. Test both directions; a

@@ -3,7 +3,7 @@
 use std::{
     fs,
     os::unix::fs::PermissionsExt,
-    path::Path,
+    path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
         atomic::{AtomicUsize, Ordering},
@@ -37,6 +37,17 @@ fn write_script(path: &Path, value: &str, exit_code: i32) {
     )
     .expect("executable fixture");
     fs::set_permissions(path, fs::Permissions::from_mode(0o755)).expect("executable mode");
+}
+
+/// The binary's directory in an install under `root`, and the bundled plugins an update put
+/// beside it.
+fn updated_install(root: &Path) -> (PathBuf, PathBuf) {
+    let bin = root.join("bin");
+    let plugins = root.join("share/strata/plugins");
+    fs::create_dir_all(&bin).expect("binary directory");
+    fs::create_dir_all(plugins.join("strata.git-status")).expect("plugin directory");
+    fs::write(plugins.join("strata.git-status/init.luau"), "-- updated").expect("plugin file");
+    (bin, plugins)
 }
 
 fn kill_process(pid: u32) {
@@ -84,11 +95,9 @@ fn restart_waiter_recovers_early_failure_preserves_success_and_guards_pid_reuse(
             .prefix("strata restart ")
             .tempdir()
             .unwrap();
-        let (binary, rollback, marker) = (
-            dir.path().join("strata"),
-            rollback_path(dir.path()),
-            dir.path().join("result"),
-        );
+        let (bin, plugins) = updated_install(dir.path());
+        let (binary, rollback, marker) =
+            (bin.join("strata"), rollback_path(&bin), bin.join("result"));
         write_script(&binary, "updated", exit_code);
         write_script(&rollback, "restored", 0);
 
@@ -102,6 +111,11 @@ fn restart_waiter_recovers_early_failure_preserves_success_and_guards_pid_reuse(
         assert_eq!(status.success(), exit_code == 0 || !backup_remains);
         assert_eq!(fs::read_to_string(marker).unwrap(), expected);
         assert_eq!(rollback.exists(), backup_remains);
+        assert_eq!(
+            plugins.exists(),
+            backup_remains,
+            "the plugins a failed release installed go with its binary"
+        );
         if !backup_remains {
             assert!(fs::read_to_string(binary).unwrap().contains("restored"));
         }
@@ -109,7 +123,8 @@ fn restart_waiter_recovers_early_failure_preserves_success_and_guards_pid_reuse(
 
     // PID-reuse guard: live parent PID with mismatched start time breaks out of the wait loop.
     let dir = tempfile::tempdir().unwrap();
-    let (binary, marker) = (dir.path().join("strata"), dir.path().join("result"));
+    let (bin, _plugins) = updated_install(dir.path());
+    let (binary, marker) = (bin.join("strata"), bin.join("result"));
     write_script(&binary, "reused", 0);
     let self_pid = std::process::id();
     let real_start = process_start_time(self_pid).unwrap();

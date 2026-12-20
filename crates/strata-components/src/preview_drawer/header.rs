@@ -12,7 +12,7 @@ const DISABLED_OPACITY: f32 = 0.46;
 const FOCUS_RING_OPACITY: f32 = 0.52;
 
 /// Configuration for a preview header or find bar icon button (`.preview-header-action`).
-pub(super) struct Action<'a> {
+pub(crate) struct Action<'a> {
     pub key: &'a str,
     pub icon: IconName,
     pub label: &'a str,
@@ -20,7 +20,7 @@ pub(super) struct Action<'a> {
     pub disabled: bool,
 }
 
-pub(super) fn action_button<S: 'static>(
+pub(crate) fn action_button<S: 'static>(
     spec: Action<'_>,
     look: &Look,
     on_press: impl Fn(&mut S, &mut Tx) + 'static,
@@ -60,7 +60,7 @@ pub(super) fn action_button<S: 'static>(
     button
         .focusable(true)
         .focus_ring(2.0, 1.0, k.alpha(k.c.border_focus, FOCUS_RING_OPACITY))
-        .on_press_tx(on_press)
+        .on_press(on_press)
         .press_on_return()
 }
 

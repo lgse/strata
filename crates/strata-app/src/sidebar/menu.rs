@@ -12,10 +12,14 @@ use strata_core::{i18n::tr, model::Location};
 use strata_desktop::settings::Preferences;
 use strata_fs::adapters::bookmarks;
 use strata_kit::icons::IconName;
+use strata_plugin_ir::{SidebarActionKind, SidebarRefreshTrigger};
 
 use super::{
     devices::{self, DeviceMenuInfo, MediaRelease},
     places::Row,
+    plugins::{
+        find_mounted_share_for_item, resolve_action_icon, resolve_plugin_uri, section_heading_key,
+    },
     relist, sections,
     trash::{self, Contents},
 };
@@ -78,6 +82,7 @@ pub(super) const OPEN_IN_TAB: MenuRow =
     MenuRow::new("open-in-tab", "Open in New Tab", IconName::Plus);
 pub(super) const CONNECT: MenuRow =
     MenuRow::new("connect-to-server", "Connect to server…", IconName::Plus);
+const RENAME_PIN: MenuRow = MenuRow::new("pin-rename", "Rename…", IconName::Rename);
 pub(super) const UNPIN: MenuRow = MenuRow::new("unpin", "Unpin", IconName::Pin);
 pub(super) const CUSTOMIZE: MenuRow = MenuRow::new("customize", "Customize…", IconName::Palette);
 pub(super) const PROPERTIES: MenuRow =
@@ -98,10 +103,15 @@ pub(super) const SET_LABEL: MenuRow =
     MenuRow::new("device-set-label", "Set label…", IconName::Rename);
 pub(super) const EJECT: MenuRow = MenuRow::new("device-eject", "Eject", IconName::Eject);
 pub(super) const UNMOUNT: MenuRow = MenuRow::new("device-unmount", "Unmount", IconName::Eject);
+pub(super) const SAFELY_REMOVE: MenuRow =
+    MenuRow::new("device-safely-remove", "Safely Remove", IconName::Eject);
 pub(super) const DISCONNECT: MenuRow = MenuRow {
     danger: true,
     ..MenuRow::new("device-disconnect", "Disconnect", IconName::Eject)
 };
+pub(super) const REFRESH_SECTION: MenuRow =
+    MenuRow::new("custom-section-refresh", "Refresh", IconName::Refresh);
+const PLUGIN_ACTION_PREFIX: &str = "plugin-action:";
 
 fn is_trash(item: &ItemId) -> bool {
     matches!(item, ItemId::Place(id) if id == "trash")
@@ -122,6 +132,9 @@ pub(super) fn rows(row: &Row, trash: Contents, chooser: bool) -> Vec<Vec<MenuRow
     let mut actions = Vec::new();
     if matches!(&row.item, ItemId::Place(id) if id == "network") {
         actions.push(CONNECT);
+    }
+    if matches!(row.item, ItemId::Pin(_)) {
+        actions.push(RENAME_PIN);
     }
     actions.push(UNPIN);
     if row.location.native_path().is_some() {
@@ -163,6 +176,7 @@ pub(super) fn device_rows(info: &DeviceMenuInfo, chooser: bool) -> Vec<Vec<MenuR
     if let Some(release) = info.release {
         actions.push(match release {
             MediaRelease::EjectVolume | MediaRelease::EjectMount => EJECT,
+            MediaRelease::PowerOffDrive => SAFELY_REMOVE,
             MediaRelease::UnmountMount => UNMOUNT,
         });
     }
@@ -196,7 +210,7 @@ pub(super) fn model(row: &Row, trash: Contents, chooser: bool) -> MenuModel {
     sections_to_model(rows(row, trash, chooser))
 }
 
-/// What a menu was opened on: a place/pin row, a device row, or a heading.
+/// What a menu was opened on: a place/pin row, a device row, a plugin custom item, or a plugin section heading.
 enum Target {
     Place {
         item: ItemId,
@@ -204,6 +218,16 @@ enum Target {
     },
     Device {
         id: String,
+    },
+    CustomItem {
+        section_key: String,
+        plugin_id: String,
+        section_id: String,
+        item_id: String,
+    },
+    CustomSection {
+        section_key: String,
+        plugin_id: String,
     },
     /// A section's heading, or the sidebar's blank space (`None`).
     Heading(Option<Heading>),
@@ -214,10 +238,101 @@ impl Target {
         match self {
             Self::Place { item, .. } => item.key(super::KEY),
             Self::Device { id } => ItemId::Device(id.clone()).key(super::KEY),
+            Self::CustomItem {
+                section_key,
+                item_id,
+                ..
+            } => ItemId::Custom {
+                section: section_key.clone(),
+                id: item_id.clone(),
+            }
+            .key(super::KEY),
+            Self::CustomSection { section_key, .. } => section_heading_key(section_key),
             Self::Heading(Some(section)) => section.heading_key(super::KEY),
             Self::Heading(None) => super::LIST.to_owned(),
         }
     }
+}
+
+fn custom_item_menu(app: &App, section_key: &str, item_id: &str) -> Option<(MenuModel, Target)> {
+    let chooser = app.browser.is_chooser_mode();
+    let (sec, item) = app
+        .sidebar
+        .plugins
+        .find_item(section_key, item_id, chooser)?;
+    let mut model = MenuModel::new();
+    let mut has_any = false;
+
+    let resolved_loc = item
+        .uri
+        .as_deref()
+        .and_then(|uri| resolve_plugin_uri(uri, chooser));
+    if !chooser && !item.disabled && resolved_loc.is_some() {
+        model = model.section(Section::new([OPEN_IN_TAB.item()]));
+        has_any = true;
+    }
+
+    if !chooser && find_mounted_share_for_item(app, item).is_some() {
+        model = model.section(Section::new([DISCONNECT.item()]));
+        has_any = true;
+    }
+
+    let mut plugin_items = Vec::new();
+    for action in &item.actions {
+        let allowed = match &action.kind {
+            SidebarActionKind::CopyText { .. } => sec.has_clipboard_cap,
+            SidebarActionKind::OpenUri { uri } => resolve_plugin_uri(uri, chooser).is_some(),
+            SidebarActionKind::Refresh | SidebarActionKind::Callback => true,
+        };
+        if !allowed {
+            continue;
+        }
+        let icon = resolve_action_icon(action.icon.as_deref(), &action.kind);
+        plugin_items.push(
+            Item::new(
+                format!("{PLUGIN_ACTION_PREFIX}{}", action.id),
+                action.label.clone(),
+            )
+            .icon(icon),
+        );
+    }
+    if !plugin_items.is_empty() {
+        model = model.section(Section::new(plugin_items));
+        has_any = true;
+    }
+
+    if !has_any {
+        return None;
+    }
+    Some((
+        model,
+        Target::CustomItem {
+            section_key: sec.key.clone(),
+            plugin_id: sec.plugin_id.clone(),
+            section_id: sec.section_id.clone(),
+            item_id: item.id.clone(),
+        },
+    ))
+}
+
+fn custom_section_menu(app: &App, section_key: &str) -> Option<(MenuModel, Target)> {
+    let chooser = app.browser.is_chooser_mode();
+    if !app
+        .sidebar
+        .plugins
+        .is_section_visible_by_key(section_key, chooser)
+    {
+        return None;
+    }
+    let sec = app.sidebar.plugins.find_section(section_key)?;
+    let model = MenuModel::new().section(Section::new([REFRESH_SECTION.item()]));
+    Some((
+        model,
+        Target::CustomSection {
+            section_key: sec.key.clone(),
+            plugin_id: sec.plugin_id.clone(),
+        },
+    ))
 }
 
 pub(super) fn open(app: &mut App, item: &ItemId, point: Option<PointerPress>, tx: &mut Tx) -> bool {
@@ -261,6 +376,12 @@ pub(super) fn open(app: &mut App, item: &ItemId, point: Option<PointerPress>, tx
                 is_trash(item),
             )
         }
+        ItemId::Custom { section, id } => {
+            let Some((model, target)) = custom_item_menu(app, section, id) else {
+                return false;
+            };
+            (model, target, false)
+        }
     };
     let by_keys = tx.by_keys();
     let keyboard = by_keys.then(|| app.sidebar.state.row_box(item)).flatten();
@@ -274,6 +395,29 @@ pub(super) fn open(app: &mut App, item: &ItemId, point: Option<PointerPress>, tx
     if opens_trash {
         trash::refresh(app);
     }
+    true
+}
+
+pub(super) fn open_section(
+    app: &mut App,
+    section_key: &str,
+    point: Option<PointerPress>,
+    tx: &mut Tx,
+) -> bool {
+    let Some((model, target)) = custom_section_menu(app, section_key) else {
+        return false;
+    };
+    let by_keys = tx.by_keys();
+    let keyboard = by_keys
+        .then(|| app.sidebar.state.contributed_heading_box(section_key))
+        .flatten();
+    let pointed = keyboard.unwrap_or_else(|| point.map_or([0.0; 4], |p| [p.x, p.y, 0.0, 0.0]));
+    let at = under(pointed);
+    app.sidebar.menu_focus_fallback = None;
+    tx.focus(section_heading_key(section_key), by_keys);
+    app.sidebar
+        .menu
+        .open(MenuTarget::Other(Rc::new(target)), at, model);
     true
 }
 
@@ -329,22 +473,43 @@ fn focused_item(focused: &str) -> Option<ItemId> {
             rest.strip_prefix("device-")
                 .map(|id| ItemId::Device(id.to_owned()))
         })
+        .or_else(|| {
+            let (section, id) = rest.strip_prefix("custom-")?.split_once('/')?;
+            Some(ItemId::Custom {
+                section: section.to_owned(),
+                id: id.to_owned(),
+            })
+        })
 }
 
-/// Opens the context menu of the focused sidebar row, if that row has one.
+fn focused_custom_section(focused: &str) -> Option<String> {
+    focused
+        .strip_prefix(super::KEY)?
+        .strip_prefix("-heading-custom-")
+        .map(str::to_owned)
+}
+
+/// Opens the context menu of the focused sidebar row or custom section heading, if it has one.
 pub(crate) fn open_focused(app: &mut App, tx: &mut Tx) -> bool {
-    let heading = tx.focused().and_then(focused_heading);
-    let Some(item) = tx.focused().and_then(focused_item) else {
-        return match heading {
-            Some(_) if tx.key_repeat() => true,
-            Some(section) => open_heading(app, Some(section), None, tx),
-            None => false,
-        };
+    let Some(focused) = tx.focused().map(str::to_owned) else {
+        return false;
     };
-    if tx.key_repeat() {
-        return true;
+    if let Some(item) = focused_item(&focused) {
+        if tx.key_repeat() {
+            return true;
+        }
+        return open(app, &item, None, tx);
     }
-    open(app, &item, None, tx)
+    if let Some(section) = focused_heading(&focused) {
+        return tx.key_repeat() || open_heading(app, Some(section), None, tx);
+    }
+    if let Some(section_key) = focused_custom_section(&focused) {
+        if tx.key_repeat() {
+            return true;
+        }
+        return open_section(app, &section_key, None, tx);
+    }
+    false
 }
 
 /// The point the menu centres under: the pointer, or the middle of a row's bottom edge.
@@ -414,6 +579,63 @@ pub(super) fn places_changed(app: &mut App, tx: Option<&mut Tx>) {
     }
     if live_anchor_key(app, target).is_none() {
         close_with_fallback(app, false, tx);
+    }
+}
+
+/// Keeps an open plugin custom-item or custom-section context menu aligned with live
+/// sidebar plugin snapshots and mounted shares, closing it cleanly without stranding focus
+/// when its item or section disappears.
+pub(super) fn custom_changed(app: &mut App, tx: Option<&mut Tx>) {
+    enum OpenCustom {
+        Item(String, String),
+        Section(String),
+    }
+    let open = {
+        let Some(MenuTarget::Other(target)) = app.sidebar.menu.target() else {
+            return;
+        };
+        match target.downcast_ref::<Target>() {
+            Some(Target::CustomItem {
+                section_key,
+                item_id,
+                ..
+            }) => OpenCustom::Item(section_key.clone(), item_id.clone()),
+            Some(Target::CustomSection { section_key, .. }) => {
+                OpenCustom::Section(section_key.clone())
+            }
+            _ => return,
+        }
+    };
+    if !sidebar_is_visible(app) {
+        close_with_fallback(app, false, tx);
+        return;
+    }
+    match open {
+        OpenCustom::Item(section_key, item_id) => {
+            let collapsed = app
+                .sidebar
+                .state
+                .contributed_collapsed
+                .get(&section_key)
+                .copied()
+                .unwrap_or(false);
+            let updated = (!collapsed)
+                .then(|| custom_item_menu(app, &section_key, &item_id).map(|(m, _)| m))
+                .flatten();
+            match updated {
+                Some(model) => {
+                    if app.sidebar.menu.model() != Some(&model) {
+                        app.sidebar.menu.update_model(model);
+                    }
+                }
+                None => close_with_fallback(app, false, tx),
+            }
+        }
+        OpenCustom::Section(section_key) => {
+            if custom_section_menu(app, &section_key).is_none() {
+                close_with_fallback(app, false, tx);
+            }
+        }
     }
 }
 
@@ -493,8 +715,42 @@ fn live_anchor_key(app: &App, target: &Target) -> Option<String> {
         Target::Place { item, location } => match item {
             ItemId::Place(_) => app.sidebar.location_of(item).map(|_| item.key(super::KEY)),
             ItemId::Pin(_) => live_pin_key(app, location),
-            ItemId::Device(_) => None,
+            ItemId::Device(_) | ItemId::Custom { .. } => None,
         },
+        Target::CustomItem {
+            section_key,
+            item_id,
+            ..
+        } => {
+            let collapsed = app
+                .sidebar
+                .state
+                .contributed_collapsed
+                .get(section_key)
+                .copied()
+                .unwrap_or(false);
+            if collapsed {
+                return None;
+            }
+            let local_only = app.browser.is_chooser_mode();
+            app.sidebar
+                .plugins
+                .find_item(section_key, item_id, local_only)
+                .map(|_| {
+                    ItemId::Custom {
+                        section: section_key.clone(),
+                        id: item_id.clone(),
+                    }
+                    .key(super::KEY)
+                })
+        }
+        Target::CustomSection { section_key, .. } => {
+            let local_only = app.browser.is_chooser_mode();
+            app.sidebar
+                .plugins
+                .is_section_visible_by_key(section_key, local_only)
+                .then(|| section_heading_key(section_key))
+        }
         Target::Heading(None) => Some(super::LIST.to_owned()),
         Target::Heading(Some(section)) => app
             .sidebar
@@ -604,6 +860,10 @@ fn chosen(app: &mut App, intent: MenuIntent, tx: &mut Tx) {
         Target::Place { item, location } => {
             if &*action == UNPIN.id {
                 unpin(app, item, location, tx);
+            } else if &*action == RENAME_PIN.id {
+                if let Some(anchor) = live_pin_key(app, location) {
+                    crate::drive_dialogs::open_pin_label(app, location, anchor, tx);
+                }
             } else if sections::is_move(&action) {
                 sections::move_chosen(app, (item, location), &action, tx);
             } else {
@@ -613,9 +873,102 @@ fn chosen(app: &mut App, intent: MenuIntent, tx: &mut Tx) {
         Target::Device { id } => {
             chosen_device(app, id, &action, tx);
         }
+        Target::CustomItem {
+            section_key,
+            plugin_id,
+            section_id,
+            item_id,
+        } => {
+            chosen_custom_item(
+                app,
+                section_key,
+                plugin_id,
+                section_id,
+                item_id,
+                &action,
+                tx,
+            );
+        }
+        Target::CustomSection { plugin_id, .. } => {
+            if &*action == REFRESH_SECTION.id {
+                crate::plugins::service(app)
+                    .refresh_sidebar_plugin(plugin_id, SidebarRefreshTrigger::Manual);
+            }
+        }
         Target::Heading(section) => sections::chosen(app, *section, &action, tx),
     }
     ensure_focus_after_action(app, target, tx);
+}
+
+fn chosen_custom_item(
+    app: &mut App,
+    section_key: &str,
+    plugin_id: &str,
+    section_id: &str,
+    item_id: &str,
+    action: &str,
+    tx: &mut Tx,
+) {
+    let chooser = app.browser.is_chooser_mode();
+    let Some((has_clipboard_cap, item)) = app
+        .sidebar
+        .plugins
+        .find_item(section_key, item_id, chooser)
+        .map(|(sec, item)| (sec.has_clipboard_cap, item.clone()))
+    else {
+        return;
+    };
+
+    if action == OPEN_IN_TAB.id {
+        if !chooser
+            && !item.disabled
+            && let Some(raw_uri) = item.uri.as_deref()
+            && let Some(loc) = resolve_plugin_uri(raw_uri, chooser)
+        {
+            commands::run(app, OPEN_IN_TAB.id, On::Place(loc), tx);
+        }
+        return;
+    }
+
+    if action == DISCONNECT.id {
+        if !chooser && let Some(device_id) = find_mounted_share_for_item(app, &item) {
+            devices::disconnect(app, &device_id, tx);
+        }
+        return;
+    }
+
+    let Some(plugin_action_id) = action.strip_prefix(PLUGIN_ACTION_PREFIX) else {
+        return;
+    };
+    let Some(declared) = item.actions.iter().find(|a| a.id == plugin_action_id) else {
+        return;
+    };
+    match &declared.kind {
+        SidebarActionKind::OpenUri { uri } => {
+            if let Some(loc) = resolve_plugin_uri(uri, chooser) {
+                app.browser.navigate_location(loc, false);
+                shell::settle(app, tx);
+            }
+        }
+        SidebarActionKind::CopyText { text } => {
+            if has_clipboard_cap {
+                app.clipboard.write_text(text);
+            }
+        }
+        SidebarActionKind::Refresh => {
+            crate::plugins::service(app)
+                .refresh_sidebar_plugin(plugin_id, SidebarRefreshTrigger::Manual);
+        }
+        SidebarActionKind::Callback => {
+            crate::plugins::service(app).invoke_sidebar_action(
+                plugin_id,
+                section_id,
+                item_id,
+                &declared.id,
+                app.plugins.window_id(),
+            );
+        }
+    }
 }
 
 fn chosen_device(app: &mut App, id: &str, action: &str, tx: &mut Tx) {
@@ -645,7 +998,9 @@ fn chosen_device(app: &mut App, id: &str, action: &str, tx: &mut Tx) {
         action if action == UNLOCK.id => devices::unlock(app, id),
         action if action == LOCK.id => devices::lock(app, id),
         action if action == MOUNT.id => devices::mount(app, id),
-        action if action == EJECT.id || action == UNMOUNT.id => devices::release(app, id, tx),
+        action if [EJECT.id, UNMOUNT.id, SAFELY_REMOVE.id].contains(&action) => {
+            devices::release(app, id, tx);
+        }
         action if action == DISCONNECT.id && info.can_disconnect => {
             devices::disconnect(app, id, tx);
         }
@@ -662,7 +1017,7 @@ fn unpin(app: &mut App, item: &ItemId, location: &Location, tx: &mut Tx) {
             focus_fallback(app, false, tx);
         }
         ItemId::Pin(_) => unpin_location(app.sidebar.later.clone(), location.clone()),
-        ItemId::Device(_) => {}
+        ItemId::Device(_) | ItemId::Custom { .. } => {}
     }
 }
 

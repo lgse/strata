@@ -15,7 +15,10 @@ use std::path::Path;
 
 use gio::prelude::*;
 use rune::Tx;
-use strata_components::{contract::EntryKind, dialog::EntryIcon};
+use strata_components::{
+    contract::{EntryId, EntryKind},
+    dialog::EntryIcon,
+};
 use strata_core::{
     i18n::{count, file_size, tr},
     model::{FileEntry, Location},
@@ -175,7 +178,7 @@ impl Part for Properties {
                 Stage::PropertiesCommand,
                 &[PROPERTIES.ignoring(Modifiers::SUPER_MASK)],
             )
-            .when(|_, at| !at.text())]),
+            .when(|_, at| !at.text() && !at.within(crate::shelf::PART))]),
         Action::new("properties-size", size_command)
             .command(ACTIONS_SIZE)
             .keys(&[
@@ -210,24 +213,8 @@ fn show_notice(app: &mut App, title: String, message: String) {
 fn command(app: &mut App, call: &Call<'_>, _tx: &mut Tx) -> Outcome {
     match &call.on {
         On::Focus => show_focused(app),
-        On::Row((depth, id)) => {
-            let Some((entry, entries)) = menus::context_entries(app, *depth, *id) else {
-                return Outcome::Declined;
-            };
-            if entries.len() > 1 {
-                show_selection(app, entries);
-            } else {
-                show_entry(app, entry, Some(*depth));
-            }
-            Outcome::Ran
-        }
-        On::Column(depth) => {
-            let Some(location) = app.browser.location_at(*depth) else {
-                return Outcome::Declined;
-            };
-            show_location(app, location, Some(*depth));
-            Outcome::Ran
-        }
+        On::Row((depth, id)) => show_row(app, *depth, *id),
+        On::Column(depth) => show_column(app, *depth),
         On::Place(location) => {
             show_location(app, location.clone(), None);
             Outcome::Ran
@@ -235,25 +222,78 @@ fn command(app: &mut App, call: &Call<'_>, _tx: &mut Tx) -> Outcome {
     }
 }
 
+fn show_row(app: &mut App, depth: usize, id: EntryId) -> Outcome {
+    if crate::remote_status::out_of_reach(app, Some(depth), &[]) {
+        return Outcome::Ran;
+    }
+    let Some((entry, entries)) = menus::context_entries(app, depth, id) else {
+        return Outcome::Declined;
+    };
+    if crate::remote_status::out_of_reach(app, None, &entries) {
+        return Outcome::Ran;
+    }
+    if entries.len() > 1 {
+        show_selection(app, entries);
+    } else {
+        show_entry(app, entry, Some(depth));
+    }
+    Outcome::Ran
+}
+
+fn show_column(app: &mut App, depth: usize) -> Outcome {
+    if crate::remote_status::out_of_reach(app, Some(depth), &[]) {
+        return Outcome::Ran;
+    }
+    let Some(location) = app.browser.location_at(depth) else {
+        return Outcome::Declined;
+    };
+    show_location(app, location, Some(depth));
+    Outcome::Ran
+}
+
 fn show_focused(app: &mut App) -> Outcome {
     if let Some((selected, depth)) = filter::targets::selected_with_depth(app) {
-        if selected.is_empty() {
-            return Outcome::Declined;
-        }
-        show_entries(app, selected, depth);
+        return show_focused_filtered(app, selected, depth);
+    }
+    if crate::remote_status::out_of_reach(app, app.browser.active_depth(), &[]) {
         return Outcome::Ran;
     }
     let selected = app.browser.selected_entries();
     if selected.len() > 1 {
-        show_selection(app, selected);
+        if !crate::remote_status::out_of_reach(app, None, &selected) {
+            show_selection(app, selected);
+        }
         return Outcome::Ran;
     }
+    show_focused_single(app)
+}
+
+fn show_focused_filtered(app: &mut App, selected: Vec<FileEntry>, depth: usize) -> Outcome {
+    if selected.is_empty() {
+        return Outcome::Declined;
+    }
+    let _ = show_filtered_entries(app, selected, depth);
+    Outcome::Ran
+}
+
+fn show_focused_single(app: &mut App) -> Outcome {
     let Some(entry) = app.browser.focused_entry() else {
         return Outcome::Declined;
     };
     let depth = app.browser.focused_item().map(|(depth, _, _)| depth);
+    if crate::remote_status::out_of_reach(app, depth, std::slice::from_ref(&entry)) {
+        return Outcome::Ran;
+    }
     show_entry(app, entry, depth);
     Outcome::Ran
+}
+
+fn show_filtered_entries(app: &mut App, selected: Vec<FileEntry>, depth: usize) -> bool {
+    if crate::remote_status::out_of_reach(app, Some(depth), &selected) {
+        return false;
+    }
+    show_entries(app, selected, depth);
+    true
 }
 
 fn size_command(app: &mut App, _: &Call<'_>, _: &mut Tx) -> Outcome {
@@ -270,13 +310,15 @@ pub(crate) fn show_selection_or_folder(app: &mut App) -> bool {
     if let Some((selected, depth)) = filter::targets::selected_with_depth(app)
         && !selected.is_empty()
     {
-        show_entries(app, selected, depth);
-        return true;
+        return show_filtered_entries(app, selected, depth);
     }
     shell::publish(app);
     let Some(depth) = focused_listing_depth(app) else {
         return false;
     };
+    if crate::remote_status::out_of_reach(app, Some(depth), &[]) {
+        return false;
+    }
     let filled = app.browser.filled_entries(depth);
     if !filled.is_empty() {
         show_entries(app, filled, depth);

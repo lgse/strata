@@ -6,14 +6,12 @@
   wrapGAppsNoGuiHook,
   glib,
   cairo,
-  pango,
   poppler,
   fontconfig,
   gdk-pixbuf,
   gsettings-desktop-schemas,
   librsvg,
   libxkbcommon,
-  oniguruma,
   wayland,
   vulkan-loader,
   libpulseaudio,
@@ -110,7 +108,6 @@ rustPlatform.buildRustPackage (finalAttrs: {
   buildInputs = [
     glib
     cairo
-    pango
     poppler
     fontconfig
     gdk-pixbuf
@@ -118,11 +115,7 @@ rustPlatform.buildRustPackage (finalAttrs: {
     librsvg
     libxkbcommon
     wayland
-    # The syntax highlighter's regex engine; build onig_sys against the system one.
-    oniguruma
   ];
-
-  RUSTONIG_SYSTEM_LIBONIG = true;
 
   # rune-fx includes a shader from its sibling crate by relative path, which holds in Rune's
   # workspace and under `cargo vendor`, where the folder is named `rune`. Here each crate is
@@ -157,6 +150,7 @@ rustPlatform.buildRustPackage (finalAttrs: {
       "$out/share/strata/io.github.lgse.Strata.FileManager1.service"
     substituteInPlace "$out/share/strata/io.github.lgse.Strata.FileManager1.service" \
       --replace-fail /usr/bin/strata "$out/bin/strata"
+    cp -r data/plugins "$out/share/strata/plugins"
     install -Dm644 ${./nix/install-source.toml} "$out/share/strata/install-source.toml"
     install -Dm644 LICENSE "$out/share/licenses/strata/LICENSE"
     install -Dm644 THIRD_PARTY_LICENSES.md "$out/share/licenses/strata/THIRD_PARTY_LICENSES.md"

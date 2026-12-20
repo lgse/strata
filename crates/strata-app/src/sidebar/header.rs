@@ -86,9 +86,12 @@ impl super::Sidebar {
         let row = self.listed.rows.iter().find(|row| row.item.key(KEY) == key);
         match row {
             Some(row) => self.row_shown(&row.item),
-            None => self
-                .pin_headings()
-                .any(|section| section.heading_key(KEY) == key),
+            None => {
+                self.pin_headings()
+                    .any(|section| section.heading_key(KEY) == key)
+                    || (key == super::keys::DEVICES_HEADING && !self.devices.shown().is_empty())
+                    || self.plugins.shows_key(key, self.local_only, &self.state)
+            }
         }
     }
 }

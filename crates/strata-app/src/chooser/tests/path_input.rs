@@ -466,7 +466,7 @@ fn verify_save_confined(ui: UiThread, fx: &PathFixture) {
     );
 }
 
-fn select_entry(h: &mut Offscreen, location: &Location) {
+pub(super) fn select_entry(h: &mut Offscreen, location: &Location) {
     let target = location.clone();
     upd(h, move |a: &mut App, tx: &mut Tx| {
         let id = shell::id_of(a, &target);

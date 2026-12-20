@@ -4,6 +4,8 @@
 from __future__ import annotations
 
 import pathlib
+import shutil
+import subprocess
 import tempfile
 import unittest
 
@@ -223,6 +225,49 @@ class GitVendorConfigTests(unittest.TestCase):
         without_patch = patch_manifest_for_vendoring('[package]\nname = "demo"\n', collisions)
         self.assertIn("[patch.crates-io]", without_patch)
         self.assertIn(expected, without_patch)
+
+
+class SpecInstallTests(unittest.TestCase):
+    def test_the_package_installs_and_owns_every_bundled_plugin(self):
+        root = pathlib.Path(__file__).resolve().parent.parent
+        spec = (root / "packaging/rpm/strata.spec.in").read_text()
+        install = spec.split("\n%install\n", 1)[1].split("\n%check\n", 1)[0]
+        owned = spec.split("\n%files\n", 1)[1].split("\n%changelog\n", 1)[0].splitlines()
+        self.assertIn("%{_datadir}/strata/plugins/", owned)
+        bundled = root / "data/plugins"
+        shipped = {str(path.relative_to(bundled)) for path in bundled.rglob("*") if path.is_file()}
+        for plugin in (path.name for path in bundled.iterdir() if path.is_dir()):
+            self.assertIn(f"{plugin}/manifest.toml", shipped)
+        with tempfile.TemporaryDirectory() as directory:
+            work = pathlib.Path(directory)
+            (work / "target/rpm").mkdir(parents=True)
+            (work / "target/rpm/strata").write_text("")
+            (work / "data").mkdir()
+            for source in (root / "data").iterdir():
+                if source.name != "plugins":
+                    (work / "data" / source.name).symlink_to(source)
+            shutil.copytree(bundled, work / "data/plugins")
+            for path in [work / "data/plugins", *(work / "data/plugins").rglob("*")]:
+                path.chmod(0o700 if path.is_dir() else 0o600)
+            for macro, value in (
+                ("%{buildroot}", str(work / "buildroot")),
+                ("%{_bindir}", "/usr/bin"),
+                ("%{_datadir}", "/usr/share"),
+            ):
+                install = install.replace(macro, value)
+            self.assertNotIn("%{", install)
+            subprocess.run(
+                ["bash", "-ec", install], cwd=work, check=True, capture_output=True, text=True
+            )
+            installed = work / "buildroot/usr/share/strata/plugins"
+            found = [installed, *installed.rglob("*")]
+            self.assertEqual(
+                {str(path.relative_to(installed)) for path in found if path.is_file()}, shipped
+            )
+            self.assertEqual(
+                {(path.stat().st_mode & 0o777, path.is_dir()) for path in found},
+                {(0o755, True), (0o644, False)},
+            )
 
 
 if __name__ == "__main__":

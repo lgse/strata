@@ -304,6 +304,30 @@ fn report(app: &mut App, opened: Opened, error: &LocationValidationError, admin:
     error_dialog::show(app, failure);
 }
 
+pub(crate) fn report_disconnected(app: &mut App) {
+    let title = app.open_failed.by_path.clone();
+    let view = shell::view_focus(app);
+    error_dialog::show(
+        app,
+        Error::new(title, tr("The location is not mounted")).returning_to(view),
+    );
+}
+
+/// Whether a remount of the column's share was started.
+pub(crate) fn retry_disconnected(app: &mut App, depth: usize) -> bool {
+    if !app.browser.column_disconnected(depth) {
+        return false;
+    }
+    let Some(location) = app.browser.location_at(depth) else {
+        return false;
+    };
+    if !strata_fs::services::is_network_share(&location) {
+        return false;
+    }
+    mounting::mount_then_retry_column(app, depth, location);
+    true
+}
+
 pub(crate) fn typed_refused(app: &mut App, error: &LocationValidationError) {
     let title = app.open_failed.by_path.clone();
     let view = shell::view_focus(app);
@@ -458,6 +482,12 @@ impl Part for OpenFailed {
                 let location = location.clone();
                 heard.then(move |app: &mut App, _| {
                     report_reveal_failed(app, &location);
+                    true
+                });
+            }
+            BrowserEvent::DisconnectedOperationRejected { .. } => {
+                heard.then(move |app: &mut App, _| {
+                    report_disconnected(app);
                     true
                 });
             }

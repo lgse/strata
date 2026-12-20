@@ -34,6 +34,7 @@ installer_locale() {
       it*) printf it; return ;;
       tr*) printf tr; return ;;
       ru*) printf ru; return ;;
+      sv*) printf sv; return ;;
       zh[-_]hant* | zh[-_]tw* | zh[-_]hk* | zh[-_]mo*) printf zh-TW; return ;;
       zh*) printf zh-CN; return ;;
     esac
@@ -510,6 +511,37 @@ case "$(installer_locale)" in
     [unknown_option]='Nieznana opcja: %{option}'
     [home_missing]='Zmienna HOME nie jest ustawiona.'
   ) ;;
+  sv) UNINSTALLER_MESSAGES=(
+    [binary_conflict]='Det går inte att identifiera %{path} som filhanteraren Strata. Kontrollera vad som äger filen och flytta eller byt namn på den innan du försöker igen.'
+    [usage_intro]='Tar bort den installation av Strata som skapades av install.sh, inklusive skrivbordsintegreringen.'
+    [yes_help]='Fråga inte om bekräftelse'
+    [dry_run_help]='Visa vad som skulle tas bort utan att ändra något'
+    [purge_help]='Ta även bort inställningar, tillstånd och cacheminnen för Strata'
+    [help_help]='Visa den här hjälpen'
+    [plan]=Avinstallationsplan
+    [will_remove]='Ta bort %{path}'
+    [will_run]='Kör %{command}'
+    [will_restore_folder]='Återställ Nautilus som standardfilhanterare'
+    [will_remove_shortcuts]='Ta bort kortkommandon för filhanteraren Strata från %{path}'
+    [will_purge]='Ta bort användardata i %{path}'
+    [dry_run_done]='Testkörning: inget ändrades.'
+    [nothing]='Inget från Strata är installerat i %{path}.'
+    [package_managed]='%{path} installerades via en pakethanterare. Ta bort det med din pakethanterare i stället.'
+    [not_root]='Kör uninstall.sh som din vanliga användare, inte med sudo eller som root.'
+    [needs_terminal]='Ingen terminal är tillgänglig för bekräftelse; kör igen med --yes.'
+    [read_failed]='Kunde inte läsa bekräftelsen.'
+    [confirm]='Ta bort installationen av Strata i %{path}?'
+    [cancelled]='Avinstallationen avbröts. Inga ändringar gjordes.'
+    [removed]='Strata har avinstallerats.'
+    [kept_settings]='Inställningar och användardata behölls; kör igen med --purge för att ta bort dem.'
+    [backups_kept]='Säkerhetskopior av Hyprland-kortkommandon behölls.'
+    [folder_left]='Standardfilhanteraren pekar fortfarande på Strata; välj en annan med xdg-mime default <app>.desktop inode/directory.'
+    [binary_missing]='Programfilen för Strata saknas, så skrivbordsintegreringen kunde inte återställas.'
+    [integration_failed]='Kunde inte återställa %{task}: %{detail}'
+    [shortcuts_ambiguous]='Hoppade över kortkommandoblocket i %{path}: Strata-markeringarna saknas eller förekommer flera gånger.'
+    [unknown_option]='Okänd flagga: %{option}'
+    [home_missing]='HOME är inte inställt.'
+  ) ;;
 esac
 # uninstaller-translations:end
 
@@ -666,7 +698,7 @@ purgeable() {
 plan_purge() {
   local path
   for path in \
-    "$CONFIG_HOME/strata/"{settings.toml,tabs.toml,overrides.toml,portal-opt-in-v1} \
+    "$CONFIG_HOME/strata/"{settings.toml,plugins.toml,tabs.toml,overrides.toml,portal-opt-in-v1} \
     "$DATA_HOME/strata/"{letter-bookmarks.json,recent-apps.toml,file-manager-install/state.toml} \
     "$STATE_HOME/strata/"{folder-views.toml,navigation-history.json,chooser-last-folders.toml} \
     "$CACHE_HOME/strata/"{update-check.toml,release-notes.toml}; do
@@ -677,7 +709,7 @@ plan_purge() {
 }
 
 installed_anything() {
-  [[ -e $BIN_PATH || -e $DESKTOP_FILE || -e $ICON_FILE || -e $SERVICE_FILE ]] && return 0
+  [[ -e $BIN_PATH || -d $PLUGINS_DIR || -e $DESKTOP_FILE || -e $ICON_FILE || -e $SERVICE_FILE ]] && return 0
   find_shortcuts && return 0
   portal_installed && return 0
   udiskie_installed && return 0
@@ -691,6 +723,7 @@ show_plan() {
     if portal_installed; then say "$(text will_run "command=$BIN_PATH --uninstall-portal")"; fi
     if udiskie_installed; then say "$(text will_run "command=$BIN_PATH --uninstall-udiskie-unlock")"; fi
   fi
+  [[ ! -d $PLUGINS_DIR ]] || say "$(text will_remove "path=$PLUGINS_DIR")"
   [[ ! -e $DESKTOP_FILE ]] || say "$(text will_remove "path=$DESKTOP_FILE")"
   [[ ! -e $ICON_FILE ]] || say "$(text will_remove "path=$ICON_FILE")"
   [[ ! -e $SERVICE_FILE ]] || say "$(text will_remove "path=$SERVICE_FILE")"
@@ -779,6 +812,10 @@ remove_files() {
   for path in "$DESKTOP_FILE" "$ICON_FILE" "$SERVICE_FILE"; do
     [[ ! -e $path ]] || rm -f -- "$path"
   done
+  if [[ -d $PLUGINS_DIR ]]; then
+    rm -rf -- "$PLUGINS_DIR"
+    rmdir -- "${PLUGINS_DIR%/*}" 2>/dev/null || true
+  fi
   refresh_desktop_caches
   if [[ ! -e $SERVICE_FILE ]]; then reload_dbus; fi
 }
@@ -802,6 +839,8 @@ main() {
   [[ -n ${HOME:-} ]] || die "$(text home_missing)"
   [[ $EUID -ne 0 ]] || die "$(text not_root)"
   BIN_PATH=$HOME/.local/bin/strata
+  # install.sh puts bundled plugins beside the binary's prefix, wherever XDG_DATA_HOME points.
+  PLUGINS_DIR=${BIN_PATH%/bin/strata}/share/strata/plugins
   DATA_HOME=${XDG_DATA_HOME:-$HOME/.local/share}
   CONFIG_HOME=${XDG_CONFIG_HOME:-$HOME/.config}
   STATE_HOME=${XDG_STATE_HOME:-$HOME/.local/state}

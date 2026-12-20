@@ -137,6 +137,11 @@ fn places_and_pins_order_visibility_navigation_tints_keycaps_and_stable_ids() {
         ),
         (color_of(&custom), &RowIcon::Emoji("🚀".into()), true)
     );
+    assert_eq!(out.pins[0].description.as_deref(), Some("/srv/work"));
+    assert_eq!(
+        out.pins[1].description.as_deref(),
+        Some("sftp://host/share")
+    );
     assert!(
         !out.pins[1].accepts_drops
             && !out.pins[1].id.contains("secret")
@@ -216,6 +221,53 @@ fn places_and_pins_order_visibility_navigation_tints_keycaps_and_stable_ids() {
         dup.pins[0].id != dup.pins[1].id
             && dup.pins[0].id != dup.pins[2].id
             && dup.pins[1].id != dup.pins[2].id
+    );
+}
+
+#[test]
+fn pin_prefers_a_local_path_without_changing_its_destination() {
+    for (uri, expected) in [
+        ("file:///mnt/My%20Share", "/mnt/My Share"),
+        ("smb://D;alice@nas/work", "smb://D;alice@nas/work"),
+        (
+            "sftp://bob@nas/work?token=secret#part",
+            "sftp://bob@nas/work",
+        ),
+    ] {
+        let location = Location::uri(uri);
+        let pins = [(location.clone(), "Work".into())];
+        let out = list(&Preferences::default(), &pins, &env(false, false));
+        assert_eq!(out.pins[0].description.as_deref(), Some(expected));
+        assert_eq!(out.pin_locations(), [location]);
+    }
+}
+
+#[test]
+fn disconnected_pin_keeps_its_alias_and_redacted_path_across_mount_changes() {
+    let _reset = crate::remote_status::ResetGuard::new();
+    let uri = "sftp://bob@nas/work?token=secret#part";
+    let location = Location::uri(uri);
+    let prefs = Preferences {
+        pin_aliases: [(uri.into(), "Studio".into())].into(),
+        ..Preferences::default()
+    };
+    let pins = [(location.clone(), "Work".into())];
+    crate::remote_status::mark_error(&location);
+    let mut out = list(&prefs, &pins, &env(false, false));
+    assert_eq!(out.pins[0].label, "Studio");
+    assert!(out.pins[0].error);
+    let expected = rust_i18n::t!(
+        "%{location} — Disconnected",
+        location = "sftp://bob@nas/work"
+    );
+    assert_eq!(out.pins[0].description.as_deref(), Some(expected.as_ref()));
+
+    crate::remote_status::clear_error(&location);
+    out.refresh_pin_paths();
+    assert!(!out.pins[0].error);
+    assert_eq!(
+        out.pins[0].description.as_deref(),
+        Some("sftp://bob@nas/work")
     );
 }
 
@@ -308,6 +360,12 @@ fn pins_group_under_saved_sections_and_number_in_draw_order() {
         .map(|(location, name)| (location.clone(), name.to_owned()))
         .collect();
     let saved = Preferences {
+        pin_aliases: [
+            ("file:///srv/a".into(), "Backups".into()),
+            ("sftp://host/b".into(), "Backups".into()),
+            ("file:///srv/c".into(), "invalid\nname".into()),
+        ]
+        .into(),
         sidebar_sections: vec![
             SidebarSection {
                 id: 2,
@@ -338,7 +396,7 @@ fn pins_group_under_saved_sections_and_number_in_draw_order() {
 
     // PINNED keeps the pins outside every section. A section lists its pins in bookmark
     // order, numbered on from PINNED's, and an empty one is still listed.
-    assert_eq!(shown(&out.pins), [pair("A", "1"), pair("C", "2")]);
+    assert_eq!(shown(&out.pins), [pair("Backups", "1"), pair("C", "2")]);
     let sections: Vec<_> = out
         .sections
         .iter()
@@ -347,7 +405,12 @@ fn pins_group_under_saved_sections_and_number_in_draw_order() {
     assert_eq!(
         sections,
         [
-            (2, "WORK", "Work", vec![pair("B", "3"), pair("D", "4")]),
+            (
+                2,
+                "WORK",
+                "Work",
+                vec![pair("Backups", "3"), pair("D", "4")]
+            ),
             (5, "LATER", "Later", Vec::new()),
         ]
     );

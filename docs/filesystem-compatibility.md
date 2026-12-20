@@ -757,6 +757,8 @@ with the placement routine:
   place too.
 - After an unconfirmed placement, the stage is kept, since it may hold the item, and the merge
   fails.
+- A stage that another program removed, replaced or emptied fails the merge before anything in that
+  folder is placed, so a move keeps its source.
 
 Placed folders then get their exact modes, and the empty stage is removed. Nothing is written into
 a live folder except by an exclusive rename, or an exclusive create where nothing can be placed, so
@@ -1186,9 +1188,10 @@ failing, which phones refuse or hang on.
 A name that is too long is cut at the end of its stem. A file keeps its extension, the last one or
 `.tar` with up to four letters or digits after it (`.tar.gz`, `.tar.zst`), where that takes at most
 half the limit; otherwise the whole name is cut, as a folder's always is. The cut moves back to the
-start of the grapheme cluster it falls in, by at most eight characters, so flags, emoji sequences,
-accented letters, Hangul syllables and, with Pango 1.54 or later, consonants joined by a virama
-stay whole; a longer cluster is cut inside. The stem keeps at least its first character, so `x.txt`
+start of the extended grapheme cluster (Unicode UAX #29) it falls in, by at most eight characters,
+so flags, emoji sequences, accented letters, Hangul syllables, Thai vowels such as sara am and
+consonants joined by a virama, including through a zero-width joiner or non-joiner, stay whole; a
+longer cluster is cut inside. The stem keeps at least its first character, so `x.txt`
 never becomes the hidden `.txt`, and no marker is added: the name stays a prefix of the original.
 Trailing dots and spaces and device names are then checked again. Every number Strata adds to a
 name, for Keep Both, aliases, names taken meanwhile, new files and folders, archive members and new
@@ -1263,6 +1266,9 @@ Where the destination is slow to answer, the transfer shows "Preparing items…"
 item count yet, docked for a copy as its progress will be, and its progress then takes that row's
 place at once; the same paste repeated meanwhile is ignored. The prompt asks nothing of a selected
 link the destination is known not to hold, which the paste leaves out.
+vfat also answers to the 8.3 short name of a long-named item (`PROGRA~1.TXT`), which no listing
+shows. Where a name with `~` and a digit finds an item the folder does not list under that name,
+replacing it would overwrite the long-named item, so the prompt offers Keep Both alone and says why.
 
 ### Names a mount refuses anyway
 
@@ -1379,6 +1385,12 @@ GIO decides where Trash is available. It reports Trash as unsupported for:
 - bind mounts of the home filesystem, where the move into the home Trash fails with `EXDEV`.
 
 There, Delete offers permanent deletion and Replace and Merge use the order above.
+
+A FUSE mount can also refuse a step of the Trash protocol. A refusal that names its cause, such as
+`EACCES` or `ENOSYS`, marks the mount as having no Trash at once. GLib reports every errno it does
+not map as a plain failure, which may be a passing fault, so the item stays and the mount is marked
+only when a second operation fails the same way within 60 seconds. A batch counts once. An item that
+does reach Trash clears the mark.
 
 Folders opened through `admin://` have no Trash either. GVfs's admin backend reports
 `access::can-trash` but has no trash operation, so Strata treats Trash as unavailable there before
@@ -1925,8 +1937,8 @@ The exceptions are:
   later mount changes did not block it.
 - GIO's checks of an application's program while it lists or launches applications
   (`GDesktopAppInfo`), and system resources (fonts, desktop icons, MIME data) from
-  system paths. Syntax highlighting uses bundled `syntect` definitions compiled into
-  `strata-components` and never reads user syntax directories.
+  system paths. Syntax highlighting uses Rune's built-in lexers compiled into the
+  binary and never reads user syntax directories.
 - On a GVfs location, a stream whose open or create succeeds just as it is cancelled (a text
   preview, a camera thumbnail, New File, a copy's hidden stage). GLib then frees it itself, and its
   close is one request to the GVfs backend on the interface thread. These opens keep their cancel,

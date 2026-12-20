@@ -225,7 +225,7 @@ struct CallParams {
     parent: Option<String>,
     title: String,
     options: glib::Variant,
-    remembered: Vec<PathBuf>,
+    remembered: Option<PathBuf>,
 }
 
 fn unpack_call(params: &glib::Variant) -> Result<CallParams, PortalError> {
@@ -256,7 +256,7 @@ fn unpack_call(params: &glib::Variant) -> Result<CallParams, PortalError> {
         parent,
         title,
         options,
-        remembered: Vec::new(),
+        remembered: None,
     })
 }
 
@@ -359,8 +359,7 @@ async fn dispatch_method(
 ) {
     let geometry_hints =
         window_geometry::portal_geometry_hints(&params.app_id, params.parent.as_deref()).await;
-    params.remembered = last_folder::remembered(&params.app_id).await;
-    let app_id = params.app_id.clone();
+    params.remembered = last_folder::remembered().await;
     let built = match method {
         "OpenFile" => build_open_request(params).await,
         "SaveFile" => build_save_file_request(params).await,
@@ -392,7 +391,7 @@ async fn dispatch_method(
             if let Ok(selected) = &result
                 && !accepted.load(Ordering::SeqCst)
             {
-                last_folder::remember(&app_id, &kind, selected);
+                last_folder::remember(&kind, selected);
             }
             done.borrow_mut().complete(result);
         }),
@@ -418,7 +417,7 @@ async fn build_open_request(params: CallParams) -> Result<ChooserRequest, Portal
     )?;
     validate_filters(&filters, current_filter.as_ref())?;
     validate_path(current_folder.as_deref(), "current folder")?;
-    let initial_directory = accessible_folder(current_folder, params.remembered).await;
+    let initial_directory = accessible_folder(params.remembered, current_folder).await;
     Ok(ChooserRequest {
         token: params.token,
         title: request_title(&params.title, "Open Files"),
@@ -498,7 +497,7 @@ async fn build_save_files_request(params: CallParams) -> Result<ChooserRequest, 
     )?;
     validate_path(current_folder.as_deref(), "current folder")?;
     validate_save_filenames(&names)?;
-    let initial_directory = accessible_folder(current_folder, params.remembered).await;
+    let initial_directory = accessible_folder(params.remembered, current_folder).await;
     Ok(ChooserRequest {
         token: params.token,
         title: request_title(&params.title, "Save Files"),

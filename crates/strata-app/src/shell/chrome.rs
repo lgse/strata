@@ -2,8 +2,11 @@
 
 use rune::{Cx, El, PointerButton, Tx, col, row};
 use rune_kit::Spinner;
-use strata_components::header::{
-    self, Header, HeaderLabels, Shown, WindowAction, WindowButtons, WindowChrome,
+use strata_components::{
+    header::{
+        self, Header, HeaderLabels, Shown, WindowAction, WindowButtons, WindowChrome, header_pill,
+    },
+    progress_dock::Notice,
 };
 use strata_core::i18n::tr;
 use strata_desktop::keys::{
@@ -300,7 +303,7 @@ fn strip_close(app: &App, chrome: &WindowChrome) -> Option<El> {
     }
     let look = &app.look;
     let close = header::action(look, IconName::Close, &app.window.labels.window.close)
-        .on_press_tx(|app: &mut App, tx: &mut Tx| {
+        .on_press(|app: &mut App, tx: &mut Tx| {
             on_window_action(app, WindowAction::Close, tx);
         })
         .build(&look.accent_icon_kit());
@@ -341,7 +344,7 @@ fn build_header_action(app: &App, button: &Button) -> El {
         None => header::action(look, icon, &face.name),
     };
     let action = action
-        .on_press_tx(move |app: &mut App, tx: &mut Tx| {
+        .on_press(move |app: &mut App, tx: &mut Tx| {
             commands::run(app, command, On::Focus, tx);
         })
         .build(&look.accent_icon_kit());
@@ -395,7 +398,7 @@ fn chooser_bar(app: &App, location: Option<El>) -> El {
     let close = buttons::on_return(
         "header-chooser-close".to_owned(),
         header::action(look, IconName::Close, &cancel_label)
-            .on_press_tx(|app: &mut App, tx: &mut Tx| {
+            .on_press(|app: &mut App, tx: &mut Tx| {
                 crate::chooser::cancel(app, tx);
             })
             .build(&look.accent_icon_kit()),
@@ -406,6 +409,53 @@ fn chooser_bar(app: &App, location: Option<El>) -> El {
         .build()
 }
 
+const HEADER_COPY_NOTICE_SECS: f64 = 3.0;
+
+fn build_header_pills(app: &App) -> Vec<El> {
+    let Some(loc) = app
+        .browser
+        .active_depth()
+        .and_then(|depth| app.browser.location_at(depth))
+    else {
+        return Vec::new();
+    };
+    let Some(ann) = app.plugins.annotation_for(&loc) else {
+        return Vec::new();
+    };
+    let look = &app.look;
+    ann.header_badges
+        .iter()
+        .enumerate()
+        .map(|(idx, composed)| {
+            let suffix = composed
+                .badge
+                .id
+                .as_deref()
+                .filter(|id| !id.is_empty())
+                .map_or_else(|| idx.to_string(), str::to_owned);
+            let key = format!("header-plugin-pill-{}-{suffix}", composed.plugin_id);
+            let style =
+                crate::plugins::annotations::ui::header_pill_style_for(look, &composed.badge);
+            let icon = crate::plugins::annotations::ui::resolve_header_icon(look, &composed.badge);
+            let pill = header_pill(look, key, &composed.badge.text)
+                .icon(icon)
+                .style(style);
+            if let Some(copy_text) = composed.badge.copy_text.clone() {
+                pill.build_interactive(move |app: &mut App, tx: &mut Tx| {
+                    app.clipboard.write_text(&copy_text);
+                    let message = rust_i18n::t!("Copied “%{text}”", text = &copy_text).into_owned();
+                    let notice = Notice::new(message)
+                        .status()
+                        .shown_for(HEADER_COPY_NOTICE_SECS);
+                    crate::transfer::show_notice(app, notice, tx);
+                })
+            } else {
+                pill.build()
+            }
+        })
+        .collect()
+}
+
 /// The header, with the location slot's element in its middle.
 fn bar(app: &App, chrome: &WindowChrome, location: Option<El>) -> El {
     if app.browser.is_chooser_mode() {
@@ -414,8 +464,30 @@ fn bar(app: &App, chrome: &WindowChrome, location: Option<El>) -> El {
     let look = &app.look;
     let labels = &app.window.labels;
     let header = Header::new("header", look).leading(build_header_action(app, &LEADING));
-    let header = match location {
-        Some(location) => header.center(location),
+    let pills = build_header_pills(app);
+    let header = match (location, pills.is_empty()) {
+        (Some(location), true) => header.center(location),
+        (Some(location), false) => header.center(
+            row()
+                .grow(1.0)
+                .min_w(0.0)
+                .gap(look.space.xs)
+                .items_center()
+                .child(location)
+                .children(pills),
+        ),
+        (None, false) => header.center(
+            row()
+                .grow(1.0)
+                .min_w(0.0)
+                .gap(look.space.xs)
+                .items_center()
+                .children(pills),
+        ),
+        (None, true) => header,
+    };
+    let header = match crate::shelf::counter(app) {
+        Some(counter) => header.action(counter),
         None => header,
     };
     let header = match build_activity_indicator(app) {
@@ -570,7 +642,7 @@ pub(crate) fn files_boundary(app: &App) -> &'static str {
     }
 }
 
-/// Under the header: the sidebar, then the files.
+/// Under the header: the sidebar, then the files, then the shelf's drawer while it is open.
 fn body(app: &App, sidebar: Option<El>, files: Option<El>) -> El {
     let body = col()
         .key("body")
@@ -602,7 +674,8 @@ fn body(app: &App, sidebar: Option<El>, files: Option<El>) -> El {
         .grow(1.0)
         .min_h(0.0)
         .children(sidebar)
-        .child(files);
+        .child(files)
+        .children(crate::shelf::panel(app));
     body.child(beside)
 }
 

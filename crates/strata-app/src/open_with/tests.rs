@@ -16,6 +16,7 @@ use gio::prelude::*;
 use rune::{Key, KeyEvent, Mods};
 use strata_components::contract::{EntryId, Rect};
 use strata_core::model::Location;
+use strata_fs::adapters::finder_alias_bytes;
 
 use super::{
     launch::command_line_at,
@@ -562,6 +563,49 @@ fn chooser_lifecycle_icons_typing_defaults_guards_and_footer_refusals() {
             assert!(host.run_until(PATIENCE, |h| {
                 img(h, "z-ts.desktop").is_some_and(|im| {
                     im.size() == Some([44, 44]) && h.runtime_ref().images.has_slot(im.pixels(), 0)
+                })
+            }));
+        },
+    );
+}
+
+#[test]
+fn finder_alias_navigates_into_its_folder_or_reports_a_missing_target() {
+    in_own_process(
+        &format!("{MODULE}::finder_alias_navigates_into_its_folder_or_reports_a_missing_target"),
+        &[],
+        || {
+            let mut host = Offscreen::new(UiThread::claim().unwrap(), startup::load_settings());
+            let share = tempfile::tempdir().unwrap();
+            let volume = format!(
+                "/Volumes/{}",
+                share.path().file_name().unwrap().to_string_lossy()
+            );
+            let target = share.path().join("projects");
+            std::fs::create_dir(&target).unwrap();
+            let (alias, broken) = (
+                share.path().join("projects alias"),
+                share.path().join("archive alias"),
+            );
+            std::fs::write(&alias, finder_alias_bytes(&volume, &["projects"])).unwrap();
+            std::fs::write(&broken, finder_alias_bytes(&volume, &["archive"])).unwrap();
+            open_fixture(&mut host, share.path());
+
+            host.runtime().update(move |app, _| {
+                super::open_location_at(app, &Location::local(alias), None);
+            });
+            let expected = Location::local(&target);
+            assert!(host.run_until(PATIENCE, |h| {
+                h.app().browser().active_location().as_ref() == Some(&expected)
+            }));
+
+            host.runtime().update(move |app, _| {
+                super::open_location_at(app, &Location::local(broken), None);
+            });
+            assert!(host.run_until(PATIENCE, |h| {
+                error_dialog::shown_details(h.app()).is_some_and(|(_, _, title, _, detail)| {
+                    title == "Unable to open item"
+                        && detail == "The target of this alias could not be found"
                 })
             }));
         },

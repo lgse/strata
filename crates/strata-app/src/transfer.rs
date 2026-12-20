@@ -48,7 +48,7 @@ pub(crate) use send_to::{
     SendToTransferContext, send_to, send_to_display_name, send_to_recent_destination,
     send_to_removable_device,
 };
-pub(crate) use tenxer::{paste_preferring, start_in_place_transfer};
+pub(crate) use tenxer::{InPlaceTransfer, paste_preferring, start_in_place_transfer};
 pub(crate) use words::translated as progress_words;
 
 #[derive(Clone, PartialEq, Eq)]
@@ -204,7 +204,7 @@ impl Part for Transfer {
             Stage::FileCommands,
             &[PASTE.ignoring(Modifiers::empty())],
         )
-        .when(|_, at| !at.text() && !at.within("preview"))]),
+        .when(|_, at| !at.text() && !at.beside_files())]),
         // The entry menu's rows, which open the floating chooser (`crate::chooser::floating`).
         Action::new("move-to", crate::chooser::floating::move_to),
         Action::new("copy-to", crate::chooser::floating::copy_to),
@@ -213,11 +213,11 @@ impl Part for Transfer {
             .keys(&[
                 Keys::at(Stage::DirectCommands, &[DUPLICATE.in_map(Map::Tenxer)]).when(
                     |app, at| {
-                        shell::preferences(app).tenxer_mode && !at.text() && !at.within("preview")
+                        shell::preferences(app).tenxer_mode && !at.text() && !at.beside_files()
                     },
                 ),
                 Keys::at(Stage::FileCommands, &[DUPLICATE.in_map(Map::Default)]).when(|app, at| {
-                    !at.text() && !at.within("preview") && filter::targets::selected(app).is_none()
+                    !at.text() && !at.beside_files() && filter::targets::selected(app).is_none()
                 }),
             ]),
     ];
@@ -305,6 +305,15 @@ fn queue_transfer_event(
     later: &Later<App>,
 ) -> bool {
     match event {
+        BrowserEvent::ItemRemoved { location, .. }
+        | BrowserEvent::ExternalItemRemoved { location } => {
+            crate::shelf::broadcast_forget_locations(std::slice::from_ref(location));
+            true
+        }
+        BrowserEvent::ItemRelocated { from, .. } => {
+            crate::shelf::broadcast_forget_locations(std::slice::from_ref(from));
+            true
+        }
         BrowserEvent::TransferStarted { total, moving } => {
             let started = dock::StartedTransfer::capture(browser, *total, *moving);
             queue_for_tab(later, tab, move |app, tx| {
@@ -351,7 +360,7 @@ fn queue_transfer_event(
             if let BrowserEvent::TransferFinished { moved_locations } = event.as_ref()
                 && !moved_locations.is_empty()
             {
-                clipboard::broadcast_moved_locations(moved_locations);
+                notify_moved(moved_locations);
             }
             let request_id = *request_id;
             let inner = (**event).clone();
@@ -457,11 +466,17 @@ fn queue_archive_event(
     }
 }
 
+/// Tells every window what a move took away: the clipboard and the shelf both let go of it.
+fn notify_moved(moved: &[Location]) {
+    clipboard::broadcast_moved_locations(moved);
+    crate::shelf::broadcast_forget_locations(moved);
+}
+
 fn queue_outcome_event(tab: TabKey, event: &BrowserEvent, later: &Later<App>) -> bool {
     match event {
         BrowserEvent::TransferFinished { moved_locations } => {
             if !moved_locations.is_empty() {
-                clipboard::broadcast_moved_locations(moved_locations);
+                notify_moved(moved_locations);
             }
             queue_for_tab(later, tab, move |app, _| {
                 dock::on_transfer_finished(app, tab, None);
@@ -605,8 +620,9 @@ pub(crate) fn paste_destination(
     target.filter(valid_paste_destination)
 }
 
-fn resolve_paste_location(app: &App, on: &On) -> Option<Location> {
-    match on {
+/// Where a paste on `on` lands.
+pub(crate) fn resolve_paste_location(app: &App, on: &On) -> Option<Location> {
+    let target = match on {
         On::Column(depth) => app
             .browser
             .location_at(*depth)
@@ -634,7 +650,8 @@ fn resolve_paste_location(app: &App, on: &On) -> Option<Location> {
                 .or_else(|| app.browser.active_location());
             paste_destination(&selected, column, app.browser.selection_is_load_cursor())
         }
-    }
+    };
+    target.filter(|location| !crate::remote_status::is_location_disconnected(app, location))
 }
 
 fn paste(app: &mut App, call: &Call<'_>, tx: &mut Tx) -> Outcome {
@@ -710,7 +727,8 @@ fn focus_duplicate_entries(app: &App) -> Vec<FileEntry> {
         .unwrap_or_default()
 }
 
-fn duplicate_entries(app: &App, on: &On) -> Vec<FileEntry> {
+/// What a command on `on` acts on: the menu's entries, or the selection, or the cursor's entry.
+pub(crate) fn selected_entries(app: &App, on: &On) -> Vec<FileEntry> {
     match *on {
         On::Row((depth, id)) => menus::context_entries(app, depth, id)
             .map(|(_, entries)| entries)
@@ -733,7 +751,10 @@ fn duplicate_transfer(entries: &[FileEntry]) -> Option<(Location, Vec<Location>)
 }
 
 fn duplicate(app: &mut App, call: &Call<'_>, _: &mut Tx) -> Outcome {
-    let entries = duplicate_entries(app, &call.on);
+    let entries = selected_entries(app, &call.on);
+    if crate::remote_status::out_of_reach(app, None, &entries) {
+        return Outcome::Ran;
+    }
     let Some((destination, sources)) = duplicate_transfer(&entries) else {
         return match call.on {
             On::Focus => Outcome::Declined,
@@ -852,6 +873,19 @@ pub(crate) fn start_drop_transfer(
     let reveal = shell::preferences(app).open_folder_after_drop;
     let request = TransferRequest::new(destination, sources, move_sources);
     begin_transfer_request(app, request.revealing(reveal));
+}
+
+/// Copies or moves what the shelf holds into `destination`, as a paste would.
+pub(crate) fn start_shelf_transfer(
+    app: &mut App,
+    destination: Location,
+    sources: Vec<Location>,
+    move_sources: bool,
+) {
+    begin_transfer_request(
+        app,
+        TransferRequest::new(destination, sources, move_sources),
+    );
 }
 
 pub(crate) fn move_into_group_folder(app: &mut App, destination: Location, sources: Vec<Location>) {

@@ -299,17 +299,36 @@ pub(crate) fn collection<V: SinglePane>(app: &App) -> Collection<App> {
     .settings(live_pointer::<V>(app))
     .settings(autoscroll_settings(app))
     .describe(Describe::new(
-        |app: &App, row| crate::file_providers::badge_version(app, row.entry.id),
+        |app: &App, row| {
+            use std::hash::{DefaultHasher, Hash as _, Hasher as _};
+            let mut hasher = DefaultHasher::new();
+            crate::file_providers::badge_version(app, row.entry.id).hash(&mut hasher);
+            pane::<V>(app)
+                .listing()
+                .map_or(0, |listing| app.plugins.annotation_rev(listing.location()))
+                .hash(&mut hasher);
+            crate::remote_status::revision().hash(&mut hasher);
+            hasher.finish()
+        },
         |app: &App, row| {
             let single = V::single(app);
-            let base = single
-                .pane
-                .listing()
+            let listing = single.pane.listing();
+            let base = listing
                 .and_then(|listing| listing.description(row.index, &single.words))
                 .map(str::to_owned);
-            crate::file_providers::combine_description(
+            let remote = single.pane.depth().and_then(|d| {
+                crate::remote_status::network_entry_description(app, d, row.entry.id)
+            });
+            let base = crate::file_providers::combine_description(base, remote.as_deref());
+            let ann_a11y = listing
+                .and_then(|listing| {
+                    crate::plugins::annotations::ui::item_at(app, listing, row.index)
+                })
+                .and_then(|item| item.a11y_label.as_deref());
+            crate::plugins::annotations::ui::combine_a11y(
                 base,
                 crate::file_providers::badge_description(app, row.entry.id),
+                ann_a11y,
             )
         },
     ))
@@ -360,13 +379,18 @@ pub(crate) fn results<V: SinglePane>(app: &App) -> Collection<App> {
             let mut hasher = DefaultHasher::new();
             crate::filter::pane::relative_path_of(app, row.entry.id).hash(&mut hasher);
             crate::file_providers::badge_version(app, row.entry.id).hash(&mut hasher);
+            crate::remote_status::revision().hash(&mut hasher);
             hasher.finish()
         },
         |app: &App, row| {
-            crate::file_providers::combine_description(
+            let base = crate::file_providers::combine_description(
                 crate::filter::pane::path_of(app, row.entry.id),
                 crate::file_providers::badge_description(app, row.entry.id),
-            )
+            );
+            let remote = app.browser.active_depth().and_then(|d| {
+                crate::remote_status::network_entry_description(app, d, row.entry.id)
+            });
+            crate::file_providers::combine_description(base, remote.as_deref())
         },
     ))
     .on_drag_phase(|app: &mut App, d, key, tx| crate::dnd::drag_phase(app, d, key, tx))
@@ -619,6 +643,9 @@ fn open_in_new<V: SinglePane>(app: &mut App, (depth, id): At, window: bool, tx: 
     let Some(entry) = app.browser.entry_at(depth, position) else {
         return;
     };
+    if crate::remote_status::refuse(app, Some(depth), &[]) {
+        return;
+    }
     let command = if window {
         "open-in-window"
     } else {
@@ -780,6 +807,7 @@ pub(crate) fn listing_marks<V: SinglePane>(app: &App, id: EntryId) -> RowMarks {
         None => RowMarks::default(),
     };
     let marks = crate::dnd::with_marks(app, id, crate::clipboard::with_marks(app, id, marks));
+    let marks = crate::shelf::with_marks(app, id, marks);
     let marks = if let Some(column) = pane::<V>(app).listing()
         && (highlight::has_find(app) || column.has_filter())
     {
@@ -788,12 +816,27 @@ pub(crate) fn listing_marks<V: SinglePane>(app: &App, id: EntryId) -> RowMarks {
         marks
     };
     let marks = crate::peek::with_marks(app, V::KEY, id, marks);
-    crate::motion::with_marks(app, id, marks)
+    let marks = match pane::<V>(app).depth() {
+        Some(depth) => crate::remote_status::with_marks(app, depth, id, marks),
+        None => marks,
+    };
+    let mut marks = crate::motion::with_marks(app, id, marks);
+    if let Some(listing) = pane::<V>(app).listing()
+        && let Some(item) = crate::plugins::annotations::ui::item_for_id(app, listing, id)
+    {
+        marks.dimmed = item.dimmed;
+    }
+    marks
 }
 
 pub(crate) fn result_marks(app: &App, id: EntryId) -> RowMarks {
     let marks = highlight::hit_marks(app, id, filter::pane::marks(app, id));
     let marks = crate::dnd::with_marks(app, id, crate::clipboard::with_marks(app, id, marks));
+    let marks = match app.browser.active_depth() {
+        Some(depth) => crate::remote_status::with_marks(app, depth, id, marks),
+        None => marks,
+    };
+    let marks = crate::shelf::with_marks(app, id, marks);
     crate::motion::with_marks(app, id, marks)
 }
 

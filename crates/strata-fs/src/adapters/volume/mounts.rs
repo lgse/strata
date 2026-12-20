@@ -227,6 +227,14 @@ impl MountType {
         self.fs_type != "fuseblk" && is_remote_fs_type(&self.fs_type)
     }
 
+    /// Other FUSE types, such as AppImages and the document portal, are usually local.
+    fn is_network_share(&self) -> bool {
+        matches!(
+            family(&self.fs_type),
+            Family::Nfs | Family::Nfs4 | Family::Smb
+        ) || matches!(self.fs_type.as_str(), "fuse.sshfs" | "fuse.rclone")
+    }
+
     pub(crate) fn renames_folders_in_steps(&self) -> bool {
         family(&self.fs_type) == Family::Fuse
             && !matches!(self.fs_type.as_str(), "fuseblk" | "fuse.sshfs")
@@ -483,6 +491,13 @@ impl MountTable {
         self.innermost(path).is_some_and(|entry| {
             entry.mount_type.outside_writers() && !is_local_fuse_overlay(&entry.mount_type.fs_type)
         })
+    }
+
+    pub fn network_share_mounts(&self) -> impl Iterator<Item = &Path> {
+        self.entries
+            .iter()
+            .filter(|entry| entry.mount_type.is_network_share())
+            .map(|entry| entry.site.point.as_path())
     }
 
     pub fn has_mount_inside(&self, directory: &Path) -> bool {

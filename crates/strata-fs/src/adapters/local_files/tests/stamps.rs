@@ -119,6 +119,21 @@ fn stamps_digests_cache_bypass_ctime_mount_classification_and_relocation()
         None
     );
 
+    let not_mounted = glib::Error::new(gio::IOErrorEnum::NotMounted, "not mounted");
+    assert!(matches!(
+        remote_stamp_failure(&not_mounted),
+        StampAnswer::NotMounted
+    ));
+    assert!(matches!(
+        remote_directory_failure(RequestId(9), &not_mounted),
+        DirectoryEvent::Failed {
+            not_mounted: true,
+            refused: false,
+            denied: false,
+            ..
+        }
+    ));
+
     // Probed stamp bypasses NFS attribute cache; restored mtime still moves stamp via ctime.
     {
         let lock = serial();

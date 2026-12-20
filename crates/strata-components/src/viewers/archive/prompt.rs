@@ -227,7 +227,7 @@ impl<'a, S: 'static> ArchivePrompt<'a, S> {
             .min_w(look.space.xxl * 4.0);
         let button = Button::new(self.labels.unlock.clone())
             .variant(ButtonVariant::Submit)
-            .on_press_tx(unlock(&self.on_unlock))
+            .on_press(unlock(&self.on_unlock))
             .build(k)
             .key(format!("{key}-unlock"));
         row()

@@ -4,17 +4,18 @@
 
 use std::rc::Rc;
 
-use rune::{Drag, El, Mods, Phase, PointerPress, ScrollSpec, Tx, col, el};
+use rune::{Drag, El, Mods, Phase, PointerPress, ScrollSpec, Tx, col, el, row, text};
 use strata_kit::look::Look;
 use strata_kit::slots::sidebar as slot;
 
 use super::across::{PinSpan, PinSpans};
-use super::data::{ItemId, Pin, SidebarData};
+use super::data::{CustomSection, ItemId, Pin, SidebarData};
 use super::drag::{Block, Landing, RowDrag};
-use super::heading::{Heading, heading};
+use super::heading::{Heading, HeadingId, heading};
 use super::intent::{DropSite, Gap, Section, SidebarIntent};
 use super::rows::{
-    Ctx, Reordering, RowNav, Spec, device_row, folder_row, row_icon, trash_full, trash_icon,
+    Ctx, Reordering, RowNav, Spec, custom_row, device_row, folder_row, row_icon, trash_full,
+    trash_icon,
 };
 use super::state::{SidebarState, Step};
 use super::{ActionFn, Emit, drops};
@@ -28,6 +29,7 @@ pub struct PlacesSidebar<'a, S> {
     state: &'a SidebarState,
     access: fn(&mut S) -> &mut SidebarState,
     data: SidebarData<'a>,
+    custom_sections: &'a [CustomSection],
     dnd: Dnd<S>,
     content: &'static [&'static str],
     action: Option<ActionFn<S>>,
@@ -53,6 +55,7 @@ impl<'a, S: 'static> PlacesSidebar<'a, S> {
             state,
             access,
             data,
+            custom_sections: &[],
             dnd: Dnd::rune(),
             content: &[],
             action: None,
@@ -70,6 +73,11 @@ impl<'a, S: 'static> PlacesSidebar<'a, S> {
     /// The key every element's key starts with (default `places`).
     pub fn key(mut self, key: impl Into<String>) -> Self {
         self.key = key.into();
+        self
+    }
+
+    pub fn custom_sections(mut self, sections: &'a [CustomSection]) -> Self {
+        self.custom_sections = sections;
         self
     }
 
@@ -194,7 +202,12 @@ impl<'a, S: 'static> PlacesSidebar<'a, S> {
             new_tabs: self.new_tabs,
             tenxer: self.tenxer,
             labels: self.data.labels,
-            spans: Rc::new(pin_spans(self.state, &self.data, look)),
+            spans: Rc::new(pin_spans(
+                self.state,
+                &self.data,
+                self.custom_sections,
+                look,
+            )),
         };
         let width = if rail {
             slot::rail_width(look)
@@ -202,7 +215,7 @@ impl<'a, S: 'static> PlacesSidebar<'a, S> {
             self.state.width.pane.width()
         };
         let grip = (!rail).then(|| self.resize_grip(look, width));
-        let list = build_list(&ctx, &self.data, bar_look, self.trash);
+        let list = build_list(&ctx, &self.data, self.custom_sections, bar_look, self.trash);
         let scroll = scroll_area(
             list,
             ScrollAreaSpec {
@@ -233,10 +246,12 @@ impl<'a, S: 'static> PlacesSidebar<'a, S> {
 fn build_list<S: 'static>(
     ctx: &Ctx<'_, S>,
     data: &SidebarData<'_>,
+    custom_sections: &[CustomSection],
     bar_look: BarLook,
     trash_hook: Option<Box<dyn FnOnce(El) -> El + '_>>,
 ) -> El {
-    let fill_empty_pins = empty_pins_fill_list(ctx, data);
+    let fill_empty_pins =
+        empty_pins_fill_list(ctx, data) && !custom_sections.iter().any(CustomSection::is_visible);
     let pad = slot::LIST_PAD;
     let pr = list_trailing_pad(ctx.look, ctx.rail, ctx.bar_shown, bar_look);
     let pl = if ctx.rail {
@@ -278,8 +293,13 @@ fn build_list<S: 'static>(
             has_above = true;
         }
     }
-    if let Some(devices) = devices(ctx, data, has_above) {
+    if let Some(devices) = devices(ctx, data, custom_sections, has_above) {
         list = list.child(devices);
+        has_above = true;
+    }
+    for section in custom_sections.iter().filter(|s| s.is_visible()) {
+        list = list.child(custom_section(ctx, data, section, has_above));
+        has_above = true;
     }
     list
 }
@@ -410,6 +430,7 @@ fn places<S: 'static>(
             description: p.description.as_deref(),
             reorder: Some((i, n)),
             lifted: ctx.state.places_reorder.dragging() == Some(i),
+            error: false,
         };
         let intent: Rc<dyn Fn(usize, Landing) -> SidebarIntent> =
             Rc::new(move |from, landing| SidebarIntent::MovePlace {
@@ -501,7 +522,12 @@ impl PinGroup<'_> {
 }
 
 /// Where the pin headings and their rows are drawn, for a pin dragged from one to another.
-fn pin_spans(state: &SidebarState, data: &SidebarData<'_>, look: &Look) -> PinSpans {
+fn pin_spans(
+    state: &SidebarState,
+    data: &SidebarData<'_>,
+    custom: &[CustomSection],
+    look: &Look,
+) -> PinSpans {
     let spans = pin_groups(state, data)
         .into_iter()
         .filter(|group| group.shown(state))
@@ -518,7 +544,14 @@ fn pin_spans(state: &SidebarState, data: &SidebarData<'_>, look: &Look) -> PinSp
         .collect();
     PinSpans {
         spans,
-        below: (!data.devices.is_empty()).then_some(Section::Devices),
+        below: if data.devices.is_empty() {
+            custom
+                .iter()
+                .find(|s| s.is_visible())
+                .map(|s| HeadingId::Contributed(s.id.clone()))
+        } else {
+            Some(HeadingId::Section(Section::Devices))
+        },
         pitch: slot::row_height(look) + slot::row_gap(look),
     }
 }
@@ -545,12 +578,12 @@ fn pin_group<S: 'static>(
         section = section.grow(1.0);
     }
     if around.above {
-        section = section.child(separator(ctx, group.section));
+        section = section.child(separator(ctx, &group.section.id()));
     }
     section = section.child(heading(
         ctx,
         Heading {
-            section: group.section,
+            section: HeadingId::Section(group.section),
             name: group.name,
             title: group.title,
             rows: n,
@@ -596,6 +629,7 @@ fn pin_row<S: 'static>(
         description: p.description.as_deref(),
         reorder: Some((i, n)),
         lifted: movable && group.drag.dragging() == Some(i),
+        error: p.error,
     };
     // The held pin stays under the pointer while its section makes way; the others open a slot.
     let nudge = if spec.lifted {
@@ -756,7 +790,12 @@ fn empty_pin_gap<S: 'static>(
     g.child(band)
 }
 
-fn devices<S: 'static>(ctx: &Ctx<'_, S>, data: &SidebarData<'_>, has_above: bool) -> Option<El> {
+fn devices<S: 'static>(
+    ctx: &Ctx<'_, S>,
+    data: &SidebarData<'_>,
+    custom_sections: &[CustomSection],
+    has_above: bool,
+) -> Option<El> {
     let look = ctx.look;
     let n = data.devices.len();
     if n == 0 {
@@ -771,12 +810,12 @@ fn devices<S: 'static>(ctx: &Ctx<'_, S>, data: &SidebarData<'_>, has_above: bool
         .offset(0.0, ctx.spans.section_shift(ctx.state, Section::Devices))
         .motion(look.kit.motion.disclosure);
     if has_above {
-        section = section.child(separator(ctx, Section::Devices));
+        section = section.child(separator(ctx, &Section::Devices.id()));
     }
     section = section.child(heading(
         ctx,
         Heading {
-            section: Section::Devices,
+            section: HeadingId::Section(Section::Devices),
             name: data.labels.devices,
             title: data.labels.devices,
             rows: n,
@@ -786,7 +825,7 @@ fn devices<S: 'static>(ctx: &Ctx<'_, S>, data: &SidebarData<'_>, has_above: bool
     if collapsed {
         return Some(section);
     }
-    let row_keys = focusable_row_keys(ctx, data);
+    let row_keys = focusable_row_keys(ctx, data, custom_sections);
     for (index, d) in data.devices.iter().enumerate() {
         if index > 0 && d.divider_before {
             section = section.child(drive_divider(ctx, &d.id));
@@ -797,14 +836,108 @@ fn devices<S: 'static>(ctx: &Ctx<'_, S>, data: &SidebarData<'_>, has_above: bool
     Some(section)
 }
 
+fn custom_section<S: 'static>(
+    ctx: &Ctx<'_, S>,
+    data: &SidebarData<'_>,
+    section: &CustomSection,
+    has_above: bool,
+) -> El {
+    let look = ctx.look;
+    let id = format!("custom-{}", section.id);
+    let collapsed = ctx.state.contributed_is_collapsed(&section.id);
+    let mut block = col()
+        .key(format!("{}-section-{id}", ctx.key))
+        .role("group")
+        .w_full()
+        .gap(slot::row_gap(look))
+        .offset(0.0, ctx.spans.section_shift(ctx.state, Section::Devices))
+        .motion(look.kit.motion.disclosure);
+    if has_above {
+        block = block.child(separator(ctx, &id));
+    }
+    block = block.child(heading(
+        ctx,
+        Heading {
+            section: HeadingId::Contributed(section.id.clone()),
+            name: &section.title,
+            title: &section.title,
+            rows: section.items.len(),
+            collapsed,
+        },
+    ));
+    if collapsed {
+        return block;
+    }
+    if section.items.is_empty() {
+        if !ctx.rail
+            && let Some(msg) = section
+                .error_text
+                .as_deref()
+                .filter(|s| !s.is_empty())
+                .or_else(|| section.empty_text.as_deref().filter(|s| !s.is_empty()))
+        {
+            block = block.child(custom_status_caption(ctx, &section.id, msg));
+        }
+        return block;
+    }
+    for entry in &section.items {
+        let item = entry.item(&section.id);
+        let selected = data.current == Some(&item);
+        block = block.child(custom_row(ctx, &section.id, entry, selected));
+    }
+    block
+}
+
+fn custom_status_caption<S>(ctx: &Ctx<'_, S>, section_id: &str, message: &str) -> El {
+    let look = ctx.look;
+    let pl = ((slot::icon_box(look) - slot::icon_glyph(look)) / 2.0).floor();
+    row()
+        .key(format!("{}-custom-status-{section_id}", ctx.key))
+        .w_full()
+        .pl(pl)
+        .pr(look.space.md)
+        .py(look.space.xs)
+        .child(
+            text(message)
+                .font(look.kit.ty.ui_compact)
+                .color(look.kit.c.text_muted)
+                .wrap()
+                .w_full(),
+        )
+}
+
 /// Ordered keys of every focusable row in `PlacesSidebar`'s roving `focus_group`.
-fn focusable_row_keys<S>(ctx: &Ctx<'_, S>, data: &SidebarData<'_>) -> Vec<String> {
+fn focusable_row_keys<S>(
+    ctx: &Ctx<'_, S>,
+    data: &SidebarData<'_>,
+    custom_sections: &[CustomSection],
+) -> Vec<String> {
     let mut keys: Vec<String> = data.places.iter().map(|p| p.item().key(ctx.key)).collect();
     for group in pin_groups(ctx.state, data) {
         push_group_row_keys(ctx, data, &group, &mut keys);
     }
     push_device_row_keys(ctx, data, &mut keys);
+    push_custom_row_keys(ctx, custom_sections, &mut keys);
     keys
+}
+
+fn push_custom_row_keys<S>(
+    ctx: &Ctx<'_, S>,
+    custom_sections: &[CustomSection],
+    keys: &mut Vec<String>,
+) {
+    for section in custom_sections.iter().filter(|s| s.is_visible()) {
+        keys.push(format!("{}-heading-custom-{}", ctx.key, section.id));
+        if ctx.state.contributed_is_collapsed(&section.id) {
+            continue;
+        }
+        keys.extend(
+            section
+                .items
+                .iter()
+                .map(|entry| entry.item(&section.id).key(ctx.key)),
+        );
+    }
 }
 
 fn push_group_row_keys<S>(
@@ -873,14 +1006,14 @@ fn drive_divider<S>(ctx: &Ctx<'_, S>, id: &str) -> El {
 
 /// Section separator above PINNED, a section the user made and DEVICES: reserves the same vertical slot in
 /// both modes and paints a hairline only in the rail, where headings hide their rule.
-fn separator<S>(ctx: &Ctx<'_, S>, section: Section) -> El {
+fn separator<S>(ctx: &Ctx<'_, S>, id: &str) -> El {
     let look = ctx.look;
     let fill = if ctx.rail {
         slot::divider_color(look)
     } else {
         rune::Color::TRANSPARENT
     };
-    el().key(format!("{}-separator-{}", ctx.key, section.id()))
+    el().key(format!("{}-separator-{id}", ctx.key))
         .h(1.0)
         .w_full()
         // The block above ends in a row gap, as GTK's drop gaps did.

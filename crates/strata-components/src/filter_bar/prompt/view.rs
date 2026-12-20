@@ -285,7 +285,7 @@ impl<S: 'static, K: Copy + PartialEq + std::fmt::Debug + 'static> FooterPrompt<S
                         Color::TRANSPARENT
                     })
                     .hover(k.c.hover)
-                    .on_press_tx(move |s: &mut S, tx: &mut Tx| {
+                    .on_press(move |s: &mut S, tx: &mut Tx| {
                         let polled = (me.get_mut)(s).press_candidate(i);
                         me.route(s, polled, tx);
                     })

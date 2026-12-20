@@ -120,6 +120,15 @@ pub enum SidebarIntent {
     Unlock(String),
     /// Lock an encrypted device.
     Lock(String),
+    /// The context menu of a host-contributed section's heading.
+    ContributedMenu {
+        id: String,
+        point: PointerPress,
+    },
+    ContributedToggled {
+        id: String,
+        collapsed: bool,
+    },
     SectionToggled {
         section: Section,
         collapsed: bool,

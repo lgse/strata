@@ -17,7 +17,7 @@ pub(super) fn built(app: &App, depth: usize) -> Option<El> {
     }
     let look = &app.look;
     let built = header::action(look, IconName::Warning, &app.pane_header.labels.leftovers)
-        .on_press_tx(move |app: &mut App, _: &mut Tx| {
+        .on_press(move |app: &mut App, _: &mut Tx| {
             app.browser.request_leftover_review(depth);
         })
         .build(&look.accent_icon_kit());

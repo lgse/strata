@@ -305,3 +305,33 @@ fn transfer_targets_trash_decoding_colors_and_archive_stems() {
     assert_eq!(ArchiveFormat::stem("notes.txt.xz"), "notes.txt");
     assert_eq!(ArchiveFormat::stem("notes.txt.zst"), "notes.txt");
 }
+
+#[test]
+fn location_is_within_handles_uri_trailing_slashes_and_share_boundaries() {
+    for (child, root, expected) in [
+        ("sftp://host/docs", "sftp://host/", true),
+        ("sftp://host/docs", "sftp://host", true),
+        ("sftp://host/", "sftp://host", true),
+        ("sftp://host/docs/sub", "sftp://host/docs/", true),
+        ("sftp://host/docs/sub", "sftp://host/docs", true),
+        ("sftp://host2/docs", "sftp://host/", false),
+        ("sftp://host2/docs", "sftp://host", false),
+        ("sftp://host/docs2", "sftp://host/docs/", false),
+        ("sftp://host/docs2", "sftp://host/docs", false),
+        ("smb://nas/share/sub", "smb://nas/share/", true),
+        ("smb://nas/share/sub", "smb://nas/share", true),
+        ("smb://nas/share", "smb://nas/share/", true),
+        ("smb://nas/share2/sub", "smb://nas/share/", false),
+        ("smb://nas/share2/sub", "smb://nas/share", false),
+        ("afp://nas/vol/sub", "afp://nas/vol/", true),
+        ("afp://nas/vol2/sub", "afp://nas/vol/", false),
+        ("network:///server", "network:///", true),
+        ("file:///tmp/a", "file:///", true),
+    ] {
+        assert_eq!(
+            u(child).is_within(&u(root)),
+            expected,
+            "{child} within {root}"
+        );
+    }
+}

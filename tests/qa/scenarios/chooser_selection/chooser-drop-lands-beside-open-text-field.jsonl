@@ -1,0 +1,10 @@
+{"scenario":"chooser-drop-lands-beside-open-text-field","modes":["list"],"layout":"us","mutation":null,"known_bug":null,"setup":[{"fs":{"path":"$config/gtk-3.0","mkdir":true,"parents":true}},{"fs":{"path":"$config/gtk-3.0/bookmarks","write":"file://$fixture_quoted/pictures Destination\n"}}],"portal":true,"session_bus":true,"host":"session"}
+{"portal_open":"Text field drop test","options":{"current_folder":"$fixture"}}
+{"adopt":"Text field drop test","timeout_ms":20000,"message":"Text field drop test chooser"}
+{"wait":{"present":{"role":"button","name":"Destination"}},"message":"the pinned folder 'Destination' in the chooser sidebar"}
+{"key":"ctrl+l"}
+{"wait":{"field":{"name":"Location (Ctrl+L)","focused":true}},"message":"the chooser's location editor to take focus"}
+{"foreign":{"paths":["$fixture/readme.md"],"offers":[{"mime":"text/plain;charset=utf-8","path":"$fixture/readme.md"}]},"as":"foreign","message":"the external drag source, offering the file and plain text as file managers do"}
+{"drag":{"from":{"kept":"foreign"},"to":{"role":"button","name":"Destination"}},"steps":8}
+{"foreign_label":"Foreign drag finished","message":"the external drag protocol to finish"}
+{"fs":{"path":"pictures/readme.md","text":"# Fixture\n"},"message":"the external drop on 'Destination' to copy the file while the chooser's location editor is open"}

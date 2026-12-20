@@ -295,6 +295,7 @@ fn key_sequences_pointer_override_promotion_and_loading_return() {
                         grouping: None,
                         reveal: false,
                         not_responding: false,
+                        disconnected: false,
                     })],
                 );
             });
@@ -399,6 +400,7 @@ fn stale_queued_selection_and_added_do_not_desync_active_column() {
                         grouping: None,
                         reveal: false,
                         not_responding: false,
+                        disconnected: false,
                     })],
                 );
             });

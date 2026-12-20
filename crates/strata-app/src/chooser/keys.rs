@@ -5,15 +5,16 @@ use strata_core::i18n::tr;
 use strata_desktop::keys::{
     Command, KeyPress, Map, Modifiers,
     bindings::{
-        ACTIONS, ACTIONS_COMPRESS, ACTIONS_SIZE, ACTIONS_TERMINAL, ARROW_SCOPE, BOOKMARK_GO,
-        BOOKMARK_SET, CHOOSE_FOLDER, CLOSE_WINDOW, COPY, COPY_PATH, COPY_TO, CUSTOM_ACTION_1,
-        CUSTOM_ACTION_2, CUSTOM_ACTION_3, CUSTOM_ACTION_4, CUSTOM_ACTION_5, CUSTOM_ACTION_6,
-        CUSTOM_ACTION_7, CUSTOM_ACTION_8, CUSTOM_ACTION_9, CUSTOM_ACTION_10, CUT, DUPLICATE, ENTER,
-        ESCAPE, ESCAPE_ANY_SHIFT, FOCUS_NEXT, FOCUS_PREVIOUS, INVERT_SELECTION, JUMP_TO_FOLDER,
-        MAKE_FIRST_COLUMN, MOVE_TO, NEW_FOLDER_WITH_SELECTION, OPEN_IN_NEW_TAB, OPEN_WITH, PASTE,
-        PASTE_KEEP_BOTH, PASTE_REPLACE, PIN, PREVIEW, REDO, RENAME, RESTORE, SELECT_ALL, SETTINGS,
-        SPACE, TAB_CLOSE, TAB_MOVE_LEFT, TAB_MOVE_RIGHT, TAB_NEW, TAB_NEXT, TAB_PREVIOUS,
-        TAB_REOPEN, TERMINAL, UNDO, UNYANK, VISUAL_SELECT, VISUAL_UNSET, YANK, YANK_CUT,
+        ACTIONS, ACTIONS_COMPRESS, ACTIONS_SIZE, ACTIONS_TERMINAL, ADD_TO_SHELF, ARROW_SCOPE,
+        BOOKMARK_GO, BOOKMARK_SET, CHOOSE_FOLDER, CLOSE_WINDOW, COPY, COPY_PATH, COPY_TO,
+        CUSTOM_ACTION_1, CUSTOM_ACTION_2, CUSTOM_ACTION_3, CUSTOM_ACTION_4, CUSTOM_ACTION_5,
+        CUSTOM_ACTION_6, CUSTOM_ACTION_7, CUSTOM_ACTION_8, CUSTOM_ACTION_9, CUSTOM_ACTION_10, CUT,
+        DUPLICATE, ENTER, ESCAPE, ESCAPE_ANY_SHIFT, FOCUS_NEXT, FOCUS_PREVIOUS, INVERT_SELECTION,
+        JUMP_TO_FOLDER, MAKE_FIRST_COLUMN, MOVE_TO, NEW_FOLDER_WITH_SELECTION, OPEN_IN_NEW_TAB,
+        OPEN_SHELF, OPEN_WITH, PASTE, PASTE_KEEP_BOTH, PASTE_REPLACE, PIN, PREVIEW, REDO, RENAME,
+        RESTORE, SELECT_ALL, SETTINGS, SHELF, SPACE, TAB_CLOSE, TAB_MOVE_LEFT, TAB_MOVE_RIGHT,
+        TAB_NEW, TAB_NEXT, TAB_PREVIOUS, TAB_REOPEN, TERMINAL, UNDO, UNYANK, VISUAL_SELECT,
+        VISUAL_UNSET, YANK, YANK_CUT,
     },
 };
 
@@ -32,6 +33,9 @@ const NOT_IN_CHOOSER: &[Command] = &[
     CUT,
     PASTE,
     DUPLICATE,
+    ADD_TO_SHELF,
+    OPEN_SHELF,
+    SHELF,
     UNDO,
     REDO,
     COPY_PATH,
@@ -91,7 +95,7 @@ pub(super) fn dismiss_or_cancel(app: &mut App, tx: &mut Tx) {
 }
 
 pub(super) fn escape_name(app: &mut App, tx: &mut Tx) {
-    if dismiss_dropdown(app) {
+    if dismiss_dropdown(app) || dismiss_suggestions(app) {
         return;
     }
     if shell::preferences(app).tenxer_mode {
@@ -111,6 +115,13 @@ fn dismiss_dropdown(app: &mut App) -> bool {
         .active
         .as_mut()
         .is_some_and(super::state::ActiveChooser::dismiss_dropdown)
+}
+
+fn dismiss_suggestions(app: &mut App) -> bool {
+    app.chooser
+        .active
+        .as_mut()
+        .is_some_and(|active| active.suggestions.dismiss())
 }
 
 fn dismiss_surface_or_cancel(app: &mut App, tx: &mut Tx) {
@@ -311,6 +322,8 @@ fn refusal_reason(press: &KeyPress, multiple: bool, in_view: bool) -> Option<&'s
     }
     if press.is_any(&[
         YANK,
+        OPEN_SHELF,
+        SHELF,
         PASTE_KEEP_BOTH,
         YANK_CUT,
         CUT,

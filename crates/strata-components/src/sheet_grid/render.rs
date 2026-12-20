@@ -167,7 +167,7 @@ pub(crate) fn header<S: 'static>(
             cell = cell.description(about.join(", "));
         }
         let get_mut = ctx.get_mut;
-        cell = cell.on_press_tx(move |s: &mut S, tx: &mut Tx| get_mut(s).click_title(j, tx));
+        cell = cell.on_press(move |s: &mut S, tx: &mut Tx| get_mut(s).click_title(j, tx));
         strip = strip.child(cell);
     }
     let corner = col()
@@ -344,7 +344,7 @@ pub(crate) fn failure<S: 'static>(
         .child(
             Button::new(labels.retry.clone())
                 .variant(ButtonVariant::Neutral)
-                .on_press_tx(retry)
+                .on_press(retry)
                 .build(k)
                 .key(format!("{key}-retry"))
                 .press_on_return(),

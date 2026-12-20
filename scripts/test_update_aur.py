@@ -5,6 +5,9 @@ from __future__ import annotations
 
 import pathlib
 import re
+import shutil
+import subprocess
+import tempfile
 import unittest
 
 from update_aur import (
@@ -218,6 +221,60 @@ class RenderTests(unittest.TestCase):
             srcinfo_optdepends = set(srcinfo_values(srcinfo, "optdepends"))
             self.assertLessEqual(GTK4_OPTIONAL_DEPENDS, pkgbuild_optdepends)
             self.assertLessEqual(GTK4_OPTIONAL_DEPENDS, srcinfo_optdepends)
+
+    def test_package_installs_the_plugins_a_release_archive_bundles(self):
+        root = pathlib.Path(__file__).resolve().parent.parent
+        bundled = root / "data/plugins"
+        shipped = {
+            str(path.relative_to(bundled)) for path in bundled.rglob("*") if path.is_file()
+        }
+        for plugin in (path.name for path in bundled.iterdir() if path.is_dir()):
+            self.assertIn(f"{plugin}/manifest.toml", shipped)
+        pkgbuild = render(
+            (root / "packaging/aur/PKGBUILD.in").read_text(),
+            package_values(
+                "strata-bin", "1.3.0", 1, {"x86_64": DIGEST, "aarch64": OTHER_DIGEST}
+            ),
+        )
+        for bundles_plugins in (True, False):
+            with (
+                self.subTest(bundles_plugins=bundles_plugins),
+                tempfile.TemporaryDirectory() as directory,
+            ):
+                work = pathlib.Path(directory)
+                dist = work / "src/strata-1.3.0-x86_64-unknown-linux-gnu"
+                dist.mkdir(parents=True)
+                for name in ("strata", "LICENSE", "THIRD_PARTY_LICENSES.md"):
+                    (dist / name).write_text(name)
+                if bundles_plugins:
+                    shutil.copytree(bundled, dist / "plugins")
+                    for path in [dist / "plugins", *(dist / "plugins").rglob("*")]:
+                        path.chmod(0o700 if path.is_dir() else 0o600)
+                (work / "PKGBUILD").write_text(pkgbuild)
+                subprocess.run(
+                    [
+                        "bash",
+                        "-ec",
+                        'warning() { :; }; source "$1/PKGBUILD"; '
+                        "srcdir=$1/src pkgdir=$1/pkg CARCH=x86_64; package",
+                        "bash",
+                        str(work),
+                    ],
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                )
+                self.assertTrue((work / "pkg/usr/bin/strata").is_file())
+                installed = work / "pkg/usr/share/strata/plugins"
+                found = [installed, *installed.rglob("*")] if installed.exists() else []
+                self.assertEqual(
+                    {str(path.relative_to(installed)) for path in found if path.is_file()},
+                    shipped if bundles_plugins else set(),
+                )
+                self.assertEqual(
+                    {(path.stat().st_mode & 0o777, path.is_dir()) for path in found},
+                    {(0o755, True), (0o644, False)} if bundles_plugins else set(),
+                )
 
 
 class PackageValuesTests(unittest.TestCase):

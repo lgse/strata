@@ -53,7 +53,7 @@ mod typing;
 
 pub(crate) use hits::HitsUpdate;
 use pane::PaneHits;
-use place::Where;
+pub(crate) use place::Where;
 use renamed::RenamedResult;
 use session::{Batch, Input, Scope, Session};
 pub(crate) use status::{pane_partial_notice, partial_notice, status, status_element};
@@ -959,6 +959,9 @@ pub(crate) fn open_hit(app: &mut App, depth: usize, id: EntryId, tx: &mut Tx) {
     let Some(entry) = app.filter.found.get(&id).cloned() else {
         return;
     };
+    if crate::remote_status::refuse(app, Some(depth), &[]) {
+        return;
+    }
     if entry.is_directory() {
         app.browser.navigate(entry.location);
     } else if app.browser.is_chooser_mode() {
@@ -1085,7 +1088,7 @@ pub(crate) fn column_actions(app: &App, depth: usize) -> Vec<El> {
         strata_kit::icons::IconName::Filter,
         &column_name(),
     )
-    .on_press_tx(move |app: &mut App, tx: &mut Tx| toggled(app, depth, tx))
+    .on_press(move |app: &mut App, tx: &mut Tx| toggled(app, depth, tx))
     .build(&look.accent_icon_kit())
     .checked(open_here);
     vec![crate::buttons::on_return(format!("columns-filter-{depth}"), toggle).tab_index(-1)]
@@ -1463,7 +1466,7 @@ impl Part for Filter {
                 Stage::FilterAndLocationCommands,
                 &[FILTER.in_map(Map::Default)],
             )
-            .when(|app, at| !shell::preferences(app).tenxer_mode && !at.within("preview"))]),
+            .when(|app, at| !shell::preferences(app).tenxer_mode && !at.beside_files())]),
         Action::new("filter-dismiss", dismiss)
             .command(ESCAPE)
             .keys(&[

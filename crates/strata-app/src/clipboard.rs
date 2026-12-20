@@ -97,19 +97,23 @@ impl Part for Clipboard {
             Stage::FileCommands,
             &[COPY.ignoring(Modifiers::empty())],
         )
-        .when(|_, at| !at.text() && !at.within("preview"))]),
+        .when(|_, at| !at.text() && !at.beside_files())]),
         Action::new("cut", cut).command(CUT).keys(&[Keys::at(
             Stage::FileCommands,
             &[CUT.ignoring(Modifiers::empty())],
         )
-        .when(|_, at| !at.text() && !at.within("preview"))]),
+        .when(|_, at| !at.text() && !at.beside_files())]),
         Action::new("copy-path", copy_path)
             .command(COPY_PATH)
             .keys(&[Keys::at(
                 Stage::ItemNavigation,
                 &[COPY_PATH.ignoring(Modifiers::empty())],
             )
-            .when(|app, at| !at.text() && filter::targets::selected(app).is_none())]),
+            .when(|app, at| {
+                !at.text()
+                    && !at.within(crate::shelf::PART)
+                    && filter::targets::selected(app).is_none()
+            })]),
         Action::new("copy-paths", copy_path).command(COPY_PATH),
         Action::new("copy-name", copy_name),
         Action::new("copy-names", copy_name),
@@ -506,6 +510,7 @@ pub(crate) fn write_test_image(app: &mut App, bytes: Vec<u8>) {
 pub(crate) fn may_paste(app: &App, location: &Location) -> bool {
     !paths::is_trash(location)
         && !location.is_recent_location()
+        && !crate::remote_status::is_location_disconnected(app, location)
         && (has_files(app) || (has_image(app) && location.native_path().is_some()))
 }
 
@@ -679,8 +684,10 @@ pub(crate) fn yank_targets(app: &mut App, cut: bool) -> Yank {
         return Yank::Nothing;
     }
     if !cut {
-        copy_entries(app, &entries);
-        return Yank::Done;
+        return match copy_entries(app, &entries) {
+            true => Yank::Done,
+            false => Yank::Refused,
+        };
     }
     if cut_entries(app, &entries) {
         Yank::Done
@@ -696,6 +703,9 @@ pub(crate) fn unyank(app: &mut App) {
 }
 
 fn copy_entries(app: &mut App, entries: &[FileEntry]) -> bool {
+    if crate::remote_status::out_of_reach(app, None, entries) {
+        return false;
+    }
     let locations: Vec<Location> = entries.iter().map(|e| e.location.clone()).collect();
     if app.clipboard.write_files(&locations, false) {
         app.clipboard.set_marks(locations, Vec::new());
@@ -705,7 +715,10 @@ fn copy_entries(app: &mut App, entries: &[FileEntry]) -> bool {
 }
 
 fn cut_entries(app: &mut App, entries: &[FileEntry]) -> bool {
-    if entries.is_empty() || entries.iter().any(|e| !paths::can_remove(&e.location)) {
+    if entries.is_empty()
+        || crate::remote_status::out_of_reach(app, None, entries)
+        || entries.iter().any(|e| !paths::can_remove(&e.location))
+    {
         return false;
     }
     let locations: Vec<Location> = entries.iter().map(|e| e.location.clone()).collect();

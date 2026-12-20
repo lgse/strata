@@ -23,6 +23,7 @@ pub mod browser;
 pub mod media;
 pub mod metadata;
 mod model;
+pub mod plugin_process;
 pub mod raw_metadata;
 pub mod runtime;
 
@@ -549,6 +550,12 @@ pub fn sandbox_unavailable(detail: &str) -> String {
 pub(crate) fn sandbox_could_not_start() -> String {
     with_diagnostics_pointer(crate::i18n::tr(
         "The sandbox couldn't start. Unprivileged user namespaces may be disabled or restricted, for example by AppArmor.",
+    ))
+}
+
+pub(crate) fn sandbox_worker_exited() -> String {
+    with_diagnostics_pointer(crate::i18n::tr(
+        "The sandbox worker exited before it was ready.",
     ))
 }
 

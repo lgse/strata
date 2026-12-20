@@ -3,6 +3,8 @@
 use std::{
     cell::Cell,
     rc::{Rc, Weak},
+    sync::atomic::{AtomicBool, Ordering},
+    time::Instant,
 };
 
 use rune::{Cx, Tx, WindowBackdrop, WindowHandle};
@@ -20,7 +22,7 @@ use strata_fs::{
 use crate::{
     App, Built, PARTS,
     commands::{self, Holds, Live},
-    events, folder_views, launch, pane,
+    events, filter, folder_views, launch, pane,
     settings::Saved,
     slots::{Entry, Heard, Ids, Inbox, Later, Registry, Setup, ShownView, TabKey, View, Worn},
     startup::UiThread,
@@ -62,8 +64,8 @@ pub(crate) use preferences::{
 pub(crate) use preferences::{reload_omarchy, reload_overrides};
 pub(crate) use presence::window_shown;
 pub(crate) use siblings::{
-    all_browsers, live_update_preferences, register_formatting, share_settings, window_id,
-    window_later,
+    all_browsers, for_each_window, live_update_preferences, register_formatting, share_settings,
+    window_id, window_later,
 };
 use tabs::{Here, Tabs};
 
@@ -256,8 +258,38 @@ fn follow_item_lifecycle(
         BrowserEvent::ItemRestored { location, identity } => {
             on_item_restored(location, *identity, queue);
         }
-        BrowserEvent::LoadFailed { depth, .. } => {
+        BrowserEvent::LoadFailed {
+            depth, not_mounted, ..
+        } => {
+            if *not_mounted
+                && let Some(location) = browser.upgrade().and_then(|b| b.location_at(*depth))
+            {
+                crate::remote_status::mark_error(&location);
+            }
             on_load_failed(*depth, browser, queue);
+        }
+        BrowserEvent::LoadFinished {
+            depth, kept: false, ..
+        } => {
+            if let Some(b) = browser.upgrade()
+                && !b.column_disconnected(*depth)
+                && let Some(location) = b.location_at(*depth)
+            {
+                crate::remote_status::clear_error(&location);
+            }
+        }
+        BrowserEvent::ColumnDisconnected {
+            depth,
+            disconnected,
+        } => {
+            if let Some(location) = browser.upgrade().and_then(|b| b.location_at(*depth)) {
+                if *disconnected {
+                    crate::remote_status::mark_error(&location);
+                } else {
+                    crate::remote_status::clear_error(&location);
+                }
+            }
+            crate::host::queues::wake_pending();
         }
         BrowserEvent::LocationNavigationRejected { error, .. } => {
             on_location_navigation_rejected(key, error, browser, queue);
@@ -505,6 +537,7 @@ impl App {
     }
 
     pub(crate) fn start(&mut self, initial: launch::Initial) {
+        crate::remote_status::ensure_watching();
         self.queue_saved_font();
         match initial {
             launch::Initial::Explicit(location) => self.open(location),
@@ -570,7 +603,7 @@ impl App {
     }
 }
 
-#[cfg(feature = "qa")]
+#[cfg(any(test, feature = "qa"))]
 pub(crate) fn hidden_tabs(app: &App) -> impl Iterator<Item = (TabKey, bool)> {
     let events = &app.window.events;
     let held = app.window.tabs.held();
@@ -609,7 +642,7 @@ pub(crate) fn saved_previewing(app: &App) -> bool {
 }
 
 /// Turns off motion for the host (`Offscreen::without_animations`), overriding `reduce_motion`.
-#[cfg(feature = "qa")]
+#[cfg(any(test, feature = "qa"))]
 pub(crate) fn disable_animations(app: &mut App) {
     app.window.animations_allowed = false;
     app.look.animations = false;
@@ -1082,6 +1115,12 @@ pub(crate) fn id_of(app: &App, location: &Location) -> EntryId {
     app.window.ids.of(location)
 }
 
+/// A new id that stands for no location: a row the components must tell apart from the listing's
+/// row for the same file.
+pub(crate) fn fresh_id(app: &App) -> EntryId {
+    app.window.ids.fresh()
+}
+
 /// The id the entry at `location` has been given, if any, without issuing one.
 pub(crate) fn known_id(app: &App, location: &Location) -> Option<EntryId> {
     app.window.ids.known(location)
@@ -1255,7 +1294,32 @@ fn apply_queued(app: &mut App, tx: &mut Tx) -> bool {
     for part in parts.active() {
         (part.caught_up)(app);
     }
+    note_first_batch(app, tx);
     changed
+}
+
+static FIRST_BATCH_ARMED: AtomicBool = AtomicBool::new(false);
+
+fn note_first_batch(app: &App, tx: &mut Tx) {
+    if FIRST_BATCH_ARMED.load(Ordering::Relaxed) {
+        return;
+    }
+    let entries = filter::Where::shown(app)
+        .zip(app.browser.active_depth())
+        .map_or(0, |(view, depth)| view.listing_len(app, depth));
+    if entries == 0 {
+        return;
+    }
+    FIRST_BATCH_ARMED.store(true, Ordering::Relaxed);
+    let applied = Instant::now();
+    tx.after_presented(move |_: &mut App, outcome, _| {
+        if outcome.is_presented() {
+            strata_core::metrics::mark_first_batch_rendered(entries, applied);
+        } else {
+            // The frame never showed the rows: re-arm for the next update.
+            FIRST_BATCH_ARMED.store(false, Ordering::Relaxed);
+        }
+    });
 }
 
 pub(crate) fn parts(app: &App) -> Registry<'static, App> {

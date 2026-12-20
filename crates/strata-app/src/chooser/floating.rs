@@ -181,12 +181,18 @@ pub(crate) fn extract_to(app: &mut App, call: &Call<'_>, _: &mut Tx) -> Outcome 
     let On::Row((depth, id)) = call.on else {
         return Outcome::Declined;
     };
+    if crate::remote_status::out_of_reach(app, Some(depth), &[]) {
+        return Outcome::Ran;
+    }
     let archive = menus::context_entries(app, depth, id)
         .map(|(entry, _)| entry)
         .filter(|entry| ArchiveFormat::for_entry(entry).is_some());
     let Some(entry) = archive.filter(|entry| entry.location.native_path().is_some()) else {
         return Outcome::Ran;
     };
+    if crate::remote_status::out_of_reach(app, None, std::slice::from_ref(&entry)) {
+        return Outcome::Ran;
+    }
     let base = entry
         .location
         .parent()
@@ -201,12 +207,23 @@ fn transfer_to(app: &mut App, call: &Call<'_>, move_sources: bool) -> Outcome {
     let On::Row((depth, id)) = call.on else {
         return Outcome::Declined;
     };
+    if crate::remote_status::out_of_reach(app, Some(depth), &[]) {
+        return Outcome::Ran;
+    }
     let entries = menus::context_entries(app, depth, id)
         .map(|(_, entries)| entries)
         .unwrap_or_default();
-    let sources: Vec<Location> = entries.into_iter().map(|entry| entry.location).collect();
-    if !transferable(&sources, move_sources) {
+    if crate::remote_status::out_of_reach(app, None, &entries) {
         return Outcome::Ran;
+    }
+    let sources: Vec<Location> = entries.into_iter().map(|entry| entry.location).collect();
+    choose_transfer(app, sources, move_sources);
+    Outcome::Ran
+}
+
+pub(crate) fn choose_transfer(app: &mut App, sources: Vec<Location>, move_sources: bool) {
+    if !transferable(&sources, move_sources) {
+        return;
     }
     let base = active_local_folder(app);
     let labels = if move_sources {
@@ -219,7 +236,6 @@ fn transfer_to(app: &mut App, call: &Call<'_>, move_sources: bool) -> Outcome {
         move_sources,
     };
     open(app, labels, base, destined);
-    Outcome::Ran
 }
 
 /// Opens an in-process folder chooser over the window and delivers the chosen folder,

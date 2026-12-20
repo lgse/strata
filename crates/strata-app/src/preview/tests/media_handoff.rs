@@ -76,6 +76,16 @@ fn install_fake_players() -> (PathBuf, PathBuf, PathBuf) {
     set_video_app(&mimeapps, "strata-fake-mpv.desktop");
     (mpv_log, vlc_log, mimeapps)
 }
+fn key_while_playing(h: &mut Offscreen, key: Key) {
+    send_key(
+        h,
+        KeyEvent {
+            key,
+            mods: Mods::default(),
+        },
+    );
+    h.turn();
+}
 fn wait_log(h: &mut Offscreen, log: &Path) -> String {
     assert!(h.run_until(PATIENCE, |_| {
         std::fs::read_to_string(log).is_ok_and(|c| !c.is_empty())
@@ -251,14 +261,8 @@ fn external_handoff_passes_start_flag_to_mpv_and_vlc() {
                 Duration::from_secs(5),
                 Some("--start=5."),
                 &|h| {
-                    key(h, Key::Right);
-                    send_key(
-                        h,
-                        KeyEvent {
-                            key: Key::Enter,
-                            mods: Mods::default(),
-                        },
-                    );
+                    key_while_playing(h, Key::Right);
+                    key_while_playing(h, Key::Enter);
                 },
             );
             check_open(
@@ -267,7 +271,8 @@ fn external_handoff_passes_start_flag_to_mpv_and_vlc() {
                 Duration::from_secs(4),
                 Some("--start=4."),
                 &|h| {
-                    click_key(h, "preview-open");
+                    let (x, y) = element_center(h, "preview-open");
+                    click_while_playing(h, x, y);
                 },
             );
 

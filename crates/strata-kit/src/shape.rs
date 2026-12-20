@@ -170,7 +170,7 @@ fn scaled_popup_row_metrics(kit: &Kit, text_factor: f32) -> Option<PopupRowMetri
     let pad = (12.0 * text_factor.clamp(0.75, 1.5)).round();
     Some(PopupRowMetrics {
         height: (line + pad).max(1.0),
-        radius: base.radius,
+        ..base
     })
 }
 

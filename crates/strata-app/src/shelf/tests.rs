@@ -1,0 +1,709 @@
+// SPDX-License-Identifier: MIT
+
+use std::{fs, path::Path};
+
+use rune::{Key, Mods};
+use strata_components::{
+    collection::element::RowMarks,
+    contract::dnd::{DropAction, DropActions, DropOffer},
+    shelf_drawer::LIST_KEY,
+};
+use strata_core::model::Location;
+
+use super::{Added, drawer};
+use crate::{
+    clipboard,
+    host::offscreen::Offscreen,
+    portal::local_uri,
+    preview, shell,
+    test_support::{
+        PATIENCE, fixture,
+        remote::remote_file_entry,
+        view::{hosted_in, hosted_with, idle, press},
+    },
+};
+
+mod input;
+mod sources;
+
+const MODULE: &str = "shelf::tests";
+
+pub(super) fn hosted_tenxer_in(module: &'static str, name: &str, run: impl FnOnce(Offscreen)) {
+    hosted_with(module, "list", "tenxer_mode = true\n".into(), name, run);
+}
+
+fn hosted_tenxer(name: &str, run: impl FnOnce(Offscreen)) {
+    hosted_tenxer_in(MODULE, name, run);
+}
+
+pub(super) fn focus_files(host: &mut Offscreen) {
+    host.runtime()
+        .update(|app, tx| tx.focus(shell::view_focus(app).unwrap(), true));
+    idle(host);
+}
+
+pub(super) fn focus_folder(host: &mut Offscreen, folder: &Path) {
+    let location = Location::local(folder);
+    host.app().open(location.clone());
+    assert!(host.run_until(PATIENCE, |h| {
+        let browser = h.app().browser();
+        browser.active_location().as_ref() == Some(&location)
+            && browser.column_snapshot(0).is_some_and(|c| !c.loading)
+    }));
+    idle(host);
+    focus_files(host);
+}
+
+pub(super) fn focus_entry(host: &mut Offscreen, name: &str) {
+    assert!(
+        host.app()
+            .browser()
+            .select_entries_by_name_at(0, &[name.to_owned()])
+    );
+    focus_files(host);
+}
+
+pub(super) fn key(host: &mut Offscreen, text: &str) {
+    let mods = Mods {
+        shift: text.chars().all(char::is_uppercase),
+        ..Mods::default()
+    };
+    press(host, Key::Text(text.to_owned()), mods);
+}
+
+/// Presses the keys of a chord one after another.
+pub(super) fn chord(host: &mut Offscreen, keys: &str) {
+    for text in keys.split(' ') {
+        key(host, text);
+    }
+}
+
+/// Fills `rows` rows from the cursor down: Space toggles one and moves on.
+pub(super) fn fill(host: &mut Offscreen, rows: usize) {
+    for _ in 0..rows {
+        key(host, " ");
+    }
+}
+
+pub(super) fn show_or_hide(host: &mut Offscreen) {
+    let mods = Mods {
+        ctrl: true,
+        alt: true,
+        ..Mods::default()
+    };
+    press(host, Key::Command('b'), mods);
+}
+
+pub(super) fn names(host: &Offscreen) -> Vec<String> {
+    let items = &host.app().shelf.items;
+    items
+        .iter()
+        .map(|item| item.entry.display_name.clone())
+        .collect()
+}
+
+pub(super) fn focused(host: &Offscreen) -> Option<String> {
+    host.elements()
+        .into_iter()
+        .find(|element| element.focused)
+        .and_then(|element| element.key)
+}
+
+pub(super) fn in_files(host: &Offscreen) -> bool {
+    focused(host).as_deref() == shell::view_focus(host.app())
+}
+
+pub(super) fn drawn(host: &Offscreen, key: &str) -> bool {
+    host.elements()
+        .into_iter()
+        .any(|element| !element.exiting && element.key.as_deref() == Some(key))
+}
+
+/// The key of every row drawn, the listing's and the drawer's alike.
+pub(super) fn row_keys(host: &Offscreen) -> Vec<String> {
+    host.elements()
+        .into_iter()
+        .filter(|element| !element.exiting)
+        .filter_map(|element| element.key)
+        .filter(|key| key.starts_with("row-"))
+        .collect()
+}
+
+pub(super) fn flash(host: &Offscreen) -> Option<String> {
+    host.app().tenxer.flash.text().map(str::to_owned)
+}
+
+pub(super) fn copied_or_cut(host: &Offscreen, path: &Path) -> bool {
+    let id = shell::id_of(host.app(), &Location::local(path));
+    let marks = clipboard::marks(host.app(), id);
+    marks.copied || marks.cut
+}
+
+pub(super) fn staged(host: &Offscreen, path: &Path) -> bool {
+    let id = shell::id_of(host.app(), &Location::local(path));
+    super::with_marks(host.app(), id, RowMarks::default()).staged
+}
+
+#[test]
+fn the_chord_adds_from_any_folder_and_leaves_the_selection_alone() {
+    hosted_tenxer(
+        "the_chord_adds_from_any_folder_and_leaves_the_selection_alone",
+        |mut host| {
+            let root = fixture();
+            let pictures = root.path().join("pictures");
+            let documents = root.path().join("documents");
+
+            // With no fill, the item under the cursor goes in.
+            focus_folder(&mut host, &pictures);
+            chord(&mut host, "b b");
+            assert_eq!(names(&host), ["diagram.txt"]);
+            assert_eq!(flash(&host).as_deref(), Some("Added to shelf: 1 item"));
+            assert!(staged(&host, &pictures.join("diagram.txt")));
+            assert!(!staged(&host, &pictures.join("photo.txt")));
+            chord(&mut host, "b b");
+            assert_eq!(names(&host), ["diagram.txt"]);
+            assert_eq!(flash(&host).as_deref(), Some("Already on the shelf"));
+
+            // A fill goes in whole, and stays the folder's fill.
+            focus_folder(&mut host, &documents);
+            fill(&mut host, 2);
+            let filled = host.app().browser().filled_entries(0).len();
+            assert_eq!(filled, 2);
+            chord(&mut host, "b b");
+            assert_eq!(names(&host).len(), 3);
+            assert_eq!(host.app().browser().filled_entries(0).len(), filled);
+
+            // A folder replaces what the shelf held from inside it, and covers the rest of it.
+            focus_folder(&mut host, root.path());
+            focus_entry(&mut host, "pictures");
+            chord(&mut host, "b b");
+            assert_eq!(names(&host).len(), 3);
+            assert!(names(&host).contains(&"pictures".to_owned()));
+            assert!(!names(&host).contains(&"diagram.txt".to_owned()));
+            focus_folder(&mut host, &pictures);
+            focus_entry(&mut host, "photo.txt");
+            chord(&mut host, "b b");
+            assert_eq!(names(&host).len(), 3);
+            assert_eq!(flash(&host).as_deref(), Some("Already on the shelf"));
+        },
+    );
+}
+
+#[test]
+fn a_copy_keeps_the_shelf_and_a_move_takes_what_it_moved() {
+    hosted_tenxer(
+        "a_copy_keeps_the_shelf_and_a_move_takes_what_it_moved",
+        |mut host| {
+            let root = fixture();
+            let (archive, moved) = (root.path().join("archive"), root.path().join("moved"));
+            fs::create_dir(&moved).unwrap();
+            focus_folder(&mut host, root.path());
+            focus_entry(&mut host, "todo.txt");
+            chord(&mut host, "b b");
+            focus_folder(&mut host, &root.path().join("documents"));
+            focus_entry(&mut host, "notes.txt");
+            chord(&mut host, "b b");
+
+            focus_folder(&mut host, &archive);
+            chord(&mut host, "b p");
+            assert!(host.run_until(PATIENCE, |_| {
+                archive.join("todo.txt").exists() && archive.join("notes.txt").exists()
+            }));
+            idle(&mut host);
+            assert_eq!(names(&host), ["todo.txt", "notes.txt"]);
+            assert!(root.path().join("todo.txt").exists());
+
+            focus_folder(&mut host, &moved);
+            chord(&mut host, "b m");
+            assert!(host.run_until(PATIENCE, |h| h.app().shelf.items.is_empty()));
+            assert!(moved.join("todo.txt").exists() && moved.join("notes.txt").exists());
+            assert!(!root.path().join("todo.txt").exists());
+
+            chord(&mut host, "b m");
+            assert_eq!(flash(&host).as_deref(), Some("The shelf is empty"));
+        },
+    );
+}
+
+pub(super) fn chord_labels(host: &Offscreen) -> Vec<(String, String)> {
+    host.app()
+        .tenxer
+        .chord
+        .armed()
+        .map(|map| {
+            map.options
+                .iter()
+                .map(|option| (option.keycap.clone(), option.label.clone()))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+#[test]
+fn digits_do_not_take_items_out_and_shift_x_empties_the_shelf() {
+    hosted_tenxer(
+        "digits_do_not_take_items_out_and_shift_x_empties_the_shelf",
+        |mut host| {
+            let root = fixture();
+            focus_folder(&mut host, &root.path().join("documents"));
+            fill(&mut host, 3);
+            chord(&mut host, "b b");
+            assert_eq!(names(&host), ["notes.txt", "report.md", "spreadsheet.csv"]);
+            assert!(drawn(&host, "header-shelf"));
+
+            key(&mut host, "b");
+            let labels = chord_labels(&host);
+            assert!(
+                !labels.iter().any(|(cap, _)| cap == "1" || cap == "2"),
+                "shelf chord must not offer numbered take-out steps: {labels:?}"
+            );
+            key(&mut host, "2");
+            assert_eq!(names(&host), ["notes.txt", "report.md", "spreadsheet.csv"]);
+            assert_eq!(flash(&host).as_deref(), Some("Unknown chord"));
+
+            chord(&mut host, "b X");
+            assert_eq!(names(&host), Vec::<String>::new());
+            assert_eq!(flash(&host).as_deref(), Some("Shelf emptied"));
+            idle(&mut host);
+            assert!(!drawn(&host, "header-shelf"));
+            assert!(root.path().join("documents/report.md").exists());
+        },
+    );
+}
+
+#[test]
+fn b_l_shows_close_the_shelf_and_closes_when_open_and_focused() {
+    hosted_tenxer(
+        "b_l_shows_close_the_shelf_and_closes_when_open_and_focused",
+        |mut host| {
+            let root = fixture();
+            focus_folder(&mut host, &root.path().join("documents"));
+            focus_entry(&mut host, "notes.txt");
+            chord(&mut host, "b b");
+
+            // Closed: `b` offers "Show the shelf", and `b l` opens and focuses the drawer.
+            key(&mut host, "b");
+            assert!(chord_labels(&host).contains(&("l".to_owned(), "Show the shelf".to_owned())));
+            key(&mut host, "l");
+            assert!(super::is_open(host.app()));
+            assert_eq!(focused(&host).as_deref(), Some(LIST_KEY));
+
+            // Open and focused: `b` offers "Close the shelf", and `b l` closes it.
+            key(&mut host, "b");
+            let labels = chord_labels(&host);
+            assert!(
+                labels.contains(&("l".to_owned(), "Close the shelf".to_owned())),
+                "expected Close the shelf in drawer chord: {labels:?}"
+            );
+            key(&mut host, "l");
+            assert!(!super::is_open(host.app()) && in_files(&host));
+            assert_eq!(names(&host), ["notes.txt"]);
+
+            // Open, non-empty, focus back in files: `b` offers "Show the shelf" and `b l` enters.
+            chord(&mut host, "b l");
+            key(&mut host, "h");
+            assert!(in_files(&host) && super::is_open(host.app()));
+            key(&mut host, "b");
+            assert!(chord_labels(&host).contains(&("l".to_owned(), "Show the shelf".to_owned())));
+            key(&mut host, "l");
+            assert!(super::is_open(host.app()));
+            assert_eq!(focused(&host).as_deref(), Some(LIST_KEY));
+
+            // Emptying leaves focus on Close; `b l` still offers and runs Close the shelf.
+            chord(&mut host, "b X");
+            key(&mut host, "h");
+            assert!(in_files(&host) && super::is_open(host.app()));
+            key(&mut host, "b");
+            assert!(chord_labels(&host).contains(&("l".to_owned(), "Close the shelf".to_owned())));
+            key(&mut host, "l");
+            assert!(!super::is_open(host.app()) && in_files(&host));
+        },
+    );
+}
+
+#[test]
+fn b_x_from_shelf_copy_here_moves_focus_to_close_and_b_l_closes() {
+    hosted_tenxer(
+        "b_x_from_shelf_copy_here_moves_focus_to_close_and_b_l_closes",
+        |mut host| {
+            let root = fixture();
+            focus_folder(&mut host, &root.path().join("documents"));
+            focus_entry(&mut host, "notes.txt");
+            chord(&mut host, "b b");
+            chord(&mut host, "b l");
+            assert!(super::is_open(host.app()));
+
+            host.runtime()
+                .update(|_, tx| tx.focus("shelf-copy-here", true));
+            idle(&mut host);
+            assert_eq!(focused(&host).as_deref(), Some("shelf-copy-here"));
+
+            chord(&mut host, "b X");
+            assert_eq!(names(&host), Vec::<String>::new());
+            assert_eq!(flash(&host).as_deref(), Some("Shelf emptied"));
+            assert_eq!(focused(&host).as_deref(), Some("shelf-close"));
+
+            chord(&mut host, "b l");
+            assert!(!super::is_open(host.app()) && in_files(&host));
+        },
+    );
+}
+
+#[test]
+fn the_drawer_keeps_its_keys_from_the_files_behind_it() {
+    hosted_tenxer(
+        "the_drawer_keeps_its_keys_from_the_files_behind_it",
+        |mut host| {
+            let root = fixture();
+            let documents = root.path().join("documents");
+            focus_folder(&mut host, &documents);
+            fill(&mut host, 3);
+            chord(&mut host, "b b");
+            let filled = host.app().browser().filled_entries(0).len();
+            assert_eq!(names(&host), ["notes.txt", "report.md", "spreadsheet.csv"]);
+
+            chord(&mut host, "b l");
+            assert!(super::is_open(host.app()));
+            assert_eq!(focused(&host).as_deref(), Some(LIST_KEY));
+
+            // `d` takes a row out; nothing is trashed and no confirmation takes the keyboard.
+            key(&mut host, "d");
+            assert_eq!(names(&host), ["report.md", "spreadsheet.csv"]);
+            assert!(documents.join("notes.txt").exists());
+            assert_eq!(focused(&host).as_deref(), Some(LIST_KEY));
+
+            // The listing's verbs do nothing from here.
+            for verb in ["y", "x", "r", "a", "p", " ", "D"] {
+                key(&mut host, verb);
+            }
+            for name in ["notes.txt", "report.md", "spreadsheet.csv"] {
+                assert!(documents.join(name).exists(), "{name}");
+                assert!(!copied_or_cut(&host, &documents.join(name)), "{name}");
+            }
+            assert_eq!(host.app().browser().filled_entries(0).len(), filled);
+            assert_eq!(focused(&host).as_deref(), Some(LIST_KEY));
+
+            // `j` moves the drawer's cursor, not the listing's.
+            key(&mut host, "j");
+            key(&mut host, "d");
+            assert_eq!(names(&host), ["report.md"]);
+
+            // `h` hands the keys back and leaves the drawer open; the shortcut returns to it.
+            key(&mut host, "h");
+            assert!(in_files(&host) && super::is_open(host.app()));
+            show_or_hide(&mut host);
+            assert_eq!(focused(&host).as_deref(), Some(LIST_KEY));
+
+            press(&mut host, Key::Escape, Mods::default());
+            assert!(!super::is_open(host.app()) && in_files(&host));
+            assert_eq!(names(&host), ["report.md"]);
+        },
+    );
+}
+
+#[test]
+fn in_the_default_map_delete_takes_out_and_never_trashes() {
+    hosted_in(
+        MODULE,
+        "list",
+        "in_the_default_map_delete_takes_out_and_never_trashes",
+        |mut host| {
+            let root = fixture();
+            let pictures = root.path().join("pictures");
+            let photo = pictures.join("photo.txt");
+            focus_folder(&mut host, &pictures);
+            focus_entry(&mut host, "photo.txt");
+            let add = Mods {
+                ctrl: true,
+                shift: true,
+                ..Mods::default()
+            };
+            press(&mut host, Key::Command('s'), add);
+            assert_eq!(names(&host), ["photo.txt"]);
+            let selected = host.app().browser().selected_entries();
+            assert_eq!(selected.len(), 1);
+
+            show_or_hide(&mut host);
+            assert!(super::is_open(host.app()));
+            assert_eq!(focused(&host).as_deref(), Some(LIST_KEY));
+
+            // The drawer's row is its own and not the listing's row for the same file: a row is
+            // cached by its key, so a key drawn twice in a frame is built again every frame.
+            let mut keys = row_keys(&host);
+            let rows = keys.len();
+            keys.sort();
+            keys.dedup();
+            assert_eq!(keys.len(), rows, "a row key is drawn twice");
+            assert!(staged(&host, &photo));
+
+            // Copy and Delete are the listing's commands: from the drawer, Copy does nothing
+            // and Delete only takes the row out.
+            let copy = Mods {
+                ctrl: true,
+                ..Mods::default()
+            };
+            press(&mut host, Key::Command('c'), copy);
+            assert!(!copied_or_cut(&host, &photo));
+            press(&mut host, Key::Delete, Mods::default());
+            assert_eq!(names(&host), Vec::<String>::new());
+            assert!(photo.exists() && !staged(&host, &photo));
+            assert_eq!(focused(&host).as_deref(), Some("shelf-close"));
+
+            press(&mut host, Key::Escape, Mods::default());
+            assert!(!super::is_open(host.app()) && in_files(&host));
+
+            // What is in Trash is refused: it cannot be copied out as it is.
+            let trashed = Location::uri("trash:///gone.txt");
+            let refused = super::add(host.app_mut(), vec![remote_file_entry(trashed, "gone.txt")]);
+            let expected = Added {
+                added: 0,
+                refused: 1,
+            };
+            assert_eq!(refused, expected);
+        },
+    );
+}
+
+#[test]
+fn the_drawer_takes_the_previews_place_and_a_preview_key_takes_it_back() {
+    hosted_in(
+        MODULE,
+        "list",
+        "the_drawer_takes_the_previews_place_and_a_preview_key_takes_it_back",
+        |mut host| {
+            let root = fixture();
+            focus_folder(&mut host, root.path());
+            focus_entry(&mut host, "todo.txt");
+            press(&mut host, Key::Text(" ".into()), Mods::default());
+            assert!(host.run_until(PATIENCE, |h| {
+                preview::is_open(h.app()) && drawn(h, "preview-drawer")
+            }));
+            let add = Mods {
+                ctrl: true,
+                shift: true,
+                ..Mods::default()
+            };
+            press(&mut host, Key::Command('s'), add);
+
+            show_or_hide(&mut host);
+            assert!(host.run_until(PATIENCE, |h| !drawn(h, "preview-drawer")));
+            assert!(drawn(&host, LIST_KEY));
+            // Hidden, not closed: the preview is still the window's.
+            assert!(preview::is_open(host.app()));
+
+            // The preview key takes the slot back, and that is all it does.
+            press(&mut host, Key::Left, Mods::default());
+            assert!(in_files(&host));
+            press(&mut host, Key::Text(" ".into()), Mods::default());
+            assert!(!super::is_open(host.app()));
+            assert!(host.run_until(PATIENCE, |h| {
+                drawn(h, "preview-drawer") && !drawn(h, LIST_KEY)
+            }));
+            assert!(preview::is_open(host.app()));
+            assert_eq!(names(&host), ["todo.txt"]);
+
+            // Closing the shelf from inside gives a hidden preview its place back as well.
+            show_or_hide(&mut host);
+            assert!(host.run_until(PATIENCE, |h| {
+                drawn(h, LIST_KEY) && !drawn(h, "preview-drawer")
+            }));
+            show_or_hide(&mut host);
+            assert!(!super::is_open(host.app()));
+            assert!(host.run_until(PATIENCE, |h| drawn(h, "preview-drawer")));
+        },
+    );
+}
+
+#[test]
+fn in_columns_the_drawer_takes_the_slot_a_closed_preview_keeps() {
+    // The line Columns draws along the slot it keeps free for a preview.
+    const KEPT_SLOT: &str = "preview-empty-line";
+    hosted_in(
+        MODULE,
+        "columns",
+        "in_columns_the_drawer_takes_the_slot_a_closed_preview_keeps",
+        |mut host| {
+            let root = fixture();
+            focus_folder(&mut host, root.path());
+            focus_entry(&mut host, "todo.txt");
+            press(&mut host, Key::Text(" ".into()), Mods::default());
+            assert!(host.run_until(PATIENCE, |h| drawn(h, "preview-drawer")));
+            press(&mut host, Key::Text(" ".into()), Mods::default());
+            assert!(host.run_until(PATIENCE, |h| {
+                !preview::is_open(h.app()) && drawn(h, KEPT_SLOT)
+            }));
+            let add = Mods {
+                ctrl: true,
+                shift: true,
+                ..Mods::default()
+            };
+            press(&mut host, Key::Command('s'), add);
+
+            // An empty slot beside the drawer would only push the parent columns out.
+            show_or_hide(&mut host);
+            assert!(host.run_until(PATIENCE, |h| { drawn(h, LIST_KEY) && !drawn(h, KEPT_SLOT) }));
+
+            show_or_hide(&mut host);
+            assert!(host.run_until(PATIENCE, |h| { !drawn(h, LIST_KEY) && drawn(h, KEPT_SLOT) }));
+        },
+    );
+}
+
+pub(super) fn previews(host: &Offscreen, name: &str) -> bool {
+    drawn(host, "preview-drawer")
+        && preview::current_entry(host.app()).is_some_and(|entry| entry.display_name == name)
+}
+
+fn assert_tenxer_l_and_b_l_hand_the_slot_back_and_forth(mode: &'static str, test_name: &str) {
+    hosted_with(
+        MODULE,
+        mode,
+        "tenxer_mode = true\n".into(),
+        test_name,
+        |mut host| {
+            let root = fixture();
+            focus_folder(&mut host, root.path());
+            focus_entry(&mut host, "todo.txt");
+            chord(&mut host, "b b");
+
+            // The shelf shows and the keyboard is back in the files: `l` on a file closes the
+            // shelf and enters that file's preview.
+            chord(&mut host, "b l");
+            assert!(super::is_open(host.app()));
+            key(&mut host, "h");
+            assert!(in_files(&host) && super::is_open(host.app()));
+
+            key(&mut host, "l");
+            assert!(
+                !super::is_open(host.app()),
+                "{mode}: l on a file must close the shelf"
+            );
+            assert!(
+                host.run_until(PATIENCE, |h| {
+                    previews(h, "todo.txt") && !drawn(h, LIST_KEY) && preview::owns_focus(h.app())
+                }),
+                "{mode}: l must show and focus the preview of todo.txt in the shelf's place"
+            );
+
+            // From inside the focused preview, `b l` puts the shelf in its place and takes the
+            // keyboard with it. The preview is hidden, not closed.
+            chord(&mut host, "b l");
+            assert!(
+                host.run_until(PATIENCE, |h| {
+                    drawn(h, LIST_KEY) && !drawn(h, "preview-drawer")
+                }),
+                "{mode}: b l must show the shelf in the preview's place"
+            );
+            assert_eq!(focused(&host).as_deref(), Some(LIST_KEY));
+            assert!(preview::is_open(host.app()));
+
+            // `b l` from inside closes the shelf, and the preview comes back as it was.
+            chord(&mut host, "b l");
+            assert!(!super::is_open(host.app()) && in_files(&host));
+            assert!(
+                host.run_until(PATIENCE, |h| previews(h, "todo.txt")),
+                "{mode}: closing the shelf must bring the preview back"
+            );
+        },
+    );
+}
+
+#[test]
+fn tenxer_l_and_b_l_hand_the_slot_back_and_forth_in_list() {
+    assert_tenxer_l_and_b_l_hand_the_slot_back_and_forth(
+        "list",
+        "tenxer_l_and_b_l_hand_the_slot_back_and_forth_in_list",
+    );
+}
+
+#[test]
+fn tenxer_l_and_b_l_hand_the_slot_back_and_forth_in_columns() {
+    assert_tenxer_l_and_b_l_hand_the_slot_back_and_forth(
+        "columns",
+        "tenxer_l_and_b_l_hand_the_slot_back_and_forth_in_columns",
+    );
+}
+
+#[test]
+fn an_empty_shelf_over_a_focused_preview_returns_the_keys_to_the_files() {
+    hosted_with(
+        MODULE,
+        "list",
+        "tenxer_mode = true\n".into(),
+        "an_empty_shelf_over_a_focused_preview_returns_the_keys_to_the_files",
+        |mut host| {
+            let root = fixture();
+            focus_folder(&mut host, root.path());
+            focus_entry(&mut host, "todo.txt");
+            key(&mut host, "l");
+            assert!(host.run_until(PATIENCE, |h| {
+                previews(h, "todo.txt") && focused(h).is_some_and(|key| key.starts_with("preview"))
+            }));
+
+            // Nothing on the shelf to move onto, and the preview the keys were in is hidden.
+            show_or_hide(&mut host);
+            assert!(super::is_open(host.app()));
+            assert!(host.run_until(PATIENCE, |h| { !drawn(h, "preview-drawer") && in_files(h) }));
+        },
+    );
+}
+
+#[test]
+fn a_drop_on_the_shelf_never_moves_the_files() {
+    hosted_in(
+        MODULE,
+        "list",
+        "a_drop_on_the_shelf_never_moves_the_files",
+        |mut host| {
+            let root = fixture();
+            focus_folder(&mut host, root.path());
+            focus_entry(&mut host, "todo.txt");
+            let add = Mods {
+                ctrl: true,
+                shift: true,
+                ..Mods::default()
+            };
+            press(&mut host, Key::Command('s'), add);
+            let held = local_uri(&root.path().join("todo.txt")).unwrap();
+            let new = local_uri(&root.path().join("readme.md")).unwrap();
+            let uri_list = ["text/uri-list".into()];
+            let text = ["text/plain".into()];
+            let (copy, moving, link) = (DropActions::COPY, DropActions::MOVE, DropActions::LINK);
+
+            for (mime, actions, uris, expected) in [
+                (&uri_list, copy | moving, Some(&new), Some(DropAction::Copy)),
+                (&uri_list, moving | link, Some(&new), Some(DropAction::Link)),
+                // A source that only moves keeps its files: the shelf refuses.
+                (&uri_list, moving, Some(&new), None),
+                // Nothing new to take.
+                (&uri_list, copy | moving, Some(&held), None),
+                // Unread until the drop: another application's files are taken on trust.
+                (&uri_list, copy, None, Some(DropAction::Copy)),
+                (&text, copy, None, None),
+            ] {
+                let mut offer = DropOffer::new(mime.to_vec(), actions);
+                offer.uris = uris.map(|uri| vec![uri.clone()]);
+                let answered = drawer::drop_action(host.app(), &offer, Mods::default());
+                assert_eq!(answered, expected, "{actions:?} {uris:?}");
+            }
+        },
+    );
+}
+
+#[test]
+fn a_file_removed_outside_strata_leaves_the_shelf() {
+    hosted_tenxer(
+        "a_file_removed_outside_strata_leaves_the_shelf",
+        |mut host| {
+            let root = fixture();
+            let documents = root.path().join("documents");
+            focus_folder(&mut host, &documents);
+            fill(&mut host, 2);
+            chord(&mut host, "b b");
+            assert_eq!(names(&host), ["notes.txt", "report.md"]);
+
+            fs::remove_file(documents.join("notes.txt")).unwrap();
+            assert!(host.run_until(PATIENCE, |h| names(h) == ["report.md"]));
+        },
+    );
+}

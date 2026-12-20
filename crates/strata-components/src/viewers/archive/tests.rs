@@ -2,7 +2,7 @@
 
 use std::cell::Cell;
 
-use rune::accesskit::{Action, Live};
+use rune::rune_a11y::{Action, Live};
 use rune::{Cx, El, Env, Key, KeyEvent, Mods, PointerButton, Runtime, Tx};
 use strata_kit::look::Look;
 
@@ -16,7 +16,9 @@ use crate::collection::element::{
 };
 use crate::collection::keyboard::{Command, Target};
 use crate::collection::selection::Selection;
-use crate::contract::{Direction, EntryId, EntrySource, Point, Rect, UniformRows};
+use crate::contract::{
+    Direction, EntryId, EntryKind, EntrySource, ListEntry, ListSource, Point, Rect, UniformRows,
+};
 
 const DT: f64 = 1.0 / 60.0;
 
@@ -475,4 +477,73 @@ fn archive_view_a11y_leave_crumbs_before_keys_and_select_edge() {
     rt.update(|s, tx| assert!(s.archive.open(1, tx)));
     rt.update(|s, tx| ok = s.archive.select_edge(true, tx));
     assert!(!ok);
+}
+
+/// Rows A, B and C with the pointer pressed on B, before `removed` leaves them.
+struct PressedOnB {
+    source: ListSource,
+    pointer: ArchivePointer,
+    selection: Selection,
+}
+
+impl PressedOnB {
+    fn then_removing(removed: EntryId) -> Self {
+        let mut pressed = Self {
+            source: ListSource::new(vec![
+                ListEntry::new(EntryId::new(1), "A", EntryKind::File, ""),
+                ListEntry::new(EntryId::new(2), "B", EntryKind::File, ""),
+                ListEntry::new(EntryId::new(3), "C", EntryKind::Folder, ""),
+            ]),
+            pointer: ArchivePointer::default(),
+            selection: Selection::new(),
+        };
+        assert!(pressed.send(PointerPhase::Down, 0.0).is_empty());
+        pressed.source.retain(|entry| entry.id != removed);
+        pressed
+    }
+
+    /// `phase` at the second row, `travel` from the press.
+    fn send(&mut self, phase: PointerPhase, travel: f32) -> Vec<Effect> {
+        let rows = UniformRows::new(self.source.len(), 24.0, 300.0);
+        let hit = Hit {
+            index: Some(1),
+            region: Region::Name,
+        };
+        let mut input =
+            PointerInput::new(phase, PointerButton::Primary, Point::new(40.0, 36.0), hit);
+        input.travel = Point::new(travel, 0.0);
+        let bounds = Rect::new(0.0, 0.0, 300.0, 72.0);
+        let mut cx = Ctx::new(&self.source, &rows, bounds, 0.0, &mut self.selection);
+        self.pointer.pointer(&input, &mut cx);
+        cx.effects().to_vec()
+    }
+}
+
+fn dragged(effects: &[Effect]) -> Vec<EntryId> {
+    effects
+        .iter()
+        .filter_map(|effect| match effect {
+            Effect::Intent(Intent::BeginDrag { ids, .. }) => Some(ids.clone()),
+            _ => None,
+        })
+        .flatten()
+        .collect()
+}
+
+#[test]
+fn pointer_tracks_pressed_entry_across_row_removal() {
+    let (a, b) = (EntryId::new(1), EntryId::new(2));
+
+    let mut pressed = PressedOnB::then_removing(a);
+    assert_eq!(dragged(&pressed.send(PointerPhase::Move, 20.0)), [b]);
+    assert_eq!(pressed.selection.selected_ids(&pressed.source), [b]);
+
+    let mut pressed = PressedOnB::then_removing(b);
+    assert!(pressed.send(PointerPhase::Move, 20.0).is_empty());
+    assert!(pressed.selection.is_empty());
+
+    // C has moved up under the pointer: a release there is no click on it.
+    let mut pressed = PressedOnB::then_removing(a);
+    assert!(pressed.send(PointerPhase::Up, 0.0).is_empty());
+    assert!(pressed.selection.is_empty());
 }

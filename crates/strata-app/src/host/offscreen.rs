@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: MIT
 
-#[cfg(any(test, feature = "qa"))]
+#[cfg(feature = "qa")]
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use rune::{AppSpec, Env, Mods, PhysicalInput, Runtime, WindowOptions};
+use rune::{AppSpec, Env, Mods, PhysicalInput, Runtime};
 use strata_kit::fonts::{FAMILIES, FONTS};
 
 use crate::{App, commands, menus, settings::Saved, shell, slots::Entry, startup::UiThread};
 
-#[cfg(any(test, feature = "qa"))]
+#[cfg(feature = "qa")]
 pub(crate) mod snap;
 
 /// `AppSpec` needs a plain function; `App::init` supplies the state, so Rune never calls it.
@@ -31,11 +31,7 @@ fn build_runtime(app: Box<App>, size: (f32, f32)) -> Box<Runtime<App>> {
         .on_field_menu(menus::open_field_menu)
         .on_modifiers(shell::modifiers)
         .on_visibility(shell::window_shown)
-        .window_options(WindowOptions {
-            borderless: true,
-            transparent: true,
-            ..WindowOptions::default()
-        })
+        .window_options(super::window_options())
         .headless_runtime(size, Env::new(true, 1.0)),
     )
 }
@@ -49,7 +45,7 @@ pub(crate) struct Offscreen {
     context: glib::MainContext,
     stepped: Instant,
     ui: UiThread,
-    #[cfg(any(test, feature = "qa"))]
+    #[cfg(feature = "qa")]
     gpu: Option<snap::OffscreenGpu>,
 }
 
@@ -92,7 +88,7 @@ impl Offscreen {
             context: glib::MainContext::default(),
             stepped: Instant::now(),
             ui,
-            #[cfg(any(test, feature = "qa"))]
+            #[cfg(feature = "qa")]
             gpu: None,
         }
     }
@@ -102,7 +98,7 @@ impl Offscreen {
     }
 
     /// The proof this host's thread owns the default GLib context, for another host beside it.
-    #[cfg(feature = "qa")]
+    #[cfg(any(test, feature = "qa"))]
     pub(crate) fn ui(&self) -> UiThread {
         self.ui
     }
@@ -154,7 +150,7 @@ impl Offscreen {
     }
 
     /// Captures the current offscreen window to a PNG file, initializing the GPU lazily on first call.
-    #[cfg(any(test, feature = "qa"))]
+    #[cfg(feature = "qa")]
     pub(crate) fn snap_png(
         &mut self,
         path: &Path,
@@ -224,11 +220,11 @@ impl Offscreen {
 
     /// The accessibility tree, as an assistive client and the QA harness read it.
     pub(crate) fn tree(&self) -> serde_json::Value {
-        self.runtime.accessibility_json()
+        snapshot_json(self.runtime.accessibility_json())
     }
 
     /// The elements as drawn, the ones the accessibility tree leaves out among them.
-    #[cfg(feature = "qa")]
+    #[cfg(any(test, feature = "qa"))]
     pub(crate) fn elements(&self) -> Vec<rune::ElementInfo> {
         self.runtime.elements()
     }
@@ -314,6 +310,25 @@ impl Offscreen {
                 self.wait(left);
             }
         }
+    }
+}
+
+/// Transfer Rune's accessibility snapshot into the JSON type used by the QA protocol
+/// without serializing and parsing the full tree on every frame.
+pub(crate) fn snapshot_json(mut value: rune::rune_json::Value) -> serde_json::Value {
+    use rune::rune_json::Value;
+    match &mut value {
+        Value::Null => serde_json::Value::Null,
+        Value::Bool(v) => (*v).into(),
+        Value::Int(v) => (*v).into(),
+        Value::Uint(v) => (*v).into(),
+        Value::Float(v) => (*v).into(),
+        Value::String(v) => std::mem::take(v).into(),
+        Value::Array(items) => items.drain(..).map(snapshot_json).collect(),
+        Value::Object(fields) => fields
+            .drain(..)
+            .map(|(k, v)| (k, snapshot_json(v)))
+            .collect(),
     }
 }
 

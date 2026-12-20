@@ -190,7 +190,7 @@ impl<S: 'static> DockView<S> {
                 .variant(IconButtonVariant::Ghost)
                 .control_size(ControlSize::Mini)
                 .help(words.keep.clone())
-                .on_press_tx(move |s: &mut S, tx: &mut Tx| get_mut(s).toggle_pin(id, tx))
+                .on_press(move |s: &mut S, tx: &mut Tx| get_mut(s).toggle_pin(id, tx))
                 .build(&action_kit)
                 .key(format!("{key}-pin"))
                 .press_on_return()
@@ -241,7 +241,7 @@ impl<S: 'static> DockView<S> {
             .label(shown.title.clone())
             .busy(ended.is_none())
             .min_w(CARD_MIN_WIDTH)
-            .max_w(CARD_MAX_WIDTH)
+            .w(CARD_MAX_WIDTH)
             .padding(space.xl)
             .gap(space.xs)
             .radius(look.round(CARD_RADIUS))
@@ -301,7 +301,7 @@ impl<S: 'static> DockView<S> {
                     Button::new(button_text)
                         .variant(ButtonVariant::Ghost)
                         .control_size(ControlSize::Mini)
-                        .on_press_tx(move |s: &mut S, tx: &mut Tx| {
+                        .on_press(move |s: &mut S, tx: &mut Tx| {
                             if get_mut(s).dismiss(id) {
                                 let sent = if has_action {
                                     DockIntent::Action(id)
@@ -388,7 +388,7 @@ impl<S: 'static> DockView<S> {
                 .variant(IconButtonVariant::Ghost)
                 .control_size(ControlSize::Mini)
                 .help(words.dismiss.clone())
-                .on_press_tx(move |s: &mut S, tx: &mut Tx| {
+                .on_press(move |s: &mut S, tx: &mut Tx| {
                     if get_mut(s).dismiss(id) {
                         intent(s, DockIntent::Dismissed(id), tx);
                     }
@@ -399,7 +399,7 @@ impl<S: 'static> DockView<S> {
                 .control_size(ControlSize::Mini)
                 .help(words.cancel_operation.clone())
                 .disabled(!op.shown.cancel_enabled)
-                .on_press_tx(move |s: &mut S, tx: &mut Tx| {
+                .on_press(move |s: &mut S, tx: &mut Tx| {
                     if get_mut(s).cancel(id, tx) {
                         intent(s, DockIntent::Cancel(id), tx);
                     }

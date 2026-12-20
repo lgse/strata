@@ -153,7 +153,7 @@ impl Part for Rename {
         .command(RENAME)
         .keys(&[
             Keys::at(Stage::InlineEditing, &[RENAME.in_map(Map::Default)])
-                .when(|_, at| !at.within("preview") && (at.filter() || !at.text())),
+                .when(|_, at| !at.beside_files() && (at.filter() || !at.text())),
         ])];
 
     fn keyboard(app: &App) -> Option<Holds> {
@@ -249,6 +249,9 @@ fn open(app: &mut App, target: Target, tx: &mut Tx) -> bool {
         naming,
         initial: selection,
     } = target;
+    if crate::remote_status::out_of_reach(app, Some(depth), std::slice::from_ref(&entry)) {
+        return false;
+    }
     let Some(view) = host(app).filter(|_| can_rename(&entry)) else {
         return false;
     };
@@ -404,6 +407,12 @@ fn placed(folder: Option<Location>, path: &TypedPath) -> Option<Location> {
 }
 
 fn ask(app: &mut App, editing: Editing, typed: String) {
+    let entry = std::slice::from_ref(&editing.entry);
+    if crate::remote_status::out_of_reach(app, Some(editing.depth), entry) {
+        app.browser.clear_group_folder();
+        shell::sync_freshness_hold(app);
+        return;
+    }
     let Some(wanted) = wanted(&editing, &typed) else {
         // A folder made for a selection keeps the name it was made with.
         app.browser.clear_group_folder();

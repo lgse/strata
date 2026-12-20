@@ -210,7 +210,7 @@ impl Browser {
             BatchAction::Refresh => self.refresh_column(batch.depth),
             BatchAction::Replay => {
                 for (watched, change) in batch.changes {
-                    self.handle_directory_change(batch.depth, &watched, change);
+                    self.replay_directory_change(batch.depth, &watched, change);
                 }
             }
             BatchAction::Restore(path) => self.restore_path(path),
@@ -218,8 +218,12 @@ impl Browser {
         }
     }
 
-    fn apply_batch_entries(self: &Rc<Self>, batch: OperationBatch) {
+    fn apply_batch_entries(self: &Rc<Self>, mut batch: OperationBatch) {
         let depth = batch.depth;
+        batch.changes = self.queue_loading_changes(depth, batch.changes);
+        if batch.changes.is_empty() {
+            return;
+        }
         self.drain_publish(depth);
         let live_cursor = self
             .flushing_live_changes()

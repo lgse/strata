@@ -42,6 +42,7 @@ const RELEASE_BODY: &str =
 pub(super) enum ReleaseKind {
     Unmount,
     Eject,
+    PowerOff,
     Lock,
 }
 
@@ -50,6 +51,7 @@ impl ReleaseKind {
         tr(match self {
             Self::Unmount => "Unmounting",
             Self::Eject => "Ejecting",
+            Self::PowerOff => "Powering off",
             Self::Lock => "Locking volume",
         })
     }
@@ -57,7 +59,7 @@ impl ReleaseKind {
     pub(super) fn icon(self) -> IconName {
         match self {
             Self::Lock => IconName::Lock,
-            Self::Unmount | Self::Eject => IconName::Eject,
+            Self::Unmount | Self::Eject | Self::PowerOff => IconName::Eject,
         }
     }
 
@@ -65,12 +67,13 @@ impl ReleaseKind {
         match self {
             Self::Unmount => "Unable to unmount device",
             Self::Eject => "Unable to eject device",
+            Self::PowerOff => "Unable to power off device",
             Self::Lock => "Unable to lock device",
         }
     }
 
     pub(super) fn safe_to_remove(self) -> bool {
-        matches!(self, Self::Unmount | Self::Eject)
+        matches!(self, Self::Unmount | Self::Eject | Self::PowerOff)
     }
 }
 
@@ -207,6 +210,7 @@ pub(super) fn release_kind(action: MediaRelease) -> ReleaseKind {
     match action {
         MediaRelease::UnmountMount => ReleaseKind::Unmount,
         MediaRelease::EjectVolume | MediaRelease::EjectMount => ReleaseKind::Eject,
+        MediaRelease::PowerOffDrive => ReleaseKind::PowerOff,
     }
 }
 
@@ -216,7 +220,7 @@ pub(super) fn release_unplug(
     volume: Option<&gio::Volume>,
 ) -> bool {
     match action {
-        MediaRelease::EjectVolume | MediaRelease::EjectMount => true,
+        MediaRelease::EjectVolume | MediaRelease::EjectMount | MediaRelease::PowerOffDrive => true,
         MediaRelease::UnmountMount => {
             mount.is_some_and(mount_can_unplug) || volume.is_some_and(volume_can_unplug)
         }
@@ -813,8 +817,10 @@ pub(super) fn disconnect_share(app: &mut App, share: ShareDisconnect, tx: &mut T
     let Some(guard) = DisconnectGuard::acquire(id) else {
         return;
     };
+    crate::remote_status::begin_intentional_disconnect(&root);
     let way_back = leave_device_across_all(app, &root, Some(tx));
     let window_later = shell::window_later(app).downgrade();
+    let disconnect_root = root.clone();
     glib::MainContext::default().spawn_local(async move {
         let bound = BoundOperation::new(window_later.clone(), OperationOptions::default());
         let gio_root = mount.root();
@@ -823,7 +829,9 @@ pub(super) fn disconnect_share(app: &mut App, share: ShareDisconnect, tx: &mut T
             .await;
         let outcome = bound.finish(result);
         drop(guard);
-        if outcome.result.is_err() && share_still_mounted(&gio_root) {
+        let failed_still_mounted = outcome.result.is_err() && share_still_mounted(&gio_root);
+        crate::remote_status::finish_intentional_disconnect(&disconnect_root, failed_still_mounted);
+        if failed_still_mounted {
             way_back.restore();
         }
         let error_message = match outcome.result {

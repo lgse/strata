@@ -230,6 +230,17 @@ jobs:
         with:
           key: release-${{ matrix.target }}
 
+      # The fat-LTO link of `strata` peaks near 15 GB, about all the RAM of a standard
+      # runner; without swap the aarch64 runner is shut down mid-link.
+      - name: Add swap for the release link
+        run: |
+          free -h
+          sudo fallocate -l 8G /release.swap
+          sudo chmod 600 /release.swap
+          sudo mkswap /release.swap
+          sudo swapon /release.swap
+          free -h
+
       - name: Build release binary
         env:
           CARGO_PROFILE_RELEASE_DEBUG: line-tables-only
@@ -274,6 +285,9 @@ jobs:
           cp data/portal/* "dist/$package/portal/"
           mkdir -p "dist/$package/udiskie"
           cp data/udiskie/* "dist/$package/udiskie/"
+          cp -R data/plugins "dist/$package/plugins"
+          find "dist/$package/plugins" -type d -exec chmod 755 {} +
+          find "dist/$package/plugins" -type f -exec chmod 644 {} +
           install -m 644 data/io.github.lgse.Strata.desktop "dist/$package/"
           install -m 644 data/io.github.lgse.Strata.FileManager1.service "dist/$package/"
           install -m 644 data/icons/scalable/apps/io.github.lgse.Strata.svg "dist/$package/"

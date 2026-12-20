@@ -62,7 +62,7 @@ If glib-rs binds `query` with a safe poll, this exception should be removed.
 
 Locations:
 
-- `crates/strata-platform/src/transfer/wayland/display.rs` (`Backend::from_foreign_display` and `ObjectId::from_ptr` on winit's Wayland handles)
+- `crates/strata-platform/src/transfer/wayland/display.rs` (`Backend::from_foreign_display` and `ObjectId::from_ptr` on Rune's Wayland handles)
 - `crates/strata-platform/src/transfer/pipe.rs` (`pipe2`, `fcntl`, `poll` via `libc`)
 - `crates/strata-platform/src/dnd/wayland.rs` (`memfd_create` for drag-icon shared memory)
 
@@ -210,12 +210,6 @@ policy, and real process reuse/replacement across browser views. Runtime checks
 use private headless displays/buses where needed. Changes to supervisor
 initialization must preserve these pre-fork invariants, not merely keep the
 task-count check.
-
-### Pango grapheme-cluster breaks for filename fixes
-
-Location: `crates/strata-fs/src/adapters/local_operations/names/fix.rs::cursor_positions`
-
-Reason: `pango`'s safe Rust bindings omit the `PangoLogAttr` cluster-break attributes needed when truncating filenames without splitting grapheme clusters. Strata calls `pango::ffi::pango_get_log_attrs` on valid UTF-8 with an initialized `Vec<u32>` sized to `text.chars().count() + 1`, a null language pointer, and extracts the endianness-aware `is_cursor_position` bit-field from each filled attribute.
 
 ### Sandboxed RAR streaming extraction
 

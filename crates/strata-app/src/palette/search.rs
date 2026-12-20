@@ -37,7 +37,7 @@ pub(super) fn mode(roots: &[PathBuf], chooser: bool) -> PaletteMode {
         .map(|root| root.display().to_string())
         .collect();
     let prompt = tr("Search files and folders…");
-    let idle = tr("Type to search Home and mounted local drives");
+    let idle = tr("Type to search Home and mounted drives");
     let no_results = tr("No matching files or folders");
     PaletteMode {
         title: prompt.clone(),
@@ -45,7 +45,7 @@ pub(super) fn mode(roots: &[PathBuf], chooser: bool) -> PaletteMode {
         placeholder: prompt,
         description: Some(
             rust_i18n::t!(
-                "Search locations:\n%{locations}\nRemote shares are not included.",
+                "Search locations:\n%{locations}\nGVfs remote shares are not included.",
                 locations = locations.join("\n")
             )
             .into_owned(),
@@ -54,7 +54,7 @@ pub(super) fn mode(roots: &[PathBuf], chooser: bool) -> PaletteMode {
         idle: Some(IdleText {
             first: idle,
             cleared: tr(
-                "Type to search Home and mounted local drives\nFuzzy matching · try a name or path fragment",
+                "Type to search Home and mounted drives\nFuzzy matching · try a name or path fragment",
             ),
         }),
         searching: tr("Searching…"),
@@ -209,6 +209,7 @@ fn item_with_thumb(
     let built = PaletteItem::new(path.clone(), found.name.clone(), path)
         .icon(icon)
         .icon_key(icon_key)
+        .symlink(found.kind.is_symbolic_link())
         .maybe_color(color)
         .maybe_glyph(glyph.map(SavedGlyph::into_owned_glyph));
     match thumb {

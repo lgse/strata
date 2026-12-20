@@ -130,7 +130,7 @@ fn toolbar_button(
                 .color(c.text_base)
                 .a11y_hidden(),
         )
-        .on_press_tx(on_press);
+        .on_press(on_press);
     buttons::on_return(key, btn)
 }
 
@@ -367,7 +367,7 @@ fn row_icon_button(look: &Look, spec: RowButtonSpec) -> El {
                 .color(ink)
                 .a11y_hidden(),
         )
-        .on_press_tx(move |app: &mut App, tx: &mut Tx| match kind {
+        .on_press(move |app: &mut App, tx: &mut Tx| match kind {
             RowActionKind::Edit => start_edit(app, id.clone()),
             RowActionKind::Duplicate => duplicate_action(app, id.clone(), name.clone()),
             RowActionKind::Export => start_export(app, id.clone()),

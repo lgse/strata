@@ -283,6 +283,7 @@ const _: fn(Kit) = |Kit {
                         forced: _,
                         metrics: _,
                         roles: _,
+                        extensions: _,
                     }| {};
 
 macro_rules! colors {

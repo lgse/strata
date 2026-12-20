@@ -188,6 +188,15 @@ fn chooser_folder_menu(app: &App, depth: usize) -> Option<Opening> {
 }
 
 fn entry_menu(app: &App, depth: usize, id: EntryId) -> Option<Opening> {
+    if app.browser.column_disconnected(depth) {
+        let (entry, entries) = context_entries(app, depth, id)?;
+        return Some(disconnected_entry_menu(
+            &entry,
+            &entries,
+            Hints::of(shell::preferences(app)),
+            id,
+        ));
+    }
     if app.browser.is_chooser_mode() {
         return chooser_entry_menu(app, depth, id);
     }
@@ -201,6 +210,7 @@ fn entry_menu(app: &App, depth: usize, id: EntryId) -> Option<Opening> {
         entries: &entries,
         folder: folder.as_ref(),
         filtering: crate::filter::is_active_at(app, depth),
+        can_stage: crate::shelf::can_add(app, &entries),
         can_create,
         can_trash: app.browser.can_trash_at(depth),
         can_delete: app.browser.can_delete_at(depth),
@@ -234,6 +244,14 @@ fn entry_menu(app: &App, depth: usize, id: EntryId) -> Option<Opening> {
 }
 
 fn folder_menu(app: &App, depth: usize) -> Option<Opening> {
+    if app.browser.column_disconnected(depth) {
+        let location = app.browser.location_at(depth)?;
+        return Some(disconnected_folder_menu(
+            &location,
+            app.browser.preferences().show_hidden,
+            Hints::of(shell::preferences(app)),
+        ));
+    }
     if app.browser.is_chooser_mode() {
         return chooser_folder_menu(app, depth);
     }
@@ -812,6 +830,9 @@ pub(crate) const CUT: Row = row("cut", "Cut", IconName::Cut)
 pub(crate) const COPY: Row = row("copy", "Copy", IconName::Copy)
     .hint(key::COPY.shown())
     .tenxer_hint(key::YANK.shown());
+const ADD_TO_SHELF: Row = row("add-to-shelf", "Add to shelf", IconName::PackagePlus)
+    .hint(key::ADD_TO_SHELF.shown())
+    .no_tenxer_hint();
 pub(crate) const DUPLICATE: Row = row("duplicate", "Duplicate", IconName::CopyPlus)
     .hint(key::DUPLICATE.shown())
     .no_tenxer_hint();
@@ -886,6 +907,7 @@ const ROWS: &[Row] = &[
     EXTRACT_TO,
     CUT,
     COPY,
+    ADD_TO_SHELF,
     DUPLICATE,
     RENAME,
     MOVE_TO,
@@ -925,6 +947,8 @@ pub(crate) struct EntryTarget<'a> {
     /// Whether the pane's folder can be trashed from and deleted from, where GIO says.
     pub(crate) can_trash: Option<bool>,
     pub(crate) can_delete: Option<bool>,
+    /// Whether the shelf would take any of the entries.
+    pub(crate) can_stage: bool,
     /// Whether this single entry is a restorable interrupted-operation leftover.
     pub(crate) restorable_leftover: bool,
     /// Whether the target folder can be pinned to the sidebar.
@@ -990,7 +1014,7 @@ fn target_entries<'a>(entries: &'a [FileEntry], fallback: &'a FileEntry) -> &'a 
     }
 }
 
-fn compact_path(location: &Location) -> String {
+pub(crate) fn compact_path(location: &Location) -> String {
     let Some(path) = location.native_path() else {
         return location.display_path();
     };
@@ -1093,6 +1117,17 @@ fn creation(target: &EntryTarget<'_>) -> Section {
     Section::new([NEW_FOLDER.item(target.typing), NEW_FILE.item(target.typing)])
 }
 
+fn transfer_rows(target: &EntryTarget<'_>, removable: bool) -> Section {
+    section(
+        &[
+            (MOVE_TO, removable),
+            (COPY_TO, true),
+            (ADD_TO_SHELF, target.can_stage),
+        ],
+        target.typing,
+    )
+}
+
 fn organize_rows(target: &EntryTarget<'_>) -> Section {
     let (entry, typing) = (target.entry, target.typing);
     let in_trash = target.in_trash();
@@ -1171,7 +1206,7 @@ fn single(target: &EntryTarget<'_>) -> MenuModel {
             ],
             typing,
         ))
-        .section(section(&[(MOVE_TO, removable), (COPY_TO, true)], typing))
+        .section(transfer_rows(target, removable))
         .section(section(&[(COMPRESS, target.can_compress())], typing))
         .section(organize_rows(target))
         .section(delete_rows(target))
@@ -1209,13 +1244,62 @@ fn several(target: &EntryTarget<'_>) -> MenuModel {
             &[(CUT, removable), (COPY, true), (DUPLICATE, true)],
             typing,
         ))
-        .section(section(&[(MOVE_TO, removable), (COPY_TO, true)], typing))
+        .section(transfer_rows(target, removable))
         .section(section(&[(COMPRESS, target.can_compress())], typing))
         .section(section(
             &[(COPY_PATHS, true), (COPY_NAMES, true), (PROPERTIES, true)],
             typing,
         ))
         .section(delete_rows(target))
+}
+
+fn disconnected_entry_menu(
+    entry: &FileEntry,
+    entries: &[FileEntry],
+    typing: Hints,
+    id: EntryId,
+) -> Opening {
+    let model = if entries.len() > 1 {
+        let heading = rust_i18n::t!("%{items} selected", items = count("items", entries.len()));
+        MenuModel::new()
+            .header_line(heading)
+            .header_line(summary(entries))
+            .section(section(&[(COPY_PATHS, true), (COPY_NAMES, true)], typing))
+    } else {
+        MenuModel::new()
+            .header_line(entry.display_name.clone())
+            .header_line(compact_path(&entry.location))
+            .section(section(&[(COPY_PATH, true), (COPY_NAME, true)], typing))
+    };
+    Opening {
+        name: entry.display_name.clone(),
+        target: MenuTarget::Entry(id),
+        model,
+        custom_slot: None,
+        provider_slot: 0,
+        provider_paths: None,
+        send_to_sources: None,
+        background: false,
+    }
+}
+
+fn disconnected_folder_menu(location: &Location, hidden_shown: bool, typing: Hints) -> Opening {
+    let hidden = if hidden_shown {
+        HIDE_HIDDEN
+    } else {
+        SHOW_HIDDEN
+    };
+    let model = MenuModel::new().section(Section::new([REFRESH.item(typing), hidden.item(typing)]));
+    Opening {
+        name: location.display_name(),
+        target: MenuTarget::Background,
+        model,
+        custom_slot: None,
+        provider_slot: 0,
+        provider_paths: None,
+        send_to_sources: None,
+        background: true,
+    }
 }
 
 /// The menu of the entry under the pointer, or of the selection it is part of.

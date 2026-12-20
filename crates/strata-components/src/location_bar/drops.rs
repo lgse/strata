@@ -14,7 +14,14 @@ pub(super) fn zone<S: 'static>(cx: &Ctx<'_, S>, index: usize, id: &str) -> DropZ
     let mut zone = DropZone::new(move |s: &mut S, dropped, tx: &mut Tx| {
         access(s).drag_ended();
         let id = drop_id.clone();
-        drop_emit(s, LocationIntent::DropInto { id, dropped }, tx);
+        drop_emit(
+            s,
+            LocationIntent::DropInto {
+                id,
+                dropped: Box::new(dropped),
+            },
+            tx,
+        );
     })
     .on_hover(move |s: &mut S, hover, _: &DropOffer, tx: &mut Tx| {
         access(s).drag_over(index, &hover_id, hover, delay, tx.clock());

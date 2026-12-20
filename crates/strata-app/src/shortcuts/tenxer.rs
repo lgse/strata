@@ -434,6 +434,12 @@ const TAB_IN_INLINE_RENAME: Shortcut = within(
     "Rename the next / previous item",
 );
 
+const TAKE_OUT_OF_SHELF: Shortcut = within(
+    "%{keys} on the shelf",
+    One(MOVE_TO_TRASH.shown()),
+    "Take the selected items off the shelf",
+);
+
 const TENXER_FILES: &[Shortcut] = &[
     row(
         Any(shown![YANK, YANK_CUT]),
@@ -448,6 +454,30 @@ const TENXER_FILES: &[Shortcut] = &[
         Any(shown![PASTE_REPLACE, PASTE]),
         "Paste; Replace is focused on conflicts",
     ),
+    row(
+        Chord(shown![SHELF, SHELF_ADD]),
+        "Add the selection, or the focused item, to the shelf",
+    ),
+    row(
+        Mixed(&[
+            Chord(shown![SHELF, SHELF_COPY_HERE]),
+            Chord(shown![SHELF, SHELF_MOVE_HERE]),
+        ]),
+        "Copy / move the shelf here",
+    ),
+    row(
+        Mixed(&[
+            Chord(shown![SHELF, SHELF_COPY_TO]),
+            Chord(shown![SHELF, SHELF_MOVE_TO]),
+        ]),
+        "Copy / move the shelf to a typed folder",
+    ),
+    row(
+        Mixed(&[Chord(shown![SHELF, SHELF_ENTER]), One(OPEN_SHELF.shown())]),
+        "Show the shelf and move to it",
+    ),
+    TAKE_OUT_OF_SHELF,
+    row(Chord(shown![SHELF, SHELF_EMPTY]), "Empty the shelf"),
     TRASH_AFTER_CONFIRMING,
     row(
         One(DELETE_PERMANENTLY.shown()),

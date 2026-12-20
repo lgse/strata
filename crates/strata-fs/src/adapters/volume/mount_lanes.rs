@@ -83,6 +83,7 @@ impl<T> Outcome for Result<T, glib::Error> {
                 gio::IOErrorEnum::NotFound,
                 gio::IOErrorEnum::NotDirectory,
                 gio::IOErrorEnum::PermissionDenied,
+                gio::IOErrorEnum::NotMounted,
             ]
             .into_iter()
             .any(|code| error.matches(code))
@@ -203,6 +204,15 @@ impl Lanes {
             .extract_if(|_, job| dropped.contains(&job.ticket))
             .map(|(_, job)| job)
             .collect()
+    }
+
+    fn drop_remote(&mut self, authority: &str) -> bool {
+        let key = LaneKey::Remote(authority.to_owned());
+        let had_stall = self.stalls.remove(&key).is_some();
+        let before = self.tickets.len();
+        self.tickets
+            .retain(|_, ticket| ticket.key != key && ticket.reaching.as_ref() != Some(&key));
+        had_stall || self.tickets.len() != before
     }
 
     fn key_for(&self, path: &Path, lexical: Option<u64>) -> LaneKey {
@@ -417,10 +427,14 @@ fn watch_after(delay: Duration) {
     }
 }
 
-fn watch_stalls() {
-    if !lanes().watch(Instant::now()) {
+pub fn drop_remote(authority: &str) {
+    if !lanes().drop_remote(authority) {
         return;
     }
+    notify_followers();
+}
+
+fn notify_followers() {
     let followers: Vec<Rc<dyn Fn()>> = FOLLOWERS.with(|followers| {
         followers
             .borrow()
@@ -431,6 +445,13 @@ fn watch_stalls() {
     for notify in followers {
         notify();
     }
+}
+
+fn watch_stalls() {
+    if !lanes().watch(Instant::now()) {
+        return;
+    }
+    notify_followers();
 }
 
 fn lanes() -> MutexGuard<'static, Lanes> {
@@ -602,7 +623,7 @@ pub fn run<T: Send + 'static>(
     Box::pin(async move { worker.await.map_err(|_| Unanswered::Failed) })
 }
 
-pub(crate) fn authority(uri: &str) -> String {
+pub fn authority(uri: &str) -> String {
     if let Some(device) = crate::model::BracketedDeviceUri::parse(uri) {
         return format!(
             "{}://@{}:-1",

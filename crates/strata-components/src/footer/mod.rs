@@ -10,6 +10,7 @@ mod tests;
 
 pub use bar::{
     BUTTON_CHECKED_ALPHA, BUTTON_HOVER_ALPHA, BUTTON_RADIUS, BUTTON_RING, Footer, FooterLabels,
+    SortIndicator,
 };
 pub use count::{
     Count, CountWords, DETAILED_SELECTION, FilterCounts, ListWords, Listing, Plural, Selected,

@@ -8,7 +8,7 @@ use strata_components::{
     collection::element::RowMarks,
     contract::{
         Dnd as Binder, EntryId,
-        dnd::{DragPayload, DragSource, DropActions},
+        dnd::{DragPayload, DragSource, DropActions, DropOffer},
     },
     sidebar::PinVerdict,
     tabs::TabOpen,
@@ -128,6 +128,32 @@ pub(crate) fn local_pin_folders(app: &App) -> Option<&[(Location, String)]> {
 
 pub(super) fn drag_sources(app: &App) -> Option<&[Location]> {
     app.dnd.out.as_ref().map(|out| out.sources.as_slice())
+}
+
+/// Whether files are being dragged from this window.
+pub(crate) fn dragging_files(app: &App) -> bool {
+    let out = app.dnd.out.as_ref();
+    out.is_some_and(|out| !out.sidebar_row && out.archive.is_none())
+}
+
+/// Whether a drag over this window may be taken as a reference to files: no dialog is open, and
+/// it is not a sidebar row's or an archive member's.
+pub(crate) fn refers_to_files(app: &App) -> bool {
+    !shell::modal_open(app) && !is_sidebar_drag(app) && archive_drag(app).is_none()
+}
+
+/// The files a hovering drag carries, as far as is known before the drop: this window's own
+/// drag, or the URIs another process lets be read.
+pub(crate) fn hovering_locations(app: &App, offer: &DropOffer) -> Option<Vec<Location>> {
+    match drag_sources(app) {
+        Some(sources) => Some(sources.to_vec()),
+        None => offer.uris.as_deref().and_then(locations_from_uris),
+    }
+}
+
+/// Whether `offer` carries a list of URIs.
+pub(crate) fn offers_uris(offer: &DropOffer) -> bool {
+    offer.mime_types.iter().any(|mime| mime == "text/uri-list")
 }
 
 pub(crate) fn binder(app: &App) -> Binder<App> {
@@ -253,6 +279,9 @@ fn build_entries_payload(app: &App, entries: &[FileEntry]) -> Option<(DragPayloa
 }
 
 pub(crate) fn begin_entries(app: &mut App, entries: Vec<FileEntry>, scale: f32, tx: &mut Tx) {
+    if crate::remote_status::out_of_reach(app, None, &entries) {
+        return;
+    }
     let Some((payload, active)) = build_entries_payload(app, &entries) else {
         return;
     };

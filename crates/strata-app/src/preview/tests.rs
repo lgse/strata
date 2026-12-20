@@ -89,6 +89,7 @@ mod media_promotion;
 mod media_tenxer;
 mod model;
 mod pdf;
+mod plugins;
 mod provider;
 mod relative_date;
 mod route;
@@ -208,12 +209,16 @@ fn element_center(h: &mut Offscreen, k: &str) -> (f32, f32) {
     (x + w * 0.5, y + hh * 0.5)
 }
 fn click_at(h: &mut Offscreen, x: f32, y: f32) {
+    click_while_playing(h, x, y);
+    while h.turn() {}
+}
+/// Does not wait for the window to go quiet, which a playing clip may never let it do.
+fn click_while_playing(h: &mut Offscreen, x: f32, y: f32) {
     let rt = h.runtime();
     rt.pointer_move(x, y);
     rt.pointer_down(x, y);
     h.turn();
     h.runtime().pointer_up(x, y);
-    while h.turn() {}
 }
 fn click_key(h: &mut Offscreen, k: &str) {
     let (x, y) = element_center(h, k);
@@ -573,16 +578,20 @@ fn run_doc_sheet_and_image(mut h: Offscreen) {
         Some((800, 67))
     );
     show_rasterized(&mut h, "image/png", bytes, src);
+    let cap = find_el(&mut h, "preview-image-dimensions").text;
     let tree = h.runtime().accessibility_tree();
     let a11y = tree
         .nodes
         .iter()
         .find(|(_, n)| {
-            n.role() == rune::accesskit::Role::Image
+            n.role() == rune::rune_a11y::Role::Image
                 && n.author_id() == Some("preview-image-picture")
         })
         .and_then(|(_, n)| n.description().map(str::to_owned));
-    assert_eq!(a11y.as_deref(), Some("2400 × 200"));
+    assert_eq!(
+        (cap.as_deref(), a11y.as_deref()),
+        (Some("2400 × 200"), Some("2400 × 200"))
+    );
 
     focus_view(&mut h);
     key(&mut h, Key::Right);

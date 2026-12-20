@@ -248,7 +248,7 @@ fn capture_refusal_russian_layout_structural_aliases_and_reopen_lifecycle() {
             click(&mut host, &RowKeys::of(Map::Tenxer, RENAME).add);
             assert!(host.runtime().accessibility_action(
                 "settings-close",
-                rune::accesskit::Action::Click,
+                rune::rune_a11y::Action::Click,
                 None
             ));
             idle(&mut host);

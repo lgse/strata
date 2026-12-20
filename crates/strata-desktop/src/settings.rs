@@ -32,6 +32,7 @@ mod keymap_edits;
 mod keymap_resolve;
 mod list_columns;
 mod persistence;
+pub mod plugins;
 pub mod save_notice;
 mod saving;
 mod scrollbar_hover_width;
@@ -77,6 +78,11 @@ pub use persistence::read_preferences;
 pub use persistence::{
     RETIRED_SETTINGS, SettingKey, lock_saves, merged_settings, parse_preferences,
     read_loaded_preferences, read_state_file, record_changes, salvage_preferences, settings_path,
+};
+pub use plugins::{
+    PluginStoredConfig, PluginsConfig, bundled_plugins_dirs, load_plugins_config,
+    parse_plugins_config, plugins_config_path, plugins_dir, queue_save_plugins_config,
+    save_plugins_config,
 };
 pub use saving::{
     Commit, ExternalReload, FinishedSave, PendingSave, RunePreferences, SaveOutcome, SaveProblem,
@@ -252,6 +258,9 @@ pub struct Preferences {
     /// The sections the user made, in the order the sidebar lists them under PINNED.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sidebar_sections: Vec<SidebarSection>,
+    /// Sidebar names keyed by bookmark URI. The shared bookmark keeps its own label.
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub pin_aliases: HashMap<String, String>,
     #[serde(default)]
     pub sidebar_compact: bool,
     #[serde(default)]
@@ -349,6 +358,8 @@ pub struct Preferences {
     pub list_hidden_columns: Vec<ListColumnId>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub list_shown_columns: Vec<ListColumnId>,
+    #[serde(default = "default_enabled")]
+    pub plugins_enabled: bool,
     #[serde(default, skip_serializing_if = "KeymapOverrides::is_empty")]
     pub keymap: KeymapOverrides,
 }

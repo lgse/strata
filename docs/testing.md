@@ -463,7 +463,7 @@ The `qa-scenarios` skill beside it covers writing, running, and debugging scenar
 ### Accessible names are product surface
 
 The runner locates entries and controls directly through Strata's native Rune
-AccessKit tree (with roles mapped to AT-SPI names and open submenus nested under
+accessibility tree (with roles mapped to AT-SPI names and open submenus nested under
 their owning menu item). Those accessible names and roles exist for screen
 readers first: entry rows carry their name and `Folder`/`File` description
 (along with Columns size/count badges, subfolder filter paths, and file-provider
@@ -522,7 +522,7 @@ logs, fixture listing, final snapshot, and result.
 `STRATA_QA_KEEP_ARTIFACTS=1`, and `<name>.png` for `{"screenshot":"<name>.png"}`
 steps) by sending `{"snap": ...}` on **both** hosts:
 
-- **Offscreen host:** lazily initializes a headless Vulkan/wgpu renderer
+- **Offscreen host:** lazily initializes a headless Vulkan renderer
   (`crates/strata-app/src/host/offscreen/snap.rs`) on the first `snap` request,
   so scenarios that take no screenshot pay zero GPU startup cost.
 - **Session host:** captures the headless `sway` output via
@@ -633,7 +633,7 @@ strata --rune [DIRECTORY|--plain] [--no-wait-ready] [--wait-ready-ms MS] [--] <r
 
 It is compiled behind the non-default `rune-tooling` Cargo feature (which turns
 on `rune/tooling` and `rune/keys-overlay` with zero extra third-party crates)
-and is also enabled automatically in debug `qa` builds so `./scripts/rune-tool.sh`
+and in debug `qa` builds via `rune/devtools`, so `./scripts/rune-tool.sh`
 reuses `./scripts/qa.sh`'s debug build cache with no extra `rune` recompilation.
 Release binaries exclude both `--qa` and `--rune`; `.github/workflows/release.yml`
 fails the release build if `"usage: strata --rune"` appears in the binary.
@@ -679,6 +679,20 @@ them concurrently.
 ./scripts/rune-tool.sh -- --script target/rune-tool/scroll.json --trace target/rune-tool/motion.jsonl --fps 60
 ./scripts/rune-tool.sh -- --help
 ```
+
+To compare the CPU painter and software Vulkan, capture a fixed frame:
+
+```bash
+./scripts/rune-tool.sh --pref browser_mode=list --env RUNE_GPU_LOG=1 -- \
+  --cpu-boot target/rune-tool/fixed-list --snap target/rune-tool/fixed-list.png \
+  --size 1200x760 --scale 1 --theme light --at 0.20
+```
+
+Rune writes `cpu.png`, `gpu.png`, and frame timings in the `--cpu-boot` directory.
+Omit `--settle` here: the compositor can process folder metadata between the two
+captures. For separate headless runs, omit `--cpu-boot` and pass
+`--env RUNE_CPU_FIRST=only` or `--env RUNE_CPU_FIRST=off` before `--`. The CPU path
+paints the UI without the decorative `rune-fx` effects.
 
 | Option | Effect |
 | --- | --- |
@@ -755,6 +769,13 @@ start a compositor session.
 | `STRATA_SWAY_DEBUG=1` | Enables `sway` debug logging in `sway.log` |
 | `STRATA_TEST_PEER` | Overrides path to `strata-test-peer` |
 | `STRATA_TEST_NAUTILUS=1` | Opts into best-effort Nautilus drag/clipboard interop tests in `x2`/`x3` |
+
+To exercise CPU fallback in real windows, use a nonexistent Vulkan driver manifest
+for the clients and run sway with Pixman in the private session:
+
+```bash
+STRATA_VK_ICD=/nonexistent/strata-no-vulkan.json STRATA_WLR_RENDERER=pixman mise run test-platform window::
+```
 
 `strata-test-peer` (`crates/strata-platform/tests/support/strata-test-peer/`) acts
 as the second Wayland/X11 client for clipboard, INCR transfer, Wayland/XDND drag

@@ -42,11 +42,14 @@ fn scroll_offset(h: &Offscreen) -> f32 {
         _ => panic!("scrollable"),
     }
 }
-fn wait_doc(h: &mut Offscreen) {
-    wait_until(
-        h,
-        |h| matches!(&h.app().preview.viewer, Viewer::Document(d) if d.is_rendered_document_for_test()),
-    );
+/// The previous document stays shown until the next one loads, so this waits for its text.
+fn wait_doc(h: &mut Offscreen, text: &str) {
+    wait_until(h, |h| {
+        matches!(&h.app().preview.viewer, Viewer::Document(d) if d.is_rendered_document_for_test())
+            && h.elements()
+                .iter()
+                .any(|e| !e.exiting && e.text.as_deref().is_some_and(|t| t.contains(text)))
+    });
 }
 fn mount_pdf(h: &mut Offscreen, pages: &Recorded, text: &str) {
     install(h, pages);
@@ -207,7 +210,7 @@ fn run_text_menus_and_find(mut h: Offscreen) {
     focus_view(&mut h);
     select(&mut h, &Location::local(dir.path().join("notes.md")));
     space(&mut h);
-    wait_doc(&mut h);
+    wait_doc(&mut h, "First paragraph");
     let (dx, dy) = element_center(&mut h, document::DOCUMENT_KEY);
     select_all_copy_menu(&mut h, dx, dy);
     let all = clip(&mem).unwrap_or_default();
@@ -258,7 +261,7 @@ fn run_text_menus_and_find(mut h: Offscreen) {
     );
 
     select(&mut h, &Location::local(dir.path().join("split.md")));
-    wait_doc(&mut h);
+    wait_doc(&mut h, "word word");
     assert!(doc(h.app()).document().units.len() >= 3);
     focus_view(&mut h);
     key(&mut h, Key::Right);
@@ -364,7 +367,7 @@ hosted_test!(
     run_scroll_and_handoff
 );
 fn run_scroll_and_handoff(mut h: Offscreen) {
-    use rune::accesskit::{Action as AkAction, Orientation as AkOrientation, Role as AkRole};
+    use rune::rune_a11y::{Action as AkAction, Orientation as AkOrientation, Role as AkRole};
     let long_code: String = (0..250).map(|i| format!("let line_{i} = {i};\n")).collect();
     let long_md: String = (0..120)
         .map(|i| format!("## Section {i}\n\nParagraph {i}.\n\n"))
@@ -412,10 +415,10 @@ fn run_scroll_and_handoff(mut h: Offscreen) {
     wait_for_code_preview(&mut h);
     check_bar(&mut h, "preview-code-position", "Line 1 of 250");
     select(&mut h, &Location::local(dir.path().join("long.md")));
-    wait_doc(&mut h);
+    wait_doc(&mut h, "Paragraph 0");
     check_bar(&mut h, "preview-document-position", "0%");
     select(&mut h, &Location::local(dir.path().join("short.md")));
-    wait_doc(&mut h);
+    wait_doc(&mut h, "Fits.");
     wait_until(&mut h, |h| !has_bar(h));
 
     upd(&mut h, |a, _| {
@@ -438,7 +441,7 @@ fn run_scroll_and_handoff(mut h: Offscreen) {
     assert_eq!(focused_key(&h).as_deref(), Some(crate::columns::VIEW));
 
     select(&mut h, &Location::local(dir.path().join("long.md")));
-    wait_doc(&mut h);
+    wait_doc(&mut h, "Paragraph 0");
     focus_view(&mut h);
     assert_monotonic(&mut h, Key::Right, document::DOCUMENT_KEY);
     assert_scroll_cycle(&mut h, document::DOCUMENT_KEY, false);
