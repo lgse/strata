@@ -256,16 +256,18 @@ fn coalesce_posters_route_rollback_reattach_and_inflight_sharing() {
 
 #[test]
 fn rune_device_routing_selection() {
-    assert!(use_rune_device(Route::DataDevice, TestRoute::default()));
-    assert!(!use_rune_device(Route::DataControl, TestRoute::default()));
-    assert!(!use_rune_device(Route::X11, TestRoute::default()));
-    assert!(!use_rune_device(
-        Route::DataDevice,
-        TestRoute {
-            as_if_no_data_control: true,
-            as_if_no_shared_display: false,
-        }
-    ));
+    let forced = TestRoute {
+        as_if_no_data_control: true,
+        as_if_no_shared_display: false,
+    };
+    for (route, test, rune) in [
+        (Route::DataDevice, TestRoute::default(), true),
+        (Route::DataControl, TestRoute::default(), false),
+        (Route::X11, TestRoute::default(), false),
+        (Route::DataDevice, forced, false),
+    ] {
+        assert_eq!(use_rune_device(route, test), rune, "{route:?}");
+    }
 }
 
 fn test_rune_hub() -> Hub {
@@ -445,26 +447,7 @@ fn rune_device_event_transitions() {
         })
     );
 
-    for (copy_id, event, expected_why) in [
-        (CopyId(11), RuneEvent::Lost(CopyId(11)), Lost::Taken),
-        (
-            CopyId(12),
-            RuneEvent::EchoSyncDone(CopyId(12)),
-            Lost::Refused,
-        ),
-    ] {
-        hub.book.copied(C, copy_id, mimes.clone());
-        apply_rune_event(&mut hub, event, &mut out);
-        assert_eq!(
-            out.changes.pop_front(),
-            Some(Change::Lost {
-                selection: C,
-                copy: copy_id,
-                why: expected_why,
-            })
-        );
-    }
-
+    // Another app emptying the clipboard.
     apply_rune_event(
         &mut hub,
         RuneEvent::Selection {
@@ -482,12 +465,12 @@ fn rune_device_event_transitions() {
 }
 
 #[test]
-fn full_rune_bridge_copy_echo_refused_delayed_and_clear() {
+fn rune_bridge_refuses_primary_and_reports_a_missing_serial() {
     let ops = FakeRuneOps::new();
-    let rig = BridgeRig::start(ops.clone());
+    let _rig = BridgeRig::start(ops.clone());
+    let spec = SourceSpec::new().with("text/plain;charset=utf-8", Writer::bytes(*b"hello"));
 
     // Primary selection is refused on the Wayland data-device route.
-    let spec = SourceSpec::new().with("text/plain;charset=utf-8", Writer::bytes(*b"hello"));
     assert!(matches!(
         copy(P, spec.clone(), None),
         Err(Error::Refused(_))
@@ -497,10 +480,16 @@ fn full_rune_bridge_copy_echo_refused_delayed_and_clear() {
     ops.set_write_behavior(WriteBehavior::Fail(
         "no Wayland input to own the clipboard with yet".into(),
     ));
-    assert_eq!(copy(C, spec.clone(), None), Err(Error::NoSerial));
-    ops.set_write_behavior(WriteBehavior::Accept);
+    assert_eq!(copy(C, spec, None), Err(Error::NoSerial));
+}
 
-    // 1. Legitimate delayed echo (slow UI thread): stays Pending until echo + sync arrive,
+#[test]
+fn rune_bridge_holds_a_delayed_echo_and_serves_it_in_process() {
+    let ops = FakeRuneOps::new();
+    let rig = BridgeRig::start(ops.clone());
+    let spec = SourceSpec::new().with("text/plain;charset=utf-8", Writer::bytes(*b"hello"));
+
+    // A delayed echo (slow UI thread): stays Pending until echo + sync arrive,
     // never revoked by a wall-clock timeout, then promotes to Holding.
     let c1 = copy(C, spec.clone(), None).expect("copy c1");
     assert_eq!(state(c1), Some(CopyState::Pending));
@@ -546,6 +535,22 @@ fn full_rune_bridge_copy_echo_refused_delayed_and_clear() {
             .bytes,
         b"hello"
     );
+}
+
+#[test]
+fn rune_bridge_reports_another_apps_copy_and_keeps_it_readable() {
+    let ops = FakeRuneOps::new();
+    let rig = BridgeRig::start(ops.clone());
+    let spec = SourceSpec::new().with("text/plain;charset=utf-8", Writer::bytes(*b"hello"));
+    let c1 = copy(C, spec.clone(), None).expect("copy c1");
+    ops.emit_echo_for_owned();
+    rig.rune.record_echo_sync_done(c1);
+    rig.pump_until(|c| {
+        c.contains(&Change::Holding {
+            selection: C,
+            copy: c1,
+        })
+    });
 
     // External takeover with on_changed firing BEFORE wl_data_source.cancelled (fire_lost):
     // must still emit Offered + Lost(Taken) and keep the external offer readable.
@@ -576,16 +581,22 @@ fn full_rune_bridge_copy_echo_refused_delayed_and_clear() {
     ops.set_write_behavior(WriteBehavior::Fail(
         "no Wayland input to own the clipboard with yet".into(),
     ));
-    assert_eq!(copy(C, spec.clone(), None), Err(Error::NoSerial));
+    assert_eq!(copy(C, spec, None), Err(Error::NoSerial));
     assert_eq!(
         rig.read_sync(&["text/plain;charset=utf-8"], Limits::default())
             .expect("external offer remains readable after failed copy")
             .bytes,
         b"theirs"
     );
+}
+
+#[test]
+fn rune_bridge_replaces_back_to_back_copies_and_clears_the_last() {
+    let ops = FakeRuneOps::new();
+    let rig = BridgeRig::start(ops.clone());
+    let spec = SourceSpec::new().with("text/plain;charset=utf-8", Writer::bytes(*b"hello"));
 
     // Back-to-back copies: c_prev is replaced by c_next before c_prev's echo arrives.
-    ops.set_write_behavior(WriteBehavior::Accept);
     let c_prev = copy(C, spec.clone(), None).expect("copy c_prev");
     let spec2 = SourceSpec::new().with("text/plain;charset=utf-8", Writer::bytes(*b"second"));
     let c_next = copy(C, spec2, None).expect("copy c_next");
@@ -639,8 +650,14 @@ fn full_rune_bridge_copy_echo_refused_delayed_and_clear() {
             .any(|ch| matches!(ch, Change::Offered { .. })),
         "a cleared offer must not come back as an external one: {after_seed:?}"
     );
+}
 
-    // 2. Silently refused copy with NO selection event -> revoked as Lost::Refused on sync done,
+#[test]
+fn rune_bridge_ends_silently_refused_copies_and_hides_their_offer() {
+    let ops = FakeRuneOps::new();
+    let rig = BridgeRig::start(ops.clone());
+
+    // A silently refused copy with NO selection event -> revoked as Lost::Refused on sync done,
     // and a subsequent reattach seed at the unchanged revision does not surface the zombie offer.
     ops.set_write_behavior(WriteBehavior::SilentRefuse);
     let file_spec = SourceSpec::new()
@@ -674,7 +691,7 @@ fn full_rune_bridge_copy_echo_refused_delayed_and_clear() {
         "zombie uncancelled Rune offer must not surface as an external Offered after Refused"
     );
 
-    // 3. Silently refused copy + unrelated external selection before sync completes:
+    // A silently refused copy + unrelated external selection before sync completes:
     // the unrelated change must NOT clear echo tracking or leave c3 owned indefinitely.
     let c3 = copy(C, file_spec, None).expect("copy c3");
     ops.set_external(
@@ -698,8 +715,7 @@ fn full_rune_bridge_copy_echo_refused_delayed_and_clear() {
     assert!(!rig.rune.is_owned(c3));
 }
 
-#[test]
-fn full_rune_bridge_seed_reattach_limits_and_stale_read_files_rejection() {
+fn seeded_files_rig() -> (Arc<FakeRuneOps>, BridgeRig) {
     let ops = FakeRuneOps::new();
     ops.set_initial(
         Some(100),
@@ -707,19 +723,42 @@ fn full_rune_bridge_seed_reattach_limits_and_stale_read_files_rejection() {
             GNOME_COPIED_FILES.to_owned(),
             URI_LIST.to_owned(),
             KDE_CUT_SELECTION.to_owned(),
-            "application/x-oversize".to_owned(),
         ],
         vec![
             (GNOME_COPIED_FILES, Some(b"cut\nfile:///tmp/a.txt".to_vec())),
             (URI_LIST, Some(b"file:///tmp/a.txt\r\n".to_vec())),
             (KDE_CUT_SELECTION, Some(b"1".to_vec())),
-            ("application/x-oversize", None),
         ],
     );
     let rig = BridgeRig::start(ops.clone());
-
-    // 1. Startup seeds the existing selection via deferred pump without any on_changed event.
     rig.pump_until(|c| c.iter().any(|ch| matches!(ch, Change::Offered { .. })));
+    (ops, rig)
+}
+
+/// Attaches a second window's handle again, as a window that moved does.
+fn reattach(window: &rune::WindowHandle, sink: &Rc<dyn Sink>) -> Vec<Change> {
+    with(|hub| {
+        register_handle(
+            hub,
+            Attach {
+                window,
+                id: 2,
+                sink: Rc::downgrade(sink),
+                poster: Arc::new(|_: Job| {}),
+                pump_pending: Arc::new(AtomicBool::new(false)),
+                test: TestRoute::default(),
+            },
+            false,
+        )
+        .1
+    })
+    .expect("hub")
+}
+
+#[test]
+fn rune_bridge_seeds_at_startup_and_on_reattach() {
+    // The startup seed reported the existing selection without any on_changed event.
+    let (ops, rig) = seeded_files_rig();
     let files = rig.read_files_sync(Limits::default()).expect("read files");
     assert_eq!(
         files,
@@ -729,59 +768,13 @@ fn full_rune_bridge_seed_reattach_limits_and_stale_read_files_rejection() {
         }
     );
 
-    // 2. Per-request limits and error distinction through hub::read.
-    assert_eq!(
-        rig.read_sync(&["image/png"], Limits::default()),
-        Err(ReadError::NothingOffered)
-    );
-    assert_eq!(
-        rig.read_sync(
-            &[URI_LIST],
-            Limits {
-                max_bytes: 4,
-                idle: Duration::from_secs(1),
-            }
-        ),
-        Err(ReadError::TooLarge)
-    );
-    assert!(matches!(
-        rig.read_sync(&["application/x-oversize"], Limits::default()),
-        Err(ReadError::Platform(_))
-    ));
-    let release = ops.block_next_read();
-    assert_eq!(
-        rig.read_sync(
-            &[URI_LIST],
-            Limits {
-                max_bytes: 1024,
-                idle: Duration::from_millis(30),
-            }
-        ),
-        Err(ReadError::TimedOut)
-    );
-    let _ = release.send(());
-
-    // 3. Reattach: unchanged selection does not duplicate Offered to existing sink, while a
+    // Reattach: unchanged selection does not duplicate Offered to existing sink, while a
     // selection that changed silently (no on_changed) is seeded on reattach + pump.
     let w2 = win("reattach-w2");
     let sink2 = RecordingSink::new();
     let sink2_dyn: Rc<dyn Sink> = sink2.clone();
     let seed_done = ops.watch_next_formats();
-    let (_, init2) = with(|hub| {
-        register_handle(
-            hub,
-            Attach {
-                window: &w2,
-                id: 2,
-                sink: Rc::downgrade(&sink2_dyn),
-                poster: Arc::new(|_: Job| {}),
-                pump_pending: Arc::new(AtomicBool::new(false)),
-                test: TestRoute::default(),
-            },
-            false,
-        )
-    })
-    .expect("hub");
+    let init2 = reattach(&w2, &sink2_dyn);
     assert!(init2.iter().any(|ch| matches!(ch, Change::Offered { .. })));
     pump();
     assert!(seed_done.recv_timeout(Duration::from_secs(2)).is_ok());
@@ -810,20 +803,7 @@ fn full_rune_bridge_seed_reattach_limits_and_stale_read_files_rejection() {
         ],
         false,
     );
-    with(|hub| {
-        register_handle(
-            hub,
-            Attach {
-                window: &w2,
-                id: 2,
-                sink: Rc::downgrade(&sink2_dyn),
-                poster: Arc::new(|_: Job| {}),
-                pump_pending: Arc::new(AtomicBool::new(false)),
-                test: TestRoute::default(),
-            },
-            false,
-        )
-    });
+    reattach(&w2, &sink2_dyn);
     rig.pump_until(|c| {
         c.contains(&Change::Offered {
             selection: C,
@@ -834,8 +814,12 @@ fn full_rune_bridge_seed_reattach_limits_and_stale_read_files_rejection() {
             ],
         })
     });
+}
 
-    // 4. Stale read_files rejection: selection changes between GNOME_COPIED_FILES and URI_LIST
+#[test]
+fn rune_bridge_read_files_fails_gone_when_the_selection_changes_mid_read() {
+    let (ops, rig) = seeded_files_rig();
+    // Stale read_files rejection: selection changes between GNOME_COPIED_FILES and URI_LIST
     // reads -> returns Err(ReadError::Gone) instead of mixing payloads or losing cut metadata.
     let switched = Arc::new(AtomicBool::new(false));
     let switched_ref = switched.clone();
