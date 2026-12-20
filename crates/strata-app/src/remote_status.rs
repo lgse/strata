@@ -1,10 +1,6 @@
 // SPDX-License-Identifier: MIT
-//! Process-wide error/disconnected state for remote network mounts.
-//!
-//! Tracks remote roots whose mount dropped unexpectedly or failed to connect so
-//! pinned sidebar entries and matching entries in `network:///` can wear a
-//! corner danger chip, and clears them automatically on reconnect or explicit
-//! user disconnect.
+//! Remote mounts that dropped or failed to connect, shared by every window so pins and
+//! `network:///` entries can show it until the share reconnects or the user disconnects it.
 
 use std::{
     cell::RefCell,
@@ -23,8 +19,8 @@ use strata_fs::{
 
 use crate::{App, shell, sidebar};
 
-/// How long after an intentional sidebar Disconnect completes that trailing
-/// `mount-removed` / `ColumnDisconnected` notifications are suppressed.
+/// Trailing `mount-removed` and `ColumnDisconnected` notifications after a sidebar Disconnect
+/// finishes are ignored for this long.
 const INTENTIONAL_DISCONNECT_WINDOW: Duration = Duration::from_secs(5);
 
 #[derive(Default)]
@@ -40,7 +36,6 @@ thread_local! {
     static STATE: RefCell<State> = RefCell::default();
 }
 
-/// Monotonically advancing counter bumped whenever the errored remote root set changes.
 pub(crate) fn revision() -> u64 {
     STATE.with(|cell| cell.borrow().revision)
 }
@@ -70,7 +65,6 @@ fn is_intentional_disconnect(state: &mut State, root: &Location) -> bool {
             .any(|(planned, _)| root.is_within(planned))
 }
 
-/// Starts listening to process-wide GVfs remote mount events if not already listening.
 pub(crate) fn ensure_watching() {
     STATE.with(|cell| {
         let mut state = cell.borrow_mut();
@@ -104,7 +98,6 @@ fn handle_mount_event(event: RemoteMountEvent) {
     }
 }
 
-/// Records that the remote mount enclosing `location` dropped or failed to connect.
 pub(crate) fn mark_error(location: &Location) {
     let Some(root) = normalized_root(location) else {
         return;
@@ -125,7 +118,6 @@ pub(crate) fn mark_error(location: &Location) {
     }
 }
 
-/// Clears any recorded error state for the remote mount enclosing `location`.
 pub(crate) fn clear_error(location: &Location) {
     let Some(root) = normalized_root(location) else {
         return;
@@ -145,7 +137,6 @@ pub(crate) fn clear_error(location: &Location) {
     }
 }
 
-/// Notes that the user explicitly initiated Disconnect on `root` from the sidebar.
 pub(crate) fn begin_intentional_disconnect(root: &Location) {
     let Some(normalized) = normalized_root(root) else {
         return;
@@ -156,7 +147,6 @@ pub(crate) fn begin_intentional_disconnect(root: &Location) {
     clear_error(root);
 }
 
-/// Completes an intentional Disconnect guard, keeping a short grace window after unmount succeeds.
 pub(crate) fn finish_intentional_disconnect(root: &Location, failed_still_mounted: bool) {
     let Some(normalized) = normalized_root(root) else {
         return;
@@ -178,7 +168,6 @@ pub(crate) fn finish_intentional_disconnect(root: &Location, failed_still_mounte
     });
 }
 
-/// Clears any recent intentional-disconnect grace entry when the user explicitly retries mounting.
 pub(crate) fn clear_intentional_disconnect(location: &Location) {
     let Some(normalized) = normalized_root(location) else {
         return;
@@ -190,7 +179,6 @@ pub(crate) fn clear_intentional_disconnect(location: &Location) {
     });
 }
 
-/// Whether `location` belongs to a remote mount currently in an errored/disconnected state.
 pub(crate) fn is_errored(location: &Location) -> bool {
     if !is_network_share(location) {
         return false;
@@ -203,7 +191,6 @@ pub(crate) fn is_errored(location: &Location) -> bool {
     })
 }
 
-/// Whether `location` is disconnected in `app`'s browser or in the process-wide remote error table.
 pub(crate) fn is_location_disconnected(app: &App, location: &Location) -> bool {
     if is_errored(location) {
         return true;
@@ -213,14 +200,12 @@ pub(crate) fn is_location_disconnected(app: &App, location: &Location) -> bool {
         .any(|(depth, open)| app.browser.column_disconnected(depth) && location.is_within(&open))
 }
 
-/// Whether any entry in `entries` belongs to a disconnected folder or errored remote mount.
 pub(crate) fn any_entry_disconnected(app: &App, entries: &[strata_core::model::FileEntry]) -> bool {
     entries
         .iter()
         .any(|entry| is_location_disconnected(app, &entry.location))
 }
 
-/// Applies disconnected-column dimming and Network-screen error-chip marks to `marks`.
 pub(crate) fn with_marks(app: &App, depth: usize, id: EntryId, mut marks: RowMarks) -> RowMarks {
     if app.browser.column_disconnected(depth) {
         marks.disconnected = true;
@@ -231,12 +216,10 @@ pub(crate) fn with_marks(app: &App, depth: usize, id: EntryId, mut marks: RowMar
     marks
 }
 
-/// Returns the localized accessible state description when `id` in `network:///` is errored.
 pub(crate) fn network_entry_description(app: &App, depth: usize, id: EntryId) -> Option<String> {
     is_network_entry_errored(app, depth, id).then(|| strata_core::i18n::tr("Disconnected"))
 }
 
-/// Returns the localized accessible state description for `id` in any open `network:///` column.
 pub(crate) fn network_entry_description_by_id(app: &App, id: EntryId) -> Option<String> {
     (0..)
         .map_while(|depth| app.browser.location_at(depth).map(|loc| (depth, loc)))

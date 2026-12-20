@@ -313,8 +313,7 @@ pub(crate) fn report_disconnected(app: &mut App) {
     );
 }
 
-/// Retries a disconnected remote column by attempting to remount its enclosing volume.
-/// Returns `true` when a remount attempt was started.
+/// Whether a remount of the column's share was started.
 pub(crate) fn retry_disconnected(app: &mut App, depth: usize) -> bool {
     if !app.browser.column_disconnected(depth) {
         return false;

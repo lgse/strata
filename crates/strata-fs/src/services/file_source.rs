@@ -503,7 +503,6 @@ pub enum Watching {
 pub const NETWORK_SHARE_SCHEMES: &[&str] =
     &["smb", "sftp", "ftp", "ftps", "dav", "davs", "afp", "nfs"];
 
-/// Whether `location` is a GVfs network share URI (`sftp://`, `smb://`, etc.).
 pub fn is_network_share(location: &Location) -> bool {
     location.uri_value().is_some_and(|uri| {
         glib::Uri::parse_scheme(uri).is_some_and(|scheme| {
@@ -514,11 +513,8 @@ pub fn is_network_share(location: &Location) -> bool {
     })
 }
 
-/// Normalizes a network-share location to its enclosing mount root URI.
-///
-/// For `smb://host/share/sub` and `afp://host/volume/sub`, keeps the first path segment
-/// (`smb://host/share/`, `afp://host/volume/`); for other network schemes
-/// (`sftp://`, `ftp://`, `dav://`, …), normalizes to the root (`/`).
+/// SMB and AFP mount one share or volume at a time (`smb://host/share/`); the other network
+/// schemes mount the host root.
 pub fn remote_mount_root(location: &Location) -> Option<Location> {
     if !is_network_share(location) {
         return None;

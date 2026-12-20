@@ -146,7 +146,6 @@ impl Browser {
         }
     }
 
-    /// Clears disconnected state on `depth` and reloads it, preserving any existing entries.
     pub fn recover_disconnected_column(self: &Rc<Self>, depth: usize) -> bool {
         if !self.column_disconnected(depth) {
             return false;

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! Process-wide GVfs remote mount removal/addition notifications for browsers and remote loads.
+//! GVfs network mounts coming and going, for browsers and remote loads.
 
 use std::{
     cell::RefCell,
@@ -75,7 +75,6 @@ pub(crate) fn emit(event: RemoteMountEvent) {
     }
 }
 
-/// Subscribes to GVfs remote mount additions and removals until the returned handle drops.
 pub fn follow(notify: Rc<dyn Fn(RemoteMountEvent)>) -> LoadHandle {
     ensure_volume_monitor();
     WATCH.with(|watch| {
@@ -88,7 +87,6 @@ pub fn follow(notify: Rc<dyn Fn(RemoteMountEvent)>) -> LoadHandle {
     LoadHandle::new(move || drop(notify))
 }
 
-/// Whether `VolumeMonitor` currently reports an active mount enclosing `location`.
 pub(crate) fn location_mount_present(location: &Location) -> bool {
     if cfg!(test) || !is_network_share(location) {
         return true;
