@@ -203,6 +203,11 @@ fn detection_long_line_crlf_and_random_queued_edits() {
         (None, None, "<?xml version=\"1.0\"?>\n", Some("xml")),
         (None, Some("a.blood"), "", Some("auto")),
         (None, Some(".gitconfig"), "", Some("ini")),
+        (None, Some("Cargo.lock"), "", Some("toml")),
+        (None, Some("/home/me/.zshenv"), "", Some("shellscript")),
+        (None, Some(".vimrc"), "", Some("viml")),
+        (None, Some("notes.MDOWN"), "", Some("markdown")),
+        (None, Some("page.xhtml"), "", Some("html")),
         (None, Some("notes.txt"), "", None),
     ] {
         assert_eq!(detect(exp, name, text), want);

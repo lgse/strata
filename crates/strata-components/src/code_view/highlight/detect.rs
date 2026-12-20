@@ -12,9 +12,34 @@ const EXTRA_NAMES: &[(&str, &str)] = &[
     (".gitmodules", "ini"),
     (".bashrc", "shellscript"),
     (".bash_profile", "shellscript"),
+    (".bash_login", "shellscript"),
+    (".bash_logout", "shellscript"),
+    (".bash_aliases", "shellscript"),
     (".zshrc", "shellscript"),
+    (".zshenv", "shellscript"),
+    (".zprofile", "shellscript"),
+    (".zlogin", "shellscript"),
+    (".zlogout", "shellscript"),
     (".profile", "shellscript"),
     ("pkgbuild", "shellscript"),
+    (".vimrc", "viml"),
+    ("vimrc", "viml"),
+    ("cargo.lock", "toml"),
+    ("poetry.lock", "toml"),
+    ("uv.lock", "toml"),
+    ("pipfile", "toml"),
+    ("justfile", "just"),
+    (".justfile", "just"),
+];
+
+/// Extensions Rune's path table lacks that name a language it lexes.
+const EXTRA_EXTENSIONS: &[(&str, &str)] = &[
+    ("markdn", "markdown"),
+    ("mdown", "markdown"),
+    ("mdwn", "markdown"),
+    ("mkd", "markdown"),
+    ("mkdn", "markdown"),
+    ("xhtml", "html"),
 ];
 
 /// The language `token` names (a fence's tag, an alias, a modeline's `ft=`).
@@ -49,6 +74,10 @@ fn by_file_name(name: &str) -> Option<&'static str> {
     let base = name.rsplit('/').next().unwrap_or(name);
     let lower = base.to_lowercase();
     if let Some(&(_, lang)) = EXTRA_NAMES.iter().find(|(n, _)| *n == lower) {
+        return Some(lang);
+    }
+    let extension = lower.rsplit_once('.').map_or("", |(_, ext)| ext);
+    if let Some(&(_, lang)) = EXTRA_EXTENSIONS.iter().find(|(e, _)| *e == extension) {
         return Some(lang);
     }
     rune_kit::syntax::lang_for_path(name)
