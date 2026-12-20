@@ -13,7 +13,6 @@
   gsettings-desktop-schemas,
   librsvg,
   libxkbcommon,
-  oniguruma,
   wayland,
   vulkan-loader,
   libpulseaudio,
@@ -118,11 +117,7 @@ rustPlatform.buildRustPackage (finalAttrs: {
     librsvg
     libxkbcommon
     wayland
-    # The syntax highlighter's regex engine; build onig_sys against the system one.
-    oniguruma
   ];
-
-  RUSTONIG_SYSTEM_LIBONIG = true;
 
   # rune-fx includes a shader from its sibling crate by relative path, which holds in Rune's
   # workspace and under `cargo vendor`, where the folder is named `rune`. Here each crate is
