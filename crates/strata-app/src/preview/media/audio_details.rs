@@ -197,7 +197,7 @@ fn decode_cover(bytes: &[u8]) -> Option<Arc<DecodedCover>> {
     } else {
         decoded
     };
-    let rgba = fitted.to_rgba8();
+    let rgba = fitted.into_rgba8();
     let size = [rgba.width(), rgba.height()];
     Some(Arc::new(DecodedCover {
         id,
