@@ -49,8 +49,8 @@ impl SourceKind {
     }
 }
 
-/// Identity captured without following symlinks, so a source replaced at the same path is
-/// detected before displaying stale metadata or transferring the replacement.
+/// What was staged, read without following symlinks: something else put at the same path is
+/// not the same source.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum SourceIdentity {
     Local {
@@ -362,8 +362,7 @@ fn apply_verification(
     removed || started
 }
 
-/// Checks every shelf item's identity without following symlinks, removes missing or replaced
-/// rows, and runs `on_ready` with only the items that are still on the shelf and unchanged.
+/// Takes missing or replaced items off the shelf, then runs `on_ready` with the rest.
 pub(super) fn verify_and_run(
     app: &mut App,
     on_ready: impl FnOnce(&mut App, Vec<Location>) + 'static,
@@ -381,8 +380,6 @@ pub(super) fn verify_and_run(
     verify_sources(&app.shelf.later, targets, on_ready);
 }
 
-/// Verifies every shelf item without following symlinks and transfers the valid items into
-/// `destination`.
 pub(super) fn verify_and_transfer(app: &mut App, destination: Location, moving: bool) {
     verify_and_run(app, move |app, valid| {
         transfer::start_shelf_transfer(app, destination, valid, moving);

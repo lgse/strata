@@ -117,7 +117,8 @@ impl Item {
         }
     }
 
-    /// Updates a staged regular file's cached size from a refreshed listing entry.
+    /// A regular file takes its size from the listing's refreshed `entry`; an unknown one clears
+    /// it for the drawer to measure. Answers whether anything changed.
     fn apply_listed_size(&mut self, entry: &FileEntry) -> bool {
         if self.folder
             || self.entry.is_symbolic_link()
@@ -460,7 +461,6 @@ pub(crate) fn transfer_here(app: &mut App, moving: bool) -> bool {
     true
 }
 
-/// Cloned entries currently held on the shelf.
 pub(crate) fn entries(app: &App) -> Vec<FileEntry> {
     app.shelf
         .items
@@ -469,8 +469,8 @@ pub(crate) fn entries(app: &App) -> Vec<FileEntry> {
         .collect()
 }
 
-/// Verifies every shelf item without following symlinks and transfers the valid items into
-/// `destination` in place, keeping the active listing's cursor intact.
+/// Copies or moves what is still on the shelf unchanged into `destination`, leaving the
+/// listing's cursor where it is.
 pub(crate) fn transfer_in_place(app: &mut App, destination: Location, moving: bool) {
     if app.shelf.items.is_empty() {
         return;
