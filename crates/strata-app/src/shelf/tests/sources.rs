@@ -11,6 +11,7 @@ use std::{
 use rune::{Key, Mods};
 use strata_components::{contract::EntryId, shelf_drawer::LIST_KEY};
 use strata_core::model::{EntryKind, Location, MetadataValue};
+use strata_fs::adapters::{FsQuirks, Quirks, fs_quirks::renumbered};
 
 use super::{
     chord, fill, flash, focus_entry, focus_folder, hosted_tenxer_in, idle,
@@ -510,6 +511,18 @@ fn an_unknown_listed_size_clears_and_remeasures() {
     );
 }
 
+/// Waits for the shelf to read what it was given, which it does off the UI thread: only then
+/// can it tell a staged file from one put in its place.
+fn identities_recorded(host: &mut Offscreen) {
+    assert!(host.run_until(PATIENCE, |h| {
+        h.app()
+            .shelf
+            .items
+            .iter()
+            .all(|item| item.identity.is_some())
+    }));
+}
+
 fn stage_notes_and_open_archive(
     host: &mut Offscreen,
     root: &Path,
@@ -520,6 +533,7 @@ fn stage_notes_and_open_archive(
     focus_entry(host, "notes.txt");
     chord(host, "b b");
     assert_eq!(names(host), ["notes.txt"]);
+    identities_recorded(host);
     focus_folder(host, &archive);
     (documents, archive)
 }
@@ -559,6 +573,46 @@ fn replacing_an_unmonitored_source_drops_it_when_the_drawer_reopens() {
             assert_eq!(fs::read_to_string(&notes).unwrap(), "unrelated replacement");
             assert!(!archive.join("notes.txt").exists());
             assert!(original.exists());
+        },
+    );
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Since {
+    Renumbered,
+    Edited,
+    Replaced,
+}
+
+#[test]
+fn a_mount_that_renumbers_files_keeps_them_staged_until_one_is_replaced() {
+    hosted_tenxer(
+        "a_mount_that_renumbers_files_keeps_them_staged_until_one_is_replaced",
+        |mut host| {
+            for (since, kept) in [
+                (Since::Renumbered, true),
+                (Since::Edited, true),
+                (Since::Replaced, false),
+            ] {
+                let root = fixture();
+                let _sshfs = FsQuirks::install(root.path(), Quirks::sshfs());
+                let (documents, _) = stage_notes_and_open_archive(&mut host, root.path());
+                let notes = documents.join("notes.txt");
+                match since {
+                    Since::Renumbered => renumbered(&notes),
+                    Since::Edited => append_bytes(&notes, b" and more"),
+                    Since::Replaced => {
+                        fs::rename(&notes, documents.join("notes-original.txt")).unwrap();
+                        fs::write(&notes, "unrelated replacement").unwrap();
+                    }
+                }
+
+                show_or_hide(&mut host);
+                assert!(host.run_until(PATIENCE, |h| h.app().shelf.measurement.is_none()));
+                assert_eq!(names(&host) == ["notes.txt"], kept, "{since:?}");
+                show_or_hide(&mut host);
+                super::super::empty(host.app_mut());
+            }
         },
     );
 }
@@ -636,6 +690,7 @@ fn a_move_drops_a_replaced_source_and_moves_the_rest() {
                 fill(&mut host, 2);
                 chord(&mut host, "b b");
                 assert_eq!(names(&host), ["notes.txt", "report.md"]);
+                identities_recorded(&mut host);
                 focus_folder(&mut host, &archive);
 
                 let notes = documents.join("notes.txt");
@@ -679,6 +734,7 @@ fn replacing_a_staged_folder_drops_it_on_reopen_and_stops_move_here() {
             focus_entry(&mut host, "documents");
             chord(&mut host, "b b");
             assert_eq!(names(&host), ["documents"]);
+            identities_recorded(&mut host);
             focus_folder(&mut host, &archive);
 
             fs::rename(&documents, &original).unwrap();
@@ -693,6 +749,7 @@ fn replacing_a_staged_folder_drops_it_on_reopen_and_stops_move_here() {
             focus_entry(&mut host, "documents");
             chord(&mut host, "b b");
             assert_eq!(names(&host), ["documents"]);
+            identities_recorded(&mut host);
             focus_folder(&mut host, &archive);
             let second = root.path().join("documents-second");
             fs::rename(&documents, &second).unwrap();

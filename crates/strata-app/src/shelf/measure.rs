@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-use std::{os::unix::fs::MetadataExt, path::Path};
+use std::{collections::HashSet, path::Path};
 
 use gio::prelude::*;
 use strata_components::contract::EntryId;
@@ -8,8 +8,11 @@ use strata_core::{
     i18n::{file_size, tr},
     model::{FileEntry, Location, MetadataValue},
 };
-use strata_fs::adapters::{
-    directory_summary::summarize_directory, gio_file_for_location, query_file_entry,
+use strata_fs::{
+    adapters::{
+        directory_summary::summarize_directory, gio_file_for_location, probes, query_file_entry,
+    },
+    services::ItemIdentity,
 };
 
 use super::{Item, Shelf, add, plain_file, take_out};
@@ -53,11 +56,9 @@ impl SourceKind {
 /// not the same source.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum SourceIdentity {
-    Local {
-        dev: u64,
-        ino: u64,
-        kind: SourceKind,
-    },
+    /// Where the mount renumbers its files, as FUSE, FAT and SMB mounts do, this knows the file
+    /// by its size and time rather than its inode number.
+    Local(ItemIdentity),
     Remote {
         id: String,
         kind: SourceKind,
@@ -65,26 +66,22 @@ pub(super) enum SourceIdentity {
 }
 
 impl SourceIdentity {
-    pub(super) fn capture_local(path: &Path) -> Option<Self> {
-        let metadata = std::fs::symlink_metadata(path).ok()?;
-        let kind = SourceKind::from_file_type(metadata.file_type());
-        Some(Self::from_metadata(&metadata, kind))
-    }
-
-    fn from_metadata(metadata: &std::fs::Metadata, kind: SourceKind) -> Self {
-        Self::Local {
-            dev: metadata.dev(),
-            ino: metadata.ino(),
-            kind,
+    /// Whether `now` is something other than what was staged. A local file edited in place is
+    /// still itself.
+    fn replaced_by(&self, now: &Self) -> bool {
+        match (self, now) {
+            (Self::Local(staged), Self::Local(now)) => !staged.could_be(now),
+            _ => self != now,
         }
     }
 }
 
-fn matches_identity(expected: Option<&SourceIdentity>, current: Option<&SourceIdentity>) -> bool {
-    match expected {
-        Some(expected) => current == Some(expected),
-        None => true,
-    }
+/// Whether what a staged path names now was put there in place of what was staged. Unknown
+/// either way, it was not.
+fn replaced(expected: Option<&SourceIdentity>, current: Option<&SourceIdentity>) -> bool {
+    expected
+        .zip(current)
+        .is_some_and(|(expected, current)| expected.replaced_by(current))
 }
 
 fn is_missing_io_error(error: &std::io::Error) -> bool {
@@ -109,13 +106,13 @@ enum Probe {
 }
 
 async fn probe_local(path: &Path) -> Probe {
-    let path = path.to_path_buf();
-    let result = gio::spawn_blocking(move || std::fs::symlink_metadata(path)).await;
+    let read = path.to_path_buf();
+    let result = gio::spawn_blocking(move || std::fs::symlink_metadata(read)).await;
     match result {
         Ok(Ok(metadata)) => {
             let kind = SourceKind::from_file_type(metadata.file_type());
-            let identity = Some(SourceIdentity::from_metadata(&metadata, kind));
             let size = (kind == SourceKind::File).then_some(metadata.len());
+            let identity = probes::item_identity(path).await.map(SourceIdentity::Local);
             Probe::Present {
                 identity,
                 kind,
@@ -225,7 +222,7 @@ async fn measure(location: &Location, folder: bool, expected: Option<&SourceIden
             kind,
             size,
         } => {
-            if !matches_identity(expected, identity.as_ref()) {
+            if replaced(expected, identity.as_ref()) {
                 return Measured::unknown(true);
             }
             (identity, kind, size)
@@ -320,7 +317,7 @@ fn verify_sources(
                 Probe::Missing => (true, None),
                 Probe::Error => (false, None),
                 Probe::Present { identity, .. } => {
-                    let stale = !matches_identity(target.expected.as_ref(), identity.as_ref());
+                    let stale = replaced(target.expected.as_ref(), identity.as_ref());
                     (stale, identity)
                 }
             };
@@ -493,6 +490,44 @@ fn apply_measurements(app: &mut App, generation: u64, measured: Vec<(EntryId, Me
 }
 
 impl Shelf {
+    /// Reads what the items `fresh` are, off the UI thread, so a later check can tell each from a
+    /// replacement.
+    pub(super) fn record_identities(&self, fresh: &HashSet<EntryId>) {
+        let staged: Vec<(EntryId, Location)> = self
+            .items
+            .iter()
+            .filter(|item| fresh.contains(&item.id))
+            .map(|item| (item.id, item.entry.location.clone()))
+            .collect();
+        let later = self.later.downgrade();
+        glib::MainContext::default().spawn_local(async move {
+            let mut read = Vec::with_capacity(staged.len());
+            for (id, location) in staged {
+                if let Probe::Present {
+                    identity: Some(identity),
+                    ..
+                } = probe(&location).await
+                {
+                    read.push((id, identity));
+                }
+            }
+            if let Some(later) = later.upgrade().filter(|_| !read.is_empty()) {
+                later.then(move |app, _| app.shelf.adopt_identities(read));
+                crate::host::queues::wake_pending();
+            }
+        });
+    }
+
+    /// Records what each item was when staged, unless a check already has.
+    fn adopt_identities(&mut self, read: Vec<(EntryId, SourceIdentity)>) -> bool {
+        for (id, identity) in read {
+            if let Some(item) = self.items.iter_mut().find(|item| item.id == id) {
+                item.identity.get_or_insert(identity);
+            }
+        }
+        false
+    }
+
     /// Where the verified `entry` is while it is still on the shelf. An item staged without an
     /// identity takes the one just read.
     fn confirm(&mut self, entry: Verified) -> Option<Location> {

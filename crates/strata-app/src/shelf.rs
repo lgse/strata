@@ -77,10 +77,6 @@ impl Item {
             }
             _ => None,
         };
-        let identity = entry
-            .location
-            .native_path()
-            .and_then(measure::SourceIdentity::capture_local);
         Self {
             id,
             listed,
@@ -88,7 +84,7 @@ impl Item {
             canonical,
             folder,
             size,
-            identity,
+            identity: None,
         }
     }
 
@@ -297,8 +293,10 @@ pub(crate) fn add(app: &mut App, entries: Vec<FileEntry>) -> Added {
         })
         .collect();
     let refused = offered - items.len();
+    let fresh: HashSet<EntryId> = items.iter().map(|item| item.id).collect();
     let added = app.shelf.add_items(items);
     if added > 0 {
+        app.shelf.record_identities(&fresh);
         app.shelf.changed();
     }
     Added { added, refused }

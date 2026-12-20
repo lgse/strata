@@ -127,6 +127,26 @@ impl ItemIdentity {
         }
     }
 
+    /// Whether `now` could be this item, edited in place since: only proof of another item says
+    /// no. Where a mount renumbers its files, a changed size or time proves one only beside a new
+    /// number, and an equal number vouches for nothing beside made-up birth times.
+    pub fn could_be(&self, now: &Self) -> bool {
+        if self.proof(now) != Proof::Different {
+            return true;
+        }
+        let bare = |identity: &Self| Self {
+            evidence: Evidence {
+                attributes: None,
+                ..identity.evidence
+            },
+            traits: identity.traits,
+        };
+        !self.traits.made_up_births
+            && !now.traits.made_up_births
+            && self.evidence.inode == now.evidence.inode
+            && bare(self).proof(&bare(now)) != Proof::Different
+    }
+
     pub fn proof(&self, other: &Self) -> Proof {
         let numbers = match (self.traits.numbers, other.traits.numbers) {
             (InodeNumbers::Kept, InodeNumbers::Kept) => InodeNumbers::Kept,
