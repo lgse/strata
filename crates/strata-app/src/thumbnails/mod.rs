@@ -468,14 +468,17 @@ fn finish_file_render(
 ) -> Made {
     match rendered {
         Ok(rendered) => {
-            let outcome = decode(&rendered.png, edge);
-            if matches!(outcome, Outcome::Ready { .. })
-                && let Some(mtime) = modified
+            // One decode feeds both the display and the 256 px cache entry.
+            let Ok(image) = thumbnail_cache::decode_render(&rendered.png) else {
+                return Outcome::Failed.into();
+            };
+            if let Some(mtime) = modified
+                && let Ok(canonical) = thumbnail_cache::canonical(&image)
             {
-                persist::enqueue(path, mtime, rendered.png);
+                persist::enqueue(path, mtime, canonical);
             }
             Made {
-                outcome,
+                outcome: scaled(image, edge),
                 metadata: rendered.metadata,
             }
         }
@@ -563,6 +566,10 @@ fn decode(png: &[u8], edge: u32) -> Outcome {
     let Ok(image) = image::load_from_memory_with_format(png, image::ImageFormat::Png) else {
         return Outcome::Failed;
     };
+    scaled(image, edge)
+}
+
+fn scaled(image: image::DynamicImage, edge: u32) -> Outcome {
     let edge = edge.max(1);
     let image = if image.width() > edge || image.height() > edge {
         image.resize(edge, edge, image::imageops::FilterType::Triangle)

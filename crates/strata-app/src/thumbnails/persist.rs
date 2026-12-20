@@ -13,10 +13,11 @@ use strata_fs::adapters::thumbnail_cache;
 struct PersistJob {
     path: PathBuf,
     mtime: i64,
-    png: Vec<u8>,
+    canonical: thumbnail_cache::Canonical,
 }
 
-/// Bounded: slow disk never delays display; over capacity the oldest entry drops.
+/// Bounded: slow disk never delays display; over capacity the oldest entry drops. Each entry is
+/// at most a 256 px image, so the queue stays within a few MiB.
 const MAX_PERSIST_QUEUE: usize = 32;
 
 struct PersistState {
@@ -95,8 +96,12 @@ impl PersistQueue {
 // cannot be a main-thread local like the pool state.
 static PERSIST: PersistQueue = PersistQueue::new();
 
-pub(super) fn enqueue(path: PathBuf, mtime: i64, png: Vec<u8>) {
-    if PERSIST.enqueue(PersistJob { path, mtime, png }) {
+pub(super) fn enqueue(path: PathBuf, mtime: i64, canonical: thumbnail_cache::Canonical) {
+    if PERSIST.enqueue(PersistJob {
+        path,
+        mtime,
+        canonical,
+    }) {
         pump();
     }
 }
@@ -126,15 +131,15 @@ fn pump() {
 fn store_job(job: PersistJob) {
     #[cfg(test)]
     if let Some(hook) = test_store_hook() {
-        hook(&job.path, job.mtime, &job.png);
+        hook(&job.path, job.mtime);
         return;
     }
     // Best effort: store failures are dropped; the in-memory result already applied.
-    thumbnail_cache::store(&job.path, job.mtime, &job.png);
+    thumbnail_cache::store_canonical(&job.path, job.mtime, &job.canonical);
 }
 
 #[cfg(test)]
-type TestStore = std::sync::Arc<dyn Fn(&std::path::Path, i64, &[u8]) + Send + Sync>;
+type TestStore = std::sync::Arc<dyn Fn(&std::path::Path, i64) + Send + Sync>;
 
 #[cfg(test)]
 static TEST_STORE: Mutex<Option<TestStore>> = Mutex::new(None);
@@ -163,7 +168,7 @@ impl Drop for TestStoreGuard {
 
 #[cfg(test)]
 pub(super) fn install_test_store(
-    hook: impl Fn(&std::path::Path, i64, &[u8]) + Send + Sync + 'static,
+    hook: impl Fn(&std::path::Path, i64) + Send + Sync + 'static,
 ) -> TestStoreGuard {
     let mut slot = TEST_STORE
         .lock()

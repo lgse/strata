@@ -52,9 +52,13 @@ pub fn lookup(path: &Path, mtime: i64) -> Option<Vec<u8>> {
 
 /// Best effort: failures are silently dropped. Only rendered bytes reach here, so nothing writes negative-cache files.
 pub fn store(path: &Path, mtime: i64, png: &[u8]) {
-    if png.is_empty() || png.len() > MAX_RENDER_BYTES {
-        return;
+    if let Ok(canonical) = decode_render(png).and_then(|decoded| canonical(&decoded)) {
+        store_canonical(path, mtime, &canonical);
     }
+}
+
+/// [`store`] for a render the caller already decoded with [`decode_render`].
+pub fn store_canonical(path: &Path, mtime: i64, canonical: &Canonical) {
     let Some((uri, name)) = cache_key(path) else {
         return;
     };
@@ -65,7 +69,12 @@ pub fn store(path: &Path, mtime: i64, png: &[u8]) {
         return;
     }
     let raw = crate::sandbox::raw_metadata::is_raw(path);
-    let Ok(tagged) = normalize_to_canonical(png, &uri, mtime, raw) else {
+    let meta = CanonicalMeta {
+        uri: &uri,
+        mtime,
+        raw,
+    };
+    let Ok(tagged) = encode_canonical_png(&canonical.image, canonical.has_alpha, meta) else {
         return;
     };
     let _ignored = crate::storage::atomic_write(&dir.join(name), &tagged);
@@ -186,8 +195,18 @@ struct CanonicalMeta<'a> {
     raw: bool,
 }
 
-/// Pure-Rust bounded PNG decode: never sniffs non-PNG formats or invokes `gdk-pixbuf` in the main process.
-fn decode_render_png(png: &[u8]) -> Result<image::DynamicImage, String> {
+/// A render scaled to the cache's canonical size, small enough to queue for [`store_canonical`].
+pub struct Canonical {
+    image: image::DynamicImage,
+    has_alpha: bool,
+}
+
+/// Pure-Rust bounded PNG decode of a sandboxed render: never sniffs non-PNG formats or invokes
+/// `gdk-pixbuf` in the main process.
+pub fn decode_render(png: &[u8]) -> Result<image::DynamicImage, String> {
+    if png.is_empty() || png.len() > MAX_RENDER_BYTES {
+        return Err("thumbnail size exceeds normalization bounds".to_owned());
+    }
     let (width, height) =
         png_dimensions(png).ok_or_else(|| "thumbnail is not a valid PNG".to_owned())?;
     if width == 0
@@ -246,9 +265,9 @@ fn encode_canonical_png(
     Ok(bytes)
 }
 
-/// The output always has a maximum edge of 256 px, so a tiny view can never poison the shared bucket.
-fn normalize_to_canonical(png: &[u8], uri: &str, mtime: i64, raw: bool) -> Result<Vec<u8>, String> {
-    let decoded = decode_render_png(png)?;
+/// The output always has a maximum edge of 256 px, so a tiny view can never poison the shared
+/// bucket: it is scaled from the full render, never from what the caller displays.
+pub fn canonical(decoded: &image::DynamicImage) -> Result<Canonical, String> {
     let (width, height) = (decoded.width(), decoded.height());
     if width == 0 || height == 0 {
         return Err("thumbnail decoded to empty dimensions".to_owned());
@@ -257,7 +276,7 @@ fn normalize_to_canonical(png: &[u8], uri: &str, mtime: i64, raw: bool) -> Resul
     let canonical_edge = CANONICAL_MAX_EDGE as u32;
     let long_edge = width.max(height);
     let image = if long_edge == canonical_edge {
-        decoded
+        decoded.clone()
     } else {
         let scale = f64::from(canonical_edge) / f64::from(long_edge);
         let scaled_width = ((f64::from(width) * scale).round() as u32).max(1);
@@ -268,7 +287,17 @@ fn normalize_to_canonical(png: &[u8], uri: &str, mtime: i64, raw: bool) -> Resul
             image::imageops::FilterType::Triangle,
         )
     };
-    encode_canonical_png(&image, has_alpha, CanonicalMeta { uri, mtime, raw })
+    Ok(Canonical { image, has_alpha })
+}
+
+#[cfg(test)]
+fn normalize_to_canonical(png: &[u8], uri: &str, mtime: i64, raw: bool) -> Result<Vec<u8>, String> {
+    let canonical = canonical(&decode_render(png)?)?;
+    encode_canonical_png(
+        &canonical.image,
+        canonical.has_alpha,
+        CanonicalMeta { uri, mtime, raw },
+    )
 }
 
 fn png_dimensions(png: &[u8]) -> Option<(u32, u32)> {

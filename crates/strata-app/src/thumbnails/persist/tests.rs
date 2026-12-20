@@ -35,7 +35,7 @@ impl PersistGate {
     fn blocked() -> Self {
         let state = Arc::new((Mutex::new((0_usize, false, Vec::new())), Condvar::new()));
         let s = Arc::clone(&state);
-        let guard = install_test_store(move |_, mtime, _| {
+        let guard = install_test_store(move |_, mtime| {
             let mut g = s.0.lock().unwrap_or_else(|p| p.into_inner());
             g.0 += 1;
             s.1.notify_all();
@@ -78,6 +78,10 @@ impl Drop for PersistGate {
     }
 }
 
+fn pixel() -> thumbnail_cache::Canonical {
+    thumbnail_cache::canonical(&image::DynamicImage::new_rgba8(1, 1)).expect("canonical")
+}
+
 fn drive_until(pred: impl Fn() -> bool) -> bool {
     let ctx = glib::MainContext::default();
     let deadline = Instant::now() + PATIENCE;
@@ -115,15 +119,11 @@ fn persist_queue_overflow_nonblocking_delivery_and_freedesktop_cache() {
             // 1) Queue overflow drops oldest pending writes, keeps in-flight + newest, restarts after idle.
             {
                 let gate = PersistGate::blocked();
-                enqueue(PathBuf::from("/thumbs/0.png"), 0, vec![0]);
+                enqueue(PathBuf::from("/thumbs/0.png"), 0, pixel());
                 assert!(gate.wait_started());
                 let total = MAX_PERSIST_QUEUE + 10;
                 for i in 1..=total {
-                    enqueue(
-                        PathBuf::from(format!("/thumbs/{i}.png")),
-                        i as i64,
-                        vec![i as u8],
-                    );
+                    enqueue(PathBuf::from(format!("/thumbs/{i}.png")), i as i64, pixel());
                 }
                 assert_eq!(pending_len(), MAX_PERSIST_QUEUE);
                 gate.release();
@@ -134,7 +134,7 @@ fn persist_queue_overflow_nonblocking_delivery_and_freedesktop_cache() {
                 enqueue(
                     PathBuf::from("/thumbs/after.png"),
                     (total + 1) as i64,
-                    vec![99],
+                    pixel(),
                 );
                 assert!(wait_idle(PATIENCE) && gate.stored().last() == Some(&((total + 1) as i64)));
             }
@@ -207,7 +207,7 @@ fn persist_queue_overflow_nonblocking_delivery_and_freedesktop_cache() {
             let mtime = |p: &Path| std::fs::metadata(p).unwrap().mtime();
             let cached = thumbnail_cache::lookup(&good, mtime(&good)).expect("cached");
             assert!(
-                matches!(decode(&cached, 64), Outcome::Ready { .. })
+                matches!(decode(&cached, 1024), Outcome::Ready { width: 256, .. })
                     && thumbnail_cache::lookup(&corrupt, mtime(&corrupt)).is_none()
             );
         },
