@@ -1,7 +1,9 @@
+import io
 import unittest
+from contextlib import redirect_stdout
 
 from discord_triage import (
-    CHECKED_FOOTER, FORUMS, duplicate_candidates, issue_body, linked_issue, report_marker, similarity, triage_thread,
+    CHECKED_FOOTER, DUPLICATE_TITLE, FORUMS, UNIQUE_TITLE, duplicate_candidates, issue_body, linked_issue, report_marker, run, similarity, triage_thread,
 )
 
 
@@ -18,6 +20,31 @@ class FakeClient:
     def github(self, path, method="GET", payload=None):
         self.github_calls.append((path, method, payload))
         return {"number": 42, "title": payload["title"], "html_url": "https://github.com/lgse/strata/issues/42", "body": payload["body"], "state": "open"}
+
+
+class ForumClient(FakeClient):
+    """Serves a whole forum to `run` and rejects writes to the threads in `broken`."""
+
+    def __init__(self, forum, threads, broken):
+        super().__init__([])
+        self.forum, self.threads, self.broken = forum, threads, broken
+
+    def discord(self, path, method="GET", payload=None):
+        thread_id = path.split("/")[2]
+        if method != "GET" and thread_id in self.broken:
+            raise RuntimeError(f"{method} {path} failed (403)")
+        if method != "GET":
+            return super().discord(path, method, payload)
+        if path == "/users/@me":
+            return {"id": "bot"}
+        if "/threads/" in path:
+            return {"threads": self.threads if "active" in path else []}
+        if path.endswith("/messages?limit=100"):
+            return [{"id": thread_id, "content": "Report", "author": {"username": "reporter"}}]
+        return self.forum
+
+    def all_issues(self):
+        return []
 
 
 class DiscordTriageTests(unittest.TestCase):
@@ -61,10 +88,56 @@ class DiscordTriageTests(unittest.TestCase):
         self.assertIn(report_marker("123"), ok_client.github_calls[0][2]["body"])
 
         self.thread["applied_tags"] = ["new"]
-        checked = {"id": "m", "author": {"id": "bot"}, "embeds": [{"footer": {"text": CHECKED_FOOTER}}]}
+        checked = self.check(UNIQUE_TITLE)
         wait_client = FakeClient([self.starter, checked])
         self.assertIsNone(triage_thread(wait_client, "bot", self.config, self.forum, self.thread, []))
         self.assertFalse(wait_client.discord_calls or wait_client.github_calls)
+
+    def check(self, title):
+        return {"id": f"check-{title}", "author": {"id": "bot"}, "embeds": [{"title": title, "footer": {"text": CHECKED_FOOTER}}]}
+
+    def test_moderator_approval_after_a_duplicate_check(self):
+        issues = [{"number": 7, "title": "Large PDF crashes the preview pane", "html_url": "https://github.com/lgse/strata/issues/7", "state": "open", "body": ""}]
+        for tags, checks, creates_issue, retagged in (
+            (["confirmed"], [DUPLICATE_TITLE], True, None),
+            (["ready"], [DUPLICATE_TITLE], False, None),
+            (["confirmed"], [], False, ["duplicate"]),
+            (["ready"], [UNIQUE_TITLE], False, ["duplicate"]),
+        ):
+            with self.subTest(tags=tags, checks=checks):
+                thread = {**self.thread, "applied_tags": tags}
+                client = FakeClient([self.starter, *map(self.check, checks)])
+                triage_thread(client, "bot", self.config, self.forum, thread, list(issues))
+                self.assertEqual(bool(client.github_calls), creates_issue)
+                tag_edits = [payload["applied_tags"] for _, method, payload in client.discord_calls if method == "PATCH"]
+                self.assertEqual(tag_edits, [retagged] if retagged else [])
+
+    def test_archived_thread_is_reopened_only_to_write(self):
+        self.thread["thread_metadata"] = {"archived": True}
+        checked = self.check(UNIQUE_TITLE)
+        issues = [{"number": 7, "title": "Large PDF crashes the preview pane", "html_url": "https://github.com/lgse/strata/issues/7", "state": "open", "body": ""}]
+        dup_client = FakeClient([self.starter, checked])
+        triage_thread(dup_client, "bot", self.config, self.forum, self.thread, issues)
+        self.assertEqual([(method, payload.get("archived"), payload.get("applied_tags")) for _, method, payload in dup_client.discord_calls], [
+            ("PATCH", False, None), ("POST", None, None), ("PATCH", None, ["duplicate"]), ("PATCH", True, None),
+        ])
+        self.assertEqual(dup_client.discord_calls[1][2]["embeds"][0]["title"], DUPLICATE_TITLE)
+
+        self.thread["applied_tags"] = ["ready"]
+        idle_client = FakeClient([self.starter, checked])
+        triage_thread(idle_client, "bot", self.config, self.forum, self.thread, [])
+        self.assertFalse(idle_client.discord_calls)
+
+    def test_run_triages_remaining_threads_after_one_fails(self):
+        threads = [{"id": thread_id, "parent_id": self.config.channel_id, "name": f"Report {thread_id}", "applied_tags": ["new"]} for thread_id in ("1", "2")]
+        client = ForumClient(self.forum, threads, broken={"1"})
+        log = io.StringIO()
+        with redirect_stdout(log):
+            self.assertEqual(run(client), 1)
+        self.assertIn("::error::Could not triage Discord thread 1", log.getvalue())
+        self.assertEqual([(path, method) for path, method, _ in client.discord_calls], [
+            ("/channels/2/messages", "POST"), ("/channels/2", "PATCH"),
+        ])
 
 
 if __name__ == "__main__":
