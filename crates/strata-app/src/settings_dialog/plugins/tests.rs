@@ -31,6 +31,7 @@ use crate::{
 
 mod consent;
 mod discovery;
+mod hover;
 mod units;
 
 const PLUGIN_SETTINGS_BTN_KEY: &str = "preview-plugin-settings";
