@@ -463,8 +463,8 @@ const VIRAMAS: [char; 10] = [
     '\u{d4d}', '\u{dca}',
 ];
 
-/// Conjuncts spelled with ZWJ or ZWNJ, such as Sinhala's, which UAX #29 splits after the
-/// joiner but Pango, and so earlier Strata, keeps whole.
+/// Conjuncts spelled with ZWJ or ZWNJ, such as Sinhala's: UAX #29 breaks after the joiner,
+/// which would cut one visible letter in two.
 fn joined(before: char, middle: char, after: char) -> bool {
     let joiner = |c| matches!(c, '\u{200c}' | '\u{200d}');
     let indic = |c| ('\u{900}'..='\u{dff}').contains(&c);
