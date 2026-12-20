@@ -235,7 +235,7 @@ CI's **Quality build and lint** job runs formatting and Clippy, then compiles
 the workspace test binaries once (`--workspace --all-targets --all-features
 --no-run`). It exports only test executables and a plan, not Cargo caches.
 `scripts/quality_ci.py` collects each libtest inventory (including explicitly
-ignored tests) and assigns every entry longest-first across four shards using
+ignored tests) and assigns every entry longest-first across five shards using
 the weights in `scripts/quality-durations.json`. Unknown tests receive a
 one-second weight and always participate. The binaries travel to the shards as
 one tar archive compressed with `zstd --long=31`: they share most of their code,
@@ -262,7 +262,7 @@ To reproduce the CI shard handoff locally in the pinned container:
 
 ```bash
 STRATA_QUALITY_TASK=build ./scripts/quality.sh test
-for shard in 0 1 2 3; do
+for shard in 0 1 2 3 4; do
   STRATA_QUALITY_TASK=shard STRATA_QUALITY_SHARD="$shard" ./scripts/quality.sh test
 done
 python3 scripts/quality_ci.py verify
