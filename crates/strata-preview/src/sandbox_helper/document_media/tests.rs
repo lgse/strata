@@ -23,6 +23,10 @@ fn mermaid_math_and_svg_render_safely_and_reject_invalid_or_active_inputs() {
         (r"\frac{-b\pm\sqrt{b^2-4ac}}{2a}", true),
         (r"\begin{pmatrix}a&b\\c&d\end{pmatrix}", true),
         (r"\sum_{n=1}^{\infty}\frac{1}{n^2}=\frac{\pi^2}{6}", true),
+        (r"f(x)=\begin{cases}x&x<0\\0&x\ge0\end{cases}", true),
+        (r"\begin{aligned}a&=b\\c&=d\end{aligned}", true),
+        // Drawn as plain text: a PNG cannot carry the link.
+        (r"\href{https://example.test}{x}", false),
     ] {
         fs::write(&tex, src).expect("w");
         assert!(
@@ -36,8 +40,8 @@ fn mermaid_math_and_svg_render_safely_and_reject_invalid_or_active_inputs() {
         r"\frac{1}",
         r"\input{/etc/passwd}",
         r"\require{html}",
-        r"\href{https://example.test}{x}",
         r"\def\x{\x}\x",
+        "",
     ] {
         fs::write(&tex, bad).expect("w");
         assert!(math(&tex, true).is_err(), "{bad}");

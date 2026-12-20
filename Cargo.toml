@@ -52,10 +52,13 @@ pango = "0.22.9"
 poppler = { package = "poppler-rs", version = "0.26.0" }
 pulldown-cmark = { version = "0.13", default-features = false }
 quick-xml = "0.41.0"
+ratex-layout = { version = "0.1.16", default-features = false }
+ratex-parser = { version = "0.1.16", default-features = false }
+ratex-svg = { version = "0.1.16", default-features = false, features = ["embed-fonts"] }
+ratex-types = "0.1.16"
 regex = "1.13.1"
 resvg = { version = "0.50.0", default-features = false, features = ["text", "system-fonts"] }
 ring = "0.17.14"
-rquickjs = "0.15.0"
 rust-i18n = "4.2.4"
 rust-i18n-support = { version = "4.2.4", features = ["codegen"] }
 rustix = { version = "1.1.4", features = ["fs", "process", "event", "net", "mount", "thread", "stdio", "pipe", "time"] }

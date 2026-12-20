@@ -2,17 +2,15 @@
 
 Strata includes or derives assets from the following projects.
 
-## MathJax
+## KaTeX fonts (via RaTeX)
 
-- Projects: <https://github.com/mathjax/MathJax-src>, <https://github.com/mathjax/MathJax-fonts>
-- Version: MathJax and MathJax TeX SVG font data 4.1.3
-- Copyright: 2017–2026 The MathJax Consortium
-- License: Apache License 2.0
-- Included asset: `data/math-renderer.js` (bundled/minified base and AMS renderer with TeX SVG glyph data)
-- Full license: [`data/licenses/MathJax-Apache-2.0.txt`](data/licenses/MathJax-Apache-2.0.txt)
-
-The bundle adds Strata's bounded offline rendering entry point. Build inputs and
-regeneration instructions are in [`packaging/math-renderer/`](packaging/math-renderer/README.md).
+- Projects: <https://github.com/KaTeX/KaTeX>, <https://github.com/erweixin/RaTeX>
+- Version: KaTeX TrueType fonts as bundled in the `ratex-katex-fonts` 0.1.16 crate
+- Copyright: 2009–2010 Design Science, Inc.; 2014–2018 Khan Academy
+- License: SIL Open Font License 1.1 (the RaTeX crates themselves are MIT)
+- Included asset: the 20 `KaTeX_*.ttf` fonts compiled into the equation renderer,
+  which draws glyph outlines from them
+- Full license: [`data/licenses/KaTeX-Fonts-OFL-1.1.txt`](data/licenses/KaTeX-Fonts-OFL-1.1.txt)
 
 ## JetBrains Mono
 
@@ -194,7 +192,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 - Copyright: 2025 Pierre Computer Company
 - License: Apache License, Version 2.0 (`rune-highlights` crate code is MIT; package
   metadata declares `MIT AND Apache-2.0`; standard Apache-2.0 license text is also
-  in [`data/licenses/MathJax-Apache-2.0.txt`](data/licenses/MathJax-Apache-2.0.txt)
+  in [`data/licenses/Apache-2.0.txt`](data/licenses/Apache-2.0.txt)
   and at <https://www.apache.org/licenses/LICENSE-2.0>)
 - Vendored asset in Rune: `crates/rune-highlights/vendor/highlights.wasm` (SHA-256
   `522209e3b15305ec34483a671a7b6771f3597460aff473048b64dd7377f0c4d4`), accompanied by

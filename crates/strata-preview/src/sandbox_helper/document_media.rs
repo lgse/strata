@@ -53,25 +53,34 @@ pub(super) fn math(path: &Path, display: bool) -> Result<Vec<u8>, String> {
     if source.len() > crate::services::document_media::MATH_INPUT_LIMIT {
         return Err("Equation input limit exceeded".into());
     }
-    let runtime = rquickjs::Runtime::new().map_err(|error| error.to_string())?;
-    runtime.set_memory_limit(64 * 1024 * 1024);
-    runtime.set_max_stack_size(1024 * 1024);
-    let started = std::time::Instant::now();
-    runtime.set_interrupt_handler(Some(Box::new(move || {
-        started.elapsed() > std::time::Duration::from_secs(2)
-    })));
-    let context = rquickjs::Context::full(&runtime).map_err(|error| error.to_string())?;
-    let result = context
-        .with(|ctx| -> rquickjs::Result<String> {
-            // Only our bundled program is evaluated. TeX is passed as a string argument,
-            // with no host functions, module loader, filesystem, or network bindings.
-            ctx.eval::<(), _>(include_str!("../../../../data/math-renderer.js"))?;
-            let render: rquickjs::Function = ctx.globals().get("strataMath")?;
-            render.call((source.as_str(), display))
-        })
-        .map_err(|_| "Invalid or unsupported LaTeX equation".to_owned())?;
+    const INVALID: &str = "Invalid or unsupported LaTeX equation";
+    let nodes = ratex_parser::parse(&source).map_err(|_| INVALID.to_owned())?;
+    let style = if display {
+        ratex_types::math_style::MathStyle::Display
+    } else {
+        ratex_types::math_style::MathStyle::Text
+    };
+    let layout = ratex_layout::LayoutOptions {
+        style,
+        ..Default::default()
+    };
+    let tree = ratex_layout::layout(&nodes, &layout);
+    // The parser bounds recursion and macro expansion; this bounds drawing work.
+    ratex_layout::validate_layout(&tree).map_err(|_| INVALID.to_owned())?;
+    let options = ratex_svg::SvgOptions {
+        // Points: 23 px per em, the size the earlier MathJax renderer produced.
+        font_size: 17.25,
+        padding: 0.0,
+        embed_glyphs: true,
+        ..Default::default()
+    };
+    let result = ratex_svg::render_to_svg(&ratex_layout::to_display_list(&tree), &options);
     if result.len() > 2 * 1024 * 1024 {
         return Err("Equation output limit exceeded".into());
+    }
+    // Emoji become embedded PNG images, which `svg` drops; show the source instead.
+    if result.contains("<image") {
+        return Err(INVALID.into());
     }
     svg(&result, 800).map(|rendered| rendered.png)
 }
