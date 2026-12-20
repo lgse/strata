@@ -9,8 +9,8 @@ use std::sync::{Arc, Mutex};
 
 use serde_json::{Map, json};
 use strata_luau::{
-    HostError, HostResult, LuauError, PluginHostBridge, PluginManager, ProcessRunOutput,
-    ProcessRunRequest,
+    HostError, HostResult, LuauError, PluginHostBridge, PluginLoadOptions, PluginManager,
+    ProcessRunOutput, ProcessRunRequest,
 };
 use strata_plugin_ir::{
     AnnotationTone, Capability, DirectoryAnnotateCtx, DirectoryEntryInfo, ItemBadgeStyle,
@@ -201,10 +201,16 @@ impl PluginHostBridge for GitTestHost {
 }
 
 fn load_git_manager(host: Arc<dyn PluginHostBridge>) -> PluginManager {
+    let enabled = PluginLoadOptions {
+        enabled: Some(true),
+        granted: None,
+        override_builtin: None,
+        config_overrides: Map::new(),
+    };
     let mut mgr = PluginManager::new(host);
     let errs = mgr.discover_dirs(
         &[(bundled_plugins_root(), PluginSource::Bundled)],
-        &BTreeMap::new(),
+        &BTreeMap::from([(PLUGIN_ID.to_owned(), enabled)]),
     );
     assert!(errs.is_empty(), "discovery errors: {errs:?}");
     mgr

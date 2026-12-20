@@ -2,7 +2,6 @@ id = "strata.git-status"
 name = "Git Status"
 version = "1.0.0"
 api_version = 2
-default_enabled = true
 description = "Shows Git branch, status badges, ignored dimming, and a sortable Git status column."
 entry = "init.luau"
 kinds = ["annotations"]
