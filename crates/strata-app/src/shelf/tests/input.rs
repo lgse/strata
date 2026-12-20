@@ -17,11 +17,7 @@ use crate::{
     host::offscreen::Offscreen,
     shell,
     tenxer::{self, PromptKind},
-    test_support::{
-        PATIENCE, fixture,
-        remote::remote_file_entry,
-        view::{hosted_in, hosted_with},
-    },
+    test_support::{PATIENCE, fixture, view::hosted_in},
 };
 
 const MODULE: &str = "shelf::tests::input";
@@ -386,35 +382,6 @@ fn b_shift_c_and_m_use_the_footer_prompt_instead_of_a_chooser() {
     );
 }
 
-#[test]
-fn b_shift_m_refuses_unremovable_shelf_items_without_prompt_or_chooser() {
-    hosted_tenxer(
-        "b_shift_m_refuses_unremovable_shelf_items_without_prompt_or_chooser",
-        |mut host| {
-            let root = fixture();
-            focus_folder(&mut host, root.path());
-            host.runtime().update(|app, _| {
-                let location = Location::uri("trash:///");
-                let entry = remote_file_entry(location.clone(), "Trash");
-                let listed = shell::id_of(app, &location);
-                let item = super::super::Item::new(shell::fresh_id(app), listed, entry);
-                app.shelf.items.push(item);
-                app.shelf.changed();
-            });
-            idle(&mut host);
-
-            chord(&mut host, "b M");
-            assert_eq!(
-                flash(&host).as_deref(),
-                Some("Can\u{2019}t move these items")
-            );
-            assert_eq!(prompt_kind(&host), None);
-            assert!(floating::take(host.app_mut()).is_none());
-        },
-    );
-}
-
-#[cfg(unix)]
 #[test]
 fn directory_symlink_on_shelf_is_not_treated_as_inside_itself() {
     hosted_tenxer(

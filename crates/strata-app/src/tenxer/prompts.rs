@@ -209,12 +209,6 @@ pub(crate) fn open_rename(app: &mut App, tx: &mut Tx) {
     open_prompt(app, PromptKind::Rename, prefill, tx);
 }
 
-fn can_move(entries: &[FileEntry]) -> bool {
-    entries
-        .iter()
-        .all(|entry| clipboard::paths::can_remove(&entry.location))
-}
-
 pub(crate) fn open_transfer(app: &mut App, moving: bool, tx: &mut Tx) {
     let entries = super::command_targets(app);
     if entries.is_empty() {
@@ -226,7 +220,11 @@ pub(crate) fn open_transfer(app: &mut App, moving: bool, tx: &mut Tx) {
         app.tenxer.flash.show(tr(msg), tx);
         return;
     }
-    if moving && !can_move(&entries) {
+    if moving
+        && !entries
+            .iter()
+            .all(|entry| clipboard::paths::can_remove(&entry.location))
+    {
         app.tenxer
             .flash
             .show(tr("Can\u{2019}t move these items"), tx);
@@ -246,12 +244,6 @@ pub(crate) fn open_shelf_transfer(app: &mut App, moving: bool, tx: &mut Tx) {
     let entries = crate::shelf::entries(app);
     if entries.is_empty() {
         app.tenxer.flash.show(tr("The shelf is empty"), tx);
-        return;
-    }
-    if moving && !can_move(&entries) {
-        app.tenxer
-            .flash
-            .show(tr("Can\u{2019}t move these items"), tx);
         return;
     }
     app.tenxer.prompt_state.destination_targets = entries;
