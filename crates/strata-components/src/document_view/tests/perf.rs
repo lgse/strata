@@ -5,10 +5,9 @@ use std::time::Instant;
 
 use rune::{Env, Key, KeyEvent, Mods, Runtime, clipboard};
 use strata_kit::look::Look;
-use strata_kit::theme::syntax::syntect_theme;
 
 use super::super::*;
-use crate::code_view::highlight::{CodeBlocks, Highlighter};
+use crate::code_view::highlight::{CodeBlocks, Highlighter, Theme};
 use crate::preview_drawer::HostedPreview;
 
 #[test]
@@ -78,7 +77,7 @@ fn a_one_mib_document() {
     }
     let doc = Arc::new(Document::new(units));
     let look = Look::fallback(false);
-    let hl = Highlighter::new(Arc::new(syntect_theme(&look)));
+    let hl = Highlighter::new(Theme::new(look.syntax, look.syntax_extra.preprocessor));
     let mut rt = Runtime::new(
         Host {
             doc: DocumentState::new(doc.clone()),

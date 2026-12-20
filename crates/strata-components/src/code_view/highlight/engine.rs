@@ -1,31 +1,29 @@
 // SPDX-License-Identifier: MIT
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::ops::Range;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
-use std::time::Instant;
 
 use rune::Color;
-use syntect::highlighting::Theme;
-use syntect::parsing::{ParseState, ScopeStack, ScopeStackOp, SyntaxReference, SyntaxSet};
+use rune_highlights::{
+    HighlightSession, Lang, LineStatus, SessionConfig, StepBudget, Token as LexToken,
+};
 
-use super::detect::{self, Syntaxes};
-use super::palette::{Class, Interner};
-use super::{LineEdit, Mode, Options};
+use super::detect;
+use super::palette::{Class, class_of, palette};
+use super::{LineEdit, Mode, Options, Theme};
 
 /// A run of a line: its byte range within the line's content (no line break) and its class.
 pub(crate) type Token = (u32, u32, Class);
 
 pub(crate) type LineTokens = Box<[Token]>;
 
-/// How often a time-bounded slice checks the clock, in lines.
-const CLOCK_EVERY: usize = 16;
-
 /// What the engine sends the UI side.
 #[derive(Debug)]
 pub(crate) enum Reply {
-    /// The grammar detection picked.
+    /// The language detection picked.
     Opened {
         syntax: String,
     },
@@ -53,7 +51,7 @@ pub(crate) enum Reply {
         code: Arc<str>,
         tokens: Vec<Token>,
     },
-    /// Highlighting failed (a grammar error or a panic): draw the text plain.
+    /// Highlighting failed (a lexer error or a panic): draw the text plain.
     Failed,
 }
 
@@ -78,173 +76,90 @@ impl Lines {
     pub(crate) fn start(&self, i: usize) -> usize {
         self.starts.get(i).copied().unwrap_or(self.text.len())
     }
-
-    /// Line `i` without its `\n` or `\r\n`.
-    pub(crate) fn content(&self, i: usize) -> &str {
-        let start = self.start(i);
-        let end = self.starts.get(i + 1).map_or(self.text.len(), |&e| e - 1);
-        let line = self.text.get(start..end).unwrap_or("");
-        line.strip_suffix('\r').unwrap_or(line)
-    }
 }
 
-/// The parser's state at a line start, with the scope stack and its class.
-#[derive(Clone, PartialEq)]
-pub(crate) struct State {
-    parse: ParseState,
-    stack: ScopeStack,
-    class: Class,
+/// The text Rune lexes. Rune ends a line at a lone `\r` but [`Lines`] doesn't, so it lexes as
+/// a space: same byte offsets, same lines.
+pub(super) fn lexed(text: &str) -> Cow<'_, str> {
+    if !text.contains('\r') {
+        return Cow::Borrowed(text);
+    }
+    let bytes = text.as_bytes();
+    let lone = |i: usize| bytes.get(i + 1) != Some(&b'\n');
+    Cow::Owned(
+        text.char_indices()
+            .map(|(i, c)| if c == '\r' && lone(i) { ' ' } else { c })
+            .collect(),
+    )
 }
 
-impl State {
-    fn new(syntax: &SyntaxReference) -> State {
-        State {
-            parse: ParseState::new(syntax),
-            stack: ScopeStack::new(),
-            class: 0,
-        }
-    }
+/// The language `lang` names, or plain text; unknown code tags use Rune's generic lexer.
+pub(super) fn resolve_lang(lang: Option<&str>) -> Lang {
+    lang.map_or(Lang::PLAIN, Lang::from_name_or_auto)
 }
 
-/// What a line parse needs besides its state.
-#[derive(Clone, Copy)]
-struct Ctx {
-    set: &'static SyntaxSet,
-    long_line: usize,
-}
-
-/// Grammar errors end highlighting for that text.
-struct ParseFailed;
-
-fn parse_line(
-    ctx: Ctx,
-    state: &mut State,
-    interner: &mut Interner,
-    content: &str,
-    scratch: &mut String,
-) -> Result<LineTokens, ParseFailed> {
-    if content.len() > ctx.long_line {
-        return Ok(Box::default());
-    }
-    scratch.clear();
-    scratch.push_str(content);
-    scratch.push('\n');
-    let ops = state
-        .parse
-        .parse_line(scratch, ctx.set)
-        .map_err(|_| ParseFailed)?;
-    let end = content.len();
-    let mut tokens: Vec<Token> = Vec::new();
-    let mut last = 0;
-    let emit = |from: usize, to: usize, class: Class, tokens: &mut Vec<Token>| {
-        if to <= from {
-            return;
-        }
-        let (from, to) = (from as u32, to as u32);
-        match tokens.last_mut() {
-            Some(t) if t.1 == from && t.2 == class => t.1 = to,
-            _ => tokens.push((from, to, class)),
-        }
-    };
-    for (pos, op) in &ops {
-        let pos = (*pos).min(end);
-        emit(last, pos, state.class, &mut tokens);
-        last = last.max(pos);
-        state.stack.apply(op).map_err(|_| ParseFailed)?;
-        state.class = match op {
-            ScopeStackOp::Push(scope) => interner.push(state.class, *scope, state.stack.as_slice()),
-            ScopeStackOp::Pop(n) => (0..*n).fold(state.class, |c, _| interner.parent(c)),
-            _ => interner.class_of(state.stack.as_slice()),
-        };
-    }
-    emit(last, end, state.class, &mut tokens);
-    Ok(tokens.into_boxed_slice())
+/// `tokens` as the UI's classes, shifted by `at` bytes.
+fn tokens_of(tokens: &[(Range<usize>, LexToken)], at: u32) -> LineTokens {
+    tokens
+        .iter()
+        .filter_map(|(range, token)| {
+            let class = class_of(*token)?;
+            Some((range.start as u32 + at, range.end as u32 + at, class))
+        })
+        .collect()
 }
 
 /// One open text.
 pub(crate) struct Doc {
     lines: Lines,
-    set: &'static SyntaxSet,
-    syntax: &'static SyntaxReference,
-    /// Checkpoint interval: 1 for an editable text (a state per line), else S4's 64.
-    every: usize,
-    states: Vec<State>,
-    /// The pass has parsed lines `..exact` in order.
-    exact: usize,
-    /// The pass's state at line `exact` when `every > 1`.
-    cursor: Option<State>,
-    dirty_until: usize,
-    /// True between an edit and the end of its background pass.
-    provisional: bool,
-    interner: Interner,
-    /// Classes whose colours the UI has.
-    sent: usize,
+    session: HighlightSession,
+    editable: bool,
     generation: u64,
-    /// Lines of the UI's window the pass still owes it.
-    pending: Option<Range<usize>>,
     /// A show request not yet served.
     show: Option<Range<usize>>,
     /// An edit's foreground target, not yet run.
     foreground: Option<Range<usize>>,
+    /// The last window asked for, re-sent on settle.
+    view: Option<Range<usize>>,
+    /// True between an edit and the end of its background pass.
+    provisional: bool,
     seq: u64,
     idle_owed: bool,
-    failed: bool,
     outbox: Vec<Reply>,
-    scratch: String,
+    scratch: Vec<(Range<usize>, LexToken)>,
     /// Lines parsed, for tests.
     pub(crate) parsed: u64,
 }
 
 impl Doc {
-    fn ctx(&self, long_line: usize) -> Ctx {
-        Ctx {
-            set: self.set,
-            long_line,
-        }
-    }
-
-    fn new(
-        lines: Lines,
-        set: &'static SyntaxSet,
-        syntax: &'static SyntaxReference,
-        every: usize,
-    ) -> Doc {
-        let initial = State::new(syntax);
-        Doc {
-            lines,
-            set,
-            syntax,
-            every: every.max(1),
-            cursor: (every > 1).then(|| initial.clone()),
-            states: vec![initial],
-            exact: 0,
-            dirty_until: 0,
-            provisional: false,
-            interner: Interner::new(),
-            sent: 0,
-            generation: 0,
-            pending: None,
-            show: None,
-            foreground: None,
-            seq: 0,
-            idle_owed: true,
-            failed: false,
-            outbox: Vec::new(),
-            scratch: String::new(),
-            parsed: 0,
-        }
-    }
-
     fn line_count(&self) -> usize {
         self.lines.len()
     }
 
-    fn pass_active(&self) -> bool {
-        !self.failed && self.exact < self.line_count()
+    fn has_work(&self) -> bool {
+        self.show.is_some()
+            || self.foreground.is_some()
+            || self.provisional
+            || self.session.is_pending()
     }
 
-    fn has_work(&self) -> bool {
-        !self.failed && (self.foreground.is_some() || self.show.is_some() || self.pass_active())
+    /// Line `line`'s tokens, as the UI's classes.
+    fn tokens(&mut self, line: usize) -> LineTokens {
+        match self.session.line_tokens_into(line, &mut self.scratch) {
+            None | Some(LineStatus::Plain) => Box::default(),
+            Some(_) => tokens_of(&self.scratch, 0),
+        }
+    }
+
+    /// Lexes until `range`'s lines are settled.
+    fn ready(&mut self, range: Range<usize>) {
+        while !self.session.is_viewport_ready(range.clone()) {
+            let r = self.session.step(range.clone(), StepBudget::DEFAULT);
+            self.parsed += r.lines_processed as u64;
+            if r.lines_processed == 0 && r.bytes_processed == 0 {
+                break;
+            }
+        }
     }
 
     /// Queues `tokens` for line `line` in the reply outbox, joining a run of lines.
@@ -271,137 +186,29 @@ impl Doc {
         });
     }
 
-    fn wanted(&self, line: usize) -> bool {
-        self.pending.as_ref().is_some_and(|p| p.contains(&line))
-    }
-
-    fn pass_step(&mut self, ctx: Ctx) -> Result<(), ParseFailed> {
-        let line = self.exact;
-        let mut state = match self.cursor.take() {
-            Some(cursor) => cursor,
-            None => self.states[line].clone(),
-        };
-        let tokens = parse_line(
-            ctx,
-            &mut state,
-            &mut self.interner,
-            self.lines.content(line),
-            &mut self.scratch,
-        )?;
-        self.parsed += 1;
-        if self.wanted(line) {
+    fn emit_range(&mut self, range: Range<usize>) {
+        self.ready(range.clone());
+        for line in range {
+            let tokens = self.tokens(line);
             self.emit(line, tokens, true);
         }
-        let next = line + 1;
-        self.exact = next;
-        if self.every > 1 {
-            if next.is_multiple_of(self.every) {
-                self.states.push(state.clone());
-            }
-            self.cursor = Some(state);
-        } else if next < self.states.len() {
-            if next >= self.dirty_until && self.states[next] == state {
-                self.exact = self.states.len() - 1;
-                self.settle(next);
-            } else {
-                self.states[next] = state;
-            }
-        } else {
-            self.states.push(state);
-        }
-        if self.provisional && self.exact >= self.line_count() {
-            self.settle(self.line_count());
-        }
-        Ok(())
     }
 
-    fn settle(&mut self, from: usize) {
-        if self.provisional {
-            self.provisional = false;
-            self.dirty_until = 0;
+    /// One background slice, settling the window once the pass is done.
+    fn pass_slice(&mut self) {
+        let view = self.view.clone().unwrap_or(0..0);
+        let r = self.session.step(view, StepBudget::DEFAULT);
+        self.parsed += r.lines_processed as u64;
+        if self.provisional && !self.session.is_pending() {
+            if let Some(view) = self.view.clone() {
+                self.emit_range(view);
+            }
+            let from = self.line_count();
             self.outbox.push(Reply::Settled {
                 generation: self.generation,
                 from,
             });
-        }
-    }
-
-    /// Runs the pass until it reaches `until`, or the clock passes `deadline`.
-    fn run_pass(
-        &mut self,
-        ctx: Ctx,
-        until: usize,
-        deadline: Option<Instant>,
-    ) -> Result<(), ParseFailed> {
-        let mut n = 0usize;
-        while self.exact < until.min(self.line_count()) {
-            self.pass_step(ctx)?;
-            n += 1;
-            if n.is_multiple_of(CLOCK_EVERY) && deadline.is_some_and(|d| Instant::now() >= d) {
-                break;
-            }
-        }
-        Ok(())
-    }
-
-    /// Parses `range` from a state, emitting every line, without touching the cache.
-    fn emit_from(
-        &mut self,
-        ctx: Ctx,
-        mut state: State,
-        range: Range<usize>,
-        exact: bool,
-    ) -> Result<(), ParseFailed> {
-        if !exact {
-            self.dirty_until = self.dirty_until.max(range.end);
-        }
-        for line in range {
-            let tokens = parse_line(
-                ctx,
-                &mut state,
-                &mut self.interner,
-                self.lines.content(line),
-                &mut self.scratch,
-            )?;
-            self.parsed += 1;
-            self.emit(line, tokens, exact);
-        }
-        Ok(())
-    }
-
-    /// Serves a viewport: lines `range` and, for free, those from its checkpoint down to it.
-    fn serve_show(&mut self, ctx: Ctx, range: Range<usize>) -> Result<(), ParseFailed> {
-        if self.every > 1 {
-            let k = range.start / self.every;
-            match self.states.get(k) {
-                // Parsing on from an exact checkpoint is exact, even past the pass.
-                Some(state) => {
-                    let state = state.clone();
-                    self.pending = None;
-                    self.emit_from(ctx, state, k * self.every..range.end, true)
-                }
-                // The pass hasn't built the checkpoint yet: it sends the lines on arrival.
-                None => {
-                    self.pending = Some(range);
-                    Ok(())
-                }
-            }
-        } else if range.start <= self.exact {
-            // Lines the pass has passed come from their own exact states; it parses the rest.
-            let done = range.end.min(self.exact);
-            if range.start < done {
-                let state = self.states[range.start].clone();
-                self.emit_from(ctx, state, range.start..done, true)?;
-            }
-            self.pending = Some(done..range.end);
-            self.run_pass(ctx, range.end, None)
-        } else if let Some(state) = self.states.get(range.start) {
-            let state = state.clone();
-            self.pending = Some(range.clone());
-            self.emit_from(ctx, state, range, false)
-        } else {
-            self.pending = Some(range);
-            Ok(())
+            self.provisional = false;
         }
     }
 
@@ -413,88 +220,46 @@ impl Doc {
         visible: Range<usize>,
         overscan: usize,
     ) {
-        let old_n = self.line_count();
-        let lines = Lines::new(text);
-        let new_n = lines.len();
-        self.generation = generation;
-        self.lines = lines;
+        let old = std::mem::replace(&mut self.lines, Lines::new(text));
+        let n = self.lines.len();
         let valid =
-            edit.first + edit.removed <= old_n && old_n - edit.removed + edit.inserted == new_n;
-        if self.every > 1 || !valid {
-            let initial = State::new(self.syntax);
-            self.cursor = (self.every > 1).then(|| initial.clone());
-            self.states = vec![initial];
-            self.exact = 0;
-            self.dirty_until = 0;
+            edit.first + edit.removed <= old.len() && old.len() - edit.removed + edit.inserted == n;
+        let win = window(visible, overscan, n);
+        self.generation = generation;
+        if !self.editable || !valid {
+            self.session.reset(&lexed(&self.lines.text));
             self.provisional = false;
-            self.pending = Some(window(visible, overscan, new_n));
-            self.show = None;
             self.foreground = None;
+            self.show = Some(win.clone());
+            self.view = Some(win);
             return;
         }
-        let LineEdit {
-            first,
-            removed,
-            inserted,
-        } = normalize(edit, old_n);
-        if self.provisional {
-            self.dirty_until = self.dirty_until.max(self.exact + 1);
-        }
-        if first < self.states.len() {
-            let interior =
-                (first + 1).min(self.states.len())..(first + removed).min(self.states.len());
-            let placeholder = self.states[first].clone();
-            self.states.splice(
-                interior,
-                std::iter::repeat_n(placeholder, inserted.saturating_sub(1)),
-            );
-        }
-        let shift = |l: usize| {
-            if l > first + removed {
-                l + inserted - removed
-            } else {
-                l.min(first + inserted)
-            }
-        };
-        self.dirty_until = shift(self.dirty_until).max(first + inserted);
-        self.exact = self.exact.min(first);
-        self.provisional = true;
-        let win = window(visible, overscan, new_n);
-        let target = (first + inserted).max(win.end).min(new_n);
-        self.pending = Some(win.start.min(first)..target);
-        self.show = None;
-        self.foreground = Some(first..target);
-    }
-
-    fn run_foreground(&mut self, ctx: Ctx) -> Result<(), ParseFailed> {
-        let Some(target) = self.foreground.take() else {
-            return Ok(());
-        };
-        if self.exact >= target.start {
-            return self.run_pass(ctx, target.end, None);
-        }
-        match self.states.get(target.start) {
-            Some(state) => {
-                let state = state.clone();
-                self.emit_from(ctx, state, target, false)
-            }
-            None => Ok(()),
-        }
-    }
-
-    fn take_outbox(&mut self) -> Vec<Reply> {
-        let mut out = Vec::new();
-        if self.interner.len() > self.sent
-            && self.outbox.iter().any(|r| matches!(r, Reply::Lines { .. }))
+        let (first, inserted) = (edit.first, edit.inserted);
+        let range = old.start(first)..old.start(first + edit.removed);
+        let new = &self.lines.text[self.lines.start(first)..self.lines.start(first + inserted)];
+        if self.session.apply_byte_edit(range, &lexed(new)).is_err()
+            || self.session.byte_len() != self.lines.text.len()
         {
-            // Colours for new classes always land before the lines that use them.
-            out.push(Reply::Palette {
-                from: self.sent,
-                colors: Vec::new(),
-            });
+            self.session.reset(&lexed(&self.lines.text));
         }
-        out.append(&mut self.outbox);
-        out
+        self.provisional = true;
+        let target = first.min(win.start)..(first + inserted).max(win.end).min(n);
+        self.foreground = Some(target.clone());
+        self.view = Some(target);
+        self.show = None;
+    }
+
+    fn run_foreground(&mut self) {
+        if let Some(target) = self.foreground.take() {
+            self.emit_range(target);
+        }
+    }
+
+    fn serve_show(&mut self) {
+        if let Some(range) = self.show.take() {
+            self.view = Some(range.clone());
+            self.emit_range(range);
+        }
     }
 }
 
@@ -503,37 +268,17 @@ fn window(visible: Range<usize>, overscan: usize, n: usize) -> Range<usize> {
     visible.start.min(n)..visible.end.saturating_add(overscan).min(n)
 }
 
-fn normalize(edit: LineEdit, old_n: usize) -> LineEdit {
-    let mut e = edit;
-    if e.removed == 0 || e.inserted == 0 {
-        if e.first + e.removed < old_n {
-            e.removed += 1;
-            e.inserted += 1;
-        } else if e.first > 0 {
-            e.first -= 1;
-            e.removed += 1;
-            e.inserted += 1;
-        }
-    }
-    e
-}
-
-/// A Markdown adapter's block pool: one interner for all its blocks.
+/// A Markdown adapter's block pool: where its blocks' replies go.
 struct Pool {
-    interner: Interner,
-    sent: usize,
     outbox: Vec<Reply>,
 }
 
-/// A code block being highlighted, in slices.
+/// A code block being highlighted.
 struct BlockJob {
     pool: u64,
     key: u64,
-    set: &'static SyntaxSet,
-    lines: Lines,
-    state: State,
-    line: usize,
-    tokens: Vec<Token>,
+    lang: &'static str,
+    code: Arc<str>,
 }
 
 /// A request to open a text.
@@ -546,9 +291,9 @@ pub(crate) struct OpenArgs {
 
 /// The highlighter thread's state: every document, block pool and block job.
 pub(crate) struct Engine {
-    /// `None` when the grammar set failed to load: everything answers plain at once.
-    set: Option<&'static Syntaxes>,
-    theme: Arc<Theme>,
+    /// False when Rune's lexers are unavailable: everything answers plain at once.
+    available: bool,
+    theme: Theme,
     opts: Options,
     docs: HashMap<u64, Doc>,
     pools: HashMap<u64, Pool>,
@@ -560,17 +305,9 @@ pub(crate) struct Engine {
 }
 
 impl Engine {
-    pub(crate) fn new(theme: Arc<Theme>, opts: Options) -> Engine {
-        Engine::with_syntaxes(theme, opts, detect::syntaxes())
-    }
-
-    pub(crate) fn with_syntaxes(
-        theme: Arc<Theme>,
-        opts: Options,
-        set: Option<&'static Syntaxes>,
-    ) -> Engine {
+    pub(crate) fn new(theme: Theme, opts: Options) -> Engine {
         Engine {
-            set,
+            available: true,
             theme,
             opts,
             docs: HashMap::new(),
@@ -581,33 +318,60 @@ impl Engine {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn unavailable(theme: Theme, opts: Options) -> Engine {
+        Engine {
+            available: false,
+            ..Engine::new(theme, opts)
+        }
+    }
+
+    fn config(&self) -> SessionConfig {
+        SessionConfig::default().with_max_line_bytes(Some(self.opts.long_line))
+    }
+
     /// Opens a text, replacing any open under `id` (a retry after a failure).
     pub(crate) fn open(&mut self, id: u64, seq: u64, args: OpenArgs) {
-        let detected = self.set.and_then(|set| {
+        let built = if self.available {
+            let cfg = self.config();
             catch_unwind(AssertUnwindSafe(|| {
-                detect::detect(
-                    set,
+                let lang = detect::detect(
                     args.syntax.as_deref(),
                     args.file_name.as_deref(),
                     &args.text,
-                )
+                );
+                HighlightSession::with_config(resolve_lang(lang), &lexed(&args.text), cfg)
             }))
             .ok()
-        });
-        let Some((owner, syntax)) = detected else {
+        } else {
+            None
+        };
+        let Some(session) = built else {
             self.docs.remove(&id);
             self.out.push((id, Reply::Failed));
             self.out.push((id, Reply::Idle { seq }));
             return;
         };
-        let every = match args.mode {
-            Mode::Editable => 1,
-            Mode::Preview => self.opts.checkpoint_every,
+        let mut doc = Doc {
+            lines: Lines::new(args.text),
+            session,
+            editable: args.mode == Mode::Editable,
+            generation: 0,
+            show: None,
+            foreground: None,
+            view: None,
+            provisional: false,
+            seq,
+            idle_owed: true,
+            outbox: Vec::new(),
+            scratch: Vec::new(),
+            parsed: 0,
         };
-        let mut doc = Doc::new(Lines::new(args.text), owner, syntax, every);
-        doc.seq = seq;
-        doc.outbox.push(Reply::Opened {
-            syntax: syntax.name.clone(),
+        let syntax = doc.session.lang().name().to_owned();
+        doc.outbox.push(Reply::Opened { syntax });
+        doc.outbox.push(Reply::Palette {
+            from: 0,
+            colors: palette(&self.theme),
         });
         self.docs.insert(id, doc);
     }
@@ -649,37 +413,35 @@ impl Engine {
         self.pools.insert(
             id,
             Pool {
-                interner: Interner::new(),
-                sent: 0,
-                outbox: Vec::new(),
+                outbox: vec![Reply::Palette {
+                    from: 0,
+                    colors: palette(&self.theme),
+                }],
             },
         );
     }
 
-    /// Queues a code block. A block with no grammar for its language answers plain at once.
+    /// Queues a code block. A block with no lexer for its language answers plain at once.
     pub(crate) fn block(&mut self, pool: u64, key: u64, lang: &str, code: Arc<str>) {
-        let Some(p) = self.pools.get_mut(&pool) else {
+        if !self.pools.contains_key(&pool) {
+            return;
+        }
+        let Some(lang) = detect::by_token(lang).filter(|_| self.available) else {
+            if let Some(p) = self.pools.get_mut(&pool) {
+                p.outbox.push(Reply::Block {
+                    key,
+                    code,
+                    tokens: Vec::new(),
+                });
+            }
             return;
         };
-        let syntax = self
-            .set
-            .and_then(|set| catch_unwind(|| detect::by_token(set, lang)).ok().flatten());
-        match syntax {
-            Some((owner, syntax)) => self.blocks.push_back(BlockJob {
-                pool,
-                key,
-                set: owner,
-                lines: Lines::new(code),
-                state: State::new(syntax),
-                line: 0,
-                tokens: Vec::new(),
-            }),
-            None => p.outbox.push(Reply::Block {
-                key,
-                code,
-                tokens: Vec::new(),
-            }),
-        }
+        self.blocks.push_back(BlockJob {
+            pool,
+            key,
+            lang,
+            code,
+        });
     }
 
     pub(crate) fn forget(&mut self, pool: u64, keys: &[u64]) {
@@ -688,21 +450,19 @@ impl Engine {
             .retain(|b| b.pool != pool || !keys.contains(&b.key));
     }
 
-    /// Re-colours every document and pool from its classes, with no re-parse.
-    pub(crate) fn set_theme(&mut self, theme: Arc<Theme>) {
+    /// Re-colours every document and pool, with no re-lex.
+    pub(crate) fn set_theme(&mut self, theme: Theme) {
         self.theme = theme;
         for doc in self.docs.values_mut() {
-            doc.sent = 0;
             doc.outbox.push(Reply::Palette {
                 from: 0,
-                colors: Vec::new(),
+                colors: palette(&theme),
             });
         }
         for pool in self.pools.values_mut() {
-            pool.sent = 0;
             pool.outbox.push(Reply::Palette {
                 from: 0,
-                colors: Vec::new(),
+                colors: palette(&theme),
             });
         }
     }
@@ -712,26 +472,21 @@ impl Engine {
     }
 
     pub(crate) fn step(&mut self) -> bool {
-        if self.set.is_none() {
-            // No grammars: open answered `Failed`, blocks answered plain; nothing to do.
+        if !self.available {
+            // No lexers: open answered `Failed`, blocks answered plain; nothing to do.
             return false;
         }
-        let long_line = self.opts.long_line;
-        let deadline = Some(Instant::now() + self.opts.slice);
         let mut ids: Vec<u64> = self.docs.keys().copied().collect();
         ids.sort_unstable();
         let did = if let Some(&id) = ids.iter().find(|id| self.docs[id].foreground.is_some()) {
-            self.guarded(id, |d| d.run_foreground(d.ctx(long_line)))
+            self.guarded(id, Doc::run_foreground)
         } else if let Some(&id) = ids.iter().find(|id| self.docs[id].show.is_some()) {
-            self.guarded(id, |d| match d.show.take() {
-                Some(range) => d.serve_show(d.ctx(long_line), range),
-                None => Ok(()),
-            })
+            self.guarded(id, Doc::serve_show)
         } else if !self.blocks.is_empty() {
-            self.block_slice(deadline);
+            self.block_slice();
             true
         } else if let Some(id) = self.next_pass(&ids) {
-            self.guarded(id, |d| d.run_pass(d.ctx(long_line), usize::MAX, deadline))
+            self.guarded(id, Doc::pass_slice)
         } else {
             false
         };
@@ -744,20 +499,21 @@ impl Engine {
         let n = ids.len();
         let found = (0..n)
             .map(|i| ids[(self.turn + i) % n])
-            .find(|id| self.docs[id].pass_active())?;
+            .find(|id| self.docs[id].session.is_pending() || self.docs[id].provisional)?;
         self.turn = self.turn.wrapping_add(1);
         Some(found)
     }
 
-    /// Runs `f` on a document. A grammar error or a panic ends highlighting for it.
-    fn guarded(&mut self, id: u64, f: impl FnOnce(&mut Doc) -> Result<(), ParseFailed>) -> bool {
+    /// Runs `f` on a document. A panic or a faulted session ends highlighting for it.
+    fn guarded(&mut self, id: u64, f: impl FnOnce(&mut Doc)) -> bool {
         let Some(doc) = self.docs.get_mut(&id) else {
             return false;
         };
         doc.idle_owed = true;
         let seq = doc.seq;
-        let ok = matches!(catch_unwind(AssertUnwindSafe(|| f(doc))), Ok(Ok(())));
-        if !ok {
+        let ok = catch_unwind(AssertUnwindSafe(|| f(doc))).is_ok();
+        let faulted = ok && self.docs.get(&id).is_some_and(|d| d.session.is_faulted());
+        if !ok || faulted {
             // The state may be half-updated: drop it, and let the text draw plain.
             self.docs.remove(&id);
             self.out.push((id, Reply::Failed));
@@ -766,73 +522,49 @@ impl Engine {
         true
     }
 
-    fn block_slice(&mut self, deadline: Option<Instant>) {
-        let Some(mut job) = self.blocks.pop_front() else {
+    /// Lexes one whole block job: a panic leaves the block plain, the rest go on.
+    fn block_slice(&mut self) {
+        let Some(job) = self.blocks.pop_front() else {
             return;
         };
-        let ctx = Ctx {
-            set: job.set,
-            long_line: self.opts.long_line,
-        };
+        let cfg = self.config();
         let Some(pool) = self.pools.get_mut(&job.pool) else {
             return;
         };
-        let mut scratch = String::new();
-        let mut n = 0usize;
-        // A grammar error or a panic leaves the block plain; the rest go on.
-        let parsed = catch_unwind(AssertUnwindSafe(|| {
-            while job.line < job.lines.len() {
-                let line = job.line;
-                let offset = job.lines.start(line) as u32;
-                let tokens = parse_line(
-                    ctx,
-                    &mut job.state,
-                    &mut pool.interner,
-                    job.lines.content(line),
-                    &mut scratch,
-                )?;
-                job.tokens
-                    .extend(tokens.iter().map(|&(a, b, c)| (a + offset, b + offset, c)));
-                job.line += 1;
-                n += 1;
-                if n.is_multiple_of(CLOCK_EVERY) && deadline.is_some_and(|d| Instant::now() >= d) {
-                    break;
+        let tokens = catch_unwind(AssertUnwindSafe(|| {
+            let mut session =
+                HighlightSession::with_config(resolve_lang(Some(job.lang)), &lexed(&job.code), cfg);
+            session.flush();
+            let lines = Lines::new(job.code.clone());
+            let mut scratch = Vec::new();
+            let mut tokens = Vec::new();
+            for line in 0..lines.len() {
+                match session.line_tokens_into(line, &mut scratch) {
+                    None | Some(LineStatus::Plain) => {}
+                    Some(_) => {
+                        let at = lines.start(line) as u32;
+                        tokens.extend(tokens_of(&scratch, at));
+                    }
                 }
             }
-            Ok::<(), ParseFailed>(())
-        }));
-        let failed = !matches!(parsed, Ok(Ok(())));
-        if failed {
-            job.tokens.clear();
-        } else if job.line < job.lines.len() {
-            self.blocks.push_front(job);
-            return;
-        }
+            tokens
+        }))
+        .unwrap_or_default();
         pool.outbox.push(Reply::Block {
             key: job.key,
-            code: job.lines.text,
-            tokens: job.tokens,
+            code: job.code,
+            tokens,
         });
     }
 
     fn collect(&mut self) {
-        let theme = &self.theme;
         let mut ids: Vec<u64> = self.docs.keys().copied().collect();
         ids.sort_unstable();
         for id in ids {
             let Some(doc) = self.docs.get_mut(&id) else {
                 continue;
             };
-            for reply in doc.take_outbox() {
-                let reply = match reply {
-                    Reply::Palette { from, .. } => {
-                        let from = from.min(doc.sent);
-                        let colors = doc.interner.resolve_from(theme, from);
-                        doc.sent = doc.interner.len();
-                        Reply::Palette { from, colors }
-                    }
-                    other => other,
-                };
+            for reply in doc.outbox.drain(..) {
                 self.out.push((id, reply));
             }
             if doc.idle_owed && !doc.has_work() {
@@ -846,32 +578,8 @@ impl Engine {
             let Some(pool) = self.pools.get_mut(&id) else {
                 continue;
             };
-            if pool.outbox.is_empty() {
-                continue;
-            }
-            if pool.interner.len() > pool.sent
-                || pool
-                    .outbox
-                    .iter()
-                    .any(|r| matches!(r, Reply::Palette { .. }))
-            {
-                let from = if pool
-                    .outbox
-                    .iter()
-                    .any(|r| matches!(r, Reply::Palette { .. }))
-                {
-                    0
-                } else {
-                    pool.sent
-                };
-                let colors = pool.interner.resolve_from(theme, from);
-                pool.sent = pool.interner.len();
-                self.out.push((id, Reply::Palette { from, colors }));
-            }
             for reply in pool.outbox.drain(..) {
-                if !matches!(reply, Reply::Palette { .. }) {
-                    self.out.push((id, reply));
-                }
+                self.out.push((id, reply));
             }
         }
     }
@@ -889,7 +597,7 @@ impl Engine {
                 job.pool,
                 Reply::Block {
                     key: job.key,
-                    code: job.lines.text,
+                    code: job.code,
                     tokens: Vec::new(),
                 },
             ));
