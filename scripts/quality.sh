@@ -3,9 +3,9 @@ set -euo pipefail
 
 unset DISPLAY WAYLAND_DISPLAY NOTIFY_SOCKET DBUS_SESSION_BUS_ADDRESS DBUS_STARTER_ADDRESS
 repository="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-usage='Usage: scripts/quality.sh [all|fmt|clippy|test] [--jobs N] [--refresh-timings]'
+usage='Usage: scripts/quality.sh [all|fmt|clippy|test|features] [--jobs N] [--refresh-timings]'
 phase="${1:-all}"
-case "$phase" in all|fmt|clippy|test) ;; *) echo "$usage" >&2; exit 2 ;; esac
+case "$phase" in all|fmt|clippy|test|features) ;; *) echo "$usage" >&2; exit 2 ;; esac
 shift $(($# > 0))
 # Options for the Rust test phase; they never select or skip tests.
 test_options=()
@@ -104,6 +104,8 @@ exec "$engine" run "${options[@]}" \
     case "$1" in all|clippy)
       cargo clippy --locked --workspace --all-targets --all-features -- -D warnings ;;
     esac
+    # Not part of `all`: CI runs it beside the test shards.
+    case "$1" in features) scripts/feature_checks.sh ;; esac
     case "$1" in all|test)
       case "${STRATA_QUALITY_TASK:-test}" in
         build) python3 scripts/quality_ci.py build ;;

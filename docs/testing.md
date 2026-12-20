@@ -37,6 +37,7 @@ mise run test-platform                        # compositor, D-Bus, and window te
 mise run test-platform window::               # windowed binary tests (host, shell, key routing, QA session)
 ./scripts/quality.sh                          # formatting, Clippy, and all Rust tests in pinned container
 ./scripts/quality.sh test --jobs 4            # all Rust tests across 4 local lanes in pinned container
+./scripts/quality.sh features                 # CI's feature-matrix, UnRAR-free, and updater-off builds
 ./scripts/test-headless.py relevant::module   # native Rust selection in isolated headless environment
 ./scripts/qa.sh                               # every QA scenario, every mode
 ./scripts/qa.sh --smoke                       # critical-path QA smoke list (tests/qa/smoke.txt)
@@ -107,7 +108,7 @@ and view regressions live in adjacent `tests.rs` modules under `crates/strata-ap
 and `crates/strata-components/src/`.
 
 A filter must collect at least one test; confirm with Cargo's output that it did.
-`scripts/quality.sh` only accepts `all`, `fmt`, `clippy`, or `test`, plus the test
+`scripts/quality.sh` only accepts `all`, `fmt`, `clippy`, `test`, or `features`, plus the test
 phase's `--jobs N` and `--refresh-timings` (see "Local lanes"), and does **not**
 forward test filters.
 
@@ -236,7 +237,14 @@ the workspace test binaries once (`--workspace --all-targets --all-features
 `scripts/quality_ci.py` collects each libtest inventory (including explicitly
 ignored tests) and assigns every entry longest-first across four shards using
 the weights in `scripts/quality-durations.json`. Unknown tests receive a
-one-second weight and always participate.
+one-second weight and always participate. The binaries travel to the shards as
+one tar archive compressed with `zstd --long=31`: they share most of their code,
+which a per-file zip cannot deduplicate.
+
+On pull requests and manual runs, the **Feature matrices and UnRAR-free build** job runs
+`./scripts/quality.sh features` (`scripts/feature_checks.sh`) beside the shards,
+and **Format, lint, and test** requires it. On pushes, the build job runs it
+before compiling the tests, so the Cargo cache it saves covers those feature sets.
 
 Each **Rust tests shard N** verifies the checkout revision, source fingerprint,
 image inputs, executable checksums, and libtest inventory before running its
