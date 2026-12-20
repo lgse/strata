@@ -25,6 +25,8 @@ ExclusiveArch:  x86_64 aarch64
 BuildRequires:  cargo-rpm-macros >= 26
 BuildRequires:  desktop-file-utils
 BuildRequires:  gcc
+# mlua-sys compiles the Luau runtime, which is C++.
+BuildRequires:  gcc-c++
 BuildRequires:  pkgconfig(cairo)
 BuildRequires:  pkgconfig(cairo-gobject)
 BuildRequires:  pkgconfig(fontconfig)
