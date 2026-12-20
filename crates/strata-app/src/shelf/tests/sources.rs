@@ -16,6 +16,7 @@ use super::{
     chord, fill, flash, focus_entry, focus_folder, hosted_tenxer_in, idle, names, press,
     prompt_kind, show_or_hide, type_path,
 };
+use crate::shelf::Canonical;
 use crate::{
     chooser::floating,
     host::offscreen::Offscreen,
@@ -481,6 +482,7 @@ fn apply_listed_size_skips_symlinks_and_folders() {
             EntryKind::FileSymbolicLink,
             MetadataValue::Unknown,
         ),
+        &mut Canonical::default(),
     );
     for kind in [EntryKind::File, EntryKind::FileSymbolicLink] {
         let listed = staged_entry("link.txt", kind, MetadataValue::Known(99));
@@ -494,6 +496,7 @@ fn apply_listed_size_skips_symlinks_and_folders() {
         EntryId::new(3),
         EntryId::new(4),
         staged_entry("replaced.txt", EntryKind::File, MetadataValue::Known(5)),
+        &mut Canonical::default(),
     );
     let replaced = staged_entry(
         "replaced.txt",
@@ -512,6 +515,7 @@ fn apply_listed_size_skips_symlinks_and_folders() {
         EntryId::new(5),
         EntryId::new(6),
         staged_entry("dir", EntryKind::Directory, MetadataValue::Unknown),
+        &mut Canonical::default(),
     );
     for kind in [EntryKind::Directory, EntryKind::File] {
         let listed = staged_entry("dir", kind, MetadataValue::Known(99));

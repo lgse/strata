@@ -14,7 +14,7 @@ mod tests;
 
 use std::{
     cell::RefCell,
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     rc::Rc,
 };
@@ -58,8 +58,6 @@ struct Item {
     /// The id the listing knows the file by, which is how its row there gets the shelf's mark.
     listed: EntryId,
     entry: FileEntry,
-    /// Resolved through parent directories only so symlink-aliased paths match while a staged
-    /// symlink stays distinct from its target.
     canonical: Option<PathBuf>,
     folder: bool,
     size: Option<measure::Size>,
@@ -67,8 +65,8 @@ struct Item {
 }
 
 impl Item {
-    fn new(id: EntryId, listed: EntryId, entry: FileEntry) -> Self {
-        let canonical = canonical_entry_path(&entry.location);
+    fn new(id: EntryId, listed: EntryId, entry: FileEntry, canonical: &mut Canonical) -> Self {
+        let canonical = canonical.of(&entry.location);
         let folder = entry.is_directory() && !entry.is_symbolic_link();
         let size = match entry.size {
             MetadataValue::Known(bytes) if !folder && !entry.is_symbolic_link() => {
@@ -291,12 +289,13 @@ pub(crate) fn add(app: &mut App, entries: Vec<FileEntry>) -> Added {
         return Added::default();
     }
     let offered = entries.len();
+    let mut canonical = Canonical::default();
     let items: Vec<Item> = entries
         .into_iter()
         .filter(stageable)
         .map(|entry| {
             let listed = shell::id_of(app, &entry.location);
-            Item::new(shell::fresh_id(app), listed, entry)
+            Item::new(shell::fresh_id(app), listed, entry, &mut canonical)
         })
         .collect();
     let refused = offered - items.len();
@@ -563,11 +562,14 @@ impl Shelf {
     fn takes(&self, locations: &[Location]) -> bool {
         let staged = LocationSet::from_items(self.items.iter());
         let folders = self.folders();
+        let mut canonical = Canonical::default();
         locations.iter().any(|location| {
-            let canonical = canonical_entry_path(location);
-            !paths::is_trash(location)
-                && !staged.contains(location, canonical.as_deref())
-                && !folders.covers(location, canonical.as_deref())
+            if paths::is_trash(location) {
+                return false;
+            }
+            let path = canonical.of(location);
+            !staged.contains(location, path.as_deref())
+                && !folders.covers(location, path.as_deref())
         })
     }
 
@@ -668,30 +670,34 @@ fn refresh_from_listing(app: &mut App, depth: usize, folder: &Location) -> bool 
     if app.browser.location_at(depth).as_ref() != Some(folder) {
         return false;
     }
+    let staged: HashMap<&Location, usize> = app
+        .shelf
+        .items
+        .iter()
+        .enumerate()
+        .filter(|(_, item)| item.entry.location.parent().as_ref() == Some(folder))
+        .map(|(index, item)| (&item.entry.location, index))
+        .collect();
+    if staged.is_empty() {
+        return false;
+    }
     let Some(updates) = app.browser.with_column_entries(depth, |entries| {
-        app.shelf
-            .items
+        entries
             .iter()
-            .enumerate()
-            .filter(|(_, item)| item.entry.location.parent().as_ref() == Some(folder))
-            .filter_map(|(index, item)| {
-                entries
-                    .iter()
-                    .find(|entry| entry.location == item.entry.location)
-                    .map(|entry| (index, entry.clone()))
+            .filter_map(|entry| {
+                staged
+                    .get(&entry.location)
+                    .map(|&index| (index, entry.clone()))
             })
             .collect::<Vec<_>>()
     }) else {
         return false;
     };
-    if updates.is_empty() {
-        return false;
-    }
     app.shelf.apply_listing_updates(updates)
 }
 
-/// Tracks both lexical locations and parent-canonicalized local paths so symlink-aliased
-/// paths compare equal without dereferencing staged symlinks themselves.
+/// Locations as given, and as `Canonical` resolves them, so a path through a symlinked folder
+/// meets the real one.
 #[derive(Clone)]
 struct LocationSet {
     locations: HashSet<Location>,
@@ -712,11 +718,12 @@ impl LocationSet {
     }
 
     fn from_locations(raw: &[Location]) -> Self {
+        let mut canonical = Canonical::default();
         let mut locations = HashSet::new();
         let mut paths = HashSet::new();
         for location in raw {
             locations.insert(location.clone());
-            if let Some(path) = canonical_entry_path(location) {
+            if let Some(path) = canonical.of(location) {
                 paths.insert(path);
             }
         }
@@ -748,13 +755,23 @@ impl LocationSet {
     }
 }
 
-/// Canonicalizes only the entry's parent directory and rejoins its file name so symlinked
-/// ancestor directories collapse while a staged symlink stays distinct from its target.
-fn canonical_entry_path(location: &Location) -> Option<PathBuf> {
-    let path = location.native_path()?;
-    match (path.parent(), path.file_name()) {
-        (Some(parent), Some(name)) => Some(std::fs::canonicalize(parent).ok()?.join(name)),
-        _ => std::fs::canonicalize(path).ok(),
+/// Native paths with their parent folder resolved: a path through a symlinked folder becomes
+/// the real one, while a staged symlink stays itself. Each folder is resolved once, since a
+/// drag over the shelf asks again on every move.
+#[derive(Default)]
+struct Canonical(HashMap<PathBuf, Option<PathBuf>>);
+
+impl Canonical {
+    fn of(&mut self, location: &Location) -> Option<PathBuf> {
+        let path = location.native_path()?;
+        let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
+            return std::fs::canonicalize(path).ok();
+        };
+        self.0
+            .entry(parent.to_path_buf())
+            .or_insert_with(|| std::fs::canonicalize(parent).ok())
+            .as_ref()
+            .map(|parent| parent.join(name))
     }
 }
 
