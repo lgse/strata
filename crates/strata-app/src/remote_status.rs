@@ -11,7 +11,7 @@ use std::{
 
 use rune::Tx;
 use strata_components::{collection::element::RowMarks, contract::EntryId};
-use strata_core::model::Location;
+use strata_core::model::{FileEntry, Location};
 use strata_fs::{
     adapters::remote_mounts,
     services::{LoadHandle, RemoteMountEvent, is_network_share, remote_mount_root},
@@ -200,10 +200,22 @@ pub(crate) fn is_location_disconnected(app: &App, location: &Location) -> bool {
         .any(|(depth, open)| app.browser.column_disconnected(depth) && location.is_within(&open))
 }
 
-pub(crate) fn any_entry_disconnected(app: &App, entries: &[strata_core::model::FileEntry]) -> bool {
-    entries
-        .iter()
-        .any(|entry| is_location_disconnected(app, &entry.location))
+/// Whether nothing may read or change `depth`'s folder or `entries`: a share they are on is
+/// gone. Every action on files asks here, or asks [`refuse`] to say so.
+pub(crate) fn out_of_reach(app: &App, depth: Option<usize>, entries: &[FileEntry]) -> bool {
+    depth.is_some_and(|depth| app.browser.column_disconnected(depth))
+        || entries
+            .iter()
+            .any(|entry| is_location_disconnected(app, &entry.location))
+}
+
+/// [`out_of_reach`], telling the user why nothing happened.
+pub(crate) fn refuse(app: &mut App, depth: Option<usize>, entries: &[FileEntry]) -> bool {
+    let refused = out_of_reach(app, depth, entries);
+    if refused {
+        crate::open_failed::report_disconnected(app);
+    }
+    refused
 }
 
 pub(crate) fn with_marks(app: &App, depth: usize, id: EntryId, mut marks: RowMarks) -> RowMarks {

@@ -643,8 +643,7 @@ fn open_in_new<V: SinglePane>(app: &mut App, (depth, id): At, window: bool, tx: 
     let Some(entry) = app.browser.entry_at(depth, position) else {
         return;
     };
-    if app.browser.column_disconnected(depth) {
-        crate::open_failed::report_disconnected(app);
+    if crate::remote_status::refuse(app, Some(depth), &[]) {
         return;
     }
     let command = if window {

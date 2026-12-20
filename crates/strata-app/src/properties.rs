@@ -223,13 +223,13 @@ fn command(app: &mut App, call: &Call<'_>, _tx: &mut Tx) -> Outcome {
 }
 
 fn show_row(app: &mut App, depth: usize, id: EntryId) -> Outcome {
-    if app.browser.column_disconnected(depth) {
+    if crate::remote_status::out_of_reach(app, Some(depth), &[]) {
         return Outcome::Ran;
     }
     let Some((entry, entries)) = menus::context_entries(app, depth, id) else {
         return Outcome::Declined;
     };
-    if crate::remote_status::any_entry_disconnected(app, &entries) {
+    if crate::remote_status::out_of_reach(app, None, &entries) {
         return Outcome::Ran;
     }
     if entries.len() > 1 {
@@ -241,7 +241,7 @@ fn show_row(app: &mut App, depth: usize, id: EntryId) -> Outcome {
 }
 
 fn show_column(app: &mut App, depth: usize) -> Outcome {
-    if app.browser.column_disconnected(depth) {
+    if crate::remote_status::out_of_reach(app, Some(depth), &[]) {
         return Outcome::Ran;
     }
     let Some(location) = app.browser.location_at(depth) else {
@@ -255,16 +255,12 @@ fn show_focused(app: &mut App) -> Outcome {
     if let Some((selected, depth)) = filter::targets::selected_with_depth(app) {
         return show_focused_filtered(app, selected, depth);
     }
-    if app
-        .browser
-        .active_depth()
-        .is_some_and(|d| app.browser.column_disconnected(d))
-    {
+    if crate::remote_status::out_of_reach(app, app.browser.active_depth(), &[]) {
         return Outcome::Ran;
     }
     let selected = app.browser.selected_entries();
     if selected.len() > 1 {
-        if !crate::remote_status::any_entry_disconnected(app, &selected) {
+        if !crate::remote_status::out_of_reach(app, None, &selected) {
             show_selection(app, selected);
         }
         return Outcome::Ran;
@@ -285,9 +281,7 @@ fn show_focused_single(app: &mut App) -> Outcome {
         return Outcome::Declined;
     };
     let depth = app.browser.focused_item().map(|(depth, _, _)| depth);
-    if depth.is_some_and(|d| app.browser.column_disconnected(d))
-        || crate::remote_status::is_location_disconnected(app, &entry.location)
-    {
+    if crate::remote_status::out_of_reach(app, depth, std::slice::from_ref(&entry)) {
         return Outcome::Ran;
     }
     show_entry(app, entry, depth);
@@ -295,9 +289,7 @@ fn show_focused_single(app: &mut App) -> Outcome {
 }
 
 fn show_filtered_entries(app: &mut App, selected: Vec<FileEntry>, depth: usize) -> bool {
-    if app.browser.column_disconnected(depth)
-        || crate::remote_status::any_entry_disconnected(app, &selected)
-    {
+    if crate::remote_status::out_of_reach(app, Some(depth), &selected) {
         return false;
     }
     show_entries(app, selected, depth);
@@ -324,7 +316,7 @@ pub(crate) fn show_selection_or_folder(app: &mut App) -> bool {
     let Some(depth) = focused_listing_depth(app) else {
         return false;
     };
-    if app.browser.column_disconnected(depth) {
+    if crate::remote_status::out_of_reach(app, Some(depth), &[]) {
         return false;
     }
     let filled = app.browser.filled_entries(depth);

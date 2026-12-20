@@ -181,7 +181,7 @@ pub(crate) fn extract_to(app: &mut App, call: &Call<'_>, _: &mut Tx) -> Outcome 
     let On::Row((depth, id)) = call.on else {
         return Outcome::Declined;
     };
-    if app.browser.column_disconnected(depth) {
+    if crate::remote_status::out_of_reach(app, Some(depth), &[]) {
         return Outcome::Ran;
     }
     let archive = menus::context_entries(app, depth, id)
@@ -190,7 +190,7 @@ pub(crate) fn extract_to(app: &mut App, call: &Call<'_>, _: &mut Tx) -> Outcome 
     let Some(entry) = archive.filter(|entry| entry.location.native_path().is_some()) else {
         return Outcome::Ran;
     };
-    if crate::remote_status::is_location_disconnected(app, &entry.location) {
+    if crate::remote_status::out_of_reach(app, None, std::slice::from_ref(&entry)) {
         return Outcome::Ran;
     }
     let base = entry
@@ -207,13 +207,13 @@ fn transfer_to(app: &mut App, call: &Call<'_>, move_sources: bool) -> Outcome {
     let On::Row((depth, id)) = call.on else {
         return Outcome::Declined;
     };
-    if app.browser.column_disconnected(depth) {
+    if crate::remote_status::out_of_reach(app, Some(depth), &[]) {
         return Outcome::Ran;
     }
     let entries = menus::context_entries(app, depth, id)
         .map(|(_, entries)| entries)
         .unwrap_or_default();
-    if crate::remote_status::any_entry_disconnected(app, &entries) {
+    if crate::remote_status::out_of_reach(app, None, &entries) {
         return Outcome::Ran;
     }
     let sources: Vec<Location> = entries.into_iter().map(|entry| entry.location).collect();

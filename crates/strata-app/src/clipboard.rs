@@ -703,7 +703,7 @@ pub(crate) fn unyank(app: &mut App) {
 }
 
 fn copy_entries(app: &mut App, entries: &[FileEntry]) -> bool {
-    if crate::remote_status::any_entry_disconnected(app, entries) {
+    if crate::remote_status::out_of_reach(app, None, entries) {
         return false;
     }
     let locations: Vec<Location> = entries.iter().map(|e| e.location.clone()).collect();
@@ -716,7 +716,7 @@ fn copy_entries(app: &mut App, entries: &[FileEntry]) -> bool {
 
 fn cut_entries(app: &mut App, entries: &[FileEntry]) -> bool {
     if entries.is_empty()
-        || crate::remote_status::any_entry_disconnected(app, entries)
+        || crate::remote_status::out_of_reach(app, None, entries)
         || entries.iter().any(|e| !paths::can_remove(&e.location))
     {
         return false;

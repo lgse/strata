@@ -279,7 +279,7 @@ fn build_entries_payload(app: &App, entries: &[FileEntry]) -> Option<(DragPayloa
 }
 
 pub(crate) fn begin_entries(app: &mut App, entries: Vec<FileEntry>, scale: f32, tx: &mut Tx) {
-    if crate::remote_status::any_entry_disconnected(app, &entries) {
+    if crate::remote_status::out_of_reach(app, None, &entries) {
         return;
     }
     let Some((payload, active)) = build_entries_payload(app, &entries) else {

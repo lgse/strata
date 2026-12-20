@@ -481,7 +481,7 @@ pub(crate) fn request_restore(app: &mut App, entries: Vec<FileEntry>) {
 
 /// `request_delete`.
 fn request(app: &mut App, entries: Vec<FileEntry>, permanent: bool, tx: &mut Tx) -> Outcome {
-    if crate::remote_status::any_entry_disconnected(app, &entries)
+    if crate::remote_status::out_of_reach(app, None, &entries)
         || entries.iter().any(|entry| !can_remove(&entry.location))
     {
         return Outcome::Ran;

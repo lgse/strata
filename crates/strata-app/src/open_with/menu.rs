@@ -67,7 +67,8 @@ fn supports_folder_open_with(location: &Location) -> bool {
 
 /// Starts the asynchronous Open With lookup for a newly opened context menu.
 pub(crate) fn prepare_menu(app: &mut App, depth: usize, entry: Option<EntryId>) {
-    if !commands::has(app, "open-with") || app.browser.column_disconnected(depth) {
+    if !commands::has(app, "open-with") || crate::remote_status::out_of_reach(app, Some(depth), &[])
+    {
         return;
     }
     app.open_with.menu_selection = None;
@@ -307,15 +308,13 @@ pub(super) fn command(app: &mut App, call: &Call<'_>, tx: &mut Tx) -> Outcome {
 }
 
 fn open_row_menu(app: &mut App, depth: usize, id: EntryId, tx: &mut Tx) {
-    if app.browser.column_disconnected(depth) {
-        crate::open_failed::report_disconnected(app);
+    if crate::remote_status::refuse(app, Some(depth), &[]) {
         return;
     }
     let Some((_, entries)) = menus::context_entries(app, depth, id) else {
         return;
     };
-    if crate::remote_status::any_entry_disconnected(app, &entries) {
-        crate::open_failed::report_disconnected(app);
+    if crate::remote_status::refuse(app, None, &entries) {
         return;
     }
     if entries
@@ -349,8 +348,7 @@ fn open_row_menu(app: &mut App, depth: usize, id: EntryId, tx: &mut Tx) {
 }
 
 fn open_folder_menu(app: &mut App, depth: usize) {
-    if app.browser.column_disconnected(depth) {
-        crate::open_failed::report_disconnected(app);
+    if crate::remote_status::refuse(app, Some(depth), &[]) {
         return;
     }
     let Some(location) = app
@@ -414,13 +412,7 @@ fn open_targets_with_focus(
         }
         return false;
     }
-    if app
-        .browser
-        .active_depth()
-        .is_some_and(|depth| app.browser.column_disconnected(depth))
-        || crate::remote_status::any_entry_disconnected(app, &entries)
-    {
-        crate::open_failed::report_disconnected(app);
+    if crate::remote_status::refuse(app, app.browser.active_depth(), &entries) {
         return false;
     }
     resolve_and_open(app, entries, expected_focus, tx, report);

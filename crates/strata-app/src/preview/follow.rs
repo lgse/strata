@@ -68,9 +68,7 @@ fn hear_request(entry: FileEntry, automatic: bool, browser: &Browser, heard: &mu
         if automatic && holds_automatic(app) {
             return false;
         }
-        if active_depth.is_some_and(|d| app.browser.column_disconnected(d))
-            || crate::remote_status::is_location_disconnected(app, &entry.location)
-        {
+        if crate::remote_status::out_of_reach(app, active_depth, std::slice::from_ref(&entry)) {
             if automatic {
                 return false;
             }

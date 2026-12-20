@@ -752,7 +752,7 @@ fn duplicate_transfer(entries: &[FileEntry]) -> Option<(Location, Vec<Location>)
 
 fn duplicate(app: &mut App, call: &Call<'_>, _: &mut Tx) -> Outcome {
     let entries = selected_entries(app, &call.on);
-    if crate::remote_status::any_entry_disconnected(app, &entries) {
+    if crate::remote_status::out_of_reach(app, None, &entries) {
         return Outcome::Ran;
     }
     let Some((destination, sources)) = duplicate_transfer(&entries) else {

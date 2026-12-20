@@ -281,7 +281,7 @@ fn divider_focusable(app: &App, _: &Situation) -> bool {
 fn toggle_panel(app: &mut App, _: &Call<'_>, tx: &mut Tx) -> Outcome {
     shell::publish(app);
     let (depth, entry) = session::selected_entry(app);
-    let target = if depth.is_some_and(|d| app.browser.column_disconnected(d)) {
+    let target = if crate::remote_status::out_of_reach(app, depth, &[]) {
         None
     } else {
         super::preview_target(entry)
@@ -352,8 +352,7 @@ fn toggle_file_from_space(
     plain_space: bool,
     tx: &mut Tx,
 ) {
-    if !app.preview.enabled && app.browser.column_disconnected(depth) {
-        crate::open_failed::report_disconnected(app);
+    if !app.preview.enabled && crate::remote_status::refuse(app, Some(depth), &[]) {
         return;
     }
     if plain_space && !app.preview.enabled {
@@ -364,8 +363,7 @@ fn toggle_file_from_space(
 
 fn preview_context_row(app: &mut App, depth: usize, id: EntryId, tx: &mut Tx) -> Outcome {
     shell::publish(app);
-    if app.browser.column_disconnected(depth) {
-        crate::open_failed::report_disconnected(app);
+    if crate::remote_status::refuse(app, Some(depth), &[]) {
         return Outcome::Ran;
     }
     if let Some(entry) = filter::targets::at(app, depth, id) {
@@ -394,8 +392,7 @@ fn preview_or_enter_filtered(
 ) -> Outcome {
     if entry.is_directory() {
         if plain_space {
-            if app.browser.column_disconnected(depth) {
-                crate::open_failed::report_disconnected(app);
+            if crate::remote_status::refuse(app, Some(depth), &[]) {
                 return Outcome::Ran;
             }
             app.browser.navigate(entry.location);
@@ -429,8 +426,7 @@ fn open_archive_in_columns(app: &mut App, call: &Call<'_>, tx: &mut Tx) -> Outco
     let Some((depth, _, entry)) = app.browser.focused_item() else {
         return Outcome::Declined;
     };
-    if app.browser.column_disconnected(depth) {
-        crate::open_failed::report_disconnected(app);
+    if crate::remote_status::refuse(app, Some(depth), &[]) {
         return Outcome::Ran;
     }
     enter_entry(app, entry, Some(depth), tx);

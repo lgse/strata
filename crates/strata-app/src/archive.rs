@@ -148,7 +148,7 @@ fn extract_here(app: &mut App, call: &Call<'_>, tx: &mut Tx) -> Outcome {
         On::Column(_) | On::Place(_) => None,
     };
     if let Some(entries) = entries.filter(|entries| {
-        !crate::remote_status::any_entry_disconnected(app, entries) && extractable(entries).is_ok()
+        !crate::remote_status::out_of_reach(app, None, entries) && extractable(entries).is_ok()
     }) {
         extract_entries(app, entries, tx);
     }

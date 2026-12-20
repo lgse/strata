@@ -80,8 +80,7 @@ fn open(app: &mut App, call: &Call<'_>, tx: &mut Tx) -> Outcome {
     let On::Row(row) = call.on else {
         return Outcome::Declined;
     };
-    if app.browser.column_disconnected(row.0) {
-        crate::open_failed::report_disconnected(app);
+    if crate::remote_status::refuse(app, Some(row.0), &[]) {
         return Outcome::Ran;
     }
     if crate::open_with::open_selection_default(app, row.0, row.1) {
