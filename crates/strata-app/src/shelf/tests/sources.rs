@@ -13,8 +13,9 @@ use strata_components::{contract::EntryId, shelf_drawer::LIST_KEY};
 use strata_core::model::{EntryKind, Location, MetadataValue};
 
 use super::{
-    chord, fill, flash, focus_entry, focus_folder, hosted_tenxer_in, idle, names, press,
-    prompt_kind, show_or_hide, type_path,
+    chord, fill, flash, focus_entry, focus_folder, hosted_tenxer_in, idle,
+    input::{prompt_kind, type_path},
+    names, press, show_or_hide,
 };
 use crate::shelf::Canonical;
 use crate::{
@@ -159,6 +160,16 @@ fn move_shelf_and_assert_undo(host: &mut Offscreen, syms: &SymlinkFixture) {
     assert!(crate::transfer::dock_notices(host.app()).is_empty());
 }
 
+/// `name` in `folder` is already on the shelf, through another path.
+fn assert_refused(host: &mut Offscreen, folder: &Path, name: &str) {
+    focus_folder(host, folder);
+    focus_entry(host, name);
+    let selected = host.app().browser().selected_entries();
+    assert!(!super::super::can_add(host.app(), &selected));
+    chord(host, "b b");
+    assert_eq!(flash(host).as_deref(), Some("Already on the shelf"));
+}
+
 #[test]
 fn staging_symlink_child_then_parent_keeps_only_parent_and_undoes_cleanly() {
     hosted_tenxer(
@@ -193,14 +204,8 @@ fn staging_parent_then_symlink_child_refuses_child_and_undoes_cleanly() {
             chord(&mut host, "b b");
             assert_eq!(names(&host), ["parent"]);
 
-            focus_folder(&mut host, &syms.link);
-            focus_entry(&mut host, "child");
-            let selected = host.app().browser().selected_entries();
-            assert!(!super::super::can_add(host.app(), &selected));
-
-            chord(&mut host, "b b");
+            assert_refused(&mut host, &syms.link, "child");
             assert_eq!(names(&host), ["parent"]);
-            assert_eq!(flash(&host).as_deref(), Some("Already on the shelf"));
 
             move_shelf_and_assert_undo(&mut host, &syms);
         },
@@ -219,15 +224,8 @@ fn staging_symlink_child_then_real_child_deduplicates() {
             chord(&mut host, "b b");
             assert_eq!(names(&host), ["child"]);
 
-            focus_folder(&mut host, &syms.parent);
-            focus_entry(&mut host, "child");
-            let selected = host.app().browser().selected_entries();
-            assert!(!super::super::can_add(host.app(), &selected));
-
-            chord(&mut host, "b b");
+            assert_refused(&mut host, &syms.parent, "child");
             assert_eq!(names(&host), ["child"]);
-            assert_eq!(flash(&host).as_deref(), Some("Already on the shelf"));
-            assert_eq!(host.app().shelf.items.len(), 1);
         },
     );
 }
@@ -626,32 +624,43 @@ fn editing_a_staged_file_in_place_keeps_it_movable() {
 }
 
 #[test]
-fn mixed_batch_drops_replaced_source_and_moves_valid_source() {
+fn a_move_drops_a_replaced_source_and_moves_the_rest() {
     hosted_tenxer(
-        "mixed_batch_drops_replaced_source_and_moves_valid_source",
+        "a_move_drops_a_replaced_source_and_moves_the_rest",
         |mut host| {
-            let root = fixture();
-            let documents = root.path().join("documents");
-            let archive = root.path().join("archive");
-            focus_folder(&mut host, &documents);
-            fill(&mut host, 2);
-            chord(&mut host, "b b");
-            assert_eq!(names(&host), ["notes.txt", "report.md"]);
-            focus_folder(&mut host, &archive);
+            for chooses in [false, true] {
+                let root = fixture();
+                let documents = root.path().join("documents");
+                let archive = root.path().join("archive");
+                focus_folder(&mut host, &documents);
+                fill(&mut host, 2);
+                chord(&mut host, "b b");
+                assert_eq!(names(&host), ["notes.txt", "report.md"]);
+                focus_folder(&mut host, &archive);
 
-            let notes = documents.join("notes.txt");
-            let original = documents.join("notes-original.txt");
-            fs::rename(&notes, &original).unwrap();
-            fs::write(&notes, "unrelated replacement").unwrap();
+                let notes = documents.join("notes.txt");
+                let original = documents.join("notes-original.txt");
+                fs::rename(&notes, &original).unwrap();
+                fs::write(&notes, "unrelated replacement").unwrap();
 
-            chord(&mut host, "b m");
-            assert!(host.run_until(PATIENCE, |h| {
-                h.app().shelf.items.is_empty() && archive.join("report.md").exists()
-            }));
-            assert_eq!(fs::read_to_string(&notes).unwrap(), "unrelated replacement");
-            assert!(!archive.join("notes.txt").exists());
-            assert!(original.exists());
-            assert!(!documents.join("report.md").exists());
+                if chooses {
+                    chord(&mut host, "b M");
+                    assert_eq!(prompt_kind(&host), Some(PromptKind::MoveTo));
+                    assert!(floating::take(host.app_mut()).is_none());
+                    type_path(&mut host, &archive);
+                    press(&mut host, Key::Enter, Mods::default());
+                } else {
+                    chord(&mut host, "b m");
+                }
+                assert!(host.run_until(PATIENCE, |h| {
+                    h.app().shelf.items.is_empty() && archive.join("report.md").exists()
+                }));
+                assert!(host.run_until(PATIENCE, |h| prompt_kind(h).is_none()));
+                assert_eq!(fs::read_to_string(&notes).unwrap(), "unrelated replacement");
+                assert!(!archive.join("notes.txt").exists());
+                assert!(original.exists());
+                assert!(!documents.join("report.md").exists());
+            }
         },
     );
 }
@@ -699,43 +708,6 @@ fn replacing_a_staged_folder_drops_it_on_reopen_and_stops_move_here() {
                     .is_symlink()
             );
             assert!(!archive.join("documents").exists());
-        },
-    );
-}
-
-#[test]
-fn b_shift_m_drops_replaced_source_and_moves_valid_source() {
-    hosted_tenxer(
-        "b_shift_m_drops_replaced_source_and_moves_valid_source",
-        |mut host| {
-            let root = fixture();
-            let documents = root.path().join("documents");
-            let archive = root.path().join("archive");
-            focus_folder(&mut host, &documents);
-            fill(&mut host, 2);
-            chord(&mut host, "b b");
-            assert_eq!(names(&host), ["notes.txt", "report.md"]);
-            focus_folder(&mut host, &archive);
-
-            let notes = documents.join("notes.txt");
-            let original = documents.join("notes-original.txt");
-            fs::rename(&notes, &original).unwrap();
-            fs::write(&notes, "unrelated replacement").unwrap();
-
-            chord(&mut host, "b M");
-            assert_eq!(prompt_kind(&host), Some(PromptKind::MoveTo));
-            assert!(floating::take(host.app_mut()).is_none());
-            type_path(&mut host, &archive);
-            press(&mut host, Key::Enter, Mods::default());
-
-            assert!(host.run_until(PATIENCE, |h| {
-                h.app().shelf.items.is_empty() && archive.join("report.md").exists()
-            }));
-            assert!(host.run_until(PATIENCE, |h| prompt_kind(h).is_none()));
-            assert_eq!(fs::read_to_string(&notes).unwrap(), "unrelated replacement");
-            assert!(!archive.join("notes.txt").exists());
-            assert!(original.exists());
-            assert!(!documents.join("report.md").exists());
         },
     );
 }

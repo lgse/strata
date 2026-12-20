@@ -479,70 +479,71 @@ fn archive_view_a11y_leave_crumbs_before_keys_and_select_edge() {
     assert!(!ok);
 }
 
+/// Rows A, B and C with the pointer pressed on B, before `removed` leaves them.
+struct PressedOnB {
+    source: ListSource,
+    pointer: ArchivePointer,
+    selection: Selection,
+}
+
+impl PressedOnB {
+    fn then_removing(removed: EntryId) -> Self {
+        let mut pressed = Self {
+            source: ListSource::new(vec![
+                ListEntry::new(EntryId::new(1), "A", EntryKind::File, ""),
+                ListEntry::new(EntryId::new(2), "B", EntryKind::File, ""),
+                ListEntry::new(EntryId::new(3), "C", EntryKind::Folder, ""),
+            ]),
+            pointer: ArchivePointer::default(),
+            selection: Selection::new(),
+        };
+        assert!(pressed.send(PointerPhase::Down, 0.0).is_empty());
+        pressed.source.retain(|entry| entry.id != removed);
+        pressed
+    }
+
+    /// `phase` at the second row, `travel` from the press.
+    fn send(&mut self, phase: PointerPhase, travel: f32) -> Vec<Effect> {
+        let rows = UniformRows::new(self.source.len(), 24.0, 300.0);
+        let hit = Hit {
+            index: Some(1),
+            region: Region::Name,
+        };
+        let mut input =
+            PointerInput::new(phase, PointerButton::Primary, Point::new(40.0, 36.0), hit);
+        input.travel = Point::new(travel, 0.0);
+        let bounds = Rect::new(0.0, 0.0, 300.0, 72.0);
+        let mut cx = Ctx::new(&self.source, &rows, bounds, 0.0, &mut self.selection);
+        self.pointer.pointer(&input, &mut cx);
+        cx.effects().to_vec()
+    }
+}
+
+fn dragged(effects: &[Effect]) -> Vec<EntryId> {
+    effects
+        .iter()
+        .filter_map(|effect| match effect {
+            Effect::Intent(Intent::BeginDrag { ids, .. }) => Some(ids.clone()),
+            _ => None,
+        })
+        .flatten()
+        .collect()
+}
+
 #[test]
 fn pointer_tracks_pressed_entry_across_row_removal() {
-    let (a, b, c) = (EntryId::new(1), EntryId::new(2), EntryId::new(3));
-    let make_source = || {
-        ListSource::new(vec![
-            ListEntry::new(a, "A", EntryKind::File, ""),
-            ListEntry::new(b, "B", EntryKind::File, ""),
-            ListEntry::new(c, "C", EntryKind::Folder, ""),
-        ])
-    };
-    let send = |p: &mut ArchivePointer,
-                src: &ListSource,
-                sel: &mut Selection,
-                phase: PointerPhase,
-                index: usize,
-                travel: f32| {
-        let g = UniformRows::new(src.len(), 24.0, 300.0);
-        let at = Point::new(40.0, 24.0 * index as f32 + 12.0);
-        let mut input = PointerInput::new(
-            phase,
-            PointerButton::Primary,
-            at,
-            Hit {
-                index: Some(index),
-                region: Region::Name,
-            },
-        );
-        input.travel = Point::new(travel, 0.0);
-        let mut cx = Ctx::new(src, &g, Rect::new(0.0, 0.0, 300.0, 72.0), 0.0, sel);
-        p.pointer(&input, &mut cx);
-        cx.effects().to_vec()
-    };
-    let drag_ids = |effects: &[Effect]| -> Vec<EntryId> {
-        effects
-            .iter()
-            .filter_map(|e| match e {
-                Effect::Intent(Intent::BeginDrag { ids, .. }) => Some(ids.clone()),
-                _ => None,
-            })
-            .flatten()
-            .collect()
-    };
+    let (a, b) = (EntryId::new(1), EntryId::new(2));
 
-    // Press B (index 1), remove A so rows become [B, C], drag past threshold -> drags B, not C.
-    let (mut src, mut p, mut sel) = (make_source(), ArchivePointer::default(), Selection::new());
-    assert!(send(&mut p, &src, &mut sel, PointerPhase::Down, 1, 0.0).is_empty());
-    src.retain(|e| e.id != a);
-    let effects = send(&mut p, &src, &mut sel, PointerPhase::Move, 1, 20.0);
-    assert_eq!(drag_ids(&effects), [b]);
-    assert_eq!(sel.selected_ids(&src), [b]);
+    let mut pressed = PressedOnB::then_removing(a);
+    assert_eq!(dragged(&pressed.send(PointerPhase::Move, 20.0)), [b]);
+    assert_eq!(pressed.selection.selected_ids(&pressed.source), [b]);
 
-    // Press B (index 1), remove B so rows become [A, C], drag past threshold -> cancelled.
-    let (mut src, mut p, mut sel) = (make_source(), ArchivePointer::default(), Selection::new());
-    assert!(send(&mut p, &src, &mut sel, PointerPhase::Down, 1, 0.0).is_empty());
-    src.retain(|e| e.id != b);
-    let effects = send(&mut p, &src, &mut sel, PointerPhase::Move, 1, 20.0);
-    assert!(effects.is_empty());
-    assert!(sel.is_empty());
+    let mut pressed = PressedOnB::then_removing(b);
+    assert!(pressed.send(PointerPhase::Move, 20.0).is_empty());
+    assert!(pressed.selection.is_empty());
 
-    // Press B (index 1), remove A so C shifts into index 1, release without dragging -> no click.
-    let (mut src, mut p, mut sel) = (make_source(), ArchivePointer::default(), Selection::new());
-    assert!(send(&mut p, &src, &mut sel, PointerPhase::Down, 1, 0.0).is_empty());
-    src.retain(|e| e.id != a);
-    let effects = send(&mut p, &src, &mut sel, PointerPhase::Up, 1, 0.0);
-    assert!(effects.is_empty());
-    assert!(sel.is_empty());
+    // C has moved up under the pointer: a release there is no click on it.
+    let mut pressed = PressedOnB::then_removing(a);
+    assert!(pressed.send(PointerPhase::Up, 0.0).is_empty());
+    assert!(pressed.selection.is_empty());
 }

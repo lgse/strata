@@ -302,94 +302,121 @@ fn external_removal_of_open_folder_or_ancestor_lands_cursor_on_nearest_neighbor(
     );
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Delivery {
+    Idle,
+    DuringTransfer,
+    LiveBatching,
+}
+
+struct Removal {
+    browser: Rc<Browser>,
+    root: Location,
+    old: Location,
+    change: DirectoryChange,
+    remaining: Vec<&'static str>,
+    relocated: Option<Location>,
+}
+
+/// `/fixture/old` removed, or renamed while a column below shows it.
+fn removal(renamed: bool) -> Removal {
+    let root = loc("/fixture");
+    let old = loc("/fixture/old");
+    if !renamed {
+        let (browser, _, _) = scripted_browser(ScriptedSource::scripted(vec!["old"], vec![]));
+        browser.navigate(root.clone());
+        let change = DirectoryChange::Remove(old.clone());
+        return Removal {
+            browser,
+            root,
+            old,
+            change,
+            remaining: Vec::new(),
+            relocated: None,
+        };
+    }
+    let entry = entry_at(loc("/fixture/renamed"), EntryKind::Directory);
+    let source = Rc::new(MapSource {
+        listings: RefCell::new(HashMap::from([
+            (
+                root.clone(),
+                vec![entry_at(old.clone(), EntryKind::Directory)],
+            ),
+            (old.clone(), Vec::new()),
+            (entry.location.clone(), Vec::new()),
+        ])),
+        unmounted: None,
+        missing_if_absent: true,
+    });
+    let browser = Browser::new(source.clone());
+    browser.navigate(root.clone());
+    browser.descend(0, old.clone());
+    let mut listings = source.listings.borrow_mut();
+    listings.insert(root.clone(), vec![entry.clone()]);
+    listings.remove(&old);
+    let relocated = Some(entry.location.clone());
+    let change = DirectoryChange::Move {
+        from: old.clone(),
+        entry,
+    };
+    Removal {
+        browser,
+        root,
+        old,
+        change,
+        remaining: vec!["renamed"],
+        relocated,
+    }
+}
+
+/// Holds changes back as `delivery` does, and answers what lets them through.
+fn hold(browser: &Rc<Browser>, root: &Location, delivery: Delivery) -> Box<dyn FnOnce()> {
+    match delivery {
+        Delivery::Idle => Box::new(|| {}),
+        Delivery::DuringTransfer => {
+            let id = browser.begin_operation();
+            browser.transfer_operation.set(Some(false));
+            browser.transfer_destination.replace(Some(root.clone()));
+            let done = browser.operation_callback(id, false, HashSet::new());
+            Box::new(move || done(op_pasted(id, Vec::new())))
+        }
+        Delivery::LiveBatching => {
+            browser.live_changes.batching.set(true);
+            let browser = browser.clone();
+            Box::new(move || browser.publish_queued_live_changes())
+        }
+    }
+}
+
 #[test]
 fn external_removal_notifies_immediately_and_once_across_delivery_modes() {
-    #[derive(Clone, Copy, PartialEq, Eq)]
-    enum Mode {
-        Idle,
-        DuringTransfer,
-        LiveBatching,
-    }
     let _serial = lock_async();
-    for mode in [Mode::Idle, Mode::DuringTransfer, Mode::LiveBatching] {
-        for is_move in [false, true] {
-            let (browser, root, old, change, expected, relocated) = if is_move {
-                let root = loc("/fixture");
-                let old = loc("/fixture/old");
-                let renamed = entry_at(loc("/fixture/renamed"), EntryKind::Directory);
-                let source = Rc::new(MapSource {
-                    listings: RefCell::new(HashMap::from([
-                        (
-                            root.clone(),
-                            vec![entry_at(old.clone(), EntryKind::Directory)],
-                        ),
-                        (old.clone(), Vec::new()),
-                        (renamed.location.clone(), Vec::new()),
-                    ])),
-                    unmounted: None,
-                    missing_if_absent: true,
-                });
-                let browser = Browser::new(source.clone());
-                browser.navigate(root.clone());
-                browser.descend(0, old.clone());
-                let target = renamed.location.clone();
-                source
-                    .listings
-                    .borrow_mut()
-                    .insert(root.clone(), vec![renamed.clone()]);
-                source.listings.borrow_mut().remove(&old);
-                let change = DirectoryChange::Move {
-                    from: old.clone(),
-                    entry: renamed,
-                };
-                (browser, root, old, change, vec!["renamed"], Some(target))
-            } else {
-                let (browser, _, _) =
-                    scripted_browser(ScriptedSource::scripted(vec!["old"], vec![]));
-                let root = loc("/fixture");
-                browser.navigate(root.clone());
-                let old = loc("/fixture/old");
-                (
-                    browser,
-                    root,
-                    old.clone(),
-                    DirectoryChange::Remove(old),
-                    Vec::new(),
-                    None,
-                )
-            };
-            let events = observe_events(&browser);
-            let flush: Box<dyn FnOnce()> = match mode {
-                Mode::Idle => Box::new(|| {}),
-                Mode::DuringTransfer => {
-                    let id = browser.begin_operation();
-                    browser.transfer_operation.set(Some(false));
-                    browser.transfer_destination.replace(Some(root.clone()));
-                    let done = browser.operation_callback(id, false, HashSet::new());
-                    Box::new(move || done(op_pasted(id, Vec::new())))
-                }
-                Mode::LiveBatching => {
-                    browser.live_changes.batching.set(true);
-                    let browser = browser.clone();
-                    Box::new(move || browser.publish_queued_live_changes())
-                }
-            };
+    for delivery in [
+        Delivery::Idle,
+        Delivery::DuringTransfer,
+        Delivery::LiveBatching,
+    ] {
+        for renamed in [false, true] {
+            let fixture = removal(renamed);
+            let browser = &fixture.browser;
+            let events = observe_events(browser);
+            let release = hold(browser, &fixture.root, delivery);
             events.borrow_mut().clear();
-            browser.handle_monitored_change(0, &root, change);
+            browser.handle_monitored_change(0, &fixture.root, fixture.change);
             let count = || {
                 count_ev!(
                     events,
-                    BrowserEvent::ExternalItemRemoved { location } if location == &old
+                    BrowserEvent::ExternalItemRemoved { location } if location == &fixture.old
                 )
             };
             assert_eq!(count(), 1);
-            if mode != Mode::Idle {
-                assert_eq!(column_names(&browser, 0), ["old"]);
+            if delivery != Delivery::Idle {
+                assert_eq!(column_names(browser, 0), ["old"]);
             }
-            flush();
+            release();
             assert_eq!(count(), 1);
-            assert_eq!(column_names(&browser, 0), expected);
-            assert_eq!(browser.location_at(1), relocated);
+            assert_eq!(column_names(browser, 0), fixture.remaining);
+            assert_eq!(browser.location_at(1), fixture.relocated);
         }
     }
 }

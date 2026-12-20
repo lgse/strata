@@ -16,7 +16,6 @@ use crate::{
     host::offscreen::Offscreen,
     portal::local_uri,
     preview, shell,
-    tenxer::PromptKind,
     test_support::{
         PATIENCE, fixture,
         remote::remote_file_entry,
@@ -707,20 +706,4 @@ fn a_file_removed_outside_strata_leaves_the_shelf() {
             assert!(host.run_until(PATIENCE, |h| names(h) == ["report.md"]));
         },
     );
-}
-
-pub(super) fn type_path(host: &mut Offscreen, path: &Path) {
-    let text = path.to_string_lossy();
-    for ch in text.chars() {
-        press(host, Key::Text(ch.to_string()), Mods::default());
-    }
-    idle(host);
-}
-
-pub(super) fn prompt_kind(host: &Offscreen) -> Option<PromptKind> {
-    host.app().tenxer.prompt.kind()
-}
-
-pub(super) fn prompt_hint(host: &Offscreen) -> Option<String> {
-    host.app().tenxer.prompt.hint().map(str::to_owned)
 }

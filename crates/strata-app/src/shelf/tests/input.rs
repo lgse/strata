@@ -8,8 +8,7 @@ use strata_core::model::Location;
 
 use super::{
     chord, chord_labels, copied_or_cut, drawn, flash, focus_entry, focus_folder, focused,
-    hosted_tenxer_in, idle, in_files, key, names, press, previews, prompt_hint, prompt_kind,
-    show_or_hide, type_path,
+    hosted_tenxer_in, idle, in_files, key, names, press, previews, show_or_hide,
 };
 use crate::{
     chooser::floating,
@@ -401,4 +400,20 @@ fn opening_shelf_transfer_over_an_open_folder_prompt_keeps_shelf_targets() {
             assert_eq!(names(&host), ["notes.txt"]);
         },
     );
+}
+
+pub(super) fn type_path(host: &mut Offscreen, path: &Path) {
+    let text = path.to_string_lossy();
+    for ch in text.chars() {
+        press(host, Key::Text(ch.to_string()), Mods::default());
+    }
+    idle(host);
+}
+
+pub(super) fn prompt_kind(host: &Offscreen) -> Option<PromptKind> {
+    host.app().tenxer.prompt.kind()
+}
+
+fn prompt_hint(host: &Offscreen) -> Option<String> {
+    host.app().tenxer.prompt.hint().map(str::to_owned)
 }
