@@ -483,22 +483,36 @@ fn apply_rune_event(hub: &mut Hub, event: RuneEvent, out: &mut PumpOut) {
     }
 }
 
+/// Whether a selection report repeats what the hub already knows: a seed showing an offer we
+/// gave up, or one showing the same offer again (whose fresher token is kept).
+fn skips_rune_selection(
+    hub: &mut Hub,
+    token: OfferToken,
+    mimes: Option<&[String]>,
+    from_seed: bool,
+) -> bool {
+    if hub.rune_stale_rev.is_some() {
+        if from_seed && hub.rune_stale_rev == Some(token.revision()) {
+            return true;
+        }
+        hub.rune_stale_rev = None;
+    }
+    if !from_seed || !is_duplicate_seed(hub, token, mimes) {
+        return false;
+    }
+    if let Some(cur) = hub.rune_offer.as_mut() {
+        cur.token = token;
+    }
+    true
+}
+
 fn apply_rune_selection(
     hub: &mut Hub,
     token: OfferToken,
     mimes: Option<Vec<String>>,
     from_seed: bool,
 ) -> Vec<Change> {
-    if let Some(stale_rev) = hub.rune_stale_rev {
-        if from_seed && token.revision() == stale_rev {
-            return Vec::new();
-        }
-        hub.rune_stale_rev = None;
-    }
-    if from_seed && is_duplicate_seed(hub, token, mimes.as_deref()) {
-        if let Some(cur) = hub.rune_offer.as_mut() {
-            cur.token = token;
-        }
+    if skips_rune_selection(hub, token, mimes.as_deref(), from_seed) {
         return Vec::new();
     }
     hub.rune_offer = mimes.as_ref().map(|m| {
@@ -573,31 +587,33 @@ fn apply_event(hub: &mut Hub, event: transfer::Event, out: &mut PumpOut) {
     }
 }
 
+fn pump_rune(hub: &mut Hub, out: &mut PumpOut) {
+    let Some(rune) = hub.rune.as_ref() else {
+        return;
+    };
+    rune.flush_echo_syncs();
+    if std::mem::take(&mut hub.rune_seed_pending) {
+        let has_pending = hub
+            .book
+            .live(Selection::Clipboard)
+            .into_iter()
+            .any(|c| hub.book.state(c) == Some(CopyState::Pending));
+        if !has_pending {
+            rune.request_seed();
+        }
+    }
+    for event in rune.drain() {
+        apply_rune_event(hub, event, out);
+    }
+}
+
 pub(super) fn pump() {
     let Some((out, sinks)) = with(|hub| {
         let mut out = PumpOut::default();
         for event in hub.sub.drain() {
             apply_event(hub, event, &mut out);
         }
-        if let Some(rune) = hub.rune.as_ref() {
-            rune.flush_echo_syncs();
-        }
-        if hub.rune_seed_pending {
-            hub.rune_seed_pending = false;
-            let has_pending = hub
-                .book
-                .live(Selection::Clipboard)
-                .into_iter()
-                .any(|c| hub.book.state(c) == Some(CopyState::Pending));
-            if !has_pending && let Some(rune) = hub.rune.as_ref() {
-                rune.request_seed();
-            }
-        }
-        if let Some(rune_events) = hub.rune.as_ref().map(RuneDevice::drain) {
-            for event in rune_events {
-                apply_rune_event(hub, event, &mut out);
-            }
-        }
+        pump_rune(hub, &mut out);
         prune_dead_sinks(hub);
         let sinks: Vec<Rc<dyn Sink>> = hub.sinks.iter().filter_map(|(_, s)| s.upgrade()).collect();
         (out, sinks)
