@@ -2,8 +2,6 @@
 
 //! Zoom in the preview's pictures and PDF pages: the key map's reset and sharper renders.
 
-use std::time::Duration;
-
 use rune::{Key, WheelEvent};
 use strata_components::viewers::viewport::Mode;
 use strata_core::model::Location;
@@ -17,8 +15,6 @@ use super::{
 };
 use crate::{host::offscreen::Offscreen, preview::pdf, test_support::hosted_after};
 
-/// Longer than a zoom takes to settle before a sharper render is asked for.
-const QUIET: Duration = Duration::from_millis(400);
 const PICTURE: &str = "preview-image-picture";
 const ROTATE: &str = "preview-rotate";
 
@@ -132,6 +128,14 @@ fn ctrl_wheel_in(h: &mut Offscreen, turns: usize) {
     }
 }
 
+/// Runs the virtual clock past the time a zoom takes to settle before a sharper render is asked for.
+fn rest(h: &mut Offscreen) {
+    for _ in 0..4 {
+        h.step_virtual(0.1);
+    }
+    while h.turn() {}
+}
+
 fn texture(h: &Offscreen) -> (u32, u32) {
     image(h).pixels.size()
 }
@@ -198,7 +202,8 @@ hosted_test!(
         assert_eq!(image(&h).viewport.mode(), Mode::Free);
         key(&mut h, Key::Enter);
         assert_eq!(image(&h).viewport.content(), Some([600.0, 800.0]));
-        assert!(!h.run_until(QUIET, |_| p.count() > asked));
+        rest(&mut h);
+        assert_eq!(p.count(), asked);
     }
 );
 
@@ -213,15 +218,18 @@ hosted_test!(
         let asked = p.count();
         ctrl_wheel_in(&mut h, 3);
         assert!(image(&h).viewport.mode() == Mode::Free);
-        assert!(!h.run_until(QUIET, |_| p.count() > asked));
+        rest(&mut h);
+        assert_eq!(p.count(), asked);
 
         // A large source: one render once the wheel rests, sized to the zoom and capped.
         let _large = show_image(&mut h, Some((6000, 4500)));
         let asked = p.count();
         click_key(&mut h, ROTATE);
         ctrl_wheel_in(&mut h, 4);
+        rest(&mut h);
         p.wait_for(&mut h, asked);
-        assert!(!h.run_until(QUIET, |_| p.count() > asked + 1));
+        rest(&mut h);
+        assert_eq!(p.count(), asked + 1);
         let edge = p.request(asked).image_edge.map(ImageRenderEdge::get);
         assert!(
             edge.is_some_and(|e| e > ImageRenderEdge::DEFAULT && e <= ImageRenderEdge::MAX),
@@ -245,6 +253,7 @@ hosted_test!(
             let _unhelped = show_image(&mut h, Some((1600, 1200)));
             let asked = p.count();
             ctrl_wheel_in(&mut h, 4);
+            rest(&mut h);
             p.wait_for(&mut h, asked);
             match no_sharper {
                 Some(png) => p.answer(
@@ -256,9 +265,10 @@ hosted_test!(
                 ),
                 None => p.fail(asked, "Preview unavailable"),
             }
-            h.run_until(QUIET, |_| false);
+            assert!(h.run_until(PATIENCE, |h| !image(h).sharpening()));
             ctrl_wheel_in(&mut h, 6);
-            assert!(!h.run_until(QUIET, |_| p.count() > asked + 1));
+            rest(&mut h);
+            assert_eq!(p.count(), asked + 1);
             assert_eq!(texture(&h), (800, 600));
         }
     }

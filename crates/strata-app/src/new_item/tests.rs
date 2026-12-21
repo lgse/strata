@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-use std::{path::Path, time::Duration};
+use std::path::Path;
 
 use rune::{Key, KeyEvent, Mods};
 use strata_core::model::Location;
@@ -202,7 +202,10 @@ fn test_new_items(mut host: Offscreen) {
     press(&mut host, Key::End, plain);
     type_text(&mut host, ".kept");
     wait_disk(&mut host, &root.join("new folder"), true);
-    host.run_until(Duration::from_millis(500), |_| false);
+    assert!(host.run_until(PATIENCE, |h| {
+        listed(h, "new folder") && h.app().new_item.pending.is_none()
+    }));
+    idle(&mut host);
     assert!(
         focused_field(&host).as_deref() == Some("archive.kept")
             && host.app().new_item.pending.is_none()

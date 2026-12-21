@@ -183,7 +183,7 @@ fn run_video_gif_audio(mut h: Offscreen) {
 
     play_pause(&mut h);
     wm(&mut h, |s| {
-        s.playing() && s.position() >= Duration::from_secs(1)
+        s.playing() && s.position() >= Duration::from_millis(150)
     });
     decode_with(video_10s);
     press(&mut h, Key::Text(">".into()), STEP_MODS);

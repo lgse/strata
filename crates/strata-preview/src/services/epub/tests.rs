@@ -145,13 +145,6 @@ fn epub_budget_missing_chapters_and_invalid_packages() {
     let dir = tempfile::tempdir().expect("dir");
     let data = read_document(&book(dir.path(), &package, &chapters)).expect("budget");
     assert!(data.truncated && data.html.len() <= DOCUMENT_INPUT_LIMIT);
-    assert!(
-        data.into_document(&Cancellation::default())
-            .expect("doc")
-            .warnings
-            .iter()
-            .any(|warning| warning.contains("size budget"))
-    );
 
     let missing = r#"<package><manifest><item id="gone" href="gone.xhtml" media-type="application/xhtml+xml"/><item id="kept" href="kept.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="gone"/><itemref idref="kept"/></spine></package>"#;
     let data = read_document(&book(

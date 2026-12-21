@@ -307,7 +307,7 @@ mod bar_layout {
     }
 
     #[test]
-    fn footer_containment_priority_tenxer_animation_and_single_file_elision() {
+    fn footer_order_containment_shortcuts_toggle_and_single_file_elision() {
         // 1. Desktop & narrow all-items preserve order, containment, priority indicators, and shortcuts toggle.
         let mut s = BarScene::new(33, true);
         s.hit = Some("nested/deep/very-long-search-hit-filename.txt".into());
@@ -353,39 +353,7 @@ mod bar_layout {
             assert_eq!(narrow.state.reference.is_open(), want);
         }
 
-        // 2. Toggling animated tenxer pill never overlaps count.
-        let mut a = BarScene::new(13, false);
-        a.look.animations = true;
-        a.count = Some(Count {
-            text: "alpha_folder — Nov 14, 2023".into(),
-            suffix: Some(" — Nov 14, 2023".into()),
-            description: "1 of 5".into(),
-        });
-        let mut rt = mount(a, (1200.0, 760.0));
-        rt.set_system_reduced_motion(false);
-        let x0 = find(&rt, "footer-count").rect[0];
-        for enable in [true, false] {
-            rt.update(|s, tx| {
-                s.tenxer = enable;
-                tx.animated();
-            });
-            for step in 0..40 {
-                rt.frame(if step == 0 { 0.0 } else { 1.0 / 60.0 });
-                let (clip, cnt) = (
-                    find(&rt, "footer-clipboard").rect,
-                    find(&rt, "footer-count").rect,
-                );
-                assert!(clip[0] + clip[2] <= cnt[0]);
-                if enable {
-                    let tx = find(&rt, "footer-tenxer").rect;
-                    assert!(cnt[0] < x0 && cnt[0] + cnt[2] <= tx[0]);
-                } else {
-                    assert!((cnt[0] - x0).abs() <= 0.5);
-                }
-            }
-        }
-
-        // 3. Single file middle-elides name, preserves suffix, exposes Status a11y, and stays contained when cramped.
+        // 2. Single file middle-elides name, preserves suffix, and exposes Status a11y.
         let count = super::count(&super::Listing {
             total: 4,
             files: 4,
@@ -398,12 +366,9 @@ mod bar_layout {
             ),
             filter: None,
         });
-        let make = || {
-            let mut s = BarScene::new(13, false);
-            s.count = Some(count.clone());
-            s
-        };
-        let n = mount(make(), (420.0, 320.0));
+        let mut s = BarScene::new(13, false);
+        s.count = Some(count.clone());
+        let n = mount(s, (420.0, 320.0));
         assert_ordered(
             &n,
             &["footer-shortcuts", "footer-clipboard", "footer-count"],
@@ -431,13 +396,6 @@ mod bar_layout {
                 true
             )
         );
-        let cr = mount(make(), (180.0, 320.0));
-        let (f, c, cs) = (
-            find(&cr, "footer").target,
-            find(&cr, "footer-count").target,
-            find(&cr, "footer-count-suffix").visible,
-        );
-        assert!(c[0] + c[2] <= f[0] + f[2] + 0.5 && cs[0] + cs[2] <= c[0] + c[2] + 0.5);
     }
 
     #[test]

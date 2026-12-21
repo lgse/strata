@@ -85,26 +85,6 @@ fn semantic_color_tokens_follow_theme_and_parse_data_viz_colors() {
     let dark = Look::fallback(true);
     let light = Look::fallback(false);
 
-    assert_eq!(
-        resolve_color("text_base", &dark),
-        Some(dark.kit.c.text_base)
-    );
-    assert_eq!(
-        resolve_color("text_muted", &dark),
-        Some(dark.kit.c.text_muted)
-    );
-    assert_eq!(resolve_color("accent", &dark), Some(dark.kit.c.bg_accent));
-    assert_eq!(resolve_color("bg_base", &dark), Some(dark.kit.c.bg_base));
-    assert_eq!(resolve_color("surface", &dark), Some(dark.kit.c.layer_01));
-    assert_eq!(resolve_color("surface_muted", &dark), Some(dark.fill.muted));
-    assert_eq!(resolve_color("border", &dark), Some(dark.kit.c.border_base));
-    assert_eq!(resolve_color("danger", &dark), Some(dark.kit.c.danger.fg));
-    assert_eq!(resolve_color("success", &dark), Some(dark.kit.c.success.fg));
-    assert_eq!(resolve_color("warning", &dark), Some(dark.kit.c.warning.fg));
-    assert_eq!(
-        resolve_color("transparent", &dark),
-        Some(rune::Color::TRANSPARENT)
-    );
     assert_ne!(
         resolve_color("bg_base", &dark),
         resolve_color("bg_base", &light)

@@ -19,7 +19,7 @@ use strata_components::{
         },
         entry::EntryId,
     },
-    tabs::{TabId, TabOpen, tab_key},
+    tabs::{HOVER_DELAY, TabId, TabOpen, tab_key},
 };
 use strata_core::model::Location;
 
@@ -133,6 +133,11 @@ fn deliver(
         }
     });
 }
+fn dwell(host: &mut Offscreen, secs: f64) {
+    host.step_virtual(0.0);
+    host.step_virtual(secs);
+    host.step_virtual(0.0);
+}
 fn open_trash_tab(app: &mut App, tx: &mut rune::Tx) {
     tabs_of::open(app, None, tabs(app).len(), tx);
     app.browser.navigate(Location::uri("trash:///"));
@@ -166,16 +171,17 @@ fn tab_hover_spring_file_drops_undo_and_new_tab_return_keys() {
             let dragged = vec![root.join("todo.txt")];
             let trash_at = tab_centre(&mut host, trash_tab);
             host.runtime().drag_files(dragged.clone(), Some(trash_at));
-            host.run_until(Duration::from_millis(550), |_| false);
+            dwell(&mut host, HOVER_DELAY + 0.1);
             assert_eq!(shown_tab(host.app()), root_tab);
 
             let dest_at = tab_centre(&mut host, dest_tab);
             host.runtime().drag_files(dragged.clone(), Some(dest_at));
-            host.run_until(Duration::from_millis(120), |_| false);
+            dwell(&mut host, 0.12);
             host.runtime().drag_files_to(Some((720.0, 500.0)));
-            host.run_until(Duration::from_millis(450), |_| false);
+            dwell(&mut host, HOVER_DELAY);
             assert_eq!(shown_tab(host.app()), root_tab);
             host.runtime().drag_files(dragged, Some(dest_at));
+            dwell(&mut host, HOVER_DELAY + 0.1);
             assert!(host.run_until(Duration::from_secs(2), |h| shown_tab(h.app()) == dest_tab));
 
             // Same-parent drop and modal dialog refuse drops; move + undo + Ctrl-copy work.

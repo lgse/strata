@@ -178,6 +178,16 @@ fn frames<S: 'static>(rt: &mut Runtime<S>, n: usize) {
         rt.frame(DT);
     }
 }
+/// Up to `n` frames, stopping once nothing moves, waits on a report, or wakes within them.
+fn settle(rt: &mut Runtime<Host>, n: usize) {
+    let end = rt.clock + n as f64 * DT;
+    for _ in 0..n {
+        let animating = rt.frame(DT);
+        if !animating && !rt.has_pending_input() && rt.wake_deadline().is_none_or(|at| at > end) {
+            break;
+        }
+    }
+}
 fn el_of<S: 'static>(rt: &Runtime<S>, k: &str) -> Option<ElementInfo> {
     rt.elements()
         .into_iter()
@@ -256,7 +266,7 @@ fn wheel(rt: &mut Runtime<Host>, x: f32, n: usize, d: f32) {
         rt.wheel(x, H / 2.0, d);
         rt.frame(DT);
     }
-    frames(rt, 30);
+    settle(rt, 30);
 }
 fn sync_now(rt: &mut Runtime<Host>) {
     rt.update(|s, tx| {
@@ -554,7 +564,7 @@ fn sync_restore_reflow_header_status_and_grouped_rest() {
     let shown = vis(&rt, &target);
     rt.state.src.insert_top(25);
     sync_now(&mut rt);
-    frames(&mut rt, 15);
+    settle(&mut rt, 15);
     assert_eq!(vis(&rt, &target), shown);
 
     // Position restore (same layout keeps scroll, different layout reveals cursor), reverse(), pending cancel.
@@ -562,19 +572,19 @@ fn sync_restore_reflow_header_status_and_grouped_rest() {
         s.coll.selection.select_only(&s.src, 2_000);
         s.coll.reveal(SCOPE, &s.src, 2_000, tx);
     });
-    frames(&mut rt, 30);
+    settle(&mut rt, 30);
     let (offset, pos) = (off(&rt), rt.state.coll.position(&rt.state.src));
     enter_now(&mut rt, None);
-    frames(&mut rt, 10);
+    settle(&mut rt, 10);
     assert_eq!(off(&rt), 0.0);
     enter_now(&mut rt, Some(pos.clone()));
-    frames(&mut rt, 15);
+    settle(&mut rt, 15);
     assert!(off(&rt) == offset && cur(&rt) == Some(id(1_975)));
     enter_now(&mut rt, None);
     rt.state.coll.set_layout_key(7);
-    frames(&mut rt, 10);
+    settle(&mut rt, 10);
     enter_now(&mut rt, Some(pos.clone()));
-    frames(&mut rt, 30);
+    settle(&mut rt, 30);
     assert!(vis(&rt, "row-1975")[3] > 20.0);
     rt.state.src.reverse();
     sync_now(&mut rt);
@@ -583,7 +593,7 @@ fn sync_restore_reflow_header_status_and_grouped_rest() {
 
     // Grid roles, sync remove, and width tile reflow.
     let mut rt = mount(4_000, |h| h.o.tile = Some(80.0));
-    frames(&mut rt, 5);
+    settle(&mut rt, 5);
     assert!(
         rt.elements().iter().any(|e| e.role == "grid")
             && rt.elements().iter().any(|e| e.role == "gridcell")
@@ -605,10 +615,10 @@ fn sync_restore_reflow_header_status_and_grouped_rest() {
     );
     rt.state.src.remove(first..first + per);
     sync_now(&mut rt);
-    frames(&mut rt, 20);
+    settle(&mut rt, 20);
     assert_eq!(vis(&rt, &key), shown);
     rt.update(|s, _| s.width = 250.0);
-    frames(&mut rt, 20);
+    settle(&mut rt, 20);
     assert!(vis(&rt, &key)[3] > 20.0);
 
     // Header button, deferred blank drag marquee, status a11y announcement.
@@ -627,7 +637,7 @@ fn sync_restore_reflow_header_status_and_grouped_rest() {
         (hx + hw - 65.0, hy + hh + rh * 2.5),
         5,
     );
-    frames(&mut rt, 10);
+    settle(&mut rt, 10);
     assert_eq!(sel(&rt), [id(0), id(1), id(2)]);
     rt.key(KeyEvent {
         key: Key::Command('a'),
@@ -676,7 +686,7 @@ fn sync_restore_reflow_header_status_and_grouped_rest() {
     );
     let h = rt.state.look.row.list;
     rt.update(move |_, tx| tx.scroll_to_instant(keys::viewport_path(SCOPE), 0.0, 5.0 * h));
-    frames(&mut rt, 10);
+    settle(&mut rt, 10);
     let vp = rt.state.coll.viewport();
     let drop_at = |rt: &mut Runtime<Host>, at: (f32, f32)| {
         rt.drag_files(vec!["/tmp/a.txt".into()], Some(at));
@@ -697,7 +707,7 @@ fn sync_restore_reflow_header_status_and_grouped_rest() {
     assert_eq!(rt.state.o.dropped, [None, Some(id(10))]);
     click_at(&mut rt, vp.x + 40.0, vp.y + h + h / 2.0);
     press(&mut rt, Key::Up);
-    frames(&mut rt, 10);
+    settle(&mut rt, 10);
     assert!(vis(&rt, &row_key(cur(&rt).unwrap()))[1] >= vp.y + h - 0.5);
 
     rt.update(|s, tx| {
@@ -706,7 +716,7 @@ fn sync_restore_reflow_header_status_and_grouped_rest() {
             Group::new(g, format!("Big {g}"), if g % 2 == 0 { 5 } else { 15 })
         })));
     });
-    frames(&mut rt, 10);
+    settle(&mut rt, 10);
     assert!((vis(&rt, &header_key(1))[1] - vis(&rt, &header_key(0))[1] - 6.0 * h).abs() < 0.5);
 
     let wake_until = |rt: &mut Runtime<Host>, limit: f64, done: &dyn Fn(&Host) -> bool| -> f64 {

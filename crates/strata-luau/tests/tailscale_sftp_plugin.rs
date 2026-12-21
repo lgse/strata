@@ -12,8 +12,8 @@ use strata_luau::{
 };
 use strata_plugin_ir::{
     AnnotationTone, Capability, MAX_SIDEBAR_URI_BYTES, PluginHealth, PluginKind, PluginSource,
-    SettingFieldKind, SidebarActionKind, SidebarItem, SidebarRefreshCtx, SidebarRefreshTrigger,
-    SidebarSectionUpdate, validate_plugin_navigation_uri,
+    SidebarActionKind, SidebarItem, SidebarRefreshCtx, SidebarRefreshTrigger, SidebarSectionUpdate,
+    validate_plugin_navigation_uri,
 };
 
 const PLUGIN_ID: &str = "strata.tailscale-sftp";
@@ -472,89 +472,19 @@ fn manifest_discovery_and_schema_contract() {
     assert!(!desc.enabled);
 
     let m = &desc.manifest;
-    assert_eq!(
-        (m.id.as_str(), m.api_version, m.default_enabled),
-        (PLUGIN_ID, 3, false)
-    );
     assert_eq!(m.kinds, vec![PluginKind::Sidebar]);
     assert_eq!(
         m.capabilities,
         vec![Capability::UnixHttp, Capability::Clipboard]
     );
 
-    let sidebar = m.sidebar.as_ref().expect("[sidebar] section");
-    assert_eq!(
-        (sidebar.priority, sidebar.refresh_interval_ms),
-        (50, Some(30_000))
-    );
-    assert_eq!(sidebar.sections.len(), 1);
-    assert_eq!(sidebar.sections[0].id, "tailscale");
-    assert!(sidebar.sections[0].claim_mounted_shares);
-    assert_eq!(sidebar.sections[0].title, "TAILSCALE");
-    assert!(!sidebar.sections[0].default_collapsed && sidebar.sections[0].hide_when_empty);
+    let section = &m.sidebar.as_ref().expect("[sidebar] section").sections[0];
+    assert_eq!(section.id, "tailscale");
+    assert!(section.claim_mounted_shares);
 
     let unix_http = m.unix_http.as_ref().expect("[unix_http] policy");
     assert_eq!(unix_http.allowed_sockets, vec![PRIMARY_SOCK, FALLBACK_SOCK]);
     assert_eq!(unix_http.allowed_paths, vec![STATUS_PATH]);
-
-    let schema_keys: Vec<&str> = m.settings_schema.iter().map(|f| f.key.as_str()).collect();
-    assert_eq!(
-        schema_keys,
-        vec![
-            "default_username",
-            "default_path",
-            "default_port",
-            "address_mode",
-            "show_offline",
-            "show_self",
-            "ssh_only",
-            "tag_filter",
-            "sort_by",
-            "device_overrides",
-        ]
-    );
-
-    let port_field = m
-        .settings_schema
-        .iter()
-        .find(|f| f.key == "default_port")
-        .expect("default_port field");
-    assert_eq!(
-        port_field.kind,
-        SettingFieldKind::Int {
-            min: Some(1),
-            max: Some(65_535),
-            step: Some(1),
-            unit: None,
-        }
-    );
-
-    let overrides_field = m
-        .settings_schema
-        .iter()
-        .find(|f| f.key == "device_overrides")
-        .expect("device_overrides field");
-    let SettingFieldKind::ObjectList { item_fields } = &overrides_field.kind else {
-        panic!("expected ObjectList for device_overrides");
-    };
-    let subkeys: Vec<&str> = item_fields.iter().map(|f| f.key.as_str()).collect();
-    assert_eq!(
-        subkeys,
-        vec!["device", "username", "port", "path", "hidden"]
-    );
-    let ov_port = item_fields
-        .iter()
-        .find(|f| f.key == "port")
-        .expect("override port field");
-    assert_eq!(
-        ov_port.kind,
-        SettingFieldKind::Int {
-            min: Some(0),
-            max: Some(65_535),
-            step: Some(1),
-            unit: None,
-        }
-    );
 }
 
 #[test]

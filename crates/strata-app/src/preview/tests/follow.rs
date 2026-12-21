@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: MIT
 
-use std::time::Duration;
-
 use rune::{Key, Mods};
 use strata_core::model::Location;
 use strata_fs::services::{
@@ -30,6 +28,13 @@ fn previews(h: &Offscreen, loc: &Location) -> bool {
         .current
         .as_ref()
         .is_some_and(|e| &e.location == loc)
+}
+/// Lands a pending follow of the focused row, and any filter search still scheduled.
+fn follow_settled(h: &mut Offscreen) {
+    assert!(h.run_until(PATIENCE, |h| {
+        h.app().preview.focus_timer.borrow().is_none() && !filter::has_pending_search(h.app())
+    }));
+    while h.turn() {}
 }
 fn row_key(n: &serde_json::Value, name: &str) -> Option<String> {
     if n["role"] == "list-box-option" && n["name"] == name {
@@ -98,7 +103,7 @@ hosted_test!(
 
         click_row(&mut h, "notes.txt", true);
         esc(&mut h);
-        h.wait(Duration::from_millis(300));
+        follow_settled(&mut h);
         assert!(h.app().preview.current.is_none(), "a context menu's target");
         click_row(&mut h, "notes.txt", false);
         wait_until(&mut h, |h| previews(h, &notes));
@@ -113,7 +118,7 @@ hosted_test!(
         });
         click_row(&mut h, "todo.txt", true);
         esc(&mut h);
-        h.wait(Duration::from_millis(300));
+        follow_settled(&mut h);
         assert!(!previews(&h, &todo), "a context menu's target");
         click_row(&mut h, "todo.txt", false);
         wait_until(&mut h, |h| previews(h, &todo));
@@ -128,7 +133,7 @@ hosted_test!(
             crate::filter::targets::under_cursor(h.app()).is_none()
                 && crate::filter::status(h.app()).is_none()
         });
-        h.wait(Duration::from_millis(300));
+        follow_settled(&mut h);
         key(&mut h, Key::Down);
         space(&mut h);
         wait_until(&mut h, |h| previews(h, &readme));

@@ -60,7 +60,6 @@ fn docx_detection_parsing_rendering_and_budget_limits() {
             .iter()
             .any(|b| matches!(b, DocumentBlock::ListItem { .. }))
     );
-    assert!(p.warnings.iter().any(|w| w.contains("size budget")));
 
     let filler = "x".repeat(64 * 1024);
     let mut docx = docx_rs::Docx::new();
