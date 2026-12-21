@@ -25,7 +25,7 @@ use super::{
     release_action,
 };
 
-/// A mounted local block filesystem omitted by GIO, surfaced in Settings so users can hide/show it.
+/// A mounted local block filesystem that GIO omits.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct SystemMountEntry {
     pub(crate) key: String,
@@ -118,8 +118,7 @@ pub(super) fn read(
     (finalize_rows(rows), available_system_mounts)
 }
 
-/// Builds sidebar rows for mounted local block filesystems omitted by GIO, and returns the full
-/// list of detected system mounts (including hidden ones) for Settings toggles.
+/// The rows leave out hidden mounts; the entries keep them, for the Settings chips.
 pub(super) fn system_mount_rows(
     table: &MountTable,
     existing: &[(DevicePlacement, Seen)],

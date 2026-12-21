@@ -14,7 +14,6 @@ use strata_fs::adapters::mount_watch;
 use super::{listing::Seen, release::refresh_all_sidebars};
 use crate::drive_ops;
 
-/// Cached used and total bytes for a mounted local filesystem.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Usage {
     pub(super) used: u64,
@@ -73,7 +72,7 @@ thread_local! {
     static CACHE: RefCell<UsageCache> = RefCell::default();
 }
 
-/// Returns the cached usage for a mounted local device, starting a background probe if unknown.
+/// Starts a background probe when nothing is cached yet.
 pub(super) fn usage_for_device(seen: &Seen) -> Option<Usage> {
     if seen.network {
         return None;
@@ -103,8 +102,7 @@ fn usage_for_path(path: &Path) -> Option<Usage> {
     }
 }
 
-/// Records the mounted local device paths owned by sidebar `owner_id` and evicts paths no longer
-/// referenced by any live sidebar.
+/// Also evicts cached paths that no live sidebar shows any more.
 pub(super) fn track_active_devices(owner_id: u64, groups: &[Vec<Seen>]) {
     let mut paths = HashSet::new();
     for seen in groups.iter().flatten() {
@@ -122,7 +120,6 @@ pub(super) fn track_active_devices(owner_id: u64, groups: &[Vec<Seen>]) {
     });
 }
 
-/// Drops the active device paths owned by a closed sidebar and prunes unreferenced cache entries.
 pub(super) fn forget_owner(owner_id: u64) {
     CACHE.with(|cache| {
         let mut state = cache.borrow_mut();
@@ -131,7 +128,6 @@ pub(super) fn forget_owner(owner_id: u64) {
     });
 }
 
-/// Re-probes disk usage for every active mounted local device off the UI thread.
 pub(super) fn recheck_all() {
     if cfg!(test) {
         return;
@@ -190,7 +186,6 @@ fn finish_probe(path: PathBuf, epoch: u64, usage: Option<Usage>) {
     }
 }
 
-/// Formats a device row's accessible description and hover tooltip with free/total disk space.
 pub(super) fn format_device_description(base_description: &str, usage: Usage) -> String {
     let free = file_size(usage.total.saturating_sub(usage.used));
     let total = file_size(usage.total);

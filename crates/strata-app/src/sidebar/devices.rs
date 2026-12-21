@@ -152,7 +152,7 @@ fn test_listing(
 pub(super) struct Devices {
     /// The monitor's rows, one list per drive, as last read.
     seen: Vec<Vec<Seen>>,
-    /// All detected local system mounts (including hidden ones), for Settings toggles.
+    /// Includes the hidden ones, so that Settings can offer them back.
     available_system_mounts: Vec<SystemMountEntry>,
     /// What C8 draws.
     shown: Vec<Device>,
@@ -160,9 +160,8 @@ pub(super) struct Devices {
     rows: Vec<places::Row>,
     /// The global device-state generation last read into `seen`.
     generation: Option<u64>,
-    /// Last applied `sidebar_show_system_mounts` preference.
+    /// The system-drive preferences `seen` was last read with.
     show_system_mounts: bool,
-    /// Last applied `sidebar_hidden_system_mounts` preference.
     hidden_system_mounts: Vec<String>,
     watch: Option<Watch>,
     sidebar_watch: Option<release::SidebarWatch>,
@@ -306,8 +305,7 @@ fn device(seen: &Seen, labels: &Labels, releasing: bool) -> Device {
     if let Some(lock) = seen.lock {
         row = row.lock(lock);
     }
-    // An fstab system mount keeps its release in the context menu and Properties only;
-    // mount-table system drives have no release action.
+    // A system mount keeps its release in the context menu and Properties only.
     if let Some(release) = seen.release.filter(|_| !seen.system_mount) {
         row = row.release(release.shown());
     }
@@ -371,7 +369,6 @@ pub(super) fn recheck_usage() {
     usage::recheck_all();
 }
 
-/// Hides a mount-table system drive from the sidebar and remembers it in preferences.
 pub(super) fn hide_system_mount(app: &mut App, id: &str, tx: &mut Tx) {
     let hide_key = app
         .sidebar

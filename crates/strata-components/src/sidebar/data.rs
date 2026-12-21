@@ -274,7 +274,6 @@ pub enum LockState {
     Unlocked,
 }
 
-/// Storage usage for a mounted device row, drawn as a slim bar beneath its label.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DeviceUsage {
     pub used: u64,
@@ -316,7 +315,7 @@ pub struct Device {
     pub accepts_drops: bool,
     /// Starts a new drive group: draws a subtle inset divider above this row.
     pub divider_before: bool,
-    /// Storage usage shown as an inline bar under the full-sidebar row.
+    /// Drawn as a bar under the row, in the full sidebar only.
     pub usage: Option<DeviceUsage>,
 }
 

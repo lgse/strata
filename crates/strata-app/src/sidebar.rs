@@ -319,14 +319,12 @@ pub(crate) fn sync_preferences(app: &mut App, tx: &mut Tx) {
     }
 }
 
-/// Refreshes sidebar devices (e.g. after toggling `sidebar_show_system_mounts`).
 pub(crate) fn refresh_devices(app: &mut App, tx: Option<&mut Tx>) {
     if app.sidebar.started {
         devices::refresh(app, tx);
     }
 }
 
-/// Detected system drives omitted by GIO (including hidden ones), for Settings visibility chips.
 pub(crate) fn available_system_mounts(app: &App) -> &[devices::SystemMountEntry] {
     app.sidebar.devices.available_system_mounts()
 }

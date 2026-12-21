@@ -514,8 +514,7 @@ impl MountTable {
             .is_some_and(|entry| is_local_block_fs_type(&entry.mount_type.fs_type))
     }
 
-    /// Returns `(device, source)` from mountinfo for the exact mount point `path`, without syscalls.
-    /// Does not fall back to ancestor mounts (such as `/`) if `path` is not itself a mount point.
+    /// The device and source mounted exactly at `path`; an ancestor's mount does not count.
     pub fn block_device_at(&self, path: &Path) -> Option<((u32, u32), &Path)> {
         let entry = self
             .entries

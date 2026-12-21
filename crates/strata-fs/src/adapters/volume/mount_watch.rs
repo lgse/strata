@@ -249,7 +249,6 @@ fn on_mount_table_changed() {
     }
 }
 
-/// Drops the subscription when no longer needed.
 pub struct Subscription {
     id: u64,
 }
@@ -263,7 +262,7 @@ impl Drop for Subscription {
     }
 }
 
-/// Registers a callback invoked on the mount-watcher thread whenever `/proc/self/mountinfo` changes.
+/// `callback` runs on the mount-watcher thread after each change of the mount table.
 pub fn subscribe(callback: impl Fn() + Send + Sync + 'static) -> Subscription {
     start();
     let id = NEXT_SUBSCRIBER.fetch_add(1, Ordering::Relaxed);

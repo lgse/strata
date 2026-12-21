@@ -247,7 +247,6 @@ pub(super) fn refresh_all_sidebars() {
     refresh_all_sidebars_inner(false);
 }
 
-/// Queues a device sidebar refresh on every live window and re-probes disk usage once refreshed.
 pub(super) fn refresh_all_sidebars_with_usage_recheck() {
     refresh_all_sidebars_inner(true);
 }
