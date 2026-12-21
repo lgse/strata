@@ -17,6 +17,7 @@ mod lock;
 mod order;
 mod probes;
 mod release;
+mod system_mounts;
 mod unlock;
 pub(crate) mod unlock_argument;
 mod usage;
@@ -24,11 +25,13 @@ mod usage;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use listing::SystemMountEntry;
 use listing::{Seen, Source};
 use release::{
     ReleaseTarget, key_for_mount, key_for_volume, release_kind, release_unplug, unmatched_pending,
 };
+pub(crate) use system_mounts::SystemMountEntry;
+pub(super) use system_mounts::{SystemMounts, hide as hide_system_mount};
+pub(super) use usage::recheck_all as recheck_usage;
 
 /// The labels the user gave devices, by `label_identity`.
 type Labels = HashMap<String, String>;
@@ -152,17 +155,13 @@ fn test_listing(
 pub(super) struct Devices {
     /// The monitor's rows, one list per drive, as last read.
     seen: Vec<Vec<Seen>>,
-    /// Includes the hidden ones, so that Settings can offer them back.
-    available_system_mounts: Vec<SystemMountEntry>,
+    pub(super) system_mounts: SystemMounts,
     /// What C8 draws.
     shown: Vec<Device>,
     /// The mounted rows, with where each opens.
     rows: Vec<places::Row>,
     /// The global device-state generation last read into `seen`.
     generation: Option<u64>,
-    /// The system-drive preferences `seen` was last read with.
-    show_system_mounts: bool,
-    hidden_system_mounts: Vec<String>,
     watch: Option<Watch>,
     sidebar_watch: Option<release::SidebarWatch>,
 }
@@ -174,18 +173,6 @@ impl Devices {
 
     pub(super) fn rows(&self) -> &[places::Row] {
         &self.rows
-    }
-
-    pub(super) fn available_system_mounts(&self) -> &[SystemMountEntry] {
-        &self.available_system_mounts
-    }
-
-    pub(super) fn show_system_mounts(&self) -> bool {
-        self.show_system_mounts
-    }
-
-    pub(super) fn hidden_system_mounts(&self) -> &[String] {
-        &self.hidden_system_mounts
     }
 
     /// Returns `(device_id, mount_root)` for every mounted, disconnectable, non-pending network share.
@@ -349,53 +336,27 @@ pub(super) fn start(app: &mut App, tx: Option<&mut Tx>) {
 pub(super) fn refresh(app: &mut App, tx: Option<&mut Tx>) {
     let generation = current_generation();
     let local_only = app.browser.is_chooser_mode();
-    let prefs = shell::preferences(app);
-    let show_system_mounts = prefs.sidebar_show_system_mounts;
-    let hidden_system_mounts = prefs.sidebar_hidden_system_mounts.clone();
-    app.sidebar.devices.show_system_mounts = show_system_mounts;
-    app.sidebar.devices.hidden_system_mounts = hidden_system_mounts.clone();
-    if let Some((seen, available)) =
-        read_listing(local_only, show_system_mounts, &hidden_system_mounts)
-    {
-        app.sidebar.devices.seen = seen;
-        app.sidebar.devices.available_system_mounts = available;
+    let saved = shell::preferences(app);
+    let show = saved.sidebar_show_system_mounts;
+    let hidden = saved.sidebar_hidden_system_mounts.clone();
+    let listing = read_listing(local_only, show, &hidden);
+    let devices = &mut app.sidebar.devices;
+    (devices.system_mounts.show, devices.system_mounts.hidden) = (show, hidden);
+    if let Some((seen, available)) = listing {
+        devices.seen = seen;
+        devices.system_mounts.available = available;
     }
     app.sidebar.listed.refresh_pin_paths();
     app.sidebar.devices.generation = Some(generation);
     redress(app, tx);
 }
 
-pub(super) fn recheck_usage() {
-    usage::recheck_all();
-}
-
-pub(super) fn hide_system_mount(app: &mut App, id: &str, tx: &mut Tx) {
-    let hide_key = app
-        .sidebar
-        .devices
-        .find(id)
-        .and_then(|seen| match &seen.source {
-            Source::SystemMount { hide_key, .. } => Some(hide_key.clone()),
-            _ => None,
-        });
-    let Some(hide_key) = hide_key else {
-        return;
-    };
-    shell::saved(app).change(move |settings| {
-        if !settings.sidebar_hidden_system_mounts.contains(&hide_key) {
-            settings.sidebar_hidden_system_mounts.push(hide_key);
-        }
-    });
-    refresh(app, Some(tx));
-}
-
 /// Refreshes device rows when global device state or system-drive preferences changed while this
 /// tab was parked.
 pub(super) fn refresh_if_stale(app: &mut App, tx: Option<&mut Tx>) -> bool {
-    let prefs = shell::preferences(app);
-    let prefs_changed = prefs.sidebar_show_system_mounts != app.sidebar.devices.show_system_mounts
-        || prefs.sidebar_hidden_system_mounts != app.sidebar.devices.hidden_system_mounts;
-    if !prefs_changed && app.sidebar.devices.generation == Some(current_generation()) {
+    let devices = &app.sidebar.devices;
+    let followed = devices.system_mounts.follows(shell::preferences(app));
+    if followed && devices.generation == Some(current_generation()) {
         return false;
     }
     refresh(app, tx);

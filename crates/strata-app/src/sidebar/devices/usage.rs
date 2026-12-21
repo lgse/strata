@@ -128,7 +128,7 @@ pub(super) fn forget_owner(owner_id: u64) {
     });
 }
 
-pub(super) fn recheck_all() {
+pub(in crate::sidebar) fn recheck_all() {
     if cfg!(test) {
         return;
     }

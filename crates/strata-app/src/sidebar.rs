@@ -44,6 +44,7 @@ mod trash;
 pub(crate) mod update_notice;
 mod width;
 
+pub(crate) use devices::SystemMountEntry;
 pub(crate) use devices::unlock_argument;
 pub(crate) use drops::spring_open;
 pub(crate) use keys::restore_focus;
@@ -296,8 +297,7 @@ pub(crate) fn sync_preferences(app: &mut App, tx: &mut Tx) {
         saved.sidebar_devices_collapsed,
     );
     let custom_collapsed = sections::collapsed(saved);
-    let show_system_mounts = saved.sidebar_show_system_mounts;
-    let hidden_system_mounts = saved.sidebar_hidden_system_mounts.clone();
+    let system_mounts_changed = !app.sidebar.devices.system_mounts.follows(saved);
     let sync_width = !app.browser.is_chooser_mode() && app.sidebar.state.width.chosen() != step;
     let state = &mut app.sidebar.state;
     if sync_width {
@@ -306,8 +306,6 @@ pub(crate) fn sync_preferences(app: &mut App, tx: &mut Tx) {
     }
     (state.pinned_collapsed, state.devices_collapsed) = collapsed;
     state.custom_collapsed = custom_collapsed;
-    let system_mounts_changed = show_system_mounts != app.sidebar.devices.show_system_mounts()
-        || hidden_system_mounts.as_slice() != app.sidebar.devices.hidden_system_mounts();
     if sync_width && step == Step::Hidden {
         leave_hidden_sidebar(app, tx);
     }
@@ -325,8 +323,8 @@ pub(crate) fn refresh_devices(app: &mut App, tx: Option<&mut Tx>) {
     }
 }
 
-pub(crate) fn available_system_mounts(app: &App) -> &[devices::SystemMountEntry] {
-    app.sidebar.devices.available_system_mounts()
+pub(crate) fn available_system_mounts(app: &App) -> &[SystemMountEntry] {
+    app.sidebar.devices.system_mounts.available()
 }
 
 pub(crate) fn sync_plugin_sections(app: &mut App, mut tx: Option<&mut Tx>) -> bool {
@@ -720,12 +718,8 @@ impl Sidebar {
         self.state.keycaps
     }
 
-    /// The system-drive preferences DEVICES was last listed with.
     pub(crate) fn system_drives_listed_with(&self) -> (bool, &[String]) {
-        (
-            self.devices.show_system_mounts(),
-            self.devices.hidden_system_mounts(),
-        )
+        self.devices.system_mounts.listed_with()
     }
 
     /// The sections the user made, as listed: each one's name and whether it is folded.

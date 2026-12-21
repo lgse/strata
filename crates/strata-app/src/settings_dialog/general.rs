@@ -25,7 +25,10 @@ use super::{
     },
     general_more,
 };
-use crate::{App, buttons, folder_views, shell, sidebar};
+use crate::{
+    App, buttons, folder_views, shell,
+    sidebar::{self, SystemMountEntry},
+};
 
 pub(super) fn video_start_field() -> NumberField<App> {
     number_field(
@@ -743,55 +746,14 @@ fn sidebar_section(ctx: PageCtx<'_>) -> Option<El> {
 
 fn sidebar_system_mount_chips_row(ctx: PageCtx<'_>) -> Option<El> {
     let app = ctx.app;
-    let hidden = &shell::preferences(app).sidebar_hidden_system_mounts;
-    let mut entries: Vec<(String, String, String)> = sidebar::available_system_mounts(app)
-        .iter()
-        .map(|entry| (entry.key.clone(), entry.label.clone(), entry.path.clone()))
-        .collect();
-    for key in hidden {
-        if !entries.iter().any(|(existing, ..)| existing == key) {
-            let label = std::path::Path::new(key)
-                .file_name()
-                .map(|name| name.to_string_lossy().into_owned())
-                .unwrap_or_else(|| key.clone());
-            entries.push((key.clone(), label, key.clone()));
-        }
-    }
-    if entries.is_empty() {
+    let choices = system_mount_choices(app);
+    if choices.is_empty() {
         return None;
     }
-    let chips: Vec<El> = entries
+    let chips: Vec<El> = choices
         .into_iter()
         .enumerate()
-        .map(|(idx, (key, label, path))| {
-            let shown = !hidden.contains(&key);
-            let toggle_key = key.clone();
-            sidebar_toggle_chip(
-                app,
-                SidebarChipSpec {
-                    key: format!("settings-sidebar-system-chip-{idx}"),
-                    short: label.clone(),
-                    full: label,
-                    description: path,
-                    glyph: IconName::Drive,
-                    on: shown,
-                },
-                move |app, tx| {
-                    let toggle_key = toggle_key.clone();
-                    shell::saved(app).change(move |s| {
-                        if shown {
-                            if !s.sidebar_hidden_system_mounts.contains(&toggle_key) {
-                                s.sidebar_hidden_system_mounts.push(toggle_key);
-                            }
-                        } else {
-                            s.sidebar_hidden_system_mounts
-                                .retain(|item| item != &toggle_key);
-                        }
-                    });
-                    sidebar::refresh_devices(app, Some(tx));
-                },
-            )
-        })
+        .map(|(idx, choice)| sidebar_system_mount_chip(app, idx, choice))
         .collect();
     let kit = &app.look.kit;
     Some(
@@ -814,6 +776,52 @@ fn sidebar_system_mount_chips_row(ctx: PageCtx<'_>) -> Option<El> {
                     .gap(8.0)
                     .children(chips),
             ),
+    )
+}
+
+/// The detected system drives, then the hidden ones that are not mounted now.
+fn system_mount_choices(app: &App) -> Vec<SystemMountEntry> {
+    let mut choices = sidebar::available_system_mounts(app).to_vec();
+    for key in &shell::preferences(app).sidebar_hidden_system_mounts {
+        if choices.iter().any(|choice| &choice.key == key) {
+            continue;
+        }
+        let label = std::path::Path::new(key)
+            .file_name()
+            .map_or_else(|| key.clone(), |name| name.to_string_lossy().into_owned());
+        choices.push(SystemMountEntry {
+            key: key.clone(),
+            label,
+            path: key.clone(),
+        });
+    }
+    choices
+}
+
+fn sidebar_system_mount_chip(app: &App, idx: usize, choice: SystemMountEntry) -> El {
+    let hidden = &shell::preferences(app).sidebar_hidden_system_mounts;
+    let shown = !hidden.contains(&choice.key);
+    let key = choice.key;
+    sidebar_toggle_chip(
+        app,
+        SidebarChipSpec {
+            key: format!("settings-sidebar-system-chip-{idx}"),
+            short: choice.label.clone(),
+            full: choice.label,
+            description: choice.path,
+            glyph: IconName::Drive,
+            on: shown,
+        },
+        move |app, tx| {
+            let key = key.clone();
+            shell::saved(app).change(move |s| {
+                s.sidebar_hidden_system_mounts.retain(|item| item != &key);
+                if shown {
+                    s.sidebar_hidden_system_mounts.push(key);
+                }
+            });
+            sidebar::refresh_devices(app, Some(tx));
+        },
     )
 }
 

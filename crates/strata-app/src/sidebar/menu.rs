@@ -999,7 +999,7 @@ fn chosen_device(app: &mut App, id: &str, action: &str, tx: &mut Tx) {
             }
         }
         action if action == SET_LABEL.id => devices::open_set_label(app, id, tx),
-        action if action == HIDE_DRIVE.id && info.can_hide => {
+        action if action == HIDE_DRIVE.id => {
             devices::hide_system_mount(app, id, tx);
             focus_fallback(app, false, tx);
         }

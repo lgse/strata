@@ -2,15 +2,13 @@
 
 use std::{
     collections::{HashMap, HashSet},
-    path::{Path, PathBuf},
+    path::PathBuf,
 };
 
 use gio::prelude::*;
 use strata_components::sidebar::LockState;
-use strata_core::{i18n::tr, model::Location};
-use strata_fs::adapters::{
-    LocalBlockMount, MountTable, gio_file_for_location, location_for_file, mount_watch,
-};
+use strata_core::model::Location;
+use strata_fs::adapters::{location_for_file, mount_watch};
 
 use super::super::places::location_description;
 use super::{
@@ -23,15 +21,8 @@ use super::{
     probes::{is_exclusively_held, is_system_mount},
     release::{DeviceIds, ids_for_drive, ids_for_mount, ids_for_volume},
     release_action,
+    system_mounts::{self, SystemMountEntry},
 };
-
-/// A mounted local block filesystem that GIO omits.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct SystemMountEntry {
-    pub(crate) key: String,
-    pub(crate) label: String,
-    pub(crate) path: String,
-}
 
 /// The GIO object (or mount-table entry) a row stands for.
 #[derive(Clone, Debug)]
@@ -111,111 +102,11 @@ pub(super) fn read(
     let mut available_system_mounts = Vec::new();
     if show_system_mounts {
         let table = mount_watch::latest();
-        let (system_rows, entries) = system_mount_rows(&table, &rows, hidden_system_mounts);
+        let (system_rows, entries) = system_mounts::rows(&table, &rows, hidden_system_mounts);
         rows.extend(system_rows);
         available_system_mounts = entries;
     }
     (finalize_rows(rows), available_system_mounts)
-}
-
-/// The rows leave out hidden mounts; the entries keep them, for the Settings chips.
-pub(super) fn system_mount_rows(
-    table: &MountTable,
-    existing: &[(DevicePlacement, Seen)],
-    hidden_system_mounts: &[String],
-) -> (Vec<(DevicePlacement, Seen)>, Vec<SystemMountEntry>) {
-    let existing_roots: HashSet<PathBuf> = existing
-        .iter()
-        .filter_map(|(_, seen)| seen.root.as_ref()?.native_path().map(Path::to_path_buf))
-        .collect();
-    let mut existing_devices: HashSet<PathBuf> = existing
-        .iter()
-        .filter_map(|(_, seen)| seen.ids.unix_device.as_deref().map(PathBuf::from))
-        .collect();
-    let mut existing_major_minors: HashSet<(u32, u32)> = HashSet::new();
-    for root in &existing_roots {
-        if let Some((device, source)) = table.block_device_at(root) {
-            if device.0 != 0 {
-                existing_major_minors.insert(device);
-            }
-            existing_devices.insert(source.to_path_buf());
-        }
-    }
-    let hidden: HashSet<&str> = hidden_system_mounts.iter().map(String::as_str).collect();
-    let mut rows = Vec::new();
-    let mut entries = Vec::new();
-    for mount in table.local_block_mounts() {
-        let duplicate = existing_roots.contains(&mount.mount_point)
-            || existing_devices.contains(&mount.source)
-            || (mount.device.0 != 0 && existing_major_minors.contains(&mount.device));
-        if duplicate {
-            continue;
-        }
-        let (entry, row) = system_mount_row(mount);
-        let is_hidden = hidden.contains(entry.key.as_str());
-        entries.push(entry);
-        if !is_hidden {
-            rows.push(row);
-        }
-    }
-    (rows, entries)
-}
-
-fn system_mount_row(mount: LocalBlockMount) -> (SystemMountEntry, (DevicePlacement, Seen)) {
-    let is_root = mount.mount_point == Path::new("/");
-    let name = if is_root {
-        tr("Root")
-    } else {
-        mount
-            .mount_point
-            .file_name()
-            .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_else(|| mount.mount_point.display().to_string())
-    };
-    let location = Location::local(&mount.mount_point);
-    let uri = gio_file_for_location(&location).uri();
-    let id = format!("system:{uri}");
-    let hide_key = mount
-        .mount_point
-        .to_str()
-        .map_or_else(|| uri.to_string(), str::to_owned);
-    let description = location_description(&location);
-    let entry = SystemMountEntry {
-        key: hide_key.clone(),
-        label: name.clone(),
-        path: description.clone(),
-    };
-    let placement = DevicePlacement {
-        home: DeviceHome::System,
-        rank: u8::from(!is_root),
-        name: name.clone(),
-        identity: Some(id.clone()),
-    };
-    let seen = Seen {
-        id,
-        name,
-        label_id: label_identity(None, Some(&uri)),
-        root: Some(location),
-        description,
-        release: None,
-        lock: None,
-        can_mount: false,
-        can_format: false,
-        has_properties: true,
-        network: false,
-        can_disconnect: false,
-        system_mount: true,
-        ids: DeviceIds {
-            unix_device: Some(mount.source.to_string_lossy().into_owned()),
-            uuid: None,
-            mount_root: Some(mount.mount_point),
-        },
-        source: Source::SystemMount {
-            source: mount.source,
-            hide_key,
-        },
-    };
-    (entry, (placement, seen))
 }
 
 pub(super) fn finalize_rows(rows: Vec<(DevicePlacement, Seen)>) -> Vec<Vec<Seen>> {

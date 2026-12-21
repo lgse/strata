@@ -24,7 +24,7 @@ use super::{
     disconnect, display_name, install_test_listing, install_test_listing_with_system, leaves,
     listing::{
         Seen, Source, VolumeRowKey, deduplicate_mount_roots, finalize_rows, label_identity,
-        mount_release_capabilities, system_mount_rows, volume_row_id,
+        mount_release_capabilities, volume_row_id,
     },
     lock::{
         ForgetCachedPasswordError, LockDeviceError, LockGuard, forget_failure_from_delete_prompt,
@@ -37,7 +37,7 @@ use super::{
         clear_pending_for_test, collect_all_browsers, device_matches, leave_device_across_all,
         push_pending_for_test, refresh_all_sidebars,
     },
-    seed_for_test, seed_for_test_tx,
+    seed_for_test, seed_for_test_tx, system_mounts,
     unlock::{
         DeviceKeys, ForeignVolumeWaitOutcome, UnlockSlotGuard, resolve_mount_roots,
         run_foreign_mount_wait, show_unresolvable_mount_root, warn_unresolvable_mount_root,
@@ -1133,7 +1133,7 @@ fn system_mounts_deduplicate_gio_drives_and_attach_usage_bars_across_all_mounted
         ),
     ];
 
-    let (sys_rows, available) = system_mount_rows(&table, &existing, &[]);
+    let (sys_rows, available) = system_mounts::rows(&table, &existing, &[]);
     assert_eq!(
         available.iter().map(|e| e.key.as_str()).collect::<Vec<_>>(),
         vec!["/", "/boot", "/mnt/data"]
@@ -1186,7 +1186,7 @@ fn system_mounts_deduplicate_gio_drives_and_attach_usage_bars_across_all_mounted
                     let mut rows = existing.clone();
                     let available = if show_system {
                         let (sys, entries) =
-                            system_mount_rows(&table_for_list, &existing, hidden_system);
+                            system_mounts::rows(&table_for_list, &existing, hidden_system);
                         rows.extend(sys);
                         entries
                     } else {
