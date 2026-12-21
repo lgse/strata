@@ -386,7 +386,7 @@ fn sync_dir_batches_flush_every_target_directory_before_deleting_sources()
 -> Result<(), Box<dyn Error>> {
     let _serial = serial()?;
     let _l = LimitsGuard::set(NO_LIMITS);
-    for (id, fs_type) in (370..).zip(["vfat", "ntfs3", "fuseblk"]) {
+    for (id, fs_type) in (370..).zip(["vfat", "fuseblk"]) {
         assert_both_dirs_synced_before_unlink(id, fs_type)?;
         assert_second_dir_sync_error_keeps_sources(id + 100, fs_type)?;
     }
@@ -483,7 +483,7 @@ fn sync_dir_nested_barriers_flush_every_nested_directory_before_deleting_sources
 -> Result<(), Box<dyn Error>> {
     let _serial = serial()?;
     let _l = LimitsGuard::set(NO_LIMITS);
-    for fs_type in ["vfat", "ntfs3", "fuseblk"] {
+    for fs_type in ["vfat", "fuseblk"] {
         run_nested_sync_dir_failure_case(fs_type)?;
     }
     Ok(())

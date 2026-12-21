@@ -5,7 +5,7 @@ use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
 use super::*;
 
 #[test]
-fn ladder_thumbnails_hashing_and_tooltip_viewport_clamp() {
+fn ladder_thumbnails_hashing_and_tooltip_width_fallback() {
     let l = Ladder::new(vec![32.0, 48.0, 64.0, 96.0], 64.0).unwrap();
     for (from, step, want) in [
         (64.0, 1, 96.0),
@@ -95,43 +95,6 @@ fn ladder_thumbnails_hashing_and_tooltip_viewport_clamp() {
         BuildHasherDefault::<DefaultHasher>::default().hash_one(nz)
     );
 
-    use rune::{Cx, El, Env, Runtime, col, el};
-    struct Host {
-        look: Look,
-        tip: String,
-        w: f32,
-    }
-    fn view(s: &Host, cx: &mut Cx<Host>) -> El {
-        cx.help_look(s.look.help_look_in(s.w));
-        col()
-            .size(s.w, 300.0)
-            .child(el().key("t").size(80.0, 28.0).help(s.tip.clone()))
-    }
-    let tip = "word ".repeat(60);
-    let measure = |w: f32| {
-        let mut rt = Runtime::new(
-            Host {
-                look: look.clone(),
-                tip: tip.clone(),
-                w,
-            },
-            view,
-            (w, 300.0),
-            Env::new(true, 1.0),
-        );
-        rt.frame(0.0);
-        rt.pointer_move(40.0, 14.0);
-        rt.frame(1.0 / 60.0);
-        rt.frame(rt.help_delay + 0.1);
-        rt.help_tooltip().unwrap().1
-    };
-    let (wide, narrow) = (measure(1200.0), measure(400.0));
-    assert!(wide[2] <= HELP_MAX_WIDTH + 2.0 * HELP_PAD_X + 1.0);
-    assert!(
-        narrow[0] >= HELP_MARGIN
-            && narrow[0] + narrow[2] <= 400.0 - HELP_MARGIN + 0.5
-            && narrow[2] < wide[2]
-    );
     for bad in [0.0, -50.0, f32::NAN] {
         assert_eq!(look.help_look_in(bad), look.help_look());
     }

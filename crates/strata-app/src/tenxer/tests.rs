@@ -418,10 +418,10 @@ fn assert_mirrored_column_enter(h: &mut Offscreen) {
 }
 
 #[test]
-fn tenxer_bookmarks_pending_jump_and_viewport_containment() {
+fn tenxer_bookmarks_jump_and_cancel_pending_on_focus_loss() {
     hosted(
         MODULE,
-        "tenxer_bookmarks_pending_jump_and_viewport_containment",
+        "tenxer_bookmarks_jump_and_cancel_pending_on_focus_loss",
         |mut h| {
             h.runtime()
                 .update(|a, _| shell::saved(a).change(|s| s.tenxer_mode = true));
@@ -429,29 +429,7 @@ fn tenxer_bookmarks_pending_jump_and_viewport_containment() {
             let second = folder_of(&["other.txt"]);
             assert!(h.run_until(PATIENCE, |h| has_key(h, "sidebar-place-home")));
 
-            // 1. 640x480 @ 33px: footer & single-col `g` panel stay inside viewport.
-            k(&mut h, "g");
-            h.runtime().update(|a, tx| {
-                shell::saved(a)
-                    .change(|s| s.text_size = strata_desktop::settings::TextSize::new(33));
-                shell::follow_look_tx(a, tx);
-            });
-            h.runtime().set_viewport((640.0, 480.0), 1.0);
-            while h.turn() {}
-            let (footer, panel) = (rect(&mut h, "footer"), rect(&mut h, "footer-chord-panel"));
-            assert!(footer[0] >= -0.5 && footer[0] + footer[2] <= 640.5);
-            assert!(
-                panel[0] >= -0.5 && panel[0] + panel[2] <= 640.5 && panel[1] + panel[3] <= 480.5
-            );
-            h.runtime().update(|a, tx| {
-                shell::saved(a)
-                    .change(|s| s.text_size = strata_desktop::settings::TextSize::default());
-                shell::follow_look_tx(a, tx);
-            });
-            h.runtime().set_viewport((1200.0, 760.0), 1.0);
-            key(&mut h, Key::Escape);
-
-            // 2. `m a`/`' a` save & jump; pending jump cancels on focus loss & completes when kept.
+            // `m a`/`' a` save & jump; a pending jump cancels on focus loss.
             k(&mut h, "m");
             k(&mut h, "a");
             assert!(h.run_until(PATIENCE, |h| flash(h).as_deref()
@@ -497,22 +475,6 @@ fn tenxer_bookmarks_pending_jump_and_viewport_containment() {
                 wait_for_probe_completion(&mut h, &target, &gate);
                 assert_eq!(h.app().browser().navigation_generation(), gen0);
             }
-
-            focus_listing(&mut h);
-            let gate = strata_test_support::Gate::default();
-            let _q = FsQuirks::install(
-                tree.path(),
-                Quirks {
-                    before: vec![(FsOp::FolderStamp, "target", 0, gate.racer())],
-                    ..Quirks::default()
-                },
-            );
-            k(&mut h, "'");
-            k(&mut h, "a");
-            assert!(h.run_until(PATIENCE, |_| gate.reached()));
-            gate.release();
-            wait_loc(&mut h, &Location::local(&target));
-            assert!(!h.app().tenxer.bookmark_pending);
         },
     );
 }

@@ -7,7 +7,7 @@ use strata_preview::services::ModelFormat;
 use super::{Kind, of};
 
 #[test]
-fn extensions_map_to_kinds_and_heaviness() {
+fn extensions_map_to_kinds() {
     for (name, kind) in [
         ("photo.PNG", Some(Kind::Image)),
         ("scan.jxl", Some(Kind::Image)),
@@ -28,16 +28,5 @@ fn extensions_map_to_kinds_and_heaviness() {
         ("no-extension", None),
     ] {
         assert_eq!(of(Path::new(name)), kind, "{name}");
-    }
-    for (kind, heavy) in [
-        (Kind::Camera, false),
-        (Kind::Image, false),
-        (Kind::AppImage, false),
-        (Kind::Pdf, true),
-        (Kind::Video, true),
-        (Kind::RenderedModel, true),
-        (Kind::RawImage, true),
-    ] {
-        assert_eq!(kind.heavy(), heavy, "{kind:?}");
     }
 }

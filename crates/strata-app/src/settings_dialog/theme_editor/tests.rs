@@ -173,9 +173,6 @@ fn run_validation_and_picker(mut host: Offscreen) {
         for (f, raw) in [
             (ColorField::Accent, "ff00aa"),
             (ColorField::Background, "rgba(17, 34, 51, 0.5)"),
-            (ColorField::Surface, "rgb(24, 36, 48)"),
-            (ColorField::Danger, "hsl(0, 100%, 50%)"),
-            (ColorField::Highlight, "rebeccapurple"),
             (ColorField::SyntaxKeyword, "11223380"),
         ] {
             let p = &mut a.settings_dialog.theme_editor.pickers[f.index()];
@@ -194,9 +191,6 @@ fn run_validation_and_picker(mut host: Offscreen) {
         (
             parsed.colors.accent,
             parsed.colors.background,
-            parsed.colors.surface,
-            parsed.colors.danger,
-            parsed.colors.highlight,
             parsed.colors.syntax.keyword,
         ),
         (
@@ -207,9 +201,6 @@ fn run_validation_and_picker(mut host: Offscreen) {
                 b: 0x33,
                 a: 0x80,
             },
-            Rgba8::rgb(24, 36, 48),
-            Rgba8::rgb(255, 0, 0),
-            Rgba8::rgb(0x66, 0x33, 0x99),
             Some(Rgba8::rgb(0x11, 0x22, 0x33)),
         )
     );

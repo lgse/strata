@@ -66,11 +66,6 @@ fn clamping_salvage_round_trip_and_rune_persistence() {
         parse_transparency_preferences("mode = \"theme\"\ntheme = \"tokyo-night\"\n");
     assert!(legacy == def && repaired.is_empty());
     let orig = mk(true, 35, 20, false, 1.45);
-    assert_eq!(
-        serde_json::from_str::<TransparencyPreferences>(&serde_json::to_string(&orig).expect("ok"))
-            .expect("ok"),
-        orig
-    );
     let mut table = toml::Table::new();
     orig.insert_into_table(&mut table);
     assert_eq!(

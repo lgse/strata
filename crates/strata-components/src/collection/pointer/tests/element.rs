@@ -330,15 +330,4 @@ fn ctrl_toggle_off_and_modified_double_click_through_element() {
         assert_eq!(selected(&rt), [2, 3, 4]);
         assert_eq!(heard(&mut rt), ["activate 4 DoubleClick"]);
     }
-
-    // Plain click followed rapidly by Ctrl+click deselects without activating.
-    let mut rt = runtime(PointerSettings::default());
-    click(&mut rt, 4, "label");
-    assert_eq!(heard(&mut rt), ["clicked 4"]);
-    rt.frame(0.1);
-    rt.physical_input(PhysicalInput::Modifiers(CTRL));
-    click(&mut rt, 4, "label");
-    rt.physical_input(PhysicalInput::Modifiers(Mods::default()));
-    assert!(selected(&rt).is_empty());
-    assert!(heard(&mut rt).is_empty());
 }

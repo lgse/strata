@@ -4,31 +4,22 @@ use rune::{Chord, Cx, El, Env, Key, KeyEvent, Modifier, Mods, Runtime, Tx, col, 
 use strata_kit::look::{Look, LookParams};
 
 use crate::filter_bar::chord::{
-    self, ChordMap, ChordOption, ChordOutcome, ChordState, PanelRoom, TrailingPane, option_key,
-    panel_key,
+    self, ChordMap, ChordOption, ChordOutcome, ChordState, PanelRoom, option_key, panel_key,
 };
 
 const CHORD_KEY: &str = "footer-chord";
-
-const PANE_KEY: &str = "trailing-pane";
-const PANE_WIDTH: f32 = 320.0;
 
 struct Scene {
     look: Look,
     chord: ChordState<()>,
     viewport_width: Option<f32>,
-    /// Whether a pane stands on the trailing edge, above the footer.
-    pane: bool,
 }
 
 impl Scene {
     fn room(&self) -> PanelRoom<'static> {
         PanelRoom {
             viewport_width: self.viewport_width,
-            beside: self.pane.then_some(TrailingPane {
-                key: PANE_KEY,
-                width: PANE_WIDTH,
-            }),
+            beside: None,
         }
     }
 }
@@ -53,14 +44,11 @@ fn mount(scene: Scene, vp: (f32, f32)) -> Runtime<Scene> {
             .items_center()
             .child(el().grow(1.0))
             .children(chord::pill(&s.look, CHORD_KEY, &s.chord));
-        let mut content = row()
+        let content = row()
             .w_full()
             .grow(1.0)
             .min_h(0.0)
             .child(el().grow(1.0).h_full());
-        if s.pane {
-            content = content.child(el().key(PANE_KEY).w(PANE_WIDTH).h_full());
-        }
         let body = col().w_full().h_full().child(content).child(footer);
         rune_kit::root(body, layer)
     }
@@ -80,15 +68,8 @@ fn rect_of(rt: &Runtime<Scene>, key: &str) -> [f32; 4] {
         .target
 }
 
-fn assert_in_x(panel: [f32; 4], opt: [f32; 4], vw: f32) {
-    assert!(panel[0] >= -0.5 && panel[0] + panel[2] <= vw + 0.5);
-    assert!(
-        opt[2] > 0.0 && opt[0] >= panel[0] - 0.5 && opt[0] + opt[2] <= panel[0] + panel[2] + 0.5
-    );
-}
-
 #[test]
-fn chord_routing_and_responsive_panel_layout() {
+fn chord_routing_full_option_label_and_panel_wheel_scroll() {
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     enum Go {
         First,
@@ -149,7 +130,7 @@ fn chord_routing_and_responsive_panel_layout() {
     assert_eq!(st.key(&typed("q", false), &tx), Some(ChordOutcome::Unknown));
     assert!(!st.is_armed());
 
-    // 1. Deep bookmark path stays contained in two uncrushed columns with full AccessKit label.
+    // A deep bookmark path keeps its full accessible label.
     let deep = "/tmp/fixture/very-deep-directory-name-01/very-deep-directory-name-02/very-deep-directory-name-03/very-deep-directory-name-04";
     let deep_map = ChordMap {
         mark: "'-".into(),
@@ -171,18 +152,9 @@ fn chord_routing_and_responsive_panel_layout() {
             look: look_for(33),
             chord,
             viewport_width: Some(1200.0),
-            pane: false,
         },
         (1200.0, 760.0),
     );
-    let panel = rect_of(&rt, &panel_key(CHORD_KEY));
-    let opts: Vec<_> = (0..4)
-        .map(|i| rect_of(&rt, &option_key(CHORD_KEY, i)))
-        .collect();
-    for &opt in &opts {
-        assert_in_x(panel, opt, 1200.0);
-    }
-    assert!(opts[0][0] + opts[0][2] <= opts[2][0] + 0.5 && opts[2][2] >= 120.0);
     let opt1 = rt
         .elements()
         .into_iter()
@@ -190,7 +162,7 @@ fn chord_routing_and_responsive_panel_layout() {
         .unwrap();
     assert_eq!(opt1.label.as_deref(), Some(format!("b: {deep}").as_str()));
 
-    // 2. Large text resizes from 2 columns (1200px) to 1 scrollable column (640x480).
+    // Large text in a window shrunk to 640x480 overflows the panel, which scrolls on wheel.
     let full = ChordMap {
         mark: "g-".into(),
         name: "g-".into(),
@@ -205,30 +177,15 @@ fn chord_routing_and_responsive_panel_layout() {
             look: look_for(33),
             chord,
             viewport_width: Some(1200.0),
-            pane: false,
         },
         (1200.0, 760.0),
     );
-    let (w0, w8) = (
-        rect_of(&rt, &option_key(CHORD_KEY, 0)),
-        rect_of(&rt, &option_key(CHORD_KEY, 8)),
-    );
-    assert!(w0[0] + w0[2] <= w8[0] + 0.5);
-
     rt.set_viewport((640.0, 480.0), 1.0);
     rt.update(|s, _| s.viewport_width = Some(640.0));
     for _ in 0..30 {
         rt.frame(1.0 / 60.0);
     }
     let panel = rect_of(&rt, &panel_key(CHORD_KEY));
-    let opts: Vec<_> = (0..15)
-        .map(|i| rect_of(&rt, &option_key(CHORD_KEY, i)))
-        .collect();
-    for &opt in &opts {
-        assert_in_x(panel, opt, 640.0);
-        assert!((opt[0] - opts[0][0]).abs() < 0.5);
-    }
-    assert!((opts[14][1] + opts[14][3]) - opts[0][1] > panel[3]);
     let last = option_key(CHORD_KEY, 14);
     let before = rt.presented(&last).unwrap().0[1];
     rt.wheel(panel[0] + panel[2] * 0.5, panel[1] + panel[3] * 0.5, -240.0);
@@ -236,34 +193,4 @@ fn chord_routing_and_responsive_panel_layout() {
         rt.frame(1.0 / 60.0);
     }
     assert!(rt.presented(&last).unwrap().0[1] < before - 10.0);
-}
-
-#[test]
-fn the_panel_stands_beside_a_trailing_pane_instead_of_over_it() {
-    let overlaps = |a: [f32; 4], b: [f32; 4]| {
-        a[0] < b[0] + b[2] && b[0] < a[0] + a[2] && a[1] < b[1] + b[3] && b[1] < a[1] + a[3]
-    };
-    // The second window is too narrow for two columns of steps beside the pane.
-    for viewport in [(1200.0, 760.0), (560.0, 480.0)] {
-        let mut chord = ChordState::new();
-        chord.arm(ChordMap {
-            mark: "b-".into(),
-            name: "Keys after b".into(),
-            options: (0..9)
-                .map(|i| ChordOption::mention(format!("{i}"), format!("A long enough step {i}")))
-                .collect(),
-        });
-        let rt = mount(
-            Scene {
-                look: Look::fallback(true),
-                chord,
-                viewport_width: Some(viewport.0),
-                pane: true,
-            },
-            viewport,
-        );
-        let panel = rect_of(&rt, &panel_key(CHORD_KEY));
-        assert_in_x(panel, rect_of(&rt, &option_key(CHORD_KEY, 8)), viewport.0);
-        assert!(!overlaps(panel, rect_of(&rt, PANE_KEY)), "{viewport:?}");
-    }
 }

@@ -243,115 +243,6 @@ fn enforces_memory_limit_and_records_error_health() {
 }
 
 #[test]
-fn enforces_interrupt_timeout_on_infinite_loop() {
-    let tmp = tempfile::tempdir().expect("tempdir");
-    let plugin_dir = tmp.path().join("acme.spin");
-    write_plugin(
-        &plugin_dir,
-        r#"
-        id = "acme.spin"
-        name = "Spinner"
-        version = "1.0.0"
-        api_version = 1
-        kinds = ["preview"]
-        [preview]
-        extensions = ["bin"]
-        "#,
-        r#"
-        local M = {}
-        function M.preview(ctx)
-            local x = 0
-            while true do
-                x += 1
-            end
-        end
-        return M
-        "#,
-    );
-
-    let mut mgr =
-        PluginManager::new(Arc::new(NoopHostBridge)).with_open_budget(Duration::from_millis(40));
-    mgr.load_plugin_dir(&plugin_dir, PluginSource::User, true, Default::default())
-        .expect("load spin");
-
-    let ctx = PreviewCtx {
-        file: sample_file("a.bin", "application/octet-stream"),
-        ..PreviewCtx::default()
-    };
-    let err = mgr
-        .open_preview("acme.spin", &ctx, Arc::new(AtomicBool::new(false)))
-        .expect_err("infinite loop must time out");
-    assert!(
-        matches!(err, LuauError::InterruptTimeout { .. }),
-        "expected InterruptTimeout, got {err:?}"
-    );
-    assert!(matches!(
-        mgr.descriptor("acme.spin").expect("desc").health,
-        PluginHealth::Error { .. }
-    ));
-}
-
-#[test]
-fn cancellation_aborts_preview_without_poisoning_plugin_health() {
-    let tmp = tempfile::tempdir().expect("tempdir");
-    let plugin_dir = tmp.path().join("acme.cancel");
-    write_plugin(
-        &plugin_dir,
-        r#"
-        id = "acme.cancel"
-        name = "Cancel"
-        version = "1.0.0"
-        api_version = 1
-        kinds = ["preview"]
-        [preview]
-        extensions = ["bin"]
-        "#,
-        r#"
-        local M = {}
-        function M.preview(ctx)
-            local n = 0
-            for i = 1, 100000000 do
-                n += i
-            end
-            return ui.simple_preview({ header_details = { tostring(n) } })
-        end
-        return M
-        "#,
-    );
-
-    let mut mgr =
-        PluginManager::new(Arc::new(NoopHostBridge)).with_open_budget(Duration::from_secs(5));
-    mgr.load_plugin_dir(&plugin_dir, PluginSource::User, true, Default::default())
-        .expect("load cancel");
-
-    let cancel = Arc::new(AtomicBool::new(false));
-    let cancel_trigger = Arc::clone(&cancel);
-    let handle = std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(25));
-        cancel_trigger.store(true, Ordering::Relaxed);
-    });
-
-    let ctx = PreviewCtx {
-        file: sample_file("a.bin", "application/octet-stream"),
-        ..PreviewCtx::default()
-    };
-    let err = mgr
-        .open_preview("acme.cancel", &ctx, cancel)
-        .expect_err("preview should be cancelled");
-    handle.join().expect("join");
-
-    assert!(
-        matches!(err, LuauError::Cancelled { .. }),
-        "expected Cancelled, got {err:?}"
-    );
-    assert_eq!(
-        mgr.descriptor("acme.cancel").expect("desc").health,
-        PluginHealth::Active,
-        "cancelled preview must keep plugin Active"
-    );
-}
-
-#[test]
 fn enforces_capabilities_and_allows_scoped_file_without_fs() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let host = Arc::new(MockHost::default());
@@ -864,6 +755,10 @@ fn pcall_and_xpcall_cannot_trap_interrupt_timeout_or_cancellation() {
         matches!(err1, LuauError::InterruptTimeout { .. }),
         "expected InterruptTimeout, got {err1:?}"
     );
+    assert!(matches!(
+        mgr.descriptor("acme.pcall_spin").expect("desc").health,
+        PluginHealth::Error { .. }
+    ));
 
     let err2 = mgr
         .open_preview("acme.xpcall_spin", &ctx, Arc::new(AtomicBool::new(false)))

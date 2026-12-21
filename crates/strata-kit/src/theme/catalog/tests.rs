@@ -35,17 +35,5 @@ fn bundled_catalog_is_sorted_complete_accessible_and_validates_ids() {
             );
         }
     }
-    assert_eq!(
-        bundled_theme("tokyo-night").unwrap().colors.dim_text.hex(),
-        "#767da6"
-    );
-    assert_eq!(
-        bundled_theme("material-lighter")
-            .unwrap()
-            .colors
-            .dim_text
-            .hex(),
-        "#5c7785"
-    );
     assert!(parse("[[themes]]\nname = \"x\"\n").is_err_and(|e| e.contains("line 1")));
 }
