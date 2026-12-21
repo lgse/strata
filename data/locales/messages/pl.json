@@ -1233,5 +1233,6 @@
   "%{count} table(s)": "Tabele: %{count}",
   "%{name} (view)": "%{name} (widok)",
   "Rows %{first}–%{last}": "Wiersze %{first}–%{last}",
-  "%{size} B page": "Strona %{size} B"
+  "%{size} B page": "Strona %{size} B",
+  "Search locations:\n%{locations}": "Przeszukiwane lokalizacje:\n%{locations}"
 }

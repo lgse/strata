@@ -14,12 +14,12 @@ use std::{
 
 use super::{
     GENERATED_TREE_GLOBS, PUBLISH_INTERVAL, SearchCoverage, SearchExclusions, SearchItem,
-    SharedIndex, TraversalBudget, file_activity,
+    SharedIndex, TraversalBudget, file_activity, is_uri_path,
     mount_lane::{
         self, RemoteBudget, RemoteEntry, RemoteSliceInput, RemoteSliceOutcome, RemoteSliceOutput,
         RemoteSliceWorker,
     },
-    unique_roots,
+    remote, unique_roots,
 };
 use crate::{
     adapters::{mount_lanes, mount_watch},
@@ -104,7 +104,7 @@ pub(super) fn admit_path(
 }
 
 /// Why a walk stopped before its queue drained.
-enum Halt {
+pub(super) enum Halt {
     /// The index no longer wants this walk; nothing more is published.
     Cancelled,
     /// A budget ran out; what was indexed so far is published.
@@ -704,14 +704,12 @@ impl<'a> Walk<'a> {
     }
 
     fn publish_pending(&mut self) {
-        if self.pending_items.len() >= 256 {
-            append_index_items(self.index, &mut self.pending_items, true, self.coverage);
-        }
-        if self.last_publish.elapsed() >= PUBLISH_INTERVAL {
-            append_index_items(self.index, &mut self.pending_items, true, self.coverage);
-            self.index.broadcast_change();
-            self.last_publish = Instant::now();
-        }
+        publish_pending(
+            self.index,
+            &mut self.pending_items,
+            self.coverage,
+            &mut self.last_publish,
+        );
     }
 
     fn finish(mut self) {
@@ -737,6 +735,23 @@ impl<'a> Walk<'a> {
     }
 }
 
+/// Streams `pending_items` into `index` every 256 items or `PUBLISH_INTERVAL`.
+pub(super) fn publish_pending(
+    index: &SharedIndex,
+    pending_items: &mut Vec<SearchItem>,
+    coverage: SearchCoverage,
+    last_publish: &mut Instant,
+) {
+    if pending_items.len() >= 256 {
+        append_index_items(index, pending_items, true, coverage);
+    }
+    if last_publish.elapsed() >= PUBLISH_INTERVAL {
+        append_index_items(index, pending_items, true, coverage);
+        index.broadcast_change();
+        *last_publish = Instant::now();
+    }
+}
+
 pub(super) fn build_index(
     index: &SharedIndex,
     roots: Vec<PathBuf>,
@@ -744,8 +759,17 @@ pub(super) fn build_index(
     budget: TraversalBudget,
     exclusions: SearchExclusions,
 ) {
+    // URI roots are walked by GIO; native roots keep the local walker.
+    let (uri_roots, native_roots): (Vec<_>, Vec<_>) =
+        roots.into_iter().partition(|root| is_uri_path(root));
+    if !uri_roots.is_empty() {
+        remote::walk_remote(index, uri_roots, show_hidden, budget, exclusions.clone());
+    }
+    if native_roots.is_empty() {
+        return;
+    }
     let mut walk = Walk::new(index, show_hidden, budget, exclusions);
-    walk.schedule_roots(roots);
+    walk.schedule_roots(native_roots);
     if let Err(Halt::Cancelled) = walk.run() {
         return;
     }

@@ -1378,10 +1378,10 @@ pub(crate) fn clear_search_target(app: &mut App, tx: &mut Tx) {
 }
 
 /// Opens the preview drawer for a file chosen in the search palette when `search_open_files_directly` is off.
-pub(crate) fn show_search_file(app: &mut App, path: &Path, name: String, tx: &mut Tx) {
-    let native_name = path.file_name().unwrap_or_default().to_os_string();
+pub(crate) fn show_search_file(app: &mut App, location: Location, name: String, tx: &mut Tx) {
+    let native_name = location.file_name().unwrap_or_default();
     let entry = FileEntry {
-        location: Location::local(path.to_path_buf()),
+        location,
         native_name,
         thumbnail_path: None,
         display_name: name,

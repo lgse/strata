@@ -1955,5 +1955,7 @@
   "pt": "pt",
   "Disconnected": "Rozłączono",
   "%{location} — Disconnected": "%{location} — Rozłączono",
-  "Disconnected. This location is no longer mounted.": "Rozłączono. Ta lokalizacja nie jest już zamontowana."
+  "Disconnected. This location is no longer mounted.": "Rozłączono. Ta lokalizacja nie jest już zamontowana.",
+  "Type to search this remote location": "Wpisz, aby przeszukać tę zdalną lokalizację",
+  "the remote location could not be searched — check the connection and your sign-in, then reopen the search": "nie udało się przeszukać zdalnej lokalizacji — sprawdź połączenie i logowanie, a następnie otwórz wyszukiwanie ponownie"
 }

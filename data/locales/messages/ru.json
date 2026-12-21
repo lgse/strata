@@ -1233,5 +1233,6 @@
   "%{count} table(s)": "Таблиц: %{count}",
   "%{name} (view)": "%{name} (представление)",
   "Rows %{first}–%{last}": "Строки %{first}–%{last}",
-  "%{size} B page": "Страница %{size} B"
+  "%{size} B page": "Страница %{size} B",
+  "Search locations:\n%{locations}": "Места поиска:\n%{locations}"
 }

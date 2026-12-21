@@ -14,6 +14,19 @@ fn local_entry(path: &str) -> FileEntry {
 }
 
 #[test]
+fn uri_entry_keeps_the_uri_location_and_decodes_the_native_name() {
+    let entry = entry_of(&SearchItem::for_test(
+        "file:///tmp/My%20File.txt".into(),
+        false,
+    ));
+    assert_eq!(
+        entry.location.uri_value(),
+        Some("file:///tmp/My%20File.txt")
+    );
+    assert_eq!(entry.native_name, std::ffi::OsString::from("My File.txt"));
+}
+
+#[test]
 fn paths_strips_filtered_folder_prefix_and_matches_non_native_parity() {
     let root = Location::local("/tmp/strata-root");
     let direct = EntryId::new(1);

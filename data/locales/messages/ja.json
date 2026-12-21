@@ -1233,5 +1233,6 @@
   "%{count} table(s)": "%{count} テーブル",
   "%{name} (view)": "%{name}（ビュー）",
   "Rows %{first}–%{last}": "%{first}～%{last} 行目",
-  "%{size} B page": "ページ %{size} B"
+  "%{size} B page": "ページ %{size} B",
+  "Search locations:\n%{locations}": "検索場所:\n%{locations}"
 }

@@ -1955,5 +1955,7 @@
   "pt": "pt",
   "Disconnected": "Disconnected",
   "%{location} — Disconnected": "%{location} — Disconnected",
-  "Disconnected. This location is no longer mounted.": "Disconnected. This location is no longer mounted."
+  "Disconnected. This location is no longer mounted.": "Disconnected. This location is no longer mounted.",
+  "Type to search this remote location": "Type to search this remote location",
+  "the remote location could not be searched — check the connection and your sign-in, then reopen the search": "the remote location could not be searched — check the connection and your sign-in, then reopen the search"
 }

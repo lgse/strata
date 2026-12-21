@@ -1233,5 +1233,6 @@
   "%{count} table(s)": "%{count} 个表",
   "%{name} (view)": "%{name}（视图）",
   "Rows %{first}–%{last}": "第 %{first}–%{last} 行",
-  "%{size} B page": "页大小 %{size} B"
+  "%{size} B page": "页大小 %{size} B",
+  "Search locations:\n%{locations}": "搜索位置：\n%{locations}"
 }

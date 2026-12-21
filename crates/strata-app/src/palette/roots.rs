@@ -3,6 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use gio::prelude::*;
+use strata_core::model::Location;
 use strata_fs::adapters::mount_watch;
 
 #[cfg(test)]
@@ -90,6 +91,19 @@ pub(super) fn global_search_roots() -> Vec<PathBuf> {
         &crate::launch::home_directory(),
         mounted_drives().into_iter().chain(network_share_mounts()),
     )
+}
+
+/// The active remote location's URI, unchanged; `trash://` and `network://` have no tree.
+pub(super) fn remote_root(active: Option<&Location>) -> Option<PathBuf> {
+    let uri = active?.uri_value()?;
+    let scheme = gio::glib::Uri::parse_scheme(uri)?;
+    if ["trash", "network"]
+        .iter()
+        .any(|virtual_view| scheme.eq_ignore_ascii_case(virtual_view))
+    {
+        return None;
+    }
+    Some(PathBuf::from(uri))
 }
 
 fn network_share_mounts() -> Vec<PathBuf> {

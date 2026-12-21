@@ -149,3 +149,17 @@ fn global_search_adds_network_mounts_but_not_other_mount_table_entries() {
         },
     );
 }
+
+#[test]
+fn remote_root_keeps_uri_locations_and_skips_native_and_virtual_views() {
+    let remote = Location::uri("smb://alice:secret@nas/Shared");
+    assert_eq!(
+        remote_root(Some(&remote)),
+        Some(PathBuf::from("smb://alice:secret@nas/Shared")),
+        "the root passes the URI through unchanged"
+    );
+    assert_eq!(remote_root(Some(&Location::local("/home/alice"))), None);
+    assert_eq!(remote_root(Some(&Location::uri("trash:///"))), None);
+    assert_eq!(remote_root(Some(&Location::uri("network:///"))), None);
+    assert_eq!(remote_root(None), None);
+}

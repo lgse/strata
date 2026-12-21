@@ -1233,5 +1233,6 @@
   "%{count} table(s)": "%{count} 個資料表",
   "%{name} (view)": "%{name}（檢視表）",
   "Rows %{first}–%{last}": "第 %{first}–%{last} 列",
-  "%{size} B page": "頁面大小 %{size} B"
+  "%{size} B page": "頁面大小 %{size} B",
+  "Search locations:\n%{locations}": "搜尋位置：\n%{locations}"
 }

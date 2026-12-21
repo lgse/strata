@@ -7,7 +7,10 @@ use strata_components::{
     contract::ThumbKey,
     search_palette::{Answer, Hint, IdleText, PaletteItem, PaletteMode, PaletteQuery},
 };
-use strata_core::i18n::{count, tr};
+use strata_core::{
+    i18n::{count, tr},
+    model::Location,
+};
 use strata_desktop::{
     keys::{
         Keys,
@@ -16,7 +19,7 @@ use strata_desktop::{
     },
     settings::Preferences,
 };
-use strata_fs::services::{SearchItem, SearchLimits};
+use strata_fs::services::{SearchItem, SearchLimits, is_uri_path};
 use strata_kit::icons::IconName;
 
 use crate::{
@@ -36,26 +39,44 @@ pub(super) fn mode(roots: &[PathBuf], chooser: bool) -> PaletteMode {
         .iter()
         .map(|root| root.display().to_string())
         .collect();
+    let remote = roots
+        .first()
+        .filter(|root| is_uri_path(root))
+        .map(|root| Location::uri(root.to_string_lossy()));
     let prompt = tr("Search files and folders…");
-    let idle = tr("Type to search Home and mounted drives");
     let no_results = tr("No matching files or folders");
     PaletteMode {
         title: prompt.clone(),
         field_label: prompt.clone(),
         placeholder: prompt,
-        description: Some(
-            rust_i18n::t!(
+        description: Some(match &remote {
+            // `display_path` redacts credentials.
+            Some(location) => rust_i18n::t!(
+                "Search locations:\n%{locations}",
+                locations = location.display_path()
+            )
+            .into_owned(),
+            None => rust_i18n::t!(
                 "Search locations:\n%{locations}\nGVfs remote shares are not included.",
                 locations = locations.join("\n")
             )
             .into_owned(),
-        ),
+        }),
         list_label: tr("Search results"),
-        idle: Some(IdleText {
-            first: idle,
-            cleared: tr(
-                "Type to search Home and mounted drives\nFuzzy matching · try a name or path fragment",
-            ),
+        idle: Some(match &remote {
+            Some(_) => {
+                let text = tr("Type to search this remote location");
+                IdleText {
+                    cleared: text.clone(),
+                    first: text,
+                }
+            }
+            None => IdleText {
+                first: tr("Type to search Home and mounted drives"),
+                cleared: tr(
+                    "Type to search Home and mounted drives\nFuzzy matching · try a name or path fragment",
+                ),
+            },
         }),
         searching: tr("Searching…"),
         no_results: no_results.clone(),
@@ -105,8 +126,11 @@ pub(super) struct Snapshot {
 impl Snapshot {
     pub(super) fn capture(app: &App) -> Self {
         let preferences = shell::preferences(app);
+        let active = app.browser.active_location();
         Self {
-            roots: super::roots::global_search_roots(),
+            roots: super::roots::remote_root(active.as_ref())
+                .map(|root| vec![root])
+                .unwrap_or_else(super::roots::global_search_roots),
             exclusions: preferences.search_exclusions.clone(),
             show_hidden: app.browser.preferences().show_hidden,
             limits: limits(preferences),

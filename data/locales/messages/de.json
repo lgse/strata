@@ -1233,5 +1233,6 @@
   "%{count} table(s)": "Tabellen: %{count}",
   "%{name} (view)": "%{name} (Sicht)",
   "Rows %{first}–%{last}": "Zeilen %{first}–%{last}",
-  "%{size} B page": "Seitengröße %{size} B"
+  "%{size} B page": "Seitengröße %{size} B",
+  "Search locations:\n%{locations}": "Suchorte:\n%{locations}"
 }

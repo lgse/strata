@@ -1233,5 +1233,6 @@
   "%{count} table(s)": "%{count} tablo",
   "%{name} (view)": "%{name} (görünüm)",
   "Rows %{first}–%{last}": "Satır %{first}–%{last}",
-  "%{size} B page": "%{size} B sayfa"
+  "%{size} B page": "%{size} B sayfa",
+  "Search locations:\n%{locations}": "Arama konumları:\n%{locations}"
 }

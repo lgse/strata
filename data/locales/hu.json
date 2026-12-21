@@ -1955,5 +1955,7 @@
   "pt": "pt",
   "Disconnected": "Leválasztva",
   "%{location} — Disconnected": "%{location} — Leválasztva",
-  "Disconnected. This location is no longer mounted.": "Leválasztva. Ez a hely már nincs csatolva."
+  "Disconnected. This location is no longer mounted.": "Leválasztva. Ez a hely már nincs csatolva.",
+  "Type to search this remote location": "Kezdjen el gépelni a távoli hely megkereséséhez",
+  "the remote location could not be searched — check the connection and your sign-in, then reopen the search": "a távoli helyet nem sikerült átkutatni — ellenőrizze a kapcsolatot és a bejelentkezést, majd nyissa meg újra a keresést"
 }

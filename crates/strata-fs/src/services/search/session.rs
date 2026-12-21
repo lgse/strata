@@ -199,6 +199,10 @@ fn publish(
 }
 
 fn search_path_present(path: &Path) -> bool {
+    // URI hits come from a live GIO listing; a native stat does not apply.
+    if super::is_uri_path(path) {
+        return true;
+    }
     // Preserve dangling symlinks and uncertain paths; only confirmed absence removes a hit.
     path.symlink_metadata().map_or_else(
         |error| error.kind() != std::io::ErrorKind::NotFound,

@@ -37,9 +37,10 @@ impl HitsUpdate {
 
 /// The entry result `item` is, with nothing known of it beyond its name, kind and mode.
 pub(crate) fn entry_of(item: &SearchItem) -> FileEntry {
+    let location = item.location();
     FileEntry {
-        location: Location::local(item.path.clone()),
-        native_name: item.path.file_name().unwrap_or_default().to_os_string(),
+        native_name: location.file_name().unwrap_or_default(),
+        location,
         thumbnail_path: None,
         display_name: item.name.clone(),
         kind: item.kind,
