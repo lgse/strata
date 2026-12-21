@@ -57,6 +57,8 @@ impl Default for Preferences {
             sidebar_show_music: true,
             sidebar_show_pictures: true,
             sidebar_show_videos: true,
+            sidebar_show_system_mounts: false,
+            sidebar_hidden_system_mounts: Vec::new(),
             sidebar_expanded: true,
             sidebar_pinned_collapsed: false,
             sidebar_devices_collapsed: false,

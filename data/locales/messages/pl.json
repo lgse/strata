@@ -1234,5 +1234,7 @@
   "%{name} (view)": "%{name} (widok)",
   "Rows %{first}–%{last}": "Wiersze %{first}–%{last}",
   "%{size} B page": "Strona %{size} B",
-  "Search locations:\n%{locations}": "Przeszukiwane lokalizacje:\n%{locations}"
+  "Search locations:\n%{locations}": "Przeszukiwane lokalizacje:\n%{locations}",
+  "%{path} — %{free} free of %{total}": "%{path} — wolne %{free} z %{total}",
+  "%{free} free of %{total}": "Wolne %{free} z %{total}"
 }

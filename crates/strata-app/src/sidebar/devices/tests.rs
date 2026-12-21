@@ -21,10 +21,10 @@ use super::{
         crypto_password_uuid, encrypted_device_is_locked, is_encrypted_device,
         luks_uuid_from_dm_uuid, password_drive_is_orphaned, record_crypto_hint_for_test,
     },
-    disconnect, display_name, install_test_listing, leaves,
+    disconnect, display_name, install_test_listing, install_test_listing_with_system, leaves,
     listing::{
         Seen, Source, VolumeRowKey, deduplicate_mount_roots, finalize_rows, label_identity,
-        mount_release_capabilities, volume_row_id,
+        mount_release_capabilities, system_mount_rows, volume_row_id,
     },
     lock::{
         ForgetCachedPasswordError, LockDeviceError, LockGuard, forget_failure_from_delete_prompt,
@@ -51,8 +51,8 @@ use crate::{
     sidebar::{
         keys::DEVICES_HEADING,
         menu::{
-            DISCONNECT, EJECT, FORMAT, LOCK, MOUNT, OPEN_IN_TAB, PROPERTIES, SET_LABEL, UNLOCK,
-            UNMOUNT, device_rows,
+            DISCONNECT, EJECT, FORMAT, HIDE_DRIVE, LOCK, MOUNT, OPEN_IN_TAB, PROPERTIES, SET_LABEL,
+            UNLOCK, UNMOUNT, device_rows,
         },
         tests::{click_key, hide_all_places, keyed, open_local},
     },
@@ -187,6 +187,7 @@ fn cloned_row(
     (
         DevicePlacement {
             home: DeviceHome::NoDrive,
+            rank: 1,
             name: "Clone".into(),
             identity: Some(id),
         },
@@ -323,6 +324,7 @@ fn unit_device_crypto_udisks2_release_guards_and_grouping() {
     );
     let pl = |h: &DeviceHome, id: &str| DevicePlacement {
         home: h.clone(),
+        rank: 1,
         name: id.into(),
         identity: Some(id.into()),
     };
@@ -367,6 +369,7 @@ fn unit_device_crypto_udisks2_release_guards_and_grouping() {
         can_mount: b & M != 0,
         can_format: b & F != 0,
         can_label: b & L != 0,
+        can_hide: false,
         has_properties: b & P != 0,
         network: b & N != 0,
         can_disconnect: b & D != 0,
@@ -1059,4 +1062,240 @@ fn dress_hides_claimed_network_shares_but_preserves_local_drives_and_disconnect_
     devices.dress(&labels, |_| false);
     let restored_ids: Vec<&str> = devices.shown().iter().map(|d| d.id.as_str()).collect();
     assert_eq!(restored_ids, vec!["usb", "ts-box", "nas"]);
+}
+
+#[test]
+fn system_mounts_deduplicate_gio_drives_and_attach_usage_bars_across_all_mounted_drives() {
+    let table = strata_fs::adapters::MountTable::parse(
+        "\
+10 1 0:28 /@ / rw - btrfs /dev/mapper/root rw,subvol=/@
+11 10 0:29 /@home /home rw - btrfs /dev/mapper/root rw,subvol=/@home
+12 10 259:1 / /boot rw - vfat /dev/nvme0n1p1 rw
+13 10 254:1 / /mnt/data rw - ext4 /dev/mapper/vg-data rw
+14 10 8:17 / /media/usb rw - vfat /dev/sdb1 rw
+15 10 8:33 / /mnt/backup rw - ext4 /dev/sdc1 rw
+16 10 254:2 / /mnt/lvm-gio rw - ext4 /dev/mapper/vg-lvm rw
+17 10 254:2 / /mnt/lvm-bind rw - ext4 /dev/mapper/vg-lvm rw
+",
+    );
+    let usb_seen = dev(
+        "usb",
+        "USB Drive",
+        Some(Location::local("/media/usb")),
+        None,
+        EJV,
+    );
+    let mut backup_seen = dev(
+        "backup",
+        "Backup",
+        Some(Location::local("/mnt/backup-gio")),
+        None,
+        EJV,
+    );
+    backup_seen.ids.unix_device = Some("/dev/sdc1".into());
+    // GIO reports `/dev/dm-99` (different symlink from mountinfo's `/dev/mapper/vg-lvm`) mounted at `/mnt/lvm-gio`:
+    // major:minor deduplication must still suppress the duplicate `/mnt/lvm-bind` system row.
+    let mut lvm_seen = dev(
+        "lvm",
+        "LVM Volume",
+        Some(Location::local("/mnt/lvm-gio")),
+        None,
+        EJV,
+    );
+    lvm_seen.ids.unix_device = Some("/dev/dm-99".into());
+    let existing = vec![
+        (
+            DevicePlacement {
+                home: DeviceHome::NoDrive,
+                rank: 1,
+                name: usb_seen.name.clone(),
+                identity: Some(usb_seen.id.clone()),
+            },
+            usb_seen.clone(),
+        ),
+        (
+            DevicePlacement {
+                home: DeviceHome::NoDrive,
+                rank: 1,
+                name: backup_seen.name.clone(),
+                identity: Some(backup_seen.id.clone()),
+            },
+            backup_seen,
+        ),
+        (
+            DevicePlacement {
+                home: DeviceHome::NoDrive,
+                rank: 1,
+                name: lvm_seen.name.clone(),
+                identity: Some(lvm_seen.id.clone()),
+            },
+            lvm_seen,
+        ),
+    ];
+
+    let (sys_rows, available) = system_mount_rows(&table, &existing, &[]);
+    assert_eq!(
+        available.iter().map(|e| e.key.as_str()).collect::<Vec<_>>(),
+        vec!["/", "/boot", "/mnt/data"]
+    );
+    let mut all_rows = existing.clone();
+    all_rows.extend(sys_rows);
+    let groups = finalize_rows(all_rows);
+    assert_eq!(
+        groups.len(),
+        2,
+        "system mounts group separately from GIO drives"
+    );
+    let sys_names: Vec<&str> = groups[0].iter().map(|s| s.name.as_str()).collect();
+    assert_eq!(sys_names, vec!["Root", "boot", "data"]);
+    assert!(groups[0].iter().all(|s| {
+        s.system_mount && s.release.is_none() && s.has_properties && !s.can_format && !s.can_mount
+    }));
+    let root_menu = super::DeviceMenuInfo {
+        id: groups[0][0].id.clone(),
+        root: groups[0][0].root.clone(),
+        lock: groups[0][0].lock,
+        release: groups[0][0].release,
+        can_mount: groups[0][0].can_mount,
+        can_format: groups[0][0].can_format,
+        can_label: groups[0][0].has_properties && groups[0][0].label_id.is_some(),
+        can_hide: true,
+        has_properties: groups[0][0].has_properties,
+        network: groups[0][0].network,
+        can_disconnect: groups[0][0].can_disconnect,
+        pending: false,
+    };
+    assert_eq!(
+        device_rows(&root_menu, false),
+        vec![vec![OPEN_IN_TAB], vec![SET_LABEL, HIDE_DRIVE, PROPERTIES]]
+    );
+
+    // Stale probe completing for an inactive/unmounted path must not resurrect usage in cache.
+    super::usage::clear_for_test();
+    super::usage::simulate_stale_probe_for_test(
+        std::path::Path::new("/mnt/unmounted"),
+        false,
+        50,
+        100,
+    );
+    let ghost = dev(
+        "ghost",
+        "Ghost",
+        Some(Location::local("/mnt/unmounted")),
+        None,
+        None,
+    );
+    assert_eq!(super::usage::usage_for_device(&ghost), None);
+
+    hosted(
+        MODULE,
+        "system_mounts_deduplicate_gio_drives_and_attach_usage_bars_across_all_mounted_drives",
+        |mut host| {
+            let usb_for_list = usb_seen.clone();
+            let table_for_list = table.clone();
+            let _guard =
+                install_test_listing_with_system(move |_local_only, show_system, hidden_system| {
+                    let existing = vec![(
+                        DevicePlacement {
+                            home: DeviceHome::NoDrive,
+                            rank: 1,
+                            name: usb_for_list.name.clone(),
+                            identity: Some(usb_for_list.id.clone()),
+                        },
+                        usb_for_list.clone(),
+                    )];
+                    let mut rows = existing.clone();
+                    let available = if show_system {
+                        let (sys, entries) =
+                            system_mount_rows(&table_for_list, &existing, hidden_system);
+                        rows.extend(sys);
+                        entries
+                    } else {
+                        Vec::new()
+                    };
+                    (finalize_rows(rows), available)
+                });
+
+            act(&mut host, |a, tx| super::refresh(a, Some(tx)));
+            let names = |h: &Offscreen| -> Vec<String> {
+                h.app()
+                    .sidebar
+                    .devices
+                    .shown()
+                    .iter()
+                    .map(|d| d.label.clone())
+                    .collect()
+            };
+            assert_eq!(names(&host), vec!["USB Drive"]);
+
+            // Record disk usage for both Root and the external USB drive.
+            super::usage::record_for_test(std::path::Path::new("/"), 85_000, 100_000);
+            super::usage::record_for_test(std::path::Path::new("/media/usb"), 40_000, 100_000);
+            act(&mut host, |a, tx| {
+                shell::saved(a).change(|s| s.sidebar_show_system_mounts = true);
+                crate::sidebar::sync_preferences(a, tx);
+            });
+            assert_eq!(
+                names(&host),
+                vec!["Root", "backup", "boot", "data", "lvm-gio", "USB Drive"]
+            );
+
+            let shown = host.app().sidebar.devices.shown();
+            assert_eq!(
+                shown[0].usage,
+                Some(strata_components::sidebar::DeviceUsage {
+                    used: 85_000,
+                    total: 100_000,
+                })
+            );
+            assert!(shown[0].description.contains("free of"));
+            let usb_row = shown.iter().find(|d| d.label == "USB Drive").unwrap();
+            assert_eq!(
+                usb_row.usage,
+                Some(strata_components::sidebar::DeviceUsage {
+                    used: 40_000,
+                    total: 100_000,
+                })
+            );
+            assert!(usb_row.description.contains("free of"));
+            assert!(usb_row.divider_before);
+
+            // Hiding `/boot` removes it from Devices while keeping it available in Settings chips.
+            let boot_id = shown
+                .iter()
+                .find(|d| d.label == "boot")
+                .expect("boot row")
+                .id
+                .clone();
+            act(&mut host, move |a, tx| {
+                super::hide_system_mount(a, &boot_id, tx);
+            });
+            assert!(!names(&host).iter().any(|n| n == "boot"));
+            assert_eq!(
+                shell::preferences(host.app()).sidebar_hidden_system_mounts,
+                vec!["/boot".to_owned()]
+            );
+            assert!(
+                crate::sidebar::available_system_mounts(host.app())
+                    .iter()
+                    .any(|e| e.key == "/boot")
+            );
+
+            // Clearing the hidden entry restores `/boot` live.
+            act(&mut host, |a, tx| {
+                shell::saved(a).change(|s| s.sidebar_hidden_system_mounts.clear());
+                crate::sidebar::sync_preferences(a, tx);
+            });
+            assert!(names(&host).iter().any(|n| n == "boot"));
+
+            // Turning the preference back off hides system mounts while keeping the USB drive's usage bar.
+            act(&mut host, |a, tx| {
+                shell::saved(a).change(|s| s.sidebar_show_system_mounts = false);
+                crate::sidebar::sync_preferences(a, tx);
+            });
+            assert_eq!(names(&host), vec!["USB Drive"]);
+            assert!(host.app().sidebar.devices.shown()[0].usage.is_some());
+            super::usage::clear_for_test();
+        },
+    );
 }

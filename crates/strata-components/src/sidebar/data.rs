@@ -274,6 +274,27 @@ pub enum LockState {
     Unlocked,
 }
 
+/// Storage usage for a mounted device row, drawn as a slim bar beneath its label.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DeviceUsage {
+    pub used: u64,
+    pub total: u64,
+}
+
+impl DeviceUsage {
+    pub fn new(used: u64, total: u64) -> Option<Self> {
+        (total > 0).then(|| Self {
+            used: used.min(total),
+            total,
+        })
+    }
+
+    /// Used share in `0.0..=1.0`.
+    pub fn fraction(self) -> f32 {
+        (self.used as f64 / self.total.max(1) as f64).clamp(0.0, 1.0) as f32
+    }
+}
+
 /// A row under DEVICES.
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
@@ -295,6 +316,8 @@ pub struct Device {
     pub accepts_drops: bool,
     /// Starts a new drive group: draws a subtle inset divider above this row.
     pub divider_before: bool,
+    /// Storage usage shown as an inline bar under the full-sidebar row.
+    pub usage: Option<DeviceUsage>,
 }
 
 impl Device {
@@ -316,6 +339,7 @@ impl Device {
             pending: false,
             accepts_drops: true,
             divider_before: false,
+            usage: None,
         }
     }
 
@@ -347,6 +371,11 @@ impl Device {
 
     pub fn divider_before(mut self, divider_before: bool) -> Device {
         self.divider_before = divider_before;
+        self
+    }
+
+    pub fn usage(mut self, used: u64, total: u64) -> Device {
+        self.usage = DeviceUsage::new(used, total);
         self
     }
 

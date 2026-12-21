@@ -1234,5 +1234,7 @@
   "%{name} (view)": "%{name}(뷰)",
   "Rows %{first}–%{last}": "%{first}~%{last}행",
   "%{size} B page": "페이지 %{size} B",
-  "Search locations:\n%{locations}": "검색 위치:\n%{locations}"
+  "Search locations:\n%{locations}": "검색 위치:\n%{locations}",
+  "%{path} — %{free} free of %{total}": "%{path} — %{total} 중 %{free} 사용 가능",
+  "%{free} free of %{total}": "%{total} 중 %{free} 사용 가능"
 }

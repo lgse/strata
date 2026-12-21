@@ -1234,5 +1234,7 @@
   "%{name} (view)": "%{name}（檢視表）",
   "Rows %{first}–%{last}": "第 %{first}–%{last} 列",
   "%{size} B page": "頁面大小 %{size} B",
-  "Search locations:\n%{locations}": "搜尋位置：\n%{locations}"
+  "Search locations:\n%{locations}": "搜尋位置：\n%{locations}",
+  "%{path} — %{free} free of %{total}": "%{path} — 可用 %{free}，共 %{total}",
+  "%{free} free of %{total}": "可用 %{free}，共 %{total}"
 }

@@ -1234,5 +1234,7 @@
   "%{name} (view)": "%{name} (görünüm)",
   "Rows %{first}–%{last}": "Satır %{first}–%{last}",
   "%{size} B page": "%{size} B sayfa",
-  "Search locations:\n%{locations}": "Arama konumları:\n%{locations}"
+  "Search locations:\n%{locations}": "Arama konumları:\n%{locations}",
+  "%{path} — %{free} free of %{total}": "%{path} — %{total} toplamdan %{free} boş",
+  "%{free} free of %{total}": "%{total} toplamdan %{free} boş"
 }

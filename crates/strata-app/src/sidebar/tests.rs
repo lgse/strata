@@ -352,6 +352,7 @@ fn run_nav_places_and_drops(mut host: Offscreen) {
             can_mount: false,
             can_format: false,
             can_label: false,
+            can_hide: false,
             has_properties: true,
             network: false,
             can_disconnect: false,

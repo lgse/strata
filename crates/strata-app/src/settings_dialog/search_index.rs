@@ -206,6 +206,13 @@ const TARGETS: &[TargetDef] = &[
         "sidebar places hide show home trash network recent shares desktop documents downloads music pictures videos folder",
     ),
     row!(
+        "sidebar-system-mounts",
+        "general",
+        "sidebar",
+        "Show system drives",
+        "sidebar devices root system internal drives mounts disks partitions storage space",
+    ),
+    row!(
         "opening",
         "general",
         "opening",

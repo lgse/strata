@@ -1234,5 +1234,7 @@
   "%{name} (view)": "%{name} (nézet)",
   "Rows %{first}–%{last}": "%{first}–%{last}. sor",
   "%{size} B page": "%{size} B méretű lap",
-  "Search locations:\n%{locations}": "Keresési helyek:\n%{locations}"
+  "Search locations:\n%{locations}": "Keresési helyek:\n%{locations}",
+  "%{path} — %{free} free of %{total}": "%{path} — %{free} szabad / %{total}",
+  "%{free} free of %{total}": "%{free} szabad / %{total}"
 }

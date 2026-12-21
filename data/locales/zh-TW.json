@@ -1957,5 +1957,11 @@
   "%{location} — Disconnected": "%{location}（已中斷連線）",
   "Disconnected. This location is no longer mounted.": "已中斷連線。此位置已不再掛載。",
   "Type to search this remote location": "輸入以搜尋此遠端位置",
-  "the remote location could not be searched — check the connection and your sign-in, then reopen the search": "無法搜尋遠端位置 — 請檢查連線與登入狀態，然後重新開啟搜尋"
+  "the remote location could not be searched — check the connection and your sign-in, then reopen the search": "無法搜尋遠端位置 — 請檢查連線與登入狀態，然後重新開啟搜尋",
+  "Root": "根目錄",
+  "Show system drives": "顯示系統磁碟機",
+  "Show internal drives such as Root under Devices.": "在“裝置”下顯示根目錄等內建磁碟機。",
+  "settings_keywords.sidebar-system-mounts": "側邊欄 裝置 根目錄 系統 內建 磁碟機 掛載 磁碟 分割區 儲存 空間",
+  "Hide from sidebar": "從側邊欄隱藏",
+  "Choose which system drives appear under Devices.": "選擇在“裝置”下顯示哪些系統磁碟機。"
 }

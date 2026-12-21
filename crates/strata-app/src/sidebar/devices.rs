@@ -19,10 +19,12 @@ mod probes;
 mod release;
 mod unlock;
 pub(crate) mod unlock_argument;
+mod usage;
 
 #[cfg(test)]
 mod tests;
 
+pub(crate) use listing::SystemMountEntry;
 use listing::{Seen, Source};
 use release::{
     ReleaseTarget, key_for_mount, key_for_volume, release_kind, release_unplug, unmatched_pending,
@@ -60,6 +62,7 @@ pub(super) struct DeviceMenuInfo {
     pub(super) can_mount: bool,
     pub(super) can_format: bool,
     pub(super) can_label: bool,
+    pub(super) can_hide: bool,
     pub(super) has_properties: bool,
     pub(super) network: bool,
     pub(super) can_disconnect: bool,
@@ -88,7 +91,7 @@ pub(super) fn release_action(
 }
 
 #[cfg(test)]
-type TestListing = Rc<dyn Fn(bool) -> Vec<Vec<Seen>>>;
+type TestListing = Rc<dyn Fn(bool, bool, &[String]) -> (Vec<Vec<Seen>>, Vec<SystemMountEntry>)>;
 
 thread_local! {
     /// Monotonic counter bumped whenever global device state (`VolumeMonitor`, async probe caches,
@@ -109,22 +112,38 @@ fn current_generation() -> u64 {
     GENERATION.with(Cell::get)
 }
 
-fn read_listing(local_only: bool) -> Option<Vec<Vec<Seen>>> {
+fn read_listing(
+    local_only: bool,
+    show_system_mounts: bool,
+    hidden_system_mounts: &[String],
+) -> Option<(Vec<Vec<Seen>>, Vec<SystemMountEntry>)> {
     if cfg!(test) {
-        test_listing(local_only)
+        test_listing(local_only, show_system_mounts, hidden_system_mounts)
     } else {
-        Some(listing::read(local_only))
+        Some(listing::read(
+            local_only,
+            show_system_mounts,
+            hidden_system_mounts,
+        ))
     }
 }
 
 #[cfg(test)]
-fn test_listing(local_only: bool) -> Option<Vec<Vec<Seen>>> {
+fn test_listing(
+    local_only: bool,
+    show_system_mounts: bool,
+    hidden_system_mounts: &[String],
+) -> Option<(Vec<Vec<Seen>>, Vec<SystemMountEntry>)> {
     let reader = TEST_LISTING.with(|slot| slot.borrow().clone());
-    reader.map(|read| read(local_only))
+    reader.map(|read| read(local_only, show_system_mounts, hidden_system_mounts))
 }
 
 #[cfg(not(test))]
-fn test_listing(_local_only: bool) -> Option<Vec<Vec<Seen>>> {
+fn test_listing(
+    _local_only: bool,
+    _show_system_mounts: bool,
+    _hidden_system_mounts: &[String],
+) -> Option<(Vec<Vec<Seen>>, Vec<SystemMountEntry>)> {
     None
 }
 
@@ -133,12 +152,18 @@ fn test_listing(_local_only: bool) -> Option<Vec<Vec<Seen>>> {
 pub(super) struct Devices {
     /// The monitor's rows, one list per drive, as last read.
     seen: Vec<Vec<Seen>>,
+    /// All detected local system mounts (including hidden ones), for Settings toggles.
+    available_system_mounts: Vec<SystemMountEntry>,
     /// What C8 draws.
     shown: Vec<Device>,
     /// The mounted rows, with where each opens.
     rows: Vec<places::Row>,
     /// The global device-state generation last read into `seen`.
     generation: Option<u64>,
+    /// Last applied `sidebar_show_system_mounts` preference.
+    show_system_mounts: bool,
+    /// Last applied `sidebar_hidden_system_mounts` preference.
+    hidden_system_mounts: Vec<String>,
     watch: Option<Watch>,
     sidebar_watch: Option<release::SidebarWatch>,
 }
@@ -150,6 +175,18 @@ impl Devices {
 
     pub(super) fn rows(&self) -> &[places::Row] {
         &self.rows
+    }
+
+    pub(super) fn available_system_mounts(&self) -> &[SystemMountEntry] {
+        &self.available_system_mounts
+    }
+
+    pub(super) fn show_system_mounts(&self) -> bool {
+        self.show_system_mounts
+    }
+
+    pub(super) fn hidden_system_mounts(&self) -> &[String] {
+        &self.hidden_system_mounts
     }
 
     /// Returns `(device_id, mount_root)` for every mounted, disconnectable, non-pending network share.
@@ -181,6 +218,7 @@ impl Devices {
             can_mount: seen.can_mount,
             can_format: seen.can_format,
             can_label: seen.has_properties && seen.label_id.is_some(),
+            can_hide: matches!(seen.source, Source::SystemMount { .. }),
             has_properties: seen.has_properties,
             network: seen.network,
             can_disconnect: seen.can_disconnect,
@@ -189,6 +227,11 @@ impl Devices {
     }
 
     pub(super) fn dress(&mut self, labels: &Labels, is_claimed: impl Fn(&Location) -> bool) {
+        let owner_id = self
+            .sidebar_watch
+            .as_ref()
+            .map_or(0, release::SidebarWatch::id);
+        usage::track_active_devices(owner_id, &self.seen);
         let mut live_ids = Vec::new();
         let mut shown = Vec::new();
         let mut rows = Vec::new();
@@ -242,18 +285,29 @@ fn device(seen: &Seen, labels: &Labels, releasing: bool) -> Device {
     } else {
         IconName::Drive
     };
+    let disk_usage = (!releasing)
+        .then(|| usage::usage_for_device(seen))
+        .flatten();
+    let description = match disk_usage {
+        Some(disk_usage) => usage::format_device_description(&seen.description, disk_usage),
+        None => seen.description.clone(),
+    };
     let mut row = Device::new(
         seen.id.clone(),
         display_name(seen.label_id.as_deref(), &seen.name, labels),
         icon,
-        seen.description.clone(),
+        description,
     )
     .mounted(seen.root.is_some())
     .pending(releasing);
+    if let Some(disk_usage) = disk_usage {
+        row = row.usage(disk_usage.used, disk_usage.total);
+    }
     if let Some(lock) = seen.lock {
         row = row.lock(lock);
     }
-    // A system mount keeps its release in the context menu and Properties only.
+    // An fstab system mount keeps its release in the context menu and Properties only;
+    // mount-table system drives have no release action.
     if let Some(release) = seen.release.filter(|_| !seen.system_mount) {
         row = row.release(release.shown());
     }
@@ -270,7 +324,9 @@ pub(super) fn display_name(label_id: Option<&str>, name: &str, labels: &Labels) 
 
 fn place_row(seen: &Seen) -> Option<places::Row> {
     let navigation = match seen.source {
-        Source::Volume(_) | Source::PasswordDrive(_) => Navigation::Direct,
+        Source::Volume(_) | Source::PasswordDrive(_) | Source::SystemMount { .. } => {
+            Navigation::Direct
+        }
         Source::Mount(_) => Navigation::Validate,
         #[cfg(test)]
         Source::Synthetic | Source::SyntheticObserved { .. } => Navigation::Direct,
@@ -295,17 +351,54 @@ pub(super) fn start(app: &mut App, tx: Option<&mut Tx>) {
 pub(super) fn refresh(app: &mut App, tx: Option<&mut Tx>) {
     let generation = current_generation();
     let local_only = app.browser.is_chooser_mode();
-    if let Some(seen) = read_listing(local_only) {
+    let prefs = shell::preferences(app);
+    let show_system_mounts = prefs.sidebar_show_system_mounts;
+    let hidden_system_mounts = prefs.sidebar_hidden_system_mounts.clone();
+    app.sidebar.devices.show_system_mounts = show_system_mounts;
+    app.sidebar.devices.hidden_system_mounts = hidden_system_mounts.clone();
+    if let Some((seen, available)) =
+        read_listing(local_only, show_system_mounts, &hidden_system_mounts)
+    {
         app.sidebar.devices.seen = seen;
+        app.sidebar.devices.available_system_mounts = available;
     }
     app.sidebar.listed.refresh_pin_paths();
     app.sidebar.devices.generation = Some(generation);
     redress(app, tx);
 }
 
-/// Refreshes device rows when global device state changed while this tab was parked.
+pub(super) fn recheck_usage() {
+    usage::recheck_all();
+}
+
+/// Hides a mount-table system drive from the sidebar and remembers it in preferences.
+pub(super) fn hide_system_mount(app: &mut App, id: &str, tx: &mut Tx) {
+    let hide_key = app
+        .sidebar
+        .devices
+        .find(id)
+        .and_then(|seen| match &seen.source {
+            Source::SystemMount { hide_key, .. } => Some(hide_key.clone()),
+            _ => None,
+        });
+    let Some(hide_key) = hide_key else {
+        return;
+    };
+    shell::saved(app).change(move |settings| {
+        if !settings.sidebar_hidden_system_mounts.contains(&hide_key) {
+            settings.sidebar_hidden_system_mounts.push(hide_key);
+        }
+    });
+    refresh(app, Some(tx));
+}
+
+/// Refreshes device rows when global device state or system-drive preferences changed while this
+/// tab was parked.
 pub(super) fn refresh_if_stale(app: &mut App, tx: Option<&mut Tx>) -> bool {
-    if app.sidebar.devices.generation == Some(current_generation()) {
+    let prefs = shell::preferences(app);
+    let prefs_changed = prefs.sidebar_show_system_mounts != app.sidebar.devices.show_system_mounts
+        || prefs.sidebar_hidden_system_mounts != app.sidebar.devices.hidden_system_mounts;
+    if !prefs_changed && app.sidebar.devices.generation == Some(current_generation()) {
         return false;
     }
     refresh(app, tx);
@@ -347,6 +440,7 @@ impl Watch {
             later.then(move |app: &mut App, tx: &mut Tx| {
                 queued.set(false);
                 refresh(app, Some(tx));
+                usage::recheck_all();
                 true
             });
         });
@@ -411,7 +505,7 @@ pub(super) fn mount(app: &mut App, id: &str) {
     match source {
         Source::Volume(volume) => unlock::mount_volume(app, id.to_owned(), volume),
         Source::PasswordDrive(drive) => unlock::start_password_drive(app, id.to_owned(), drive),
-        Source::Mount(_) => {}
+        Source::Mount(_) | Source::SystemMount { .. } => {}
         #[cfg(test)]
         Source::Synthetic => {}
         #[cfg(test)]
@@ -441,7 +535,7 @@ pub(super) fn lock(app: &mut App, id: &str) {
         Source::Mount(mount) => {
             lock::lock_encrypted_mount(app, id.to_owned(), &mount, label_id.as_deref());
         }
-        Source::PasswordDrive(_) => {}
+        Source::PasswordDrive(_) | Source::SystemMount { .. } => {}
         #[cfg(test)]
         Source::Synthetic => {}
         #[cfg(test)]
@@ -461,6 +555,7 @@ pub(super) fn release(app: &mut App, id: &str, tx: &mut Tx) {
         Source::PasswordDrive(drive) => lock::eject_password_drive(app, drive, tx),
         Source::Volume(volume) => release_volume(app, volume, &seen, tx),
         Source::Mount(mount) => release_mount(app, mount, &seen, tx),
+        Source::SystemMount { .. } => {}
         #[cfg(test)]
         Source::Synthetic => {}
         #[cfg(test)]
@@ -625,6 +720,17 @@ fn drive_target_for(seen: &Seen) -> Option<crate::drive_dialogs::DriveTarget> {
     match &seen.source {
         Source::Volume(volume) => Some(DriveTarget::from_volume(volume, seen.label_id.clone())),
         Source::Mount(mount) => Some(DriveTarget::from_mount(mount, seen.label_id.clone())),
+        Source::SystemMount { source, .. } => Some(DriveTarget {
+            name: seen.name.clone(),
+            label_id: seen.label_id.clone(),
+            block_device: Some(source.clone()),
+            mount_root: seen
+                .root
+                .as_ref()
+                .map(strata_fs::adapters::gio_file_for_location),
+            eligible_format: false,
+            volume: None,
+        }),
         Source::PasswordDrive(_) => None,
         #[cfg(test)]
         Source::Synthetic | Source::SyntheticObserved { .. } => {
@@ -674,7 +780,7 @@ pub(super) fn disconnect(app: &mut App, id: &str, tx: &mut Tx) {
                 tx,
             );
         }
-        Source::Volume(_) | Source::PasswordDrive(_) => {}
+        Source::Volume(_) | Source::PasswordDrive(_) | Source::SystemMount { .. } => {}
         #[cfg(test)]
         Source::Synthetic => {}
         #[cfg(test)]
@@ -701,6 +807,16 @@ impl Drop for TestListingGuard {
 
 #[cfg(test)]
 fn install_test_listing(read: impl Fn(bool) -> Vec<Vec<Seen>> + 'static) -> TestListingGuard {
+    TEST_LISTING.with(|slot| {
+        *slot.borrow_mut() = Some(Rc::new(move |local, _, _| (read(local), Vec::new())));
+    });
+    TestListingGuard
+}
+
+#[cfg(test)]
+fn install_test_listing_with_system(
+    read: impl Fn(bool, bool, &[String]) -> (Vec<Vec<Seen>>, Vec<SystemMountEntry>) + 'static,
+) -> TestListingGuard {
     TEST_LISTING.with(|slot| *slot.borrow_mut() = Some(Rc::new(read)));
     TestListingGuard
 }

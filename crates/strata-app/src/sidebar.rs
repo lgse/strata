@@ -203,6 +203,12 @@ impl Part for Sidebar {
             if trash::changes_contents(event) {
                 heard.then(|app: &mut App, _: &mut Tx| trash::refresh(app));
             }
+            if changes_drive_usage(event) {
+                heard.then(|_: &mut App, _: &mut Tx| {
+                    devices::recheck_usage();
+                    false
+                });
+            }
         }))
     }
 
@@ -221,8 +227,8 @@ impl Part for Sidebar {
             return;
         }
         sync_preferences(app, tx);
-        relist(app, Some(tx));
         devices::refresh_if_stale(app, Some(tx));
+        relist(app, Some(tx));
         let _ = sync_plugin_sections(app, Some(tx));
     }
 
@@ -290,6 +296,8 @@ pub(crate) fn sync_preferences(app: &mut App, tx: &mut Tx) {
         saved.sidebar_devices_collapsed,
     );
     let custom_collapsed = sections::collapsed(saved);
+    let show_system_mounts = saved.sidebar_show_system_mounts;
+    let hidden_system_mounts = saved.sidebar_hidden_system_mounts.clone();
     let sync_width = !app.browser.is_chooser_mode() && app.sidebar.state.width.chosen() != step;
     let state = &mut app.sidebar.state;
     if sync_width {
@@ -298,11 +306,29 @@ pub(crate) fn sync_preferences(app: &mut App, tx: &mut Tx) {
     }
     (state.pinned_collapsed, state.devices_collapsed) = collapsed;
     state.custom_collapsed = custom_collapsed;
+    let system_mounts_changed = show_system_mounts != app.sidebar.devices.show_system_mounts()
+        || hidden_system_mounts.as_slice() != app.sidebar.devices.hidden_system_mounts();
     if sync_width && step == Step::Hidden {
         leave_hidden_sidebar(app, tx);
     }
     menu::places_changed(app, Some(tx));
-    devices::redress(app, Some(tx));
+    if system_mounts_changed {
+        devices::refresh(app, Some(tx));
+    } else {
+        devices::redress(app, Some(tx));
+    }
+}
+
+/// Refreshes sidebar devices (e.g. after toggling `sidebar_show_system_mounts`).
+pub(crate) fn refresh_devices(app: &mut App, tx: Option<&mut Tx>) {
+    if app.sidebar.started {
+        devices::refresh(app, tx);
+    }
+}
+
+/// Detected system drives omitted by GIO (including hidden ones), for Settings visibility chips.
+pub(crate) fn available_system_mounts(app: &App) -> &[devices::SystemMountEntry] {
+    app.sidebar.devices.available_system_mounts()
 }
 
 pub(crate) fn sync_plugin_sections(app: &mut App, mut tx: Option<&mut Tx>) -> bool {
@@ -333,6 +359,14 @@ pub(crate) fn redress_devices(app: &mut App) {
 pub(crate) fn relist_if_started(app: &mut App) {
     if app.sidebar.started {
         relist(app, None);
+    }
+}
+
+fn changes_drive_usage(event: &BrowserEvent) -> bool {
+    match event {
+        BrowserEvent::TransferFinished { .. } => true,
+        BrowserEvent::BackgroundOperation { event, .. } => changes_drive_usage(event),
+        _ => false,
     }
 }
 
