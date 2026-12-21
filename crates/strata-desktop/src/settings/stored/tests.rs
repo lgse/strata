@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use super::{Preferences, SEND_TO_RECENT_DESTINATIONS_LIMIT, is_valid_send_to_relative_path};
+use super::{Preferences, is_valid_send_to_relative_path};
 
 #[test]
 fn send_to_path_validation_and_recent_destinations() {
@@ -28,7 +28,6 @@ fn send_to_path_validation_and_recent_destinations() {
         None
     ));
 
-    assert_eq!(SEND_TO_RECENT_DESTINATIONS_LIMIT, 3);
     assert_eq!(
         prefs.send_to_recent_destinations("volume:kingston"),
         [PathBuf::from("D"), PathBuf::from("B"), PathBuf::from("C")]

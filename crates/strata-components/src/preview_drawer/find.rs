@@ -9,7 +9,6 @@ use super::{
     Caps, DrawerLabels, DrawerState, FIND_MAX_CHARS, FindStatus, Shared,
     header::{Action, action_button},
 };
-use crate::controls::text_field::without_text_drag;
 
 /// The query field's key.
 const FIELD_KEY: &str = "preview-find-field";
@@ -100,7 +99,7 @@ fn query_field<S: 'static>(shared: &Shared<S>, st: &DrawerState, look: &Look) ->
     let access = shared.access;
     let on_change = shared.clone();
     let on_key = shared.clone();
-    let field = TextInput::new(&st.find.query)
+    TextInput::new(&st.find.query)
         .label(labels.find_field.clone())
         .placeholder(labels.find_field.clone())
         .width(None)
@@ -129,8 +128,10 @@ fn query_field<S: 'static>(shared: &Shared<S>, st: &DrawerState, look: &Look) ->
             }
             false
         })
-        .build(&look.kit);
-    without_text_drag(field).key(FIELD_KEY).grow(1.0).min_w(0.0)
+        .build(&look.kit)
+        .key(FIELD_KEY)
+        .grow(1.0)
+        .min_w(0.0)
 }
 
 fn step_button<S: 'static>(shared: &Shared<S>, spec: StepSpec<'_>, look: &Look) -> El {

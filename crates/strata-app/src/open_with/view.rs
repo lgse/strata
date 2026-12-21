@@ -5,11 +5,10 @@ use std::sync::Arc;
 use gio::prelude::*;
 use rune::{
     Color, Cursor, El, ImageCache, KeyEvent, ScrollSpec, SurfaceFit, TextEdit, TextStyle, Tx, col,
-    el, icon, row, text,
+    el, icon, row, text, text_input,
 };
 use strata_components::contract::search_fold;
 use strata_components::controls::form_check::FormCheck;
-use strata_components::controls::text_field::text_input;
 use strata_components::dialog::{Focus, StrataDialog};
 use strata_core::i18n::tr;
 use strata_kit::{icons::IconName, look::Look, typography::gtk_ui};

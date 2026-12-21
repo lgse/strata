@@ -162,6 +162,11 @@ fn tile_icon_version<S>(shared: &Shared<S>, key: u64, s: &S, rcx: &RowCx<'_>) ->
         .as_ref()
         .map_or(0, |(ver, _)| ver(s, rcx))
         .hash(&mut h);
+    rcx.state.marks.error_chip.hash(&mut h);
+    if rcx.state.marks.error_chip {
+        rcx.state.selected.hash(&mut h);
+        rcx.state.drop_target.hash(&mut h);
+    }
     rcx.entry.kind.is_symlink().hash(&mut h);
     h.finish()
 }
@@ -267,6 +272,18 @@ fn attach_tile_media<S>(
         (m.frame_pad, m.slot),
         entry_dim_opacity(rcx),
     );
+    if rcx.state.marks.error_chip {
+        let cutout = match ctx.fill {
+            Some(fill) => src_over(fill, rcx.look.kit.c.bg_base),
+            None => rcx.look.kit.c.bg_base,
+        };
+        return crate::thumbnails::overlay_error_chip(
+            rcx.look,
+            frame,
+            (m.frame_pad, m.slot),
+            cutout,
+        );
+    }
     attach_tile_badge(shared, (s, rcx), ctx, frame)
 }
 

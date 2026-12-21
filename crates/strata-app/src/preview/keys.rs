@@ -281,7 +281,12 @@ fn divider_focusable(app: &App, _: &Situation) -> bool {
 fn toggle_panel(app: &mut App, _: &Call<'_>, tx: &mut Tx) -> Outcome {
     shell::publish(app);
     let (depth, entry) = session::selected_entry(app);
-    session::toggle_panel(app, super::preview_target(entry), depth, tx);
+    let target = if crate::remote_status::out_of_reach(app, depth, &[]) {
+        None
+    } else {
+        super::preview_target(entry)
+    };
+    session::toggle_panel(app, target, depth, tx);
     Outcome::Ran
 }
 
@@ -347,6 +352,9 @@ fn toggle_file_from_space(
     plain_space: bool,
     tx: &mut Tx,
 ) {
+    if !app.preview.enabled && crate::remote_status::refuse(app, Some(depth), &[]) {
+        return;
+    }
     if plain_space && !app.preview.enabled {
         app.preview.loader.focus_archive_on_ready = true;
     }
@@ -355,6 +363,11 @@ fn toggle_file_from_space(
 
 fn preview_context_row(app: &mut App, depth: usize, id: EntryId, tx: &mut Tx) -> Outcome {
     shell::publish(app);
+    if crate::remote_status::refuse(app, Some(depth), &[]) {
+        return Outcome::Ran;
+    }
+    // Quick preview takes the slot back from the shelf; a click's or a reveal's preview does not.
+    session::uncover(app, tx);
     if let Some(entry) = filter::targets::at(app, depth, id) {
         app.browser.request_preview(entry);
     } else if let Some(view) = shell::shown_view(app)
@@ -366,7 +379,7 @@ fn preview_context_row(app: &mut App, depth: usize, id: EntryId, tx: &mut Tx) ->
     Outcome::Ran
 }
 
-fn is_plain_letter_with_type_to_search(app: &App, press: &KeyPress) -> bool {
+pub(crate) fn is_plain_letter_with_type_to_search(app: &App, press: &KeyPress) -> bool {
     shell::live_keys(app).type_to_search_active()
         && press
             .text()
@@ -381,6 +394,9 @@ fn preview_or_enter_filtered(
 ) -> Outcome {
     if entry.is_directory() {
         if plain_space {
+            if crate::remote_status::refuse(app, Some(depth), &[]) {
+                return Outcome::Ran;
+            }
             app.browser.navigate(entry.location);
             shell::settle(app, tx);
         } else if app.preview.enabled {
@@ -412,6 +428,9 @@ fn open_archive_in_columns(app: &mut App, call: &Call<'_>, tx: &mut Tx) -> Outco
     let Some((depth, _, entry)) = app.browser.focused_item() else {
         return Outcome::Declined;
     };
+    if crate::remote_status::refuse(app, Some(depth), &[]) {
+        return Outcome::Ran;
+    }
     enter_entry(app, entry, Some(depth), tx);
     Outcome::Ran
 }

@@ -9,10 +9,16 @@
 mod drawer;
 mod keys;
 mod measure;
+mod overlap;
 #[cfg(test)]
 mod tests;
 
-use std::{cell::RefCell, collections::HashSet, rc::Rc};
+use std::{
+    cell::RefCell,
+    collections::{HashMap, HashSet},
+    path::PathBuf,
+    rc::Rc,
+};
 
 use rune::Tx;
 use strata_components::{
@@ -27,16 +33,18 @@ use strata_core::{
 };
 use strata_desktop::keys::{
     KeyPress, Map, Modifiers,
-    bindings::{ADD_TO_SHELF, ESCAPE, ESCAPE_ANY_SHIFT, MOVE_TO_TRASH, OPEN_SHELF},
+    bindings::{ADD_TO_SHELF, ESCAPE, ESCAPE_ANY_SHIFT, LEFT, MOVE_TO_TRASH, OPEN_SHELF},
 };
+use strata_fs::app::{Browser, BrowserEvent};
+
+use overlap::{Canonical, LocationSet};
 
 use crate::{
     App,
-    chooser::floating,
     clipboard::paths,
     commands::{Action, Call, Keys, On, Outcome, Reads, Situation, Stage},
     details, listing, menus, shell,
-    slots::{Later, Part, Place, Scope, Setup},
+    slots::{Heard, Later, Listener, Part, Place, Scope, Setup},
     transfer,
 };
 
@@ -53,12 +61,15 @@ struct Item {
     /// The id the listing knows the file by, which is how its row there gets the shelf's mark.
     listed: EntryId,
     entry: FileEntry,
+    canonical: Option<PathBuf>,
     folder: bool,
     size: Option<measure::Size>,
+    identity: Option<measure::SourceIdentity>,
 }
 
 impl Item {
-    fn new(id: EntryId, listed: EntryId, entry: FileEntry) -> Self {
+    fn new(id: EntryId, listed: EntryId, entry: FileEntry, canonical: &mut Canonical) -> Self {
+        let canonical = canonical.of(&entry.location);
         let folder = entry.is_directory() && !entry.is_symbolic_link();
         let size = match entry.size {
             MetadataValue::Known(bytes) if !folder && !entry.is_symbolic_link() => {
@@ -70,8 +81,10 @@ impl Item {
             id,
             listed,
             entry,
+            canonical,
             folder,
             size,
+            identity: None,
         }
     }
 
@@ -102,6 +115,29 @@ impl Item {
             detail,
         }
     }
+
+    /// A regular file takes its size from the listing's refreshed `entry`; an unknown one clears
+    /// it for the drawer to measure. Answers whether anything changed.
+    fn apply_listed_size(&mut self, entry: &FileEntry) -> bool {
+        if !plain_file(&self.entry) || !plain_file(entry) {
+            return false;
+        }
+        let size = match entry.size {
+            MetadataValue::Known(bytes) => Some(measure::Size::known(bytes)),
+            _ => None,
+        };
+        let listed = size.map_or(MetadataValue::Unknown, |size| {
+            MetadataValue::Known(size.bytes())
+        });
+        let changed = self.size != size || self.entry.size != listed;
+        self.size = size;
+        self.entry.size = listed;
+        changed
+    }
+}
+
+fn plain_file(entry: &FileEntry) -> bool {
+    !entry.is_directory() && !entry.is_symbolic_link()
 }
 
 /// What adding entries did.
@@ -119,8 +155,10 @@ pub(crate) struct Shelf {
     drawer: ShelfState,
     /// A drag the shelf would take is over the header's pill.
     counter_hover: bool,
+    add_generation: u64,
     measure_generation: u64,
     later: Later<App>,
+    pending_adds: Vec<glib::JoinHandle<()>>,
     measurement: Option<glib::JoinHandle<()>>,
     total: measure::Size,
 }
@@ -136,11 +174,17 @@ impl Part for Shelf {
             staged: HashSet::new(),
             drawer: ShelfState::new(),
             counter_hover: false,
+            add_generation: 0,
             measure_generation: 0,
             later: setup.later.clone(),
+            pending_adds: Vec::new(),
             measurement: None,
             total: measure::Size::default(),
         }
+    }
+
+    fn listen(_: &Setup<'_>) -> Option<Listener<App>> {
+        Some(Box::new(hear_listing))
     }
 
     fn poll(app: &mut App, _: f64, tx: &mut Tx) -> bool {
@@ -171,6 +215,13 @@ impl Part for Shelf {
         })
         .command(ESCAPE)
         .keys(&[Keys::at(Stage::DirectCommands, &[ESCAPE_ANY_SHIFT]).when(in_shelf)]),
+        Action::new("shelf-leave", leave_command)
+            .command(LEFT)
+            .keys(&[Keys::at(
+                Stage::PreviewNavigation,
+                &[LEFT.ignoring(Modifiers::empty())],
+            )
+            .when(in_shelf)]),
         Action::new("shelf-take-out", |app, _, tx| {
             take_out_targets(app, tx);
             Outcome::Ran
@@ -195,6 +246,17 @@ fn in_shelf(_: &App, at: &Situation) -> bool {
     at.within(PART)
 }
 
+fn leave_command(app: &mut App, call: &Call<'_>, tx: &mut Tx) -> Outcome {
+    if call
+        .press
+        .is_some_and(|press| crate::preview::is_plain_letter_with_type_to_search(app, press))
+    {
+        return Outcome::Declined;
+    }
+    leave(app, tx);
+    Outcome::Ran
+}
+
 fn add_command(app: &mut App, call: &Call<'_>, tx: &mut Tx) -> Outcome {
     if app.browser.is_chooser_mode() {
         return Outcome::Declined;
@@ -202,6 +264,9 @@ fn add_command(app: &mut App, call: &Call<'_>, tx: &mut Tx) -> Outcome {
     let entries = transfer::selected_entries(app, &call.on);
     if entries.is_empty() {
         return Outcome::Declined;
+    }
+    if crate::remote_status::out_of_reach(app, None, &entries) {
+        return Outcome::Ran;
     }
     let added = add(app, entries);
     keys::flash_added(app, added, tx);
@@ -221,17 +286,20 @@ pub(crate) fn add(app: &mut App, entries: Vec<FileEntry>) -> Added {
         return Added::default();
     }
     let offered = entries.len();
+    let mut canonical = Canonical::default();
     let items: Vec<Item> = entries
         .into_iter()
         .filter(stageable)
         .map(|entry| {
             let listed = shell::id_of(app, &entry.location);
-            Item::new(shell::fresh_id(app), listed, entry)
+            Item::new(shell::fresh_id(app), listed, entry, &mut canonical)
         })
         .collect();
     let refused = offered - items.len();
+    let fresh: HashSet<EntryId> = items.iter().map(|item| item.id).collect();
     let added = app.shelf.add_items(items);
     if added > 0 {
+        app.shelf.record_identities(&fresh);
         app.shelf.changed();
     }
     Added { added, refused }
@@ -248,7 +316,7 @@ pub(crate) fn add_locations(app: &mut App, locations: Vec<Location>) -> Added {
     let unknown: Vec<Location> = unknown.into_iter().filter_map(Result::err).collect();
     let added = add(app, known);
     if !unknown.is_empty() {
-        measure::add_queried(&app.shelf.later, unknown);
+        measure::add_queried(&mut app.shelf, unknown);
     }
     added
 }
@@ -289,6 +357,7 @@ fn take_out_targets(app: &mut App, tx: &mut Tx) {
 }
 
 pub(crate) fn empty(app: &mut App) -> bool {
+    app.shelf.cancel_pending_adds();
     if app.shelf.items.is_empty() {
         return false;
     }
@@ -377,36 +446,44 @@ pub(crate) fn destination(app: &App) -> Option<Location> {
     transfer::resolve_paste_location(app, &On::Focus)
 }
 
-fn sources(app: &App) -> Vec<Location> {
-    app.shelf
-        .items
-        .iter()
-        .map(|item| item.entry.location.clone())
-        .collect()
-}
-
 /// Copies or moves everything on the shelf into the folder shown. A copy leaves the shelf as
 /// it is; what a move takes leaves it when the move reports it.
 pub(crate) fn transfer_here(app: &mut App, moving: bool) -> bool {
     let Some(destination) = destination(app) else {
         return false;
     };
-    let sources = sources(app);
-    if sources.is_empty() {
+    if app.shelf.items.is_empty() {
         return false;
     }
-    transfer::start_shelf_transfer(app, destination, sources, moving);
+    measure::verify_and_transfer(app, destination, moving);
     true
 }
 
-/// Asks for a folder, then copies or moves everything on the shelf there.
-pub(crate) fn transfer_to(app: &mut App, moving: bool) -> bool {
-    let sources = sources(app);
-    if sources.is_empty() {
-        return false;
+pub(crate) fn entries(app: &App) -> Vec<FileEntry> {
+    app.shelf
+        .items
+        .iter()
+        .map(|item| item.entry.clone())
+        .collect()
+}
+
+/// Copies or moves what is still on the shelf unchanged into `destination`, leaving the
+/// listing's cursor where it is.
+pub(crate) fn transfer_in_place(app: &mut App, destination: Location, moving: bool) {
+    if app.shelf.items.is_empty() {
+        return;
     }
-    floating::choose_transfer(app, sources, moving);
-    true
+    measure::verify_and_run(app, move |app, valid| {
+        transfer::start_in_place_transfer(
+            app,
+            transfer::InPlaceTransfer {
+                destination,
+                sources: valid,
+                move_sources: moving,
+                replace_cursor: false,
+            },
+        );
+    });
 }
 
 /// Shows the row `id` where its file is.
@@ -481,49 +558,50 @@ impl Shelf {
     /// Whether anything at `locations` would go in: not in Trash, not here already, and not
     /// inside a folder that is.
     fn takes(&self, locations: &[Location]) -> bool {
-        let staged: HashSet<_> = self.items.iter().map(|item| &item.entry.location).collect();
+        let staged = LocationSet::from_items(self.items.iter());
         let folders = self.folders();
+        let mut canonical = Canonical::default();
         locations.iter().any(|location| {
-            !paths::is_trash(location)
-                && !staged.contains(location)
-                && !has_ancestor(location, &folders)
+            if paths::is_trash(location) {
+                return false;
+            }
+            let path = canonical.of(location);
+            !staged.contains(location, path.as_deref())
+                && !folders.covers(location, path.as_deref())
         })
     }
 
-    fn folders(&self) -> HashSet<Location> {
-        self.items
-            .iter()
-            .filter(|item| item.folder)
-            .map(|item| item.entry.location.clone())
-            .collect()
+    fn folders(&self) -> LocationSet {
+        LocationSet::from_items(self.items.iter().filter(|item| item.folder))
     }
 
     /// Adds `items` and answers how many of them the shelf now holds.
     fn add_items(&mut self, items: Vec<Item>) -> usize {
-        let mut known: HashSet<_> = self
-            .items
-            .iter()
-            .map(|item| item.entry.location.clone())
-            .collect();
+        let mut known = LocationSet::from_items(self.items.iter());
         let held = known.clone();
         let existing_folders = self.folders();
         for item in items {
-            if !has_ancestor(&item.entry.location, &existing_folders)
-                && known.insert(item.entry.location.clone())
+            let canonical = item.canonical.as_deref();
+            if !existing_folders.covers(&item.entry.location, canonical)
+                && known.insert(&item.entry.location, canonical)
             {
                 self.items.push(item);
             }
         }
         // A transfer must never move a folder and then try to move one of its children.
+        self.retain_uncovered();
+        self.items
+            .iter()
+            .filter(|item| !held.contains(&item.entry.location, item.canonical.as_deref()))
+            .count()
+    }
+
+    fn retain_uncovered(&mut self) {
         let folders = self.folders();
         if !folders.is_empty() {
             self.items
-                .retain(|item| !has_ancestor(&item.entry.location, &folders));
+                .retain(|item| !folders.covers(&item.entry.location, item.canonical.as_deref()));
         }
-        self.items
-            .iter()
-            .filter(|item| !held.contains(&item.entry.location))
-            .count()
     }
 
     fn remove_moved(&mut self, moved: &[Location]) -> bool {
@@ -531,9 +609,11 @@ impl Shelf {
             return false;
         }
         let before = self.items.len();
-        let moved: HashSet<_> = moved.iter().cloned().collect();
+        let moved = LocationSet::from_locations(moved);
         self.items.retain(|item| {
-            !moved.contains(&item.entry.location) && !has_ancestor(&item.entry.location, &moved)
+            let canonical = item.canonical.as_deref();
+            !moved.contains(&item.entry.location, canonical)
+                && !moved.covers(&item.entry.location, canonical)
         });
         self.items.len() != before
     }
@@ -553,10 +633,63 @@ impl Shelf {
         self.drawer
             .set_rows(self.items.iter().map(Item::row).collect());
     }
+
+    fn apply_listing_updates(&mut self, updates: Vec<(usize, FileEntry)>) -> bool {
+        let mut changed = false;
+        for (index, entry) in updates {
+            changed |= self.items[index].apply_listed_size(&entry);
+        }
+        if !changed {
+            return false;
+        }
+        self.measure();
+        self.sync_rows();
+        true
+    }
 }
 
-fn has_ancestor(location: &Location, candidates: &HashSet<Location>) -> bool {
-    !candidates.is_empty()
-        && std::iter::successors(location.parent(), Location::parent)
-            .any(|parent| candidates.contains(&parent))
+fn hear_listing(event: &BrowserEvent, browser: &Browser, heard: &mut Heard<'_, App>) {
+    let depth = match event {
+        BrowserEvent::LoadFinished { depth, .. } | BrowserEvent::EntriesSpliced { depth, .. } => {
+            *depth
+        }
+        _ => return,
+    };
+    let Some(folder) = browser.location_at(depth) else {
+        return;
+    };
+    heard.then(move |app, _| refresh_from_listing(app, depth, &folder));
+}
+
+fn refresh_from_listing(app: &mut App, depth: usize, folder: &Location) -> bool {
+    if app.shelf.items.is_empty() || !app.shelf.drawer.is_open() {
+        return false;
+    }
+    if app.browser.location_at(depth).as_ref() != Some(folder) {
+        return false;
+    }
+    let staged: HashMap<&Location, usize> = app
+        .shelf
+        .items
+        .iter()
+        .enumerate()
+        .filter(|(_, item)| item.entry.location.parent().as_ref() == Some(folder))
+        .map(|(index, item)| (&item.entry.location, index))
+        .collect();
+    if staged.is_empty() {
+        return false;
+    }
+    let Some(updates) = app.browser.with_column_entries(depth, |entries| {
+        entries
+            .iter()
+            .filter_map(|entry| {
+                staged
+                    .get(&entry.location)
+                    .map(|&index| (index, entry.clone()))
+            })
+            .collect::<Vec<_>>()
+    }) else {
+        return false;
+    };
+    app.shelf.apply_listing_updates(updates)
 }

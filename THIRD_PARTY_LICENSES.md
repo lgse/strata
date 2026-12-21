@@ -105,11 +105,11 @@ The source distribution retains this notice for builds that enable RAR support.
 ## Rune
 
 - Project: <https://github.com/anomalyco/rune>
-- Revision: `8e7693e72a687b49be1b656619df70789d31025a` (`rune`, `rune-kit`, `rune-fx` 0.0.1 and internal workspace crates)
+- Revision: `13c3fb5fa7fa2832750038710c40b3d07cf7cb9c` (`rune`, `rune-kit`, `rune-fx`, `rune-highlights` 0.0.1 and internal workspace crates)
 - Copyright: 2026 Anomaly
 - License: MIT
 
-Strata's UI stack links `rune`, `rune-kit`, and `rune-fx` from this pinned git revision.
+Strata's UI stack links `rune`, `rune-kit`, `rune-fx`, and `rune-highlights` from this pinned git revision.
 `rune` also embeds PNG cursor images derived from Chromium's Windows cursor resources
 (<https://chromium.googlesource.com/chromium/src>, `ui/resources/cursors/*.cur`),
 including the 11 middle-click autoscroll pan cursors compiled on Linux
@@ -287,39 +287,6 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
-
-## Syntax definitions (`two-face` and `bat`)
-
-- Project: <https://codeberg.org/CosmicHarper/two-face>
-- Version: `0.5.2+bat-0.26.1` (crate SHA-256
-  `915be7adc2ff6f4338acbf71f3eda0a146f46003b992a1669c674308610efdac`)
-- Copyright: 2023–2025 The `two-face` developers
-- License: MIT OR Apache-2.0
-- Upstream curation: curated by the `bat` project (<https://github.com/sharkdp/bat>,
-  0.26.1; Copyright 2018–2021 bat-developers, MIT OR Apache-2.0), extending
-  `syntect`'s bundled Sublime Text syntax definitions
-  (<https://github.com/trishume/syntect>, 5.3.0, MIT) with additional Sublime Text
-  and TextMate grammars
-
-`crates/strata-components` calls `two_face::syntax::extra_newlines()` (with the
-`syntect-onig` feature) to embed `generated/syntaxes-onig-newlines.bin` for
-source-code and fenced-code preview highlighting. Strata supplies its own theme
-mapping in `crates/strata-kit/src/theme/syntax.rs` and does not embed `two-face`'s
-bundled themes. Individual syntax definitions retain their upstream licenses; the
-full per-syntax attribution list for this version is published at
-<https://codeberg.org/CosmicHarper/two-face/src/tag/v0.5.2+bat-0.26.1/generated/acknowledgements_full.md>
-and is also accessible programmatically through `two_face::acknowledgement::listing()`.
-
-### Luau syntax definition (`luau-goodies`)
-
-- Project: <https://github.com/vivainio/luau-goodies>
-- Revision: `134815413568f5149a1828d4ea0dd2e9053ac6a3`
-- Copyright: 2026 vivainio (derived from `sublimehq/Packages` Lua syntax)
-- Licenses: MIT (`luau-goodies`) and permissive `sublimehq/Packages` license
-- Included asset: `crates/strata-components/src/code_view/highlight/syntaxes/Luau.sublime-syntax`
-- Full licenses: [`data/licenses/Luau-Goodies-MIT.txt`](data/licenses/Luau-Goodies-MIT.txt) and [`data/licenses/Luau-Goodies-SublimeHQ-Packages.txt`](data/licenses/Luau-Goodies-SublimeHQ-Packages.txt)
-
-The syntax definition is distributed unmodified and loaded alongside `two-face`'s bundled definitions in `strata-components`.
 
 ## Rust dependencies
 

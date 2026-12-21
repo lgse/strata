@@ -48,7 +48,6 @@ lzma-rust2 = { version = "0.26.0", default-features = false, features = ["std", 
 mermaid-svg = "0.7.0"
 mlua = { version = "0.11", features = ["luau", "vendored", "serialize", "send"] }
 notify = "8.2"
-pango = "0.22.9"
 pulldown-cmark = { version = "0.13", default-features = false }
 quick-xml = "0.41.0"
 # Darkline v1.1.3. Single-threaded: the preview helper runs under seccomp and prlimit.
@@ -97,9 +96,11 @@ strata-test-support = { version = "0.0.0", path = "crates/strata-test-support" }
 # them together, on purpose (AGENTS.md, "Rune").
 # Keep CPU fallback, native windowing and the full text and effects pipelines.
 # Strata supplies its own fonts and window chrome. Tests enable Rune's embedded fonts.
-rune = { version = "0.0.1", git = "https://github.com/anomalyco/rune", rev = "8e7693e72a687b49be1b656619df70789d31025a", default-features = false, features = ["accessibility", "cpu-boot", "dbus", "desktop-shell", "layer-effects", "media", "partial-damage", "retained-paint", "svg", "svg-raster", "text-edit", "virtual-list", "wgsl-compiler", "x11"] }
-rune-kit = { version = "0.0.1", git = "https://github.com/anomalyco/rune", rev = "8e7693e72a687b49be1b656619df70789d31025a" }
-rune-fx = { version = "0.0.1", git = "https://github.com/anomalyco/rune", rev = "8e7693e72a687b49be1b656619df70789d31025a" }
+# Font hinting and AAT shaping are named because no other feature implies them.
+rune = { version = "0.0.1", git = "https://github.com/anomalyco/rune", rev = "13c3fb5fa7fa2832750038710c40b3d07cf7cb9c", default-features = false, features = ["aat", "accessibility", "autohint", "cpu-boot", "dbus", "desktop-shell", "layer-effects", "media", "partial-damage", "retained-paint", "svg", "svg-raster", "text-edit", "tt-hinting", "virtual-list", "wgsl-compiler", "x11"] }
+rune-kit = { version = "0.0.1", git = "https://github.com/anomalyco/rune", rev = "13c3fb5fa7fa2832750038710c40b3d07cf7cb9c" }
+rune-fx = { version = "0.0.1", git = "https://github.com/anomalyco/rune", rev = "13c3fb5fa7fa2832750038710c40b3d07cf7cb9c" }
+rune-highlights = { version = "0.0.1", git = "https://github.com/anomalyco/rune", rev = "13c3fb5fa7fa2832750038710c40b3d07cf7cb9c" }
 
 strata-app = { version = "0.0.1", path = "crates/strata-app", default-features = false }
 strata-components = { version = "0.0.1", path = "crates/strata-components" }
@@ -111,9 +112,7 @@ strata-test-peer = { version = "0.0.1", path = "crates/strata-platform/tests/sup
 # Third-party crates the Rune interface and its platform shims use.
 png = "0.18"
 swash = "0.2.10"
-syntect = { version = "5.3.0", default-features = false }
 tokio = { version = "1", default-features = false }
-two-face = { version = "0.5.2", default-features = false }
 unicode-segmentation = "1.13"
 unicode-width = "0.2"
 wayland-backend = "0.3"
@@ -127,7 +126,7 @@ zbus = { version = "6", default-features = false }
 
 [package]
 name = "strata"
-version = "1.4.0"
+version = "1.5.0"
 edition.workspace = true
 rust-version.workspace = true
 description = "A fast, keyboard-first file manager for Linux"

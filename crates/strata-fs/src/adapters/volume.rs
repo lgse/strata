@@ -6,6 +6,7 @@ mod mount_snapshot;
 pub mod mount_watch;
 mod mounts;
 mod names;
+pub mod remote_mounts;
 #[cfg(test)]
 mod tests;
 

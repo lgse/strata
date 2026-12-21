@@ -1952,5 +1952,8 @@
   "rows": "строк",
   "ms": "мс",
   "px": "пикс.",
-  "pt": "пт"
+  "pt": "пт",
+  "Disconnected": "Отключено",
+  "%{location} — Disconnected": "%{location} — Отключено",
+  "Disconnected. This location is no longer mounted.": "Отключено. Это расположение больше не подключено."
 }

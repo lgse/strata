@@ -77,6 +77,12 @@ pub(super) fn removed_location(change: &DirectoryChange) -> Option<&Location> {
     }
 }
 
+fn external_removal(watched: &Location, change: &DirectoryChange) -> Option<Location> {
+    (!watched.is_recent_root())
+        .then(|| removed_location(change).cloned())
+        .flatten()
+}
+
 impl Browser {
     pub(super) fn handle_directory_change(
         self: &Rc<Self>,
@@ -84,8 +90,28 @@ impl Browser {
         watched: &Location,
         change: DirectoryChange,
     ) {
-        if let Some(change) = self.accept_directory_change(depth, watched, change) {
-            self.apply_or_queue_change(depth, watched, change);
+        self.process_directory_change(depth, watched, change, true);
+    }
+
+    /// Re-runs a deferred change whose removal was already announced when it was queued.
+    pub(super) fn replay_directory_change(
+        self: &Rc<Self>,
+        depth: usize,
+        watched: &Location,
+        change: DirectoryChange,
+    ) {
+        self.process_directory_change(depth, watched, change, false);
+    }
+
+    fn process_directory_change(
+        self: &Rc<Self>,
+        depth: usize,
+        watched: &Location,
+        change: DirectoryChange,
+        notify_removal: bool,
+    ) {
+        if let Some(change) = self.accept_directory_change(depth, watched, change, notify_removal) {
+            self.apply_or_queue_change(depth, watched, change, notify_removal);
         }
     }
 
@@ -96,9 +122,9 @@ impl Browser {
         watched: &Location,
         change: DirectoryChange,
     ) {
-        if let Some(change) = self.accept_directory_change(depth, watched, change) {
+        if let Some(change) = self.accept_directory_change(depth, watched, change, true) {
             self.spend_live_change_budget(depth);
-            self.apply_or_queue_change(depth, watched, change);
+            self.apply_or_queue_change(depth, watched, change, true);
         }
     }
 
@@ -109,6 +135,7 @@ impl Browser {
         depth: usize,
         watched: &Location,
         change: DirectoryChange,
+        notify_removal: bool,
     ) -> Option<DirectoryChange> {
         if self.location_at(depth).as_ref() != Some(watched) {
             return None;
@@ -123,7 +150,12 @@ impl Browser {
             Self::refresh_search_indexes_for(watched, Some(&change));
         }
         if self.file_operation_defers_changes() {
+            let removed = notify_removal
+                .then(|| external_removal(watched, &change))
+                .flatten();
+            // Defer before notifying so an observer cannot finish the operation before queuing it.
             self.defer_directory_change(depth, watched.clone(), change);
+            self.notify_external_removal(removed);
             return None;
         }
         if rescan {
@@ -148,14 +180,22 @@ impl Browser {
         }
     }
 
+    fn notify_external_removal(self: &Rc<Self>, removed: Option<Location>) {
+        if let Some(removed) = removed {
+            self.retire_recent_target(&removed);
+            self.emit(BrowserEvent::ExternalItemRemoved { location: removed });
+        }
+    }
+
     fn apply_or_queue_change(
         self: &Rc<Self>,
         depth: usize,
         watched: &Location,
         change: DirectoryChange,
+        notify_removal: bool,
     ) {
-        let removed = (!watched.is_recent_root())
-            .then(|| removed_location(&change).cloned())
+        let removed = notify_removal
+            .then(|| external_removal(watched, &change))
             .flatten();
         if self.queues_live_change() {
             self.defer_directory_change(depth, watched.clone(), change);
@@ -167,10 +207,7 @@ impl Browser {
                 self.relocate_open_columns(&from, &to);
             }
         }
-        if let Some(removed) = removed {
-            self.retire_recent_target(&removed);
-            self.emit(BrowserEvent::ExternalItemRemoved { location: removed });
-        }
+        self.notify_external_removal(removed);
     }
 
     pub(super) fn file_operation_defers_changes(&self) -> bool {

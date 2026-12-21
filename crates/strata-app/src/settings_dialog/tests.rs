@@ -10,11 +10,7 @@ use std::{
 
 use rune::{Key, KeyEvent, Mods, Tx};
 use serde_json::Value;
-use strata_core::{
-    i18n::Language,
-    model::Location,
-    util::{DateDisplay, modified_date_for_seconds},
-};
+use strata_core::{i18n::Language, model::Location};
 use strata_desktop::keys::{Binding, Key as DesktopKey, Map, bindings::ESCAPE};
 use strata_preview::sandbox::MediaPreviewBackend;
 
@@ -236,13 +232,6 @@ fn run_dialog_and_confirmations(mut host: Offscreen) {
     press(&mut host, Key::Text("[".into()), ctrl());
     assert!(
         host.app().settings_dialog.open_choice.is_none() && host.app().settings_dialog.is_open()
-    );
-
-    click(&mut host, "settings-choice-date-format-toggle");
-    click(&mut host, "settings-choice-date-format-opt-1");
-    assert!(
-        shell::preferences(host.app()).date_format == "iso"
-            && modified_date_for_seconds(0, DateDisplay::Preferred).contains('-')
     );
 
     resize_window(&mut host, (640.0, 480.0));

@@ -4,9 +4,8 @@
 
 use std::{future::Future, pin::Pin};
 
-use rune::{El, LiveRegion, TextEdit, Tx, col, row, text};
+use rune::{El, LiveRegion, TextEdit, Tx, col, row, text, text_input};
 use strata_components::controls::form_check::FormCheck;
-use strata_components::controls::text_field::text_input;
 use strata_components::dialog::{
     Focus, StrataDialog, Tone,
     dropdown::Dropdown,

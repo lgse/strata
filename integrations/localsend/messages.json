@@ -178,5 +178,17 @@
     "Items opened in LocalSend: {count}. Choose a device there to send them.": "Elementy otwarte w LocalSend: {count}. Wybierz tam urządzenie, aby je wysłać.",
     "Invalid provider request.": "Nieprawidłowe żądanie dostawcy.",
     "Unsupported provider method.": "Nieobsługiwana metoda dostawcy."
+  },
+  "sv": {
+    "LocalSend could not be started.": "Det gick inte att starta LocalSend.",
+    "LocalSend closed before it opened the selection.": "LocalSend stängdes innan markeringen hann öppnas.",
+    "This LocalSend menu expired. Reopen the right-click menu.": "Den här LocalSend-menyn har löpt ut. Öppna högerklicksmenyn igen.",
+    "The selected items changed. Reopen the right-click menu.": "De markerade objekten ändrades. Öppna högerklicksmenyn igen.",
+    "One or more selected items cannot be read.": "Ett eller flera markerade objekt går inte att läsa.",
+    "LocalSend is not installed in a system directory.": "LocalSend är inte installerat i en systemkatalog.",
+    "The selected items are no longer available.": "De markerade objekten är inte längre tillgängliga.",
+    "Items opened in LocalSend: {count}. Choose a device there to send them.": "Objekt öppnade i LocalSend: {count}. Välj en enhet där för att skicka dem.",
+    "Invalid provider request.": "Ogiltig leverantörsbegäran.",
+    "Unsupported provider method.": "Leverantörsmetoden stöds inte."
   }
 }

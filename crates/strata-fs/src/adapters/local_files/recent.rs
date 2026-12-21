@@ -135,6 +135,7 @@ pub(super) fn enumerate_recent_with_source(
                     message,
                     refused: false,
                     denied: false,
+                    not_mounted: false,
                 });
                 return;
             }
@@ -181,6 +182,7 @@ pub(super) fn enumerate_recent_with_source(
                         message,
                         refused: false,
                         denied: false,
+                        not_mounted: false,
                     });
                     break;
                 }

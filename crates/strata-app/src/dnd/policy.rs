@@ -125,7 +125,9 @@ fn drops_blocked(app: &App) -> bool {
 }
 
 fn refuses_file_drop(app: &App, destination: &Location) -> bool {
-    drops_blocked(app) || !valid_drop_destination(destination)
+    drops_blocked(app)
+        || !valid_drop_destination(destination)
+        || crate::remote_status::is_location_disconnected(app, destination)
 }
 
 /// External image drops onto a local folder tab still save while a modal is open,

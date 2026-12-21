@@ -165,6 +165,7 @@ class UninstallerTests(unittest.TestCase):
         for locale, expected in (
             ("fr_FR.UTF-8", "Ne pas demander de confirmation"),
             ("pl_PL.UTF-8", "Nie pytaj o potwierdzenie"),
+            ("sv_SE.UTF-8", "Fråga inte om bekräftelse"),
         ):
             with self.subTest(locale=locale), UninstallerFixture() as fixture:
                 environment = dict(fixture.environment, LANG=locale)

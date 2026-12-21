@@ -157,6 +157,7 @@ fn load_lifecycle_responsiveness_and_camera_reveal_policy() {
                 depth: 0,
                 message: "Permission denied".into(),
                 administrator: None,
+                not_mounted: false,
             },
             (0, Load::Failed("Permission denied".into()), false),
         ),

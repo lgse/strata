@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-use std::{path::Path, time::Duration};
+use std::path::Path;
 
 use rune::{Key, KeyEvent, Mods, Tx};
 use strata_components::tabs::TabIcon;
@@ -10,7 +10,7 @@ use strata_kit::icons::IconName;
 
 use super::{named, select, tab_icon};
 use crate::{
-    App,
+    App, columns,
     commands::{On, Outcome, run},
     host::offscreen::Offscreen,
     shell::{
@@ -150,7 +150,7 @@ fn tab_switching_sidebar_focus_rename_mirror_and_busy_close_guards() {
                 Some((0, 1))
             );
             assert!(act(&mut host, |app, tx| select(app, first, tx)));
-            host.run_until(Duration::from_millis(400), |_| false);
+            host.run_until(columns::MIRROR_WAIT.saturating_mul(3), |_| false);
             assert_eq!(host.app().browser().location_at(1), None);
             assert!(act(&mut host, |app, tx| select(app, second, tx)));
             assert!(

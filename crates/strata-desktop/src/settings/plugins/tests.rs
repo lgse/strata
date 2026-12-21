@@ -15,7 +15,6 @@ use std::{
 use serde_json::json;
 
 use super::*;
-use crate::settings::{Preferences, parse_preferences};
 
 const BUNDLED_OFF: PluginOrigin<'static> = PluginOrigin::Bundled {
     default_enabled: false,
@@ -560,28 +559,4 @@ fn paths_and_bundled_discovery_order() {
             PathBuf::from("/usr/share/strata/plugins"),
         ]
     );
-}
-
-#[test]
-fn preferences_plugins_enabled_defaults_roundtrips_and_salvages() {
-    assert!(Preferences::default().plugins_enabled);
-
-    let omitted =
-        parse_preferences("mode = \"theme\"\ntheme = \"tokyo-night\"\n").expect("parse omitted");
-    assert!(omitted.plugins_enabled);
-
-    let disabled =
-        parse_preferences("mode = \"theme\"\ntheme = \"tokyo-night\"\nplugins_enabled = false\n")
-            .expect("parse disabled");
-    assert!(!disabled.plugins_enabled);
-
-    let encoded = toml::to_string(&disabled).expect("encode prefs");
-    let roundtripped = parse_preferences(&encoded).expect("roundtrip prefs");
-    assert!(!roundtripped.plugins_enabled);
-
-    let salvaged =
-        parse_preferences("mode = \"theme\"\ntheme = \"nord\"\nplugins_enabled = \"yes\"\n")
-            .expect("salvage invalid plugins_enabled");
-    assert!(salvaged.plugins_enabled);
-    assert_eq!(salvaged.theme, "nord");
 }

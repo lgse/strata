@@ -880,7 +880,7 @@ fn exclude_paths_expands_tilde_and_ancestor_probe_computes_rel_dir() {
 }
 
 #[test]
-fn ui_tone_resolution_icon_fallbacks_and_badge_precedence() {
+fn ui_chip_colours_icon_fallbacks_and_badge_precedence() {
     use super::compose::ComposedItemAnnotation;
     use super::ui;
     use strata_components::thumbnails::CornerBadge;
@@ -888,27 +888,6 @@ fn ui_tone_resolution_icon_fallbacks_and_badge_precedence() {
 
     let look = Look::default();
     let c = &look.kit.c;
-
-    assert_eq!(ui::tone_fg(&look, AnnotationTone::Danger), c.danger.fg);
-    assert_eq!(ui::tone_fg(&look, AnnotationTone::Warning), c.warning.fg);
-    assert_eq!(ui::tone_fg(&look, AnnotationTone::Info), c.info.fg);
-    assert_eq!(ui::tone_fg(&look, AnnotationTone::Success), c.success.fg);
-    assert_eq!(ui::tone_fg(&look, AnnotationTone::Accent), c.text_accent);
-    assert_eq!(ui::tone_fg(&look, AnnotationTone::Neutral), c.text_muted);
-    assert_eq!(ui::tone_fg(&look, AnnotationTone::Muted), c.text_faint);
-
-    assert_eq!(ui::chip_fill(&look, AnnotationTone::Accent), c.bg_accent);
-    assert_eq!(ui::chip_fill(&look, AnnotationTone::Neutral), c.icon_muted);
-    assert_eq!(ui::chip_fill(&look, AnnotationTone::Muted), c.icon_faint);
-
-    let warn_pill = ui::header_pill_style(&look, AnnotationTone::Warning);
-    assert_eq!(warn_pill.fill, c.warning.bg);
-    assert_eq!(warn_pill.border, c.warning.border);
-    assert_eq!(warn_pill.fg, c.warning.fg);
-    let accent_pill = ui::header_pill_style(&look, AnnotationTone::Accent);
-    assert_eq!(accent_pill.fg, c.text_accent);
-    assert_eq!(accent_pill.fill, look.kit.alpha(c.bg_accent, 0.16));
-    assert_eq!(accent_pill.border, look.kit.alpha(c.bg_accent, 0.42));
 
     let known = ui::resolve_chip(
         &look,

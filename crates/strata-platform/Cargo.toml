@@ -84,7 +84,9 @@ gio = { workspace = true, optional = true }
 
 # _transfer (P0)
 libc = { workspace = true, optional = true }
-wayland-backend = { workspace = true, optional = true, features = ["client_system"] }
+# `dlopen` loads libwayland-client at run time: X11-only systems still start, and builds need
+# no Wayland development files.
+wayland-backend = { workspace = true, optional = true, features = ["client_system", "dlopen"] }
 wayland-client = { workspace = true, optional = true }
 wayland-protocols = { workspace = true, optional = true, features = ["client", "staging"] }
 wayland-protocols-wlr = { workspace = true, optional = true, features = ["client"] }

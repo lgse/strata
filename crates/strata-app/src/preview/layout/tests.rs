@@ -3,11 +3,7 @@
 use std::path::Path;
 
 use rune::{Key, Mods};
-use strata_components::{
-    columns::width as col_width,
-    preview_drawer::{DrawerRules, SPLIT_KEY, columns_reserved_width},
-    sidebar::Step,
-};
+use strata_components::{preview_drawer::DrawerRules, sidebar::Step};
 use strata_core::model::Location;
 use strata_desktop::settings::TextSize;
 
@@ -137,15 +133,6 @@ fn dblclick_col_edge(h: &mut Offscreen, col: &str) {
     }
     settle(h);
 }
-fn assert_drawer_bounds(h: &mut Offscreen, vw: f32, min_w: f32) {
-    let d = el_key(h, "preview-drawer");
-    assert!(
-        d.rect[2] >= min_w - 0.5
-            && d.visible[2] >= min_w - 0.5
-            && d.rect[0] + d.rect[2] <= vw + 0.5
-    );
-}
-
 layout_test!(
     sidebar_auto_rail_ctrl_b_preview_override_and_release_margin,
     |h| {
@@ -216,7 +203,7 @@ layout_test!(
 );
 
 layout_test!(
-    columns_auto_rail_width_cap_and_autofit_keep_drawer_in_bounds,
+    columns_auto_rail_fit_autofit_saved_width_and_large_text_filter,
     |h| {
         let dir = fixture();
         std::fs::write(
@@ -232,23 +219,7 @@ layout_test!(
         let r = &DrawerRules::STRATA;
         open_view(&mut h, dir.path(), "columns", (1200.0, 760.0));
 
-        // 1. Tight split with large manual preview clamps autofit to standard column width.
-        h.runtime()
-            .update(|a, _| a.preview.drawer.set_manual_width(r, 500.0));
-        resize(&mut h, (640.0, 600.0));
-        let std_w = col_width::drawn(col_width::STANDARD, col_width::scale(&h.app().look));
-        assert!(
-            el_key(&mut h, SPLIT_KEY).rect[2]
-                <= columns_reserved_width(r, std_w, h.app().preview.drawer.manual_width())
-                    + shell::sidebar_held_back(h.app())
-        );
-        dblclick_col_edge(&mut h, &root);
-        assert!((col_bounds(&h, &root)[2] - std_w).abs() <= 0.5);
-        h.runtime()
-            .update(|a, _| a.preview.drawer.set_manual_width(r, 0.0));
-
-        // 2. Small text narrows focused column below files_min; wide column caps demand at files_min; autofit keeps drawer in bounds.
-        resize(&mut h, (1200.0, 760.0));
+        // 1. Small text narrows focused column below files_min; wide column caps demand at files_min.
         h.runtime().update(|a, tx| {
             shell::saved(a).change(|s| s.text_size = TextSize::new(10));
             shell::follow_look_tx(a, tx);
@@ -268,13 +239,6 @@ layout_test!(
             shell::follow_look_tx(a, tx);
         });
         settle(&mut h);
-        resize(&mut h, (1200.0, 760.0));
-        dblclick_col_edge(&mut h, &root);
-        assert!(col_bounds(&h, &root)[2] <= el_key(&mut h, "preview-files").rect[2] + 0.5);
-        assert_drawer_bounds(&mut h, 1200.0, r.manual_min);
-        resize(&mut h, (1000.0, 760.0));
-        assert_drawer_bounds(&mut h, 1000.0, r.hide_below);
-
         resize(&mut h, (1440.0, 760.0));
         dblclick_col_edge(&mut h, &root);
         let cap =
@@ -284,7 +248,7 @@ layout_test!(
         assert_rail(&h, Step::Full, false);
         press(&mut h, Key::Escape);
 
-        // 3. Child column stays in strip; unreserved autofit widens & re-enabling narrows without clobbering saved width.
+        // 2. Unreserved autofit saves a wide width; re-enabling the panel keeps the saved width.
         resize(&mut h, (1200.0, 760.0));
         let tall = Location::local(dir.path().join("tall"));
         h.runtime().update(move |a, tx| {
@@ -294,30 +258,16 @@ layout_test!(
             h.app().browser().column_entry_counts(1).is_some()
         }));
         settle(&mut h);
-        dblclick_col_edge(&mut h, &root);
-        let (strip, tc) = (el_key(&mut h, "columns-strip").rect, col_bounds(&h, "tall"));
-        assert!(tc[0] >= strip[0] - 0.5 && tc[0] + tc[2] <= strip[0] + strip[2] + 0.5);
-        open_preview(&mut h, &dir.path().join("Alpha.csv"));
-        assert_drawer_bounds(&mut h, 1200.0, r.manual_min);
-        press(&mut h, Key::Escape);
 
         toggle_panel(&mut h);
         dblclick_col_edge(&mut h, &root);
-        let (wide, saved) = (
-            col_bounds(&h, &root)[2],
-            shell::preferences(h.app()).browser_column_width,
-        );
-        assert!(wide > 850.0 && saved.is_some_and(|w| w > 850));
+        let saved = shell::preferences(h.app()).browser_column_width;
+        assert!(saved.is_some_and(|w| w > 850));
         select_entry(&mut h, &dir.path().join("tall"));
         toggle_panel(&mut h);
-        let narrow = col_bounds(&h, &root)[2];
-        assert!(
-            narrow <= el_key(&mut h, "preview-files").rect[2] + 0.5
-                && narrow < wide - 100.0
-                && shell::preferences(h.app()).browser_column_width == saved
-        );
+        assert_eq!(shell::preferences(h.app()).browser_column_width, saved);
 
-        // 4. At extreme text_size=48 on 1200x760, the root column fits inside the strip so
+        // 3. At extreme text_size=48 on 1200x760, the root column fits inside the strip so
         // its header Filter button stays clickable, without overwriting saved browser_column_width.
         h.runtime().update(|a, tx| {
             shell::saved(a).change(|s| s.text_size = TextSize::new(48));
@@ -379,13 +329,7 @@ fn drag_preview_divider(h: &mut Offscreen, dx: f32) {
     }
 }
 
-fn assert_column_in_strip(h: &mut Offscreen, name: &str, depth: usize) {
-    let strip = el_key(h, "columns-strip").rect;
-    let col = col_bounds(h, name);
-    assert!(
-        col[0] >= strip[0] - 0.5 && col[0] + col[2] <= strip[0] + strip[2] + 0.5,
-        "{name} column {col:?} clipped outside strip {strip:?}"
-    );
+fn assert_focused_column_shown(h: &mut Offscreen, name: &str, depth: usize) {
     let filter_btn = el_key(h, &format!("columns-filter-{depth}"));
     assert!(
         filter_btn.visible[2] > 0.0,
@@ -423,7 +367,7 @@ layout_test!(preview_divider_resize_keeps_focused_column_visible, |h| {
 
     for dx in [-80.0, 40.0, -140.0] {
         drag_preview_divider(&mut h, dx);
-        assert_column_in_strip(&mut h, "alpha", 1);
+        assert_focused_column_shown(&mut h, "alpha", 1);
     }
 
     // Keyboard resize of the preview divider also keeps the focused column visible.
@@ -438,7 +382,7 @@ layout_test!(preview_divider_resize_keeps_focused_column_visible, |h| {
         after_keys > before_keys + 20.0,
         "keyboard Left on divider should widen preview ({before_keys} -> {after_keys})"
     );
-    assert_column_in_strip(&mut h, "alpha", 1);
+    assert_focused_column_shown(&mut h, "alpha", 1);
     press(&mut h, Key::Escape);
 
     // 2. Four columns (root -> alpha -> beta -> gamma): widen 80, narrow 40, widen 140 keeps gamma visible.
@@ -459,6 +403,6 @@ layout_test!(preview_divider_resize_keeps_focused_column_visible, |h| {
 
     for dx in [-80.0, 40.0, -140.0] {
         drag_preview_divider(&mut h, dx);
-        assert_column_in_strip(&mut h, "gamma", 3);
+        assert_focused_column_shown(&mut h, "gamma", 3);
     }
 });

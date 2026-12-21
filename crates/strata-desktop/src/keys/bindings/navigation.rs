@@ -48,9 +48,9 @@ catalog! {
         /// Previews the focused file or opens a folder; 10xer peeks with **i**.
         PREVIEW: Command "preview" => default [Binding::plain(Key::space)],
             tenxer [Binding::plain(Key::i)];
+        MAKE_FIRST_COLUMN: Command "make_first_column" = Binding::alt(Key::Down);
     }
     default_only {
-        MAKE_FIRST_COLUMN: Command "make_first_column" = Binding::alt(Key::Down);
         EXTEND_UP: Binding = Binding::shift(Key::Up);
         EXTEND_DOWN: Binding = Binding::shift(Key::Down);
         EXTEND_PAGE_UP: Binding = Binding::shift(Key::Page_Up);

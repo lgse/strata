@@ -149,6 +149,7 @@ enum_source!(RetryFileSource, |self, req, emit| {
             message: "temporarily unavailable".into(),
             refused: false,
             denied: false,
+            not_mounted: false,
         });
     } else {
         list_entries(&req, &emit, vec![directory_entry("/fixture/recovered")]);

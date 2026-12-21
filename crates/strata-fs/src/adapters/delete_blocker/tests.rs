@@ -237,14 +237,14 @@ fn verify_skips_spawning_on_an_already_stalled_mount() -> std::io::Result<()> {
         "an already-stalled lane must refuse immediately without spawning a blocking worker"
     );
     assert!(
-        started.elapsed() < Duration::from_millis(500),
+        started.elapsed() < VERIFY_BUDGET,
         "stalled lane must not wait for VERIFY_BUDGET: {:?}",
         started.elapsed()
     );
 
     let reveal_started = std::time::Instant::now();
     assert_eq!(revealed(&stalled_blocker), None);
-    assert!(reveal_started.elapsed() < Duration::from_millis(500));
+    assert!(reveal_started.elapsed() < VERIFY_BUDGET);
 
     let first_started = std::time::Instant::now();
     let offered = PrivateContext::new().block_on(DeleteBlocker::first_revealable(vec![
@@ -252,6 +252,6 @@ fn verify_skips_spawning_on_an_already_stalled_mount() -> std::io::Result<()> {
         healthy_blocker.clone(),
     ]));
     assert_eq!(offered, Some(healthy_blocker));
-    assert!(first_started.elapsed() < Duration::from_millis(500));
+    assert!(first_started.elapsed() < VERIFY_BUDGET);
     Ok(())
 }

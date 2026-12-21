@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-use std::{sync::Arc, time::Duration};
+use std::sync::Arc;
 
 use rune::{Key, Mods};
 use strata_components::{
@@ -15,7 +15,6 @@ use super::*;
 use crate::{host::offscreen::Offscreen, preview::pdf, test_support::PATIENCE};
 
 pub(super) const PAGES: i32 = 30;
-const QUIET: Duration = Duration::from_millis(120);
 
 fn page_png(w: u32) -> Vec<u8> {
     png(w, w * 11 / 8)
@@ -104,6 +103,15 @@ fn answer_page(p: &Recorded, i: usize, pages: i32, text_layer: Option<Arc<PdfTex
     );
     usize::try_from(req.pdf_page).unwrap()
 }
+fn rendering(h: &Offscreen) -> bool {
+    matches!(&h.app().preview.viewer, Viewer::Pdf(pdf) if pdf.rendering())
+}
+/// Whether request `i` is asked once every render in flight has landed and the host is idle.
+fn asked(h: &mut Offscreen, p: &Recorded, i: usize) -> bool {
+    assert!(h.run_until(PATIENCE, |h| p.count() > i || !rendering(h)));
+    while h.turn() {}
+    p.count() > i
+}
 fn answer_pages(
     h: &mut Offscreen,
     p: &Recorded,
@@ -112,7 +120,7 @@ fn answer_pages(
     start: usize,
 ) -> usize {
     let mut i = start;
-    while h.run_until(QUIET, |_| p.count() > i) {
+    while asked(h, p, i) {
         let req = p.request(i);
         let pg = usize::try_from(req.pdf_page).unwrap();
         let text = texts.get(pg).copied().flatten().map(|t| {
@@ -207,6 +215,28 @@ hosted_test!(
     }
 );
 
+fn pending_text_request(
+    h: &mut Offscreen,
+    p: &Recorded,
+    start: usize,
+    texts: &[Option<&str>],
+) -> usize {
+    // Visible pages and prefetch take priority over the fallback search.
+    for i in start..start + texts.len() {
+        p.wait_for(h, i);
+        let req = p.request(i);
+        if req.media_size == MediaPreviewSize::new(16, 16) {
+            assert!(!p.dropped_unanswered(i), "search already cancelled");
+            return i;
+        }
+        let size = req.media_size;
+        let layer = texts[usize::try_from(req.pdf_page).unwrap()]
+            .map(|text| text_layer(text, size.width as f32, size.height as f32));
+        answer_page(p, i, i32::try_from(texts.len()).unwrap(), layer);
+    }
+    panic!("expected an in-flight text-only search request");
+}
+
 hosted_test!(
     pdf_find_per_page_fallback_stepping_offscreen_reveal_cancel_and_guards,
     |h| {
@@ -295,10 +325,9 @@ hosted_test!(
         for action in 0..3 {
             let pc = Recorded::default();
             mount_pdf(&mut h, &pc, 8, ct[0]);
-            let ci = answer_pages(&mut h, &pc, 8, &ct, 0);
+            let start = answer_pages(&mut h, &pc, 8, &ct, 0);
             start_find(&mut h, "missing");
-            pc.wait_for(&mut h, ci);
-            assert_eq!(pc.request(ci).media_size, MediaPreviewSize::new(16, 16));
+            let ci = pending_text_request(&mut h, &pc, start, &ct);
             match action {
                 0 => esc(&mut h),
                 1 => select(&mut h, &Location::local(dir.path().join("readme.md"))),
@@ -442,15 +471,12 @@ hosted_test!(
                     && h.app().preview.viewer.busy().is_none()
                     && h.app().preview.viewer.find_partial()
             });
-            assert!(
-                has_element_key(&h, "preview-find-partial")
-                    && !h.run_until(QUIET, |_| pf.count() > init)
-            );
+            assert!(has_element_key(&h, "preview-find-partial") && !asked(&mut h, &pf, init));
 
             esc(&mut h);
             press(&mut h, Key::Command('f'), CTRL_CMD);
             assert!(
-                !h.run_until(QUIET, |_| pf.count() > init)
+                !asked(&mut h, &pf, init)
                     && pf.pdf_text_count() == 1
                     && h.app().preview.viewer.find_partial()
             );

@@ -138,6 +138,7 @@ pub struct BrowserColumnSnapshot {
     pub truncated: bool,
     pub reveal_pending: bool,
     pub not_responding: bool,
+    pub disconnected: bool,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -208,18 +209,30 @@ pub enum BrowserEvent {
         depth: usize,
         not_responding: bool,
     },
+    ColumnDisconnected {
+        depth: usize,
+        disconnected: bool,
+    },
+    DisconnectedOperationRejected {
+        depth: usize,
+        location: Location,
+    },
     HiddenToggled {
         show_hidden: bool,
     },
     LoadFinished {
         depth: usize,
         truncated: bool,
+        /// The folder was not read through: the listing shown before stays.
+        kept: bool,
     },
     LoadFailed {
         depth: usize,
         message: String,
         /// The folder's `admin://` form when only permissions kept the user out.
         administrator: Option<Location>,
+        /// The folder had been reachable and its remote mount is gone.
+        not_mounted: bool,
     },
     PeekStarted {
         location: Location,
@@ -674,6 +687,7 @@ impl Browser {
             self_weak: self_weak.clone(),
         });
         browser.follow_lanes();
+        browser.follow_remote_mounts();
         browser
     }
 

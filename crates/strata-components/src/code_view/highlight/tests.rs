@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: MIT
 
-mod perf;
-
 use std::ops::Range;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -9,102 +7,77 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::Duration;
 
 use rune::{Color, Span};
+use rune_highlights::{HighlightSession, LineStatus, SessionConfig};
+use rune_kit::syntax::{Highlight, Paint};
 use strata_kit::look::Look;
-use strata_kit::theme::syntax::syntect_theme;
-use syntect::highlighting::{
-    HighlightState, Highlighter as SynHighlighter, RangedHighlightIterator, Theme,
-};
-use syntect::parsing::{ParseState, ScopeStack, SyntaxReference, SyntaxSet};
 
-use super::detect::{detect, syntaxes};
+use super::detect::detect;
 use super::engine::Lines;
-use super::palette::to_rune;
+use super::palette::{class_of, palette};
 use super::worker::{Request, Worker};
 use super::*;
 
 const WAIT: Duration = Duration::from_secs(30);
 const BLOCK: &str = "fn main() {\n    let s = \"hi\"; // greet\n    println!(\"{s}\");\n}";
 
-pub(super) fn fixture(name: &str) -> String {
-    crate::code_view::tests::fixtures::fixture(name).to_owned()
-}
 fn head(name: &str, n: usize) -> String {
     crate::code_view::tests::fixtures::fixture(name)
         .split_inclusive('\n')
         .take(n)
         .collect()
 }
-pub(super) fn light() -> Arc<Theme> {
-    Arc::new(syntect_theme(&Look::fallback(false)))
+fn theme_of(look: &Look) -> Theme {
+    Theme::new(look.syntax, look.syntax_extra.preprocessor)
 }
-fn dark() -> Arc<Theme> {
-    Arc::new(syntect_theme(&Look::fallback(true)))
+pub(super) fn light() -> Theme {
+    theme_of(&Look::fallback(false))
+}
+fn dark() -> Theme {
+    theme_of(&Look::fallback(true))
 }
 
 type Runs = Vec<(Range<usize>, Color)>;
 
 pub(super) fn reference(
     text: &str,
-    (set, syntax): (&SyntaxSet, &SyntaxReference),
+    lang: Option<&str>,
     theme: &Theme,
     long_line: usize,
 ) -> Vec<Runs> {
-    let hl = SynHighlighter::new(theme);
-    let (default, mut ps, mut hs, lines) = (
-        hl.get_default().foreground,
-        ParseState::new(syntax),
-        HighlightState::new(&hl, ScopeStack::new()),
-        Lines::new(text.into()),
+    let config = SessionConfig::default().with_max_line_bytes(Some(long_line));
+    let mut session = HighlightSession::with_config(
+        super::engine::resolve_lang(lang),
+        &super::engine::lexed(text),
+        config,
     );
+    session.flush();
+    let colors = palette(theme);
+    let lines = Lines::new(text.into());
     (0..lines.len())
         .map(|i| {
-            let content = lines.content(i);
-            if content.len() > long_line {
+            let mut tokens = Vec::new();
+            if matches!(
+                session.line_tokens_into(i, &mut tokens),
+                None | Some(LineStatus::Plain)
+            ) {
                 return Vec::new();
             }
-            let line = format!("{content}\n");
-            let ops = ps.parse_line(&line, set).expect("parse");
             let mut runs: Runs = Vec::new();
-            for (style, _, r) in RangedHighlightIterator::new(&mut hs, &ops, &line, &hl) {
-                let r = r.start.min(content.len())..r.end.min(content.len());
-                if r.is_empty() || style.foreground == default {
+            for (range, token) in &tokens {
+                let Some(Some(color)) = class_of(*token).and_then(|c| colors.get(c as usize))
+                else {
                     continue;
-                }
-                let c = to_rune(style.foreground);
+                };
                 match runs.last_mut() {
-                    Some(last) if last.0.end == r.start && last.1 == c => last.0.end = r.end,
-                    _ => runs.push((r, c)),
+                    Some(last) if last.0.end == range.start && last.1 == *color => {
+                        last.0.end = range.end;
+                    }
+                    _ => runs.push((range.clone(), *color)),
                 }
             }
             runs
         })
         .collect()
-}
-
-pub(super) fn engine_lines(
-    out: Vec<(u64, super::engine::Reply)>,
-    pal: &mut Vec<Option<Color>>,
-) -> Vec<(usize, Runs)> {
-    let mut lines = Vec::new();
-    for (_, reply) in out {
-        match reply {
-            super::engine::Reply::Palette { from, colors } => {
-                pal.truncate(from);
-                pal.extend(colors);
-            }
-            super::engine::Reply::Lines {
-                first, lines: l, ..
-            } => {
-                for (i, tok) in l.into_iter().enumerate() {
-                    let mut runs = Vec::new();
-                    spans::colored(&tok, pal, 0, &mut runs);
-                    lines.push((first + i, runs));
-                }
-            }
-            _ => {}
-        }
-    }
-    lines
 }
 
 fn runs_of(spans: &[Span]) -> Runs {
@@ -113,8 +86,8 @@ fn runs_of(spans: &[Span]) -> Runs {
         .map(|s| (s.start as usize..s.end as usize, s.color.expect("color")))
         .collect()
 }
-fn syntax_for(name: &str, text: &str) -> (&'static SyntaxSet, &'static SyntaxReference) {
-    detect(syntaxes().expect("grammars"), None, Some(name), text)
+fn syntax_for(name: &str, text: &str) -> Option<&'static str> {
+    detect(None, Some(name), text)
 }
 
 struct Pump {
@@ -124,7 +97,7 @@ struct Pump {
     blocks_asked: usize,
 }
 impl Pump {
-    fn new(theme: Arc<Theme>) -> Self {
+    fn new(theme: Theme) -> Self {
         let (tx, rx) = mpsc::channel();
         Self {
             worker: Worker::new(theme, Options::default(), Arc::default()),
@@ -139,8 +112,8 @@ impl Pump {
     fn blocks(&self) -> CodeBlocks {
         CodeBlocks::new(Some(self.tx.clone()))
     }
-    fn set_theme(&self, theme: Arc<Theme>) {
-        self.tx.send(Request::SetTheme(theme)).unwrap();
+    fn set_theme(&self, theme: Theme) {
+        self.tx.send(Request::SetTheme(Box::new(theme))).unwrap();
     }
     fn requests(&mut self) {
         while let Ok(req) = self.rx.try_recv() {
@@ -175,24 +148,22 @@ fn all_lines(pump: &mut Pump, doc: &mut CodeDoc) -> Vec<Runs> {
         .map(|i| runs_of(&doc.line_spans(i).expect("line")))
         .collect()
 }
-fn wrong_exact(doc: &CodeDoc, text: &str, name: &str) -> Option<usize> {
-    let want = reference(text, syntax_for(name, text), &light(), LONG_LINE);
+fn wrong_exact(doc: &CodeDoc, want: &[Runs]) -> Option<usize> {
     (0..doc.line_count()).find(|&i| {
         !doc.is_provisional(i) && doc.line_spans(i).is_some_and(|s| runs_of(&s) != want[i])
     })
 }
-fn hl_runs(h: &[rune_kit::syntax::Highlight]) -> Runs {
+fn hl_runs(h: &[Highlight]) -> Runs {
     h.iter()
         .map(|(r, p)| match p {
-            rune_kit::syntax::Paint::Color(c) => (r.clone(), *c),
-            rune_kit::syntax::Paint::Kind(k) => panic!("kind {k:?}"),
+            Paint::Color(c) => (r.clone(), *c),
+            Paint::Kind(k) => panic!("kind {k:?}"),
         })
         .collect()
 }
 fn block_ref(lang: &str, code: &str, theme: &Theme) -> Runs {
-    let syn = super::detect::by_token(syntaxes().expect("grammars"), lang).unwrap();
     let lines = Lines::new(code.into());
-    reference(code, syn, theme, LONG_LINE)
+    reference(code, super::detect::by_token(lang), theme, LONG_LINE)
         .into_iter()
         .enumerate()
         .flat_map(|(i, rs)| {
@@ -205,35 +176,40 @@ fn block_ref(lang: &str, code: &str, theme: &Theme) -> Runs {
 
 #[test]
 fn detection_long_line_crlf_and_random_queued_edits() {
-    let set = syntaxes().expect("grammars");
     let tail = format!("{}# vim: ft=python\n", "line\n".repeat(30));
     for &(exp, name, text, want) in &[
-        (
-            None,
-            Some("/home/me/.bashrc"),
-            "",
-            "Bourne Again Shell (bash)",
-        ),
-        (
-            None,
-            None,
-            "\u{feff}#!/bin/sh\n",
-            "Bourne Again Shell (bash)",
-        ),
-        (None, None, tail.as_str(), "Python"),
+        (None, Some("/home/me/.bashrc"), "", Some("shellscript")),
+        (None, None, "\u{feff}#!/bin/sh\n", Some("shellscript")),
+        (None, None, tail.as_str(), Some("python")),
         (
             Some("rust"),
             Some("tool.py"),
             "#!/usr/bin/env bash\n",
-            "Rust",
+            Some("rust"),
         ),
-        (Some("no-such-grammar"), None, "", "Plain Text"),
-        (None, Some("CLIENT.LUAU"), "", "Luau"),
-        (Some("luau"), Some("init.lua"), "", "Luau"),
-        (None, None, "-- vim: ft=luau\n", "Luau"),
-        (None, Some("init.lua"), "", "Lua"),
+        (Some("no-such-grammar"), None, "", None),
+        (None, Some("CLIENT.LUAU"), "", Some("luau")),
+        (Some("luau"), Some("init.lua"), "", Some("luau")),
+        (None, None, "-- vim: ft=luau\n", Some("luau")),
+        (None, Some("init.lua"), "", Some("lua")),
+        (None, None, "#!/usr/bin/env python3\n", Some("python")),
+        (
+            None,
+            None,
+            "#!/usr/bin/env -S node --no-warnings\n",
+            Some("javascript"),
+        ),
+        (None, None, "<?xml version=\"1.0\"?>\n", Some("xml")),
+        (None, Some("a.blood"), "", Some("auto")),
+        (None, Some(".gitconfig"), "", Some("ini")),
+        (None, Some("Cargo.lock"), "", Some("toml")),
+        (None, Some("/home/me/.zshenv"), "", Some("shellscript")),
+        (None, Some(".vimrc"), "", Some("viml")),
+        (None, Some("notes.MDOWN"), "", Some("markdown")),
+        (None, Some("page.xhtml"), "", Some("html")),
+        (None, Some("notes.txt"), "", None),
     ] {
-        assert_eq!(detect(set, exp, name, text).1.name, want);
+        assert_eq!(detect(exp, name, text), want);
     }
 
     let (theme, mut pump) = (light(), Pump::new(light()));
@@ -253,6 +229,11 @@ fn detection_long_line_crlf_and_random_queued_edits() {
     let mut a = pump.open(Source::new(lf).file_name("a.rs"));
     let mut b = pump.open(Source::new(lf.replace('\n', "\r\n").as_str()).file_name("a.rs"));
     assert_eq!(all_lines(&mut pump, &mut a), all_lines(&mut pump, &mut b));
+    // A lone `\r` doesn't end a line: later lines keep their own colours.
+    let lone = "let a = 1; // x\ry\nfn main() {}\n";
+    let mut cr = pump.open(Source::new(lone).file_name("a.rs"));
+    let mut sp = pump.open(Source::new(lone.replace('\r', " ").as_str()).file_name("a.rs"));
+    assert_eq!(all_lines(&mut pump, &mut cr), all_lines(&mut pump, &mut sp));
 
     // Randomized queued edits & viewports across sh/md/rs (Editable & Preview) converge to exact reference.
     const LANGS: [(&str, &str, &[&str], &[&str]); 3] = [
@@ -322,18 +303,16 @@ fn detection_long_line_crlf_and_random_queued_edits() {
                 pump.step();
             }
             doc.poll();
-            assert_eq!(wrong_exact(&doc, &text, name), None);
+            let want = reference(&text, syntax_for(name, &text), &light(), LONG_LINE);
+            assert_eq!(wrong_exact(&doc, &want), None);
             if round % 5 == 4 {
                 pump.run();
                 doc.poll();
                 assert_eq!(
-                    (doc.provisional_from(), wrong_exact(&doc, &text, name)),
+                    (doc.provisional_from(), wrong_exact(&doc, &want)),
                     (None, None)
                 );
-                assert_eq!(
-                    all_lines(&mut pump, &mut doc),
-                    reference(&text, syntax_for(name, &text), &light(), LONG_LINE)
-                );
+                assert_eq!(all_lines(&mut pump, &mut doc), want);
             }
         }
     }
@@ -447,7 +426,7 @@ fn theme_worker_eviction_wakers_and_code_blocks() {
 
     let mut pump = Pump::new(light());
     let mut blocks = pump.blocks();
-    pump.worker.engine = super::engine::Engine::with_syntaxes(light(), Options::default(), None);
+    pump.worker.engine = super::engine::Engine::unavailable(light(), Options::default());
     let mut doc = pump.open(
         Source::new("fn main() {}\n")
             .file_name("a.rs")
@@ -539,7 +518,7 @@ end
     let mut pump = Pump::new(light());
     let mut doc = pump.open(Source::new(src).file_name("client.luau"));
     let lines = all_lines(&mut pump, &mut doc);
-    assert_eq!(doc.syntax(), Some("Luau"));
+    assert_eq!(doc.syntax(), Some("luau"));
     assert_eq!(
         lines,
         reference(src, syntax_for("client.luau", src), &light(), LONG_LINE)
@@ -581,4 +560,55 @@ end
     assert_eq!(kw_type, kw_export);
     assert_eq!(ty_counter, ty_number);
     assert_ne!(kw_type, ty_counter);
+}
+
+#[test]
+fn short_editable_document_settles_after_edit() {
+    let before = "echo one\necho two\n";
+    let after = "echo one\nprintf two\n";
+    for name in ["s.sh", "notes.txt"] {
+        let mut pump = Pump::new(light());
+        let mut doc = pump.open(Source::new(before).file_name(name).mode(Mode::Editable));
+        let _ = all_lines(&mut pump, &mut doc);
+        doc.edit(after.into(), LineEdit::diff(before, after), 0..2);
+        pump.run();
+        doc.poll();
+        assert_eq!(doc.provisional_from(), None, "{name}");
+        assert!(
+            (0..doc.line_count()).all(|i| !doc.is_provisional(i)),
+            "{name}"
+        );
+        assert_eq!(
+            all_lines(&mut pump, &mut doc),
+            reference(after, syntax_for(name, after), &light(), LONG_LINE),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn preprocessor_tokens_keep_their_theme_colour() {
+    let custom = strata_kit::theme::parse_custom(
+        "pink",
+        "name = \"Pink\"\nbackground = \"#0c1a2b\"\nsurface = \"#122438\"\ntext = \"#c9deed\"\naccent = \"#4fd6ff\"\nmuted = \"#1e3a52\"\nhighlight = \"#244d68\"\nborder = \"#315b75\"\ndim_text = \"#6f8da3\"\nsyntax_preprocessor = \"#ff0080\"\n",
+    )
+    .unwrap();
+    let look = custom.look();
+    let expected = look.syntax_extra.preprocessor;
+    assert_ne!(
+        expected,
+        look.syntax.color(rune_kit::syntax::Syntax::Keyword)
+    );
+    let theme = Theme::new(look.syntax, expected);
+    let mut pump = Pump::new(theme);
+    let mut doc =
+        pump.open(Source::new("#include <stdio.h>\nint main(void) {}\n").file_name("main.c"));
+    let lines = all_lines(&mut pump, &mut doc);
+    assert!(
+        lines[0]
+            .iter()
+            .any(|(range, color)| range.start == 0 && *color == expected),
+        "preprocessor token not coloured: {:?}",
+        lines[0]
+    );
 }

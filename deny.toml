@@ -17,8 +17,6 @@ ignore = [
   { id = "RUSTSEC-2026-0548", reason = "zip 8 only via docx-rs, which never uses ZipStreamReader" },
   # Unmaintained, with no patched version (#2616); only fitparser uses it, 0.12 included.
   { id = "RUSTSEC-2026-0543", reason = "chrono only via fitparser, which has no chrono-free release" },
-  { id = "RUSTSEC-2025-0141", reason = "bincode 1 is syntect's syntax dump format on the Rune side; unmaintained, no known vulnerability, and its authors call 1.3.3 complete" },
-  { id = "RUSTSEC-2024-0320", reason = "yaml-rust is syntect's yaml-load dependency; unmaintained, no known vulnerability, and only parses Strata's trusted compile-time bundled .sublime-syntax assets, never untrusted user input" },
 ]
 
 [licenses]
@@ -92,6 +90,7 @@ deny = [
   { crate = "strata-qa", wrappers = ["strata", "strata-app"] },
   { crate = "rune", wrappers = ["rune-headless", "rune-kit-core", "strata-app", "strata-components", "strata-gallery", "strata-kit", "strata-platform"] },
   { crate = "rune-fx", wrappers = ["strata-app"] },
+  { crate = "rune-highlights", wrappers = ["rune-kit-core", "strata-components"] },
   { crate = "rune-kit", wrappers = ["strata-app", "strata-components", "strata-gallery", "strata-kit"] },
   { crate = "strata-platform", wrappers = ["strata-app", "strata-gallery"] },
   { crate = "strata-kit", wrappers = ["strata-app", "strata-components", "strata-gallery"] },

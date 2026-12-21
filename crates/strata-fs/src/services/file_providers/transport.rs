@@ -230,6 +230,7 @@ struct Incoming {
     refresh: Receiver<Request>,
     activate: Receiver<Request>,
     closed: Arc<AtomicBool>,
+    deadline: Duration,
 }
 
 impl Incoming {
@@ -256,6 +257,10 @@ impl Incoming {
 }
 
 pub fn start(registration: Registration) -> Client {
+    start_within(registration, DEADLINE)
+}
+
+pub(super) fn start_within(registration: Registration, deadline: Duration) -> Client {
     let (refresh, rx) = mpsc::sync_channel(16);
     let (activate, actions) = mpsc::sync_channel(8);
     let updates = Arc::new(Updates::default());
@@ -267,6 +272,7 @@ pub fn start(registration: Registration) -> Client {
             refresh: rx,
             activate: actions,
             closed: worker_closed,
+            deadline,
         };
         let mut last_diagnostic = None;
         loop {
@@ -397,7 +403,7 @@ fn run(
             }
             if pending
                 .as_ref()
-                .is_some_and(|(_, at)| at.elapsed() > DEADLINE)
+                .is_some_and(|(_, at)| at.elapsed() > requests.deadline)
             {
                 return Err(Failure {
                     reason: "request timeout",

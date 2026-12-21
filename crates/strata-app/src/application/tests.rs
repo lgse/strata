@@ -6,7 +6,6 @@ use std::{
     os::unix::{ffi::OsStringExt, fs::PermissionsExt},
     path::{Path, PathBuf},
     rc::Rc,
-    time::Duration,
 };
 
 use rune::{Key, KeyEvent, Mods};
@@ -60,7 +59,7 @@ fn reload_and_settle(host: &mut Offscreen, listed: &Rc<Cell<usize>>) {
     let b = host.app().browser.clone();
     host.runtime().update(move |_, _| b.reload_active());
     assert!(host.run_until(PATIENCE, |_| listed.get() > before));
-    host.run_until(Duration::from_millis(200), |_| false);
+    while host.turn() {}
 }
 
 fn close_props(host: &mut Offscreen) {
@@ -402,8 +401,10 @@ fn argument_and_reveal_properties_lifecycle() {
                 app.browser.navigate_location(gone, true);
             });
             assert!(host.run_until(PATIENCE, |h| h.app().location() == Some(&away)));
+            let before = listed.get();
             open_dir(&mut host, &here);
-            host.run_until(Duration::from_millis(200), |_| false);
+            assert!(host.run_until(PATIENCE, |_| listed.get() > before));
+            while host.turn() {}
             assert_eq!(properties::shown_location(host.app()), None);
 
             open_dir(&mut host, &away);
@@ -416,7 +417,7 @@ fn argument_and_reveal_properties_lifecycle() {
                 host.run_until(PATIENCE, |h| h.app().location() == Some(&here)
                     && sel(h) == vec![other.clone()])
             );
-            host.run_until(Duration::from_millis(200), |_| false);
+            while host.turn() {}
             assert_eq!(properties::shown_location(host.app()), None);
 
             // 4. Unreadable reveal consumes pending Properties on failed load.

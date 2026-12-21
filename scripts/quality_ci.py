@@ -21,7 +21,7 @@ ROOT = Path(__file__).resolve().parents[1]
 BUNDLE = ROOT / "target/quality-bundle"
 REPORTS = ROOT / "target/quality-reports"
 LOCAL = ROOT / "target/quality-local"
-SHARDS = 4
+SHARDS = 5
 # Every test lane runs headless with no display and an unreachable session bus.
 PRIVATE_TEST_ENV = (
     "WAYLAND_DISPLAY=strata-test-no-wayland",

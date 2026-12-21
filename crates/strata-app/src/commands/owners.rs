@@ -147,13 +147,14 @@ impl Situation {
         self.text() || matches!(self.holds(), Some(Holds::Menu | Holds::Popover))
     }
 
-    /// Chords arm only from the listing or a preview body; a press anywhere else cancels them.
+    /// Chords arm only from the listing, a preview body, or the shelf drawer; a press anywhere
+    /// else cancels them.
     pub(super) fn keeps_armed_chord(&self) -> bool {
         self.holds().is_none()
             && (self.in_view()
                 || self.nowhere()
                 || (self.within("preview") && !crate::preview::is_control_focus(self))
-                || self.focused() == Some(strata_components::shelf_drawer::LIST_KEY))
+                || self.within(crate::shelf::PART))
     }
 }
 

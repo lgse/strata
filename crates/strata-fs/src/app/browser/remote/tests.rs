@@ -120,6 +120,7 @@ fn camera_priority_shared_timer_capped_drains_supersession_and_reentrancy() {
                 message: "deferred".into(),
                 refused: false,
                 denied: false,
+                not_mounted: false,
             }
         } else {
             DirectoryEvent::Finished {

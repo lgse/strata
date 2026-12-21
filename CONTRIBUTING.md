@@ -11,11 +11,11 @@ Install [mise](https://mise.jdx.dev), then install the pinned toolchain (Rust
 mise install
 ```
 
-Fontconfig, GDK Pixbuf, Pango, Cairo, libxkbcommon, a C toolchain, and `pkg-config`
+Fontconfig, GDK Pixbuf, Cairo, libxkbcommon, a C toolchain, and `pkg-config`
 still come from the system package manager. On Arch Linux:
 
 ```bash
-sudo pacman -S --needed base-devel cairo fontconfig gdk-pixbuf2 glib2 libxkbcommon pango
+sudo pacman -S --needed base-devel cairo fontconfig gdk-pixbuf2 glib2 libxkbcommon
 ```
 
 Run the application:

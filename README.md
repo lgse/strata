@@ -55,7 +55,7 @@ Strata combines spatial Miller-column navigation with familiar Icons and List vi
 - **Three browser modes:** navigable Columns, an Icons grid, and a sortable List table.
 - **Keyboard-first control:** directional-key movement, navigation history, location entry, pane filtering, fuzzy search, file operations, and quick previews. An optional footer and F1 shortcut reference help you learn each mode; the footer also shows clipboard status. See [keyboard navigation and paste destinations](docs/keyboard-navigation.md). Optional [10xer mode](docs/10xer-mode.md) hides window and pane chrome, uses Yazi-style keys, and greets you with a GPU plasma/electricity splash. Change, add, or remove shortcuts, separately for each mode, in **Settings → Keyboard**; see [Keymap](docs/keymap.md).
 - **Fast recursive search:** press <kbd>Ctrl</kbd>+<kbd>K</kbd> to find files and directories by name or path while the tree is still being indexed. Global search covers Home, the mounted local drives listed under **Devices** in the sidebar, and mounted NFS, CIFS/SMB, sshfs, and rclone shares, regardless of the current folder; local system mounts that Devices hides, such as a btrfs subvolume for a package cache, and other FUSE mounts are not searched. The dialog warns when results are incomplete; raise or remove the indexing time and entry limits under **Settings → General → Search & filtering** for slow or network mounts. Folder-scoped filtering/search remains separate. GVfs remote shares are not yet included.
-- **Rich previews and thumbnails:** native rendered Markdown (including interactive tables) and static HTML, plus bounded previews for text, source code (highlighted via `syntect`), images, animated GIF and WebP playback, camera RAW, PDF (with full-document search backed by single-pass sandboxed text indexing), audio, and video, with native parser-backed formats isolated from the application. Audio opens in a now-playing view with album artwork and a live waveform/spectrum; video gets technical badges, a keyframe storyboard while scrubbing, ambient glow around the frame, silent autoplay that eases its sound in, and <kbd>Enter</kbd> hands the position to your default player. File Properties shows available media resolution, duration, bitrate, codecs, HDR, subtitle and chapter counts, and audio/video rates. RAW previews and Properties also show dimensions, camera, lens, focal length, shutter speed, ISO, and GPS coordinates, with `N/A` for unavailable values.
+- **Rich previews and thumbnails:** native rendered Markdown (including interactive tables) and static HTML, plus bounded previews for text, source code (highlighted by Rune's built-in lexers), images, animated GIF and WebP playback, camera RAW, PDF (with full-document search backed by single-pass sandboxed text indexing), audio, and video, with native parser-backed formats isolated from the application. Audio opens in a now-playing view with album artwork and a live waveform/spectrum; video gets technical badges, a keyframe storyboard while scrubbing, ambient glow around the frame, silent autoplay that eases its sound in, and <kbd>Enter</kbd> hands the position to your default player. File Properties shows available media resolution, duration, bitrate, codecs, HDR, subtitle and chapter counts, and audio/video rates. RAW previews and Properties also show dimensions, camera, lens, focal length, shutter speed, ISO, and GPS coordinates, with `N/A` for unavailable values.
 - **Drives kept together in Devices:** each drive's volumes stay next to each other in the system's drive order, with fixed disks before removable ones, a divider between drives, and network shares last. A filesystem that `/etc/fstab` mounts for the system (no `user` or `users` option) has no Unmount button on its row, since unmounting it takes administrator rights; Unmount stays in its context menu and in Properties.
 - **Sidebar sections of your own:** right-click a sidebar heading or the sidebar's empty space and choose **New Section…** to group pinned folders under a name such as Work. Move a pin from its menu's **Move to Section** or drag it among another section's pins, or drop a folder under the section's heading; rename, reorder, fold, or remove a section from its heading. The pins stay in the shared bookmarks file, so other file managers still list them.
 - **Shared storage properties:** volumes and mounted storage entries in Devices use the same Properties dialog for name, device, filesystem, mount status, and available capacity/usage. **Set label…** saves a display label only in Strata; it never changes the filesystem label, mounts/unmounts a drive, or alters system configuration. Labels update the sidebar and Properties live and can be cleared to restore the normal device name. Formatting remains restricted to eligible removable drives; release actions follow the device's reported capabilities. A USB disk plugged in after login that can power off offers **Safely Remove**, which unmounts all of its volumes and turns it off.
@@ -353,7 +353,7 @@ On Arch Linux or Omarchy:
 
 ```bash
 sudo pacman -S --needed bubblewrap cairo ffmpeg ffmpegthumbnailer fontconfig \
-  gdk-pixbuf2 glib2 gvfs libpulse libxkbcommon pango poppler-glib \
+  gdk-pixbuf2 glib2 gvfs libpulse libxkbcommon poppler-glib \
   vulkan-icd-loader wayland
 # On an X11 session:
 sudo pacman -S --needed libx11 libxcursor libxi libxkbcommon-x11
@@ -365,7 +365,7 @@ On Fedora (prefer the [COPR package](#fedora), which installs these itself):
 
 ```bash
 sudo dnf install bubblewrap cairo ffmpeg-free ffmpegthumbnailer fontconfig \
-  gdk-pixbuf2 glib2 gvfs libwayland-client libxkbcommon pango poppler-glib \
+  gdk-pixbuf2 glib2 gvfs libwayland-client libxkbcommon poppler-glib \
   pulseaudio-libs vulkan-loader
 # On an X11 session:
 sudo dnf install libX11 libXcursor libXi libxkbcommon-x11
@@ -862,7 +862,7 @@ matching rules, storage, examples, and limitations.
 
 Strata supports sandboxed [Luau](https://luau.org/) (`.luau`) plugins for **file previews**, **directory & item annotations**, and **sidebar sections**. Every plugin runs in an isolated background Luau VM with strict memory (32 MiB), CPU/wall-clock, and capability limits, and any external CLI tools run jailed inside `bwrap`.
 
-Bundled first-party plugins include **Git Status** and **Tailscale SFTP** (enabled by default) alongside optional preview plugins for **Fonts**, **Farbfeld images**, **X.509 certificates**, **Hex Inspector**, and **SQLite databases** — all configurable live in **Settings → Plugins**.
+Bundled first-party plugins are all off until you turn them on: **Git Status** and **Tailscale SFTP**, and preview plugins for **Fonts**, **Farbfeld images**, **X.509 certificates**, **Hex Inspector**, and **SQLite databases** — all configurable live in **Settings → Plugins**.
 
 User plugins live in `~/.config/strata/plugins/<plugin-id>/` and hot-reload automatically whenever you save `manifest.toml` or any `.luau` file:
 
@@ -940,7 +940,7 @@ Plain-text and source previews are different: they stay in process because they 
 | --- | --- |
 | Platform | 64-bit Linux with glibc 2.39+; designed for Omarchy and Wayland, with X11 support. |
 | Release architectures | `x86_64-unknown-linux-gnu` and `aarch64-unknown-linux-gnu` |
-| UI and runtime | Rust 2024, [Rune](https://github.com/anomalyco/rune) (Vulkan rendering with CPU fallback and `rune::AudioOutput` Linux PCM audio), GIO/GLib, `syntect` syntax highlighting, Darkline `reader-core` (sandboxed PDF rendering & text indexing), GDK Pixbuf (sandboxed image decoding), and Fontconfig |
+| UI and runtime | Rust 2024, [Rune](https://github.com/anomalyco/rune) (Vulkan rendering with CPU fallback and `rune::AudioOutput` Linux PCM audio), GIO/GLib, Rune's built-in syntax highlighting (`rune-highlights`), Darkline `reader-core` (sandboxed PDF rendering & text indexing), GDK Pixbuf (sandboxed image decoding), and Fontconfig |
 | Filesystems | Native Linux paths (including non-UTF-8 names) and GIO/GVfs locations; remote protocol availability depends on installed GVfs backends |
 | Preview boundary | Bubblewrap is mandatory for native parser-backed previews; helpers have no network and fail closed. Plain text is read in process with a 1 MiB cap. |
 | Optional preview tools | `ffmpegthumbnailer`/`ffmpeg` for video; ImageMagick, classic `dcraw`, and LibRaw `simple_dcraw` expand camera RAW support; `squashfs-tools` (`unsquashfs`) extracts icons embedded in AppImages |
@@ -950,11 +950,11 @@ Plain-text and source previews are different: they stay in process because they 
 
 ## Development and documentation
 
-Build requirements are the Rust toolchain pinned in `mise.toml`, a C toolchain, `pkg-config`, Fontconfig, Pango, Cairo, libxkbcommon, and GDK Pixbuf (for sandboxed image decoding). [mise](https://mise.jdx.dev) pins the Rust and script tooling locally (`mise install`). On Arch:
+Build requirements are the Rust toolchain pinned in `mise.toml`, a C toolchain, `pkg-config`, Fontconfig, Cairo, libxkbcommon, and GDK Pixbuf (for sandboxed image decoding). [mise](https://mise.jdx.dev) pins the Rust and script tooling locally (`mise install`). On Arch:
 
 ```bash
 sudo pacman -S --needed base-devel bubblewrap cairo ffmpeg ffmpegthumbnailer fontconfig \
-  gdk-pixbuf2 glib2 gvfs libxkbcommon pango
+  gdk-pixbuf2 glib2 gvfs libxkbcommon
 cargo build               # build the debug `strata` binary
 cargo run                 # launch Strata
 mise run install-local    # build an optimized release and install it for your user

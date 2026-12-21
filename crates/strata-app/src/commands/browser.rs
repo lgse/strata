@@ -34,6 +34,26 @@ fn toggle_hidden(app: &mut App, _: &Call<'_>, _: &mut Tx) -> Outcome {
     Outcome::Ran
 }
 
+fn refresh_depth_or_remount(app: &mut App, depth: usize) {
+    if !crate::open_failed::retry_disconnected(app, depth) {
+        app.browser.retry_column(depth);
+    }
+}
+
+/// One remount brings back every column of the share it serves.
+fn refresh_all_columns(app: &mut App) {
+    let mut remounting = false;
+    for depth in app.browser.refresh_all() {
+        if remounting {
+            continue;
+        }
+        remounting = crate::open_failed::retry_disconnected(app, depth);
+        if !remounting {
+            app.browser.retry_column(depth);
+        }
+    }
+}
+
 /// F5 reloads every open column in Columns view and only the active pane in Icons and List;
 /// the pane menu's row reloads its own column.
 fn refresh(app: &mut App, call: &Call<'_>, _: &mut Tx) -> Outcome {
@@ -44,11 +64,14 @@ fn refresh(app: &mut App, call: &Call<'_>, _: &mut Tx) -> Outcome {
     };
     strata_fs::adapters::trash_support::forget_all();
     match column {
-        Some(depth) => app.browser.retry_column(depth),
+        Some(depth) => refresh_depth_or_remount(app, depth),
         None if shell::shown_view(app).is_some_and(|view| (view.shows)("columns")) => {
-            app.browser.refresh_all();
+            refresh_all_columns(app);
         }
-        None => app.browser.reload_active(),
+        None => match app.browser.active_depth() {
+            Some(depth) => refresh_depth_or_remount(app, depth),
+            None => app.browser.reload_active(),
+        },
     }
     Outcome::Ran
 }
@@ -57,6 +80,9 @@ fn open(app: &mut App, call: &Call<'_>, tx: &mut Tx) -> Outcome {
     let On::Row(row) = call.on else {
         return Outcome::Declined;
     };
+    if crate::remote_status::refuse(app, Some(row.0), &[]) {
+        return Outcome::Ran;
+    }
     if crate::open_with::open_selection_default(app, row.0, row.1) {
         return Outcome::Ran;
     }

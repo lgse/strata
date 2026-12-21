@@ -180,6 +180,7 @@ pub(crate) fn row_marks(app: &App, depth: usize, id: EntryId) -> RowMarks {
         marks
     };
     let marks = crate::dnd::with_marks(app, id, crate::clipboard::with_marks(app, id, marks));
+    let marks = crate::remote_status::with_marks(app, depth, id, marks);
     let marks = crate::shelf::with_marks(app, id, marks);
     let mut marks = crate::motion::with_marks(app, id, marks);
     if let Some(column) = app.columns.annotatable_shown(depth)
@@ -218,10 +219,12 @@ fn extra_description_version(app: &App, id: EntryId) -> u64 {
     if let Some((loc, _)) = app.columns.listings.location_and_row_for_id(id) {
         app.plugins.annotation_rev(loc).hash(&mut hasher);
     }
+    crate::remote_status::revision().hash(&mut hasher);
     hasher.finish()
 }
 
 fn extra_description_text(app: &App, id: EntryId) -> Option<String> {
+    let remote = crate::remote_status::network_entry_description_by_id(app, id);
     let provider = crate::file_providers::badge_description(app, id);
     let ann_a11y = app
         .columns
@@ -235,7 +238,7 @@ fn extra_description_text(app: &App, id: EntryId) -> Option<String> {
                 .a11y_label
                 .as_deref()
         });
-    crate::plugins::annotations::ui::combine_a11y(None, provider, ann_a11y)
+    crate::plugins::annotations::ui::combine_a11y(remote, provider, ann_a11y)
 }
 
 fn column_collection(app: &App, depth: usize, collection: Collection<App>) -> Collection<App> {

@@ -29,15 +29,21 @@ pub(crate) fn paste_preferring(
     }
 }
 
-pub(crate) fn start_in_place_transfer(
-    app: &mut App,
-    destination: Location,
-    sources: Vec<Location>,
-    move_sources: bool,
-) {
-    let request = TransferRequest::new(destination, sources, move_sources)
-        .revealing(false)
-        .replacing_cursor(move_sources)
-        .focusing(ConflictFocus::KeepBoth);
+pub(crate) struct InPlaceTransfer {
+    pub(crate) destination: Location,
+    pub(crate) sources: Vec<Location>,
+    pub(crate) move_sources: bool,
+    pub(crate) replace_cursor: bool,
+}
+
+pub(crate) fn start_in_place_transfer(app: &mut App, transfer: InPlaceTransfer) {
+    let request = TransferRequest::new(
+        transfer.destination,
+        transfer.sources,
+        transfer.move_sources,
+    )
+    .revealing(false)
+    .replacing_cursor(transfer.replace_cursor)
+    .focusing(ConflictFocus::KeepBoth);
     begin_transfer_request(app, request);
 }

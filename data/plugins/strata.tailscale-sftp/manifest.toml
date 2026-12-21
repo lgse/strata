@@ -2,7 +2,6 @@ id = "strata.tailscale-sftp"
 name = "Tailscale SFTP"
 version = "0.1.0"
 api_version = 3
-default_enabled = true
 description = "Browse Tailscale devices in the sidebar and connect over SFTP"
 entry = "init.luau"
 kinds = ["sidebar"]

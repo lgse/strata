@@ -209,7 +209,7 @@ fn decode_encoded_bytes(bytes: &[u8]) -> Option<DecodedPluginImage> {
         return None;
     }
     let decoded_has_alpha = decoded.color().has_alpha();
-    let rgba = decoded.to_rgba8();
+    let rgba = decoded.into_rgba8();
     let has_alpha = decoded_has_alpha && rgba.pixels().any(|p| p.0[3] < 255);
     Some(DecodedPluginImage {
         width: w,

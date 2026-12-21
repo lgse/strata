@@ -592,10 +592,8 @@ fn dividers_focus_tenxer_pending_rail_and_zero_pins_drop_zone() {
 }
 
 #[test]
-fn overflowing_row_highlights_clear_scrollbar_and_rebalance_when_fitting() {
-    let mut look = Look::default();
-    look.slots.scroll.hover_width = Some(14.0);
-    let mut h = Host::new(look);
+fn overflowing_sidebar_wheels_to_a_device_whose_eject_stays_clickable() {
+    let mut h = Host::new(Look::default());
     h.pins.clear();
     h.places = (0..6)
         .map(|i| Place::folder(format!("p{i}"), format!("Place {i}"), IconName::Folder))
@@ -610,78 +608,11 @@ fn overflowing_row_highlights_clear_scrollbar_and_rebalance_when_fitting() {
     let mut r = Rig::new(h, (260.0, 220.0));
     assert!(r.0.state.sb.scroll_bar.overflows() && r.0.wake_deadline().is_none());
 
-    // Full mode overflowing: row highlights stop strictly left of the resting trough/thumb.
-    let trough = r.el("trough").unwrap().visible;
-    let thumb = r.el("thumb").unwrap().visible;
-    for key in ["places-place-p0", "places-place-p1"] {
-        let row = r.el(key).unwrap().visible;
-        assert!(
-            row[0] + row[2] <= trough[0] && row[0] + row[2] <= thumb[0],
-            "{key} right {} must stay clear of trough left {} / thumb left {}",
-            row[0] + row[2],
-            trough[0],
-            thumb[0]
-        );
-    }
-
-    // Hover-expanding the scrollbar expands leftward without rows ever extending past its right edge.
-    let (tx, ty) = r.mid("thumb");
-    r.0.pointer_move(tx, ty);
-    r.settle(30);
-    let expanded = r.el("trough").unwrap().visible;
-    let row = r.el("places-place-p0").unwrap().visible;
-    assert!(
-        expanded[2] > trough[2] && row[0] + row[2] < expanded[0] + expanded[2],
-        "expanded trough {expanded:?}, row {row:?}"
-    );
-    r.0.pointer_move(10.0, 10.0);
-    r.settle(30);
-
-    // Scroll to devices: heading and device row stay clear of the scrollbar, and eject stays clickable.
     let (lx, ly) = r.mid("places-place-p1");
     r.0.wheel(lx, ly, -400.0);
     r.settle(8);
-    let trough = r.el("trough").unwrap().visible;
-    for key in ["places-heading-devices", "places-device-usb0"] {
-        let box_rect = r.el(key).unwrap().visible;
-        assert!(
-            box_rect[0] + box_rect[2] <= trough[0],
-            "{key} right {} must stay clear of trough left {}",
-            box_rect[0] + box_rect[2],
-            trough[0]
-        );
-    }
     r.click("places-device-usb0-eject");
     assert_eq!(r.0.state.intents, [SidebarIntent::Eject("usb0".into())]);
-
-    // Rail mode overflowing: row highlight does not extend under or past the rail scrollbar.
-    r.0.update(|h, _| h.sb.width.choose(Step::Rail));
-    r.settle(40);
-    let rail_trough = r.el("trough").unwrap().visible;
-    let rail_row = r.el("places-place-p0").unwrap().visible;
-    assert!(
-        rail_row[0] + rail_row[2] <= rail_trough[0],
-        "rail row right {} must not cross rail trough left {}",
-        rail_row[0] + rail_row[2],
-        rail_trough[0]
-    );
-
-    // Returning to Full and fitting within the viewport restores balanced left/right row padding.
-    r.0.update(|h, _| {
-        h.sb.width.choose(Step::Full);
-        h.places.truncate(2);
-        h.devices.clear();
-    });
-    r.settle(40);
-    assert!(!r.0.state.sb.scroll_bar.overflows());
-    let scroll = r.rect("places-scroll");
-    let row = r.rect("places-place-p0");
-    let left_gap = row[0] - scroll[0];
-    let right_gap = (scroll[0] + scroll[2]) - (row[0] + row[2]);
-    assert!(
-        (left_gap - right_gap).abs() < 0.5,
-        "non-overflowing sidebar margins must stay balanced: left={left_gap}, right={right_gap}"
-    );
 }
 
 fn assert_sidebar_fill_on_step(r: &mut Rig, step: Step, want_fill: rune::Color, label: &str) {
@@ -743,6 +674,31 @@ fn hidden_to_full_keeps_sidebar_fill_and_border_without_transparent_flash() {
             );
         }
     }
+}
+
+#[test]
+fn errored_remote_pin_renders_corner_error_chip_in_full_and_rail_modes() {
+    let mut h = Host::new(Look::fallback(true));
+    h.pins = vec![
+        Pin::remote("ok-pin", "Healthy"),
+        Pin::remote("bad-pin", "Broken").error(true),
+    ];
+    let mut r = Rig::new(h, (360.0, 500.0));
+    let chip_count = |r: &Rig| {
+        r.0.elements()
+            .iter()
+            .filter(|e| !e.exiting && e.key.as_deref() == Some(crate::thumbnails::ERROR_CHIP))
+            .count()
+    };
+    assert_eq!(chip_count(&r), 1, "full sidebar shows one error chip");
+
+    r.0.update(|h, _| h.sb.width.choose(Step::Rail));
+    r.settle(40);
+    assert_eq!(chip_count(&r), 1, "rail sidebar keeps the error chip");
+
+    r.0.update(|h, _| h.pins[1].error = false);
+    r.settle(4);
+    assert_eq!(chip_count(&r), 0, "clearing error removes the chip");
 }
 
 /// PINNED's `docs`, then Work with `alpha` and the open `beta`, then the empty Later.

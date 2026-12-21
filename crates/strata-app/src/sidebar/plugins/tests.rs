@@ -99,10 +99,6 @@ fn resolve_action_icon_matches_catalog_and_falls_back_by_kind() {
         IconName::Copy
     );
     assert_eq!(
-        resolve_action_icon(Some("symlink"), &SidebarActionKind::Refresh),
-        IconName::Symlink
-    );
-    assert_eq!(
         resolve_action_icon(Some("unknown-icon-xyz"), &SidebarActionKind::Refresh),
         IconName::Refresh
     );

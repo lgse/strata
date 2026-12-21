@@ -3,8 +3,7 @@
 use std::rc::Rc;
 use std::time::Duration;
 
-use crate::controls::text_field::text_input;
-use rune::{Align, Cursor, El, Key, KeyEvent, TextEdit, Tx, icon, row, text};
+use rune::{Align, Cursor, El, Key, KeyEvent, TextEdit, Tx, icon, row, text, text_input};
 use strata_kit::icons::IconName;
 use strata_kit::look::Look;
 

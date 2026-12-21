@@ -124,6 +124,9 @@ fn mirror(browser: &Rc<Browser>, depth: usize, position: usize) {
     if browser.pending_navigation_generation().is_some() {
         return;
     }
+    if browser.column_disconnected(depth) {
+        return;
+    }
     let Some((focused_depth, focused_position, entry)) = browser.focused_item() else {
         return;
     };
@@ -139,6 +142,9 @@ fn mirror(browser: &Rc<Browser>, depth: usize, position: usize) {
 
 fn mirror_preview(browser: &Rc<Browser>, depth: usize, position: usize) {
     if browser.pending_navigation_generation().is_some() {
+        return;
+    }
+    if browser.column_disconnected(depth) {
         return;
     }
     let Some((focused_depth, focused_position, entry)) = browser.focused_item() else {

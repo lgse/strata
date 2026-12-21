@@ -85,26 +85,6 @@ fn semantic_color_tokens_follow_theme_and_parse_data_viz_colors() {
     let dark = Look::fallback(true);
     let light = Look::fallback(false);
 
-    assert_eq!(
-        resolve_color("text_base", &dark),
-        Some(dark.kit.c.text_base)
-    );
-    assert_eq!(
-        resolve_color("text_muted", &dark),
-        Some(dark.kit.c.text_muted)
-    );
-    assert_eq!(resolve_color("accent", &dark), Some(dark.kit.c.bg_accent));
-    assert_eq!(resolve_color("bg_base", &dark), Some(dark.kit.c.bg_base));
-    assert_eq!(resolve_color("surface", &dark), Some(dark.kit.c.layer_01));
-    assert_eq!(resolve_color("surface_muted", &dark), Some(dark.fill.muted));
-    assert_eq!(resolve_color("border", &dark), Some(dark.kit.c.border_base));
-    assert_eq!(resolve_color("danger", &dark), Some(dark.kit.c.danger.fg));
-    assert_eq!(resolve_color("success", &dark), Some(dark.kit.c.success.fg));
-    assert_eq!(resolve_color("warning", &dark), Some(dark.kit.c.warning.fg));
-    assert_eq!(
-        resolve_color("transparent", &dark),
-        Some(rune::Color::TRANSPARENT)
-    );
     assert_ne!(
         resolve_color("bg_base", &dark),
         resolve_color("bg_base", &light)
@@ -426,41 +406,6 @@ fn key_node_hears_every_key_and_leaves_navigation_and_shortcuts_to_the_host() {
         rt.state.left_to_host,
         [Key::Escape, Key::Command('w'), Key::Function(2), Key::Down]
     );
-}
-
-#[test]
-fn text_and_number_fields_leave_the_data_device_to_the_drop_shim() {
-    let node = ViewNode::Col {
-        props: NodeProps::default(),
-        children: vec![
-            ViewNode::TextField {
-                props: props_with_key("tf-drag"),
-                value: "name".into(),
-                placeholder: None,
-                multiline: false,
-                secret: false,
-                disabled: false,
-                on_change: None,
-                on_submit: None,
-            },
-            ViewNode::NumberField {
-                props: props_with_key("nf-drag"),
-                value: 10.0,
-                min: None,
-                max: None,
-                step: None,
-                unit: None,
-                disabled: false,
-                on_change: None,
-            },
-        ],
-    };
-    let mut rt = mount(node, true);
-    // As a windowed host: no field counts as a drag source without it.
-    rt.set_os_drag(true);
-    step(&mut rt);
-
-    assert!(!rt.core().has_drop_targets() && !rt.core().has_drag_out());
 }
 
 #[test]
