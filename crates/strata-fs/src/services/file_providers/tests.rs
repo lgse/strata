@@ -22,13 +22,17 @@ fn reg(root: &Path, cmd: Vec<String>) -> PathBuf {
     fs::write(dir.join("provider.json"), m.to_string()).expect("ok");
     dir
 }
-fn py_client(script: &str, args: &[&Path]) -> (tempfile::TempDir, Client) {
+fn py_registration(script: &str, args: &[&Path]) -> (tempfile::TempDir, Registration) {
     let t = tempfile::tempdir().expect("ok");
     let mut cmd = vec![PY.into(), "-u".into(), "-c".into(), script.into()];
     cmd.extend(args.iter().map(|p| p.to_string_lossy().into_owned()));
     reg(t.path(), cmd);
-    let c = start(discover(t.path()).remove(0));
-    (t, c)
+    let r = discover(t.path()).remove(0);
+    (t, r)
+}
+fn py_client(script: &str, args: &[&Path]) -> (tempfile::TempDir, Client) {
+    let (t, r) = py_registration(script, args);
+    (t, start(r))
 }
 fn reply(c: &Client) -> Reply {
     match c.updates.recv_timeout(Duration::from_secs(3)).expect("ok") {
@@ -372,10 +376,13 @@ fn unresponsive_child_is_reaped_without_replaying_activation() {
     let d = tempfile::tempdir().expect("ok");
     let rec = d.path().join("acc");
     let sc = "import os,sys,time\nfrom pathlib import Path\nsys.stdin.readline()\nPath(sys.argv[1]).write_text(str(os.getpid()))\ntime.sleep(60)";
-    let (_t, c) = py_client(sc, &[&rec]);
+    // Long enough for the interpreter to start and record its pid on a loaded runner.
+    let deadline = Duration::from_secs(3);
+    let (_t, r) = py_registration(sc, &[&rec]);
+    let c = super::transport::start_within(r, deadline);
     c.requests.send(req(1, "activate")).expect("ok");
     assert!(matches!(
-        c.updates.recv_timeout(Duration::from_secs(13)),
+        c.updates.recv_timeout(deadline + Duration::from_secs(5)),
         Ok(Update::Offline { .. })
     ));
     let pid = fs::read_to_string(&rec).expect("ok");

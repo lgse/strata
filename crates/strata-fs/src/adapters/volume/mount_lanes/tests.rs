@@ -10,7 +10,10 @@ use std::{
 
 use futures_lite::future::{block_on, poll_once};
 
-use super::{Class, LaneKey, Lanes, Progress, Responsiveness, STALLED_AFTER, Target, Unanswered};
+use super::{
+    Class, LaneKey, Lanes, NOT_RESPONDING_AFTER, Progress, Responsiveness, STALLED_AFTER, Target,
+    Unanswered,
+};
 use crate::{
     adapters::volume::{MountTable, mount_watch},
     test_support::{Gate, PrivateContext},
@@ -18,6 +21,7 @@ use crate::{
 
 const MOUNTS: &str = "1 0 8:1 / / rw - ext4 /dev/root rw\n2 1 8:2 / /home rw - ext4 /dev/home rw\n42 1 0:90 / /mnt/nas rw - nfs4 nas:/export rw\n43 1 8:17 / /mnt/usb rw - vfat /dev/sdb1 rw\n";
 
+/// Bench times are in units where 2.0 is `STALLED_AFTER`.
 struct Bench {
     lanes: Lanes,
     mounts: MountTable,
@@ -42,7 +46,7 @@ impl Bench {
         self.lanes.follow(self.generation, &self.mounts);
     }
     fn at(&self, s: f64) -> Instant {
-        self.start + Duration::from_secs_f64(s)
+        self.start + STALLED_AFTER.mul_f64(s / 2.0)
     }
     fn target<'a>(&self, p: &'a str) -> Target<'a> {
         self.lanes.target(Path::new(p), &self.mounts)
@@ -83,6 +87,10 @@ impl Bench {
     fn state(&self, p: &str, s: f64) -> Responsiveness {
         self.lanes.responsiveness(&self.target(p), self.at(s))
     }
+    fn state_once_not_responding(&self, p: &str) -> Responsiveness {
+        let at = self.start + NOT_RESPONDING_AFTER;
+        self.lanes.responsiveness(&self.target(p), at)
+    }
 }
 
 #[test]
@@ -99,7 +107,10 @@ fn stall_escalation_progress_recovery_background_and_mount_scoping() {
     assert!(b.answers("/mnt/usb/p", 2.0) && b.answers("/home/me", 2.0));
     assert_eq!(b.state("/mnt/nas", 1.9), Responsiveness::Answering);
     assert_eq!(b.state("/mnt/nas", 2.0), Responsiveness::Stalled);
-    assert_eq!(b.state("/mnt/nas", 10.0), Responsiveness::NotResponding);
+    assert_eq!(
+        b.state_once_not_responding("/mnt/nas"),
+        Responsiveness::NotResponding
+    );
     b.answer(stuck, 10.5);
     assert_eq!(b.state("/mnt/nas", 10.5), Responsiveness::Stalled);
     b.answer(waiting, 10.6);
@@ -117,7 +128,10 @@ fn stall_escalation_progress_recovery_background_and_mount_scoping() {
             && b.ask("/mnt/nas", Class::Background, 3.3) == Err(Unanswered::Skipped)
     );
     b.fail(probe, 6.2);
-    assert_eq!(b.state("/mnt/nas", 10.0), Responsiveness::NotResponding);
+    assert_eq!(
+        b.state_once_not_responding("/mnt/nas"),
+        Responsiveness::NotResponding
+    );
     let p2 = b.call("/mnt/nas", 10.1);
     b.answer(p2, 10.2);
     assert!(
@@ -233,14 +247,14 @@ fn gvfs_authority_isolation_and_dropped_vs_unanswered_remote_calls() {
     for (auth, answers_after, given_up_after, expected) in [
         (
             "sftp://@strata-dropped-call.invalid:-1",
-            quiet * 2,
+            quiet + Duration::from_secs(5),
             quiet,
             (Responsiveness::Answering, true),
         ),
         (
             "sftp://@strata-unanswered-call.invalid:-1",
             quiet,
-            quiet * 2,
+            quiet + Duration::from_secs(5),
             (Responsiveness::Stalled, false),
         ),
     ] {

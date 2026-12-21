@@ -21,7 +21,12 @@ use crate::{
     services::file_activity::{self, Activity, Fence, Notice, OperationScope},
 };
 
-pub(crate) const RELEASE_BUDGET: Duration = Duration::from_secs(2);
+// Unit tests hold previews that never let go; the shorter value keeps them quick.
+pub(crate) const RELEASE_BUDGET: Duration = if cfg!(test) {
+    Duration::from_millis(500)
+} else {
+    Duration::from_secs(2)
+};
 
 pub struct ActiveOperation {
     activity: Activity,

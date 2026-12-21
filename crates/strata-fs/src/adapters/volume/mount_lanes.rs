@@ -25,7 +25,12 @@ use rustix::io::Errno;
 
 use super::{MountTable, mount_watch};
 
-pub const STALLED_AFTER: Duration = Duration::from_secs(2);
+// Unit tests park fake mounts past this; the shorter value keeps them quick.
+pub const STALLED_AFTER: Duration = if cfg!(test) {
+    Duration::from_millis(500)
+} else {
+    Duration::from_secs(2)
+};
 pub const NOT_RESPONDING_AFTER: Duration = Duration::from_secs(10);
 const BEAT_EVERY: Duration = Duration::from_millis(100);
 const LEARNED_PATHS: usize = 4096;

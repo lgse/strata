@@ -152,15 +152,16 @@ fn three_mf_relationships_multipart_fanout_and_raster_budget() {
 
     let faces = vec![[[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]]; 1000];
     let stages = std::cell::RefCell::new(Vec::new());
-    let err = shade(
-        &faces,
-        800,
-        800,
-        [255; 3],
-        [0, 0, 0, 255],
-        ModelView::default(),
-        &|st| stages.borrow_mut().push(st),
-    )
+    let shading = Shading {
+        width: 800,
+        height: 800,
+        accent: [255; 3],
+        surface: [0, 0, 0, 255],
+        view: ModelView::default(),
+    };
+    let err = shade::shade_within(&faces, &shading, 1_000_000, &|st| {
+        stages.borrow_mut().push(st)
+    })
     .expect_err("cap");
     assert!(
         err.contains("rendering limit") && !stages.borrow().contains(&ModelPreviewStage::Finishing)
