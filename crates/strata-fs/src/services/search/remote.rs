@@ -19,7 +19,7 @@ use super::{
     walk::{Halt, PathAdmission, admit_path, append_index_items, publish_pending},
 };
 use crate::{
-    adapters::{location_for_file, mount_lanes},
+    adapters::{info_is_hidden, location_for_file, mount_lanes},
     model::{EntryKind, MetadataValue},
     services::sanitize_uri_credentials,
 };
@@ -286,7 +286,7 @@ impl<'a> RemoteWalk<'a> {
     ) -> Result<(), Halt> {
         let name = info.name();
         let name = name.to_string_lossy();
-        if (info.is_hidden() || name.starts_with('.')) && !self.show_hidden {
+        if (info_is_hidden(info) || name.starts_with('.')) && !self.show_hidden {
             return Ok(());
         }
         let file_type = info.file_type();
