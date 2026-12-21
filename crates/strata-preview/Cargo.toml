@@ -40,7 +40,6 @@ kamadak-exif.workspace = true
 landlock.workspace = true
 libc.workspace = true
 mermaid-svg.workspace = true
-pango.workspace = true
 poppler.workspace = true
 pulldown-cmark.workspace = true
 quick-xml.workspace = true

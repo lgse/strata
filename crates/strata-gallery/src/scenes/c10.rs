@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: MIT
 
 use std::fmt::Write as _;
-use std::sync::Arc;
 use std::time::Duration;
 
 use rune::{Cx, El, KeyEvent, TextEdit, Tx, col, el, text};
-use strata_components::code_view::highlight::Highlighter;
+use strata_components::code_view::highlight::{Highlighter, Theme};
 use strata_components::code_view::{CodeEditor, CodeIntent, CodeState, CodeView, EditorState};
 use strata_components::context_menu::{FieldMenu, FieldMenuState};
 use strata_components::preview_drawer::{
@@ -13,7 +12,6 @@ use strata_components::preview_drawer::{
 };
 use strata_kit::icons::IconName;
 use strata_kit::look::Look;
-use strata_kit::theme::syntax::syntect_theme;
 
 use crate::{Gallery, Scene, SyntaxKey};
 
@@ -62,7 +60,7 @@ pub struct Live {
 impl Live {
     fn new(look: &Look) -> Live {
         Live {
-            highlighter: Highlighter::new(Arc::new(syntect_theme(look))),
+            highlighter: Highlighter::new(Theme::new(look.syntax, look.syntax_extra.preprocessor)),
             syntax: SyntaxKey::of(look),
             waker: false,
         }
@@ -495,7 +493,8 @@ pub fn poll(g: &mut Gallery, _t: f64, tx: &mut Tx) -> bool {
             live.waker = true;
         }
         if live.syntax != SyntaxKey::of(&g.look) {
-            live.highlighter.set_theme(Arc::new(syntect_theme(&g.look)));
+            live.highlighter
+                .set_theme(Theme::new(g.look.syntax, g.look.syntax_extra.preprocessor));
             live.syntax = SyntaxKey::of(&g.look);
         }
     }

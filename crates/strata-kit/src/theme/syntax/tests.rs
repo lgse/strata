@@ -1,11 +1,9 @@
 // SPDX-License-Identifier: MIT
 
 use rune_kit::syntax::Syntax;
-use syntect::highlighting::Highlighter;
-use syntect::parsing::Scope;
 
 use crate::theme::color::{Rgba8, contrast, luminance};
-use crate::theme::syntax::{Role, SCOPES, code_fill_surface, resolve, syntect_theme, to_syntect};
+use crate::theme::syntax::{Role, code_fill_surface, resolve};
 use crate::theme::{bundled, bundled_theme, parse_custom};
 use crate::tokens::{self, Value};
 
@@ -22,7 +20,7 @@ fn kinds(look: &crate::look::Look) -> [rune::Color; 5] {
 }
 
 #[test]
-fn syntax_resolution_wcag_aa_syntect_and_token_overrides() {
+fn syntax_resolution_wcag_aa_and_token_overrides() {
     let plain = parse_custom("plain", NO_SYNTAX).unwrap();
     assert_eq!(
         plain.look().syntax.color(Syntax::Keyword),
@@ -110,68 +108,6 @@ fn syntax_resolution_wcag_aa_syntect_and_token_overrides() {
             && luminance(lt) < luminance(Rgba8::rgb(0xf4, 0xbf, 0x75))
     );
 
-    // Syntect specificity, token overrides, and unique complete SCOPES table.
-    let look = bundled_theme("catppuccin-mocha").unwrap().look();
-    let theme = syntect_theme(&look);
-    assert_eq!(theme.scopes.len(), SCOPES.len());
-    let hl = Highlighter::new(&theme);
-    for (stack, want) in [
-        (&["source.rust", "storage.type.rust"][..], Role::Type),
-        (
-            &["source.rust", "storage.type.function.rust"],
-            Role::Keyword,
-        ),
-        (&["source.luau", "storage.type.luau"], Role::Keyword),
-        (
-            &[
-                "source.luau",
-                "meta.annotation.luau",
-                "variable.annotation.luau",
-            ],
-            Role::Preprocessor,
-        ),
-        (
-            &[
-                "source.python",
-                "string.quoted.single.python",
-                "storage.type.string.python",
-            ],
-            Role::String,
-        ),
-        (
-            &[
-                "source.c",
-                "string.quoted.double.c",
-                "constant.character.escape.c",
-            ],
-            Role::Constant,
-        ),
-        (
-            &[
-                "source.c",
-                "meta.preprocessor.include.c",
-                "keyword.control.import.include.c",
-            ],
-            Role::Preprocessor,
-        ),
-        (&["source.diff", "markup.inserted.diff"], Role::Inserted),
-        (
-            &[
-                "source.css",
-                "meta.selector.css",
-                "entity.other.attribute-name.id.css",
-            ],
-            Role::Keyword,
-        ),
-    ] {
-        let scopes: Vec<_> = stack.iter().map(|s| Scope::new(s).unwrap()).collect();
-        assert_eq!(
-            hl.style_for_stack(&scopes).foreground,
-            to_syntect(want.color(&look)),
-            "{stack:?}"
-        );
-    }
-
     let mut nord = bundled_theme("nord").unwrap().look();
     let pink = Rgba8::rgb(0xff, 0x00, 0x80).color();
     for (name, role) in [
@@ -184,24 +120,4 @@ fn syntax_resolution_wcag_aa_syntect_and_token_overrides() {
         tokens::set(&mut nord, name, Value::Color(pink)).unwrap();
         assert_eq!(role.color(&nord), pink);
     }
-    let rust_kw = [
-        Scope::new("source.rust").unwrap(),
-        Scope::new("keyword.control.rust").unwrap(),
-    ];
-    assert_eq!(
-        Highlighter::new(&syntect_theme(&nord))
-            .style_for_stack(&rust_kw)
-            .foreground,
-        to_syntect(pink)
-    );
-    assert!(
-        Role::ALL
-            .into_iter()
-            .filter(|&r| r != Role::Text)
-            .all(|r| SCOPES.iter().any(|&(_, sr)| sr == r))
-    );
-    let mut sels: Vec<_> = SCOPES.iter().map(|&(s, _)| s).collect();
-    sels.sort_unstable();
-    sels.dedup();
-    assert_eq!(sels.len(), SCOPES.len());
 }

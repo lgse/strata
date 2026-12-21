@@ -34,6 +34,7 @@ installer_locale() {
       it*) printf it; return ;;
       tr*) printf tr; return ;;
       ru*) printf ru; return ;;
+      sv*) printf sv; return ;;
       zh[-_]hant* | zh[-_]tw* | zh[-_]hk* | zh[-_]mo*) printf zh-TW; return ;;
       zh*) printf zh-CN; return ;;
     esac
@@ -509,6 +510,37 @@ case "$(installer_locale)" in
     [shortcuts_ambiguous]='Pominięto blok skrótów klawiaturowych w %{path}: brak znaczników Strata lub występują one wielokrotnie.'
     [unknown_option]='Nieznana opcja: %{option}'
     [home_missing]='Zmienna HOME nie jest ustawiona.'
+  ) ;;
+  sv) UNINSTALLER_MESSAGES=(
+    [binary_conflict]='Det går inte att identifiera %{path} som filhanteraren Strata. Kontrollera vad som äger filen och flytta eller byt namn på den innan du försöker igen.'
+    [usage_intro]='Tar bort den installation av Strata som skapades av install.sh, inklusive skrivbordsintegreringen.'
+    [yes_help]='Fråga inte om bekräftelse'
+    [dry_run_help]='Visa vad som skulle tas bort utan att ändra något'
+    [purge_help]='Ta även bort inställningar, tillstånd och cacheminnen för Strata'
+    [help_help]='Visa den här hjälpen'
+    [plan]=Avinstallationsplan
+    [will_remove]='Ta bort %{path}'
+    [will_run]='Kör %{command}'
+    [will_restore_folder]='Återställ Nautilus som standardfilhanterare'
+    [will_remove_shortcuts]='Ta bort kortkommandon för filhanteraren Strata från %{path}'
+    [will_purge]='Ta bort användardata i %{path}'
+    [dry_run_done]='Testkörning: inget ändrades.'
+    [nothing]='Inget från Strata är installerat i %{path}.'
+    [package_managed]='%{path} installerades via en pakethanterare. Ta bort det med din pakethanterare i stället.'
+    [not_root]='Kör uninstall.sh som din vanliga användare, inte med sudo eller som root.'
+    [needs_terminal]='Ingen terminal är tillgänglig för bekräftelse; kör igen med --yes.'
+    [read_failed]='Kunde inte läsa bekräftelsen.'
+    [confirm]='Ta bort installationen av Strata i %{path}?'
+    [cancelled]='Avinstallationen avbröts. Inga ändringar gjordes.'
+    [removed]='Strata har avinstallerats.'
+    [kept_settings]='Inställningar och användardata behölls; kör igen med --purge för att ta bort dem.'
+    [backups_kept]='Säkerhetskopior av Hyprland-kortkommandon behölls.'
+    [folder_left]='Standardfilhanteraren pekar fortfarande på Strata; välj en annan med xdg-mime default <app>.desktop inode/directory.'
+    [binary_missing]='Programfilen för Strata saknas, så skrivbordsintegreringen kunde inte återställas.'
+    [integration_failed]='Kunde inte återställa %{task}: %{detail}'
+    [shortcuts_ambiguous]='Hoppade över kortkommandoblocket i %{path}: Strata-markeringarna saknas eller förekommer flera gånger.'
+    [unknown_option]='Okänd flagga: %{option}'
+    [home_missing]='HOME är inte inställt.'
   ) ;;
 esac
 # uninstaller-translations:end

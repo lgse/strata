@@ -9,9 +9,8 @@ Release:        @RELEASE@%{?dist}
 Summary:        Fast, keyboard-first file manager for Linux
 
 # Strata is MIT. Bundled assets: MathJax (Apache-2.0), JetBrains Mono (OFL-1.1),
-# Lucide (ISC), Catppuccin icons and Tinted Theming (MIT), and luau-goodies
-# (MIT / sublimehq/Packages). The remaining terms come from the statically linked
-# Rust crates; LICENSE.dependencies lists each one.
+# Lucide (ISC), Catppuccin icons and Tinted Theming (MIT). The remaining terms
+# come from the statically linked Rust crates; LICENSE.dependencies lists each one.
 License:        @LICENSE@
 URL:            https://github.com/lgse/strata
 Source0:        %{url}/archive/@TAG@/strata-@TAG_VERSION@.tar.gz
@@ -26,12 +25,13 @@ ExclusiveArch:  x86_64 aarch64
 BuildRequires:  cargo-rpm-macros >= 26
 BuildRequires:  desktop-file-utils
 BuildRequires:  gcc
+# mlua-sys compiles the Luau runtime, which is C++.
+BuildRequires:  gcc-c++
 BuildRequires:  pkgconfig(cairo)
 BuildRequires:  pkgconfig(cairo-gobject)
 BuildRequires:  pkgconfig(fontconfig)
 BuildRequires:  pkgconfig(gdk-pixbuf-2.0)
 BuildRequires:  pkgconfig(gio-unix-2.0)
-BuildRequires:  pkgconfig(pango)
 BuildRequires:  pkgconfig(poppler-glib)
 BuildRequires:  pkgconfig(wayland-client)
 BuildRequires:  pkgconfig(xkbcommon)
@@ -115,8 +115,6 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/io.github.lgse.Strata
 %license LICENSE THIRD_PARTY_LICENSES.md LICENSE.dependencies cargo-vendor.txt
 %license data/licenses/Catppuccin-VSCode-Icons-MIT.txt
 %license data/licenses/JetBrainsMono-OFL-1.1.txt
-%license data/licenses/Luau-Goodies-MIT.txt
-%license data/licenses/Luau-Goodies-SublimeHQ-Packages.txt
 %license data/licenses/Lucide-ISC.txt
 %license data/licenses/MathJax-Apache-2.0.txt
 %license data/licenses/Tinted-Theming-MIT.txt

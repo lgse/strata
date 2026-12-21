@@ -1,17 +1,18 @@
 // SPDX-License-Identifier: MIT
 
-use std::sync::Arc;
-
 use rune::Pixels;
 use strata_components::{
-    code_view::{CodeState, highlight::Highlighter},
+    code_view::{
+        CodeState,
+        highlight::{Highlighter, Theme},
+    },
     document_view::MediaState,
     preview_drawer::DocumentView,
 };
 use strata_fs::services::{DocumentLayout, DocumentMedia, DocumentUnit, DocumentUnitKind};
 use strata_kit::{
     look::Look,
-    theme::{Library, Rgba8, syntax::syntect_theme},
+    theme::{Library, Rgba8},
 };
 
 use super::{
@@ -86,7 +87,7 @@ fn mixed_doc(
         wrap: Some(true),
         source_available: true,
         document_path: None,
-        blocks: Highlighter::new(Arc::new(syntect_theme(look))).blocks(),
+        blocks: Highlighter::new(Theme::new(look.syntax, look.syntax_extra.preprocessor)).blocks(),
         later,
         image_cache: None,
         palette: diagram_palette(look),

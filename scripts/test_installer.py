@@ -1145,6 +1145,7 @@ printf '#!/bin/bash\\necho unexpected >> "$CALLS"\\n' > "$binary"
             ("tr_TR.UTF-8", "C.UTF-8", f"Kurulacak konum: {path}"),
             ("pl_PL.UTF-8", "C.UTF-8", f"Zainstaluj w {path}"),
             ("ru", "C.UTF-8", f"Установить в {path}"),
+            ("sv_SE.UTF-8", "C.UTF-8", f"Installera i {path}"),
             ("zh_CN", "C.UTF-8", f"安装到 {path}"),
             ("zh_TW", "C.UTF-8", f"安裝到 {path}"),
             ("zh-Hant-HK", "C.UTF-8", f"安裝到 {path}"),

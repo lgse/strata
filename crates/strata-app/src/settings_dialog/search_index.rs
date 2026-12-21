@@ -56,7 +56,7 @@ const TARGETS: &[TargetDef] = &[
         "general",
         "language-units",
         "Language",
-        "locale translation auto detect restart English Polski Polish Français Deutsch Español 日本語 Português 한국어 Tiếng Việt Italiano Magyar Hungarian Türkçe Turkish Русский 简体中文 正體中文",
+        "locale translation auto detect restart English Polski Polish Français Deutsch Español 日本語 Português 한국어 Tiếng Việt Italiano Magyar Hungarian Türkçe Turkish Русский Svenska Swedish 简体中文 正體中文",
     ),
     row!(
         "units",

@@ -15,12 +15,11 @@ use rune::rune_a11y::{
 };
 use rune::{Cx, El, Env, Key, KeyEvent, Mods, PhysicalInput, Pixels, Runtime, Tx, clipboard};
 use strata_kit::look::Look;
-use strata_kit::theme::syntax::syntect_theme;
 
 use super::find::match_ranges;
 use super::shown::{Shown, math_inserts};
 use super::*;
-use crate::code_view::highlight::{CodeBlocks, Highlighter};
+use crate::code_view::highlight::{CodeBlocks, Highlighter, Theme};
 use crate::preview_drawer::{FindStatus, HostedPreview};
 
 const DT: f64 = 1.0 / 60.0;
@@ -228,15 +227,12 @@ fn spans_math_grammars_find_folding_and_selection() {
         ("Area \\pi r^2 m.", "$\\pi r^2$".into())
     );
 
-    let set = crate::code_view::highlight::syntaxes().expect("grammars");
-    assert_eq!(
-        lang::STRATA_IDS
-            .iter()
-            .copied()
-            .filter(|id| set.find_syntax_by_token(grammar_token(id)).is_none())
-            .collect::<Vec<_>>(),
-        ["vala"]
-    );
+    let unresolved: Vec<&str> = lang::STRATA_IDS
+        .iter()
+        .copied()
+        .filter(|id| crate::code_view::highlight::by_token(grammar_token(id)).is_none())
+        .collect();
+    assert_eq!(unresolved, Vec::<&str>::new());
     let fold = "aİb ẞtraße ÉCLAT kapalı";
     for (q, want) in [
         ("ßtraße", "ẞtraße"),
@@ -440,7 +436,8 @@ fn links_find_copy_buttons_viewport_highlighting_and_position_scrollbar() {
             }
         })
         .collect();
-    let hl = Highlighter::new(Arc::new(syntect_theme(&Look::fallback(false))));
+    let look = Look::fallback(false);
+    let hl = Highlighter::new(Theme::new(look.syntax, look.syntax_extra.preprocessor));
     let blocks = hl.blocks();
     let mut rt = runtime_sized(doc(units), Some(blocks.clone()), (700.0, 500.0), false);
     let asked = blocks.entry_count();

@@ -213,9 +213,11 @@ fn decode_document_markup(markup: &str, budget: &LayoutBudget<'_>) -> Result<Sty
     })
 }
 
+/// Decodes the entities of escaped text, turning literal CR and CRLF into LF as XML does.
 fn decode_markup_text(markup: &str) -> Result<String, String> {
-    pango::parse_markup(markup, '\0')
-        .map(|(_, text, _)| text.to_string())
+    let text = markup.replace("\r\n", "\n").replace('\r', "\n");
+    quick_xml::escape::unescape(&text)
+        .map(std::borrow::Cow::into_owned)
         .map_err(|_| UNSUPPORTED_STRUCTURE.to_owned())
 }
 
