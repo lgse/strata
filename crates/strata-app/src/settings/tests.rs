@@ -352,18 +352,15 @@ fn view_grouping_column_sizes_and_sidebar_propagate_across_windows() {
                 s.sidebar_show_system_mounts = true;
                 s.sidebar_hidden_system_mounts = vec!["/boot".into()];
             });
+            let hidden_drives = ["/boot".to_owned()];
             wait(&mut second, |h| {
                 h.app().sidebar.collapsed_sections() == (true, true)
                     && !h.app().sidebar.places().iter().any(|p| p.id == "home")
-                    && shell::preferences(h.app()).sidebar_show_system_mounts
-                    && shell::preferences(h.app()).sidebar_hidden_system_mounts
-                        == vec!["/boot".to_owned()]
+                    && h.app().sidebar.system_drives_listed_with() == (true, &hidden_drives[..])
             });
             wait(&mut chooser, |h| {
                 h.app().sidebar.collapsed_sections() == (true, true)
-                    && shell::preferences(h.app()).sidebar_show_system_mounts
-                    && shell::preferences(h.app()).sidebar_hidden_system_mounts
-                        == vec!["/boot".to_owned()]
+                    && h.app().sidebar.system_drives_listed_with() == (true, &hidden_drives[..])
             });
             change(&mut first, |s| {
                 s.sidebar_sections = vec![SidebarSection {

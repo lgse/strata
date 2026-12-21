@@ -720,6 +720,14 @@ impl Sidebar {
         self.state.keycaps
     }
 
+    /// The system-drive preferences DEVICES was last listed with.
+    pub(crate) fn system_drives_listed_with(&self) -> (bool, &[String]) {
+        (
+            self.devices.show_system_mounts(),
+            self.devices.hidden_system_mounts(),
+        )
+    }
+
     /// The sections the user made, as listed: each one's name and whether it is folded.
     pub(crate) fn user_sections(&self) -> Vec<(String, bool)> {
         let folded = &self.state.custom_collapsed;

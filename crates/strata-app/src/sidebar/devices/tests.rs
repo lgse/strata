@@ -1093,8 +1093,8 @@ fn system_mounts_deduplicate_gio_drives_and_attach_usage_bars_across_all_mounted
         EJV,
     );
     backup_seen.ids.unix_device = Some("/dev/sdc1".into());
-    // GIO reports `/dev/dm-99` (different symlink from mountinfo's `/dev/mapper/vg-lvm`) mounted at `/mnt/lvm-gio`:
-    // major:minor deduplication must still suppress the duplicate `/mnt/lvm-bind` system row.
+    // GIO names this device `/dev/dm-99` where mountinfo says `/dev/mapper/vg-lvm`, so only
+    // major:minor can match `/mnt/lvm-bind` to it.
     let mut lvm_seen = dev(
         "lvm",
         "LVM Volume",
@@ -1148,27 +1148,6 @@ fn system_mounts_deduplicate_gio_drives_and_attach_usage_bars_across_all_mounted
     );
     let sys_names: Vec<&str> = groups[0].iter().map(|s| s.name.as_str()).collect();
     assert_eq!(sys_names, vec!["Root", "boot", "data"]);
-    assert!(groups[0].iter().all(|s| {
-        s.system_mount && s.release.is_none() && s.has_properties && !s.can_format && !s.can_mount
-    }));
-    let root_menu = super::DeviceMenuInfo {
-        id: groups[0][0].id.clone(),
-        root: groups[0][0].root.clone(),
-        lock: groups[0][0].lock,
-        release: groups[0][0].release,
-        can_mount: groups[0][0].can_mount,
-        can_format: groups[0][0].can_format,
-        can_label: groups[0][0].has_properties && groups[0][0].label_id.is_some(),
-        can_hide: true,
-        has_properties: groups[0][0].has_properties,
-        network: groups[0][0].network,
-        can_disconnect: groups[0][0].can_disconnect,
-        pending: false,
-    };
-    assert_eq!(
-        device_rows(&root_menu, false),
-        vec![vec![OPEN_IN_TAB], vec![SET_LABEL, HIDE_DRIVE, PROPERTIES]]
-    );
 
     // Stale probe completing for an inactive/unmounted path must not resurrect usage in cache.
     super::usage::clear_for_test();
@@ -1228,7 +1207,6 @@ fn system_mounts_deduplicate_gio_drives_and_attach_usage_bars_across_all_mounted
             };
             assert_eq!(names(&host), vec!["USB Drive"]);
 
-            // Record disk usage for both Root and the external USB drive.
             super::usage::record_for_test(std::path::Path::new("/"), 85_000, 100_000);
             super::usage::record_for_test(std::path::Path::new("/media/usb"), 40_000, 100_000);
             act(&mut host, |a, tx| {
@@ -1259,8 +1237,22 @@ fn system_mounts_deduplicate_gio_drives_and_attach_usage_bars_across_all_mounted
             );
             assert!(usb_row.description.contains("free of"));
             assert!(usb_row.divider_before);
+            assert!(shown[0].release.is_none() && usb_row.release.is_some());
+            let menu = |id: &str| {
+                let info = host.app().sidebar.devices.menu_info(id).expect("menu");
+                device_rows(&info, false)
+            };
+            assert_eq!(
+                menu(&shown[0].id),
+                vec![vec![OPEN_IN_TAB], vec![SET_LABEL, HIDE_DRIVE, PROPERTIES]]
+            );
+            assert!(
+                !menu(&usb_row.id)
+                    .iter()
+                    .flatten()
+                    .any(|row| *row == HIDE_DRIVE)
+            );
 
-            // Hiding `/boot` removes it from Devices while keeping it available in Settings chips.
             let boot_id = shown
                 .iter()
                 .find(|d| d.label == "boot")
@@ -1281,14 +1273,12 @@ fn system_mounts_deduplicate_gio_drives_and_attach_usage_bars_across_all_mounted
                     .any(|e| e.key == "/boot")
             );
 
-            // Clearing the hidden entry restores `/boot` live.
             act(&mut host, |a, tx| {
                 shell::saved(a).change(|s| s.sidebar_hidden_system_mounts.clear());
                 crate::sidebar::sync_preferences(a, tx);
             });
             assert!(names(&host).iter().any(|n| n == "boot"));
 
-            // Turning the preference back off hides system mounts while keeping the USB drive's usage bar.
             act(&mut host, |a, tx| {
                 shell::saved(a).change(|s| s.sidebar_show_system_mounts = false);
                 crate::sidebar::sync_preferences(a, tx);
