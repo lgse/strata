@@ -230,7 +230,12 @@ fn item_with_thumb(
     };
     let (color, glyph) = path_customization(preferences, &found.path);
     let path = id(found);
-    let built = PaletteItem::new(path.clone(), found.name.clone(), path)
+    // A remote hit's path line reads as the location bar does, not percent-encoded.
+    let detail = match is_uri_path(&found.path) {
+        true => found.location().display_path(),
+        false => path.clone(),
+    };
+    let built = PaletteItem::new(path, found.name.clone(), detail)
         .icon(icon)
         .icon_key(icon_key)
         .symlink(found.kind.is_symbolic_link())

@@ -588,3 +588,15 @@ fn mode_lists_local_roots_with_the_gvfs_note() {
     let idle = mode.idle.expect("idle");
     assert_eq!(idle.first, tr("Type to search Home and mounted drives"));
 }
+
+#[test]
+fn remote_result_row_shows_the_path_as_the_location_bar_does_and_keeps_its_uri_as_id() {
+    let uri = "smb://alice:secret@nas/Shared/caf%C3%A9/men%C3%BC.txt";
+    let found = strata_fs::services::SearchItem::for_test(uri.into(), false);
+    let row = super::search::item(&found, &strata_desktop::settings::Preferences::default());
+    assert_eq!(row.detail, "smb://nas/Shared/café/menü.txt");
+    assert_eq!(
+        row.id, uri,
+        "activation looks the hit up by its encoded URI"
+    );
+}
