@@ -293,7 +293,6 @@ pub struct SearchCoverage {
     pub depth_limit: bool,
     pub time_limit: bool,
     pub unreadable: bool,
-    /// The remote root could not be enumerated.
     pub remote_unavailable: bool,
 }
 

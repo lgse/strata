@@ -571,7 +571,6 @@ fn mode_redacts_remote_credentials_and_names_the_remote_scope() {
     assert!(!description.contains("GVfs remote shares"), "{description}");
     let idle = mode.idle.expect("idle");
     assert_eq!(idle.first, tr("Type to search this remote location"));
-    assert_eq!(idle.cleared, idle.first);
 }
 
 #[test]

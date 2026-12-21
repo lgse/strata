@@ -735,7 +735,6 @@ impl<'a> Walk<'a> {
     }
 }
 
-/// Streams `pending_items` into `index` every 256 items or `PUBLISH_INTERVAL`.
 pub(super) fn publish_pending(
     index: &SharedIndex,
     pending_items: &mut Vec<SearchItem>,

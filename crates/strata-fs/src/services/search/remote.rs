@@ -60,13 +60,11 @@ struct RootRun {
     cancellable: gio::Cancellable,
     /// The watcher cancelled because the mount went quiet.
     stalled: AtomicBool,
-    /// The listing in progress, if any.
     current: Mutex<Option<ProgressTracker>>,
 }
 
 enum DirOutcome {
     Done,
-    /// The root failed; stop walking it.
     RootFailed,
     Halt(Halt),
 }
