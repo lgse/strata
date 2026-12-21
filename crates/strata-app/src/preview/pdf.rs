@@ -98,6 +98,11 @@ impl PdfViewer {
         self.id
     }
 
+    #[cfg(test)]
+    pub(super) fn rendering(&self) -> bool {
+        self.busy.is_some()
+    }
+
     pub(super) fn stop(&mut self) {
         self.busy = None;
         self.text_index = TextIndexState::Idle;

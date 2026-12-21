@@ -68,6 +68,11 @@ impl Sharpen {
         })
     }
 
+    #[cfg(test)]
+    pub(super) fn rendering(&self) -> bool {
+        self.busy.is_some()
+    }
+
     /// Back at the fitted zoom: a render still waiting for the zoom to settle is not needed.
     pub(super) fn unwant(&mut self) {
         self.wanted = None;

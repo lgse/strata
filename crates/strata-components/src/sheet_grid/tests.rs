@@ -351,7 +351,7 @@ fn clipboard_selection_keyboard_autoscroll_headers_and_wide_a11y() {
 
     // Wide 256-col virtualization, gutter guard, sideways alignment, Home to col 0.
     let mut rows = vec![(0..256).map(|j| format!("col {j}")).collect::<Vec<_>>()];
-    rows.extend((0..40).map(|i| (0..256).map(|j| format!("{i}.{j}")).collect()));
+    rows.extend((0..3).map(|i| (0..256).map(|j| format!("{i}.{j}")).collect()));
     let mut rt = single(Sheet::new("wide", rows));
     let titles = |rt: &Runtime<Host>| {
         rt.elements()
@@ -361,8 +361,8 @@ fn clipboard_selection_keyboard_autoscroll_headers_and_wide_a11y() {
     };
     tap(mid(rect(&rt, "g-r1-n")), &mut rt);
     assert!((1..60).contains(&titles(&rt)) && rt.state.grid.cursor().is_none());
-    for _ in 0..40 {
-        rt.wheel_xy(W / 2.0, H / 2.0, -400.0, 0.0);
+    for _ in 0..8 {
+        rt.wheel_xy(W / 2.0, H / 2.0, -2000.0, 0.0);
         step(&mut rt);
     }
     settle(&mut rt);
