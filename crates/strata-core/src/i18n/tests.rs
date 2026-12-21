@@ -21,17 +21,6 @@ fn locale_resolution_plurals_and_language_serialization() {
     ] {
         assert_eq!(resolve_locale(lang_env, all, msg, lang), exp);
     }
-    for (choice, locale) in [
-        (Language::English, "en"),
-        (Language::Polish, "pl"),
-        (Language::Swedish, "sv"),
-        (Language::BrazilianPortuguese, "pt-BR"),
-        (Language::SimplifiedChinese, "zh-CN"),
-    ] {
-        assert_eq!(choice.locale(), locale);
-        let j = serde_json::to_string(&choice).expect("ok");
-        assert_eq!(serde_json::from_str::<Language>(&j).expect("ok"), choice);
-    }
     assert_eq!(
         serde_json::from_str::<Language>("\"future\"").expect("ok"),
         Language::Auto

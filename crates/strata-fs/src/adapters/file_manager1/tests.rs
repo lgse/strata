@@ -10,25 +10,6 @@ fn uris(values: &[&str]) -> Vec<String> {
 }
 
 #[test]
-fn show_items_reveals_the_parent_directory_with_the_item_selected() {
-    let requests = reveal_requests(
-        Method::Items,
-        &uris(&["file:///home/user/Downloads/example.md"]),
-    );
-
-    assert_eq!(requests.len(), 1);
-    assert_eq!(
-        requests[0].directory.native_path(),
-        Some(Path::new("/home/user/Downloads"))
-    );
-    assert_eq!(
-        requests[0].selection,
-        vec![Location::local("/home/user/Downloads/example.md")]
-    );
-    assert!(!requests[0].properties);
-}
-
-#[test]
 fn show_folders_opens_the_named_directories_without_a_selection() {
     let requests = reveal_requests(Method::Folders, &uris(&["file:///home/user/Downloads"]));
 

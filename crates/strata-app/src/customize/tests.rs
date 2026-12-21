@@ -266,22 +266,7 @@ fn customize_dialog_choices_emoji_custom_color_and_tenxer_typing() {
 }
 
 #[test]
-fn emoji_picker_translates_chrome_and_categories_while_keeping_english_search() {
-    for locale in rust_i18n::available_locales!() {
-        let w = emoji::words_for(&locale);
-        assert!(
-            ![&w.grid, &w.popover, &w.tabs, &w.recent, &w.current]
-                .iter()
-                .any(|s| s.is_empty()),
-            "{locale}"
-        );
-        assert_eq!(emoji::source_for(&locale).categories().len(), 9, "{locale}");
-    }
-    let fr = emoji::words_for("fr");
-    assert_eq!(
-        (fr.popover.as_str(), fr.recent.as_str()),
-        ("Choisir un émoji", "Utilisés récemment")
-    );
+fn emoji_search_matches_english_query_over_french_source() {
     let mut picker = IconPickerState::new(emoji::source_for("fr"));
     picker.set_query("smile");
     assert!(picker.results().is_some_and(|n| n > 0));

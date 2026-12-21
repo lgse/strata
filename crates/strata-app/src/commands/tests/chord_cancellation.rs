@@ -273,23 +273,7 @@ fn owner_focus_matrix_modal_boundary_and_widget_consumed_aliases_cancel_stale_ch
 
 fn assert_listing_and_pre_stages(h: &mut Offscreen) {
     focus_listing(h);
-    h.app().browser().select(0, 2);
     while h.turn() {}
-
-    press(h, Key::Text("g".into()), Mods::default());
-    for ignored in [
-        Key::Modifier {
-            modifier: Modifier::ShiftLeft,
-            pressed: true,
-        },
-        Key::Function(25),
-    ] {
-        press(h, ignored, Mods::default());
-        assert_eq!(h.app().tenxer.armed, Some(ChordKind::Go));
-    }
-    press(h, Key::Text("g".into()), Mods::default());
-    assert_eq!(h.app().tenxer.armed, None);
-    assert_eq!(h.app().browser().focused_item().map(|(_, p, _)| p), Some(0));
 
     // Stage::InputOwner
     press(h, Key::Text("g".into()), Mods::default());

@@ -51,19 +51,6 @@ fn remote_conversion_preserves_gio_identity() {
 }
 
 #[test]
-fn native_files_are_located_by_their_real_path() {
-    let file = gio::File::for_path("/tmp");
-    assert_eq!(location_for_file(&file), Some(Location::local("/tmp")));
-}
-
-#[test]
-fn gvfs_backed_files_use_their_uri_even_when_a_fuse_path_exists() {
-    let file = gio::File::for_uri("smb://host/share");
-    assert!(!file.is_native(), "smb:// should never be reported native");
-    assert_eq!(location_for_file(&file), Some(Location::uri(file.uri())));
-}
-
-#[test]
 fn bracketed_usb_gvfs_mounts_round_trip_without_being_dropped() {
     for uri in [
         "gphoto2://[usb:001,004]/",

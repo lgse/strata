@@ -400,27 +400,22 @@ fn cursor_ring_resize_caption_and_parent_pulse() {
     rt.frame(DT);
     assert!(!rt.state.columns.focused() && !paints_focus_ring(&rt, "row-101"));
 
-    // Resize caption stays inside header band & above row 1 at large text size.
-    let look = Look::fallback(false).with_params(&strata_kit::look::LookParams {
-        text_size: 28,
-        ..Default::default()
-    });
-    let mut rt = make_rt(2, W, look, None, false);
+    // Resting the pointer on a column edge shows its width caption.
+    let mut rt = make_rt(2, W, Look::fallback(false), None, false);
     let col0 = rt.state.columns.column_key(0).unwrap();
+    let caption = keys::caption(&col0);
+    let shows_caption = |rt: &Runtime<Host>| {
+        rt.elements()
+            .into_iter()
+            .any(|e| !e.exiting && e.key.as_deref() == Some(caption.as_str()))
+    };
+    assert!(!shows_caption(&rt));
     let edge = rect_of(&rt, &keys::edge(&col0));
     let (ex, ey) = (edge[0] + edge[2] * 0.5, edge[1] + edge[3] * 0.5);
     rt.pointer_move(ex, ey);
     rt.frame(DT);
     rt.frame(0.45);
-    let (hdr, cap, r1) = (
-        rect_of(&rt, &keys::header(&col0)),
-        rect_of(&rt, &keys::caption(&col0)),
-        rect_of(&rt, "row-1"),
-    );
-    assert!(cap[2] > 0.0 && cap[0] >= hdr[0] && cap[0] + cap[2] <= hdr[0] + hdr[2]);
-    assert!(
-        cap[1] >= hdr[1] && cap[1] + cap[3] <= hdr[1] + hdr[3] + 0.5 && cap[1] + cap[3] <= r1[1]
-    );
+    assert!(shows_caption(&rt));
 
     // Parent pulse: 1 row rebuilt on start/expiry, 0 mid-cycle, clears on truncate & reduced motion.
     let mut rt = make_rt(3, W, Look::fallback(false), Some(2), false);

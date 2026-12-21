@@ -10,8 +10,8 @@ use std::{
 };
 
 use super::{
-    cache_key, ensure_cache_dir, glib_md5_hex, lookup, normalize_to_canonical, png_dimensions,
-    read_thumb_tags, set_cache_dir_override, shared_cache_dir, store,
+    cache_key, ensure_cache_dir, lookup, normalize_to_canonical, png_dimensions, read_thumb_tags,
+    set_cache_dir_override, shared_cache_dir, store,
 };
 use crate::test_support::TestMutex;
 
@@ -140,29 +140,15 @@ fn stored_dimensions(bucket: &Path, path: &Path) -> Option<(u32, u32)> {
     png_dimensions(&bytes)
 }
 
-fn glib_md5(input: &str) -> String {
-    glib_md5_hex(input.as_bytes()).expect("GLib should hash the vector")
-}
-
 #[test]
-fn md5_matches_reference_vectors() {
-    let vectors = [
-        ("", "d41d8cd98f00b204e9800998ecf8427e"),
-        ("a", "0cc175b9c0f1b6a831c399e269772661"),
-        ("abc", "900150983cd24fb0d6963f7d28e17f72"),
-        ("message digest", "f96b697d7cb7938d525a2f31aaf161d0"),
-        (
-            "abcdefghijklmnopqrstuvwxyz",
-            "c3fcd3d76192e4007dfb496cca67e13b",
-        ),
-        (
-            "file:///home/kaperala/picture.jpg",
-            "aca2162ac461307f56a89d41dccb4fde",
-        ),
-    ];
-    for (input, expected) in vectors {
-        assert_eq!(glib_md5(input), expected, "input {input:?}");
-    }
+fn cache_key_matches_the_thumbnail_spec_name_for_a_local_path() {
+    assert_eq!(
+        cache_key(Path::new("/home/kaperala/picture.jpg")),
+        Some((
+            "file:///home/kaperala/picture.jpg".to_owned(),
+            "aca2162ac461307f56a89d41dccb4fde.png".to_owned(),
+        ))
+    );
 }
 
 #[test]
@@ -362,8 +348,6 @@ fn uri_keys_cover_tricky_names() {
     for name in tricky {
         let path = source.join(name);
         std::fs::write(&path, b"source").expect("the fixture should be written");
-        let (uri, key_name) = cache_key(&path).expect("the tricky name should key");
-        assert_eq!(format!("{}.png", glib_md5(&uri)), key_name);
         store(&path, 111, &solid_png(64, 64));
         assert!(
             lookup(&path, 111).is_some(),

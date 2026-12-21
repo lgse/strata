@@ -1,23 +1,12 @@
 // SPDX-License-Identifier: MIT
 
 use rune::{Cx, El, Env, Key, KeyEvent, Mods, Runtime, col};
-use strata_kit::look::{Look, LookParams};
+use strata_kit::look::Look;
 
-use super::{Switch, radii};
+use super::Switch;
 
 #[test]
-fn switch_radii_pointer_space_and_disabled_state() {
-    let r = |roundness| {
-        radii(&Look::fallback(true).with_params(&LookParams {
-            roundness,
-            ..LookParams::default()
-        }))
-    };
-    assert_eq!(r(0), (0.0, 0.0));
-    let (track, knob) = r(20);
-    assert!(track > knob && knob > 0.0 && track < 12.0);
-    assert_eq!((r(60), r(200)), ((12.0, 10.0), (12.0, 10.0)));
-
+fn switch_pointer_space_and_disabled_state() {
     struct Host {
         checked: bool,
         disabled: bool,

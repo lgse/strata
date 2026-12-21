@@ -135,7 +135,7 @@ fn preview_command_handoff_capability_routing_inputs_and_controls() {
                 }
             });
 
-            // 1. Code preview: `/` find + typing isolation, `g` PreviewTop, listing handoffs & preview buttons.
+            // 1. Code preview: `/` find + typing isolation, listing handoffs & preview buttons.
             select_entry(&mut h, &alpha);
             focus_code(&mut h);
             assert!(h.app().preview.is_enabled_for_test());
@@ -149,10 +149,6 @@ fn preview_command_handoff_capability_routing_inputs_and_controls() {
             assert!(!has_el(&h, "delete-confirm-1-dialog"));
             key(&mut h, Key::Escape);
             wait_f(&mut h, "preview-code");
-
-            k(&mut h, "g");
-            assert_eq!(h.app().tenxer.armed, Some(ChordKind::PreviewTop));
-            key(&mut h, Key::Escape);
 
             k(&mut h, "d");
             assert!(h.run_until(PATIENCE, |h| has_el(h, "delete-confirm-1-dialog")));

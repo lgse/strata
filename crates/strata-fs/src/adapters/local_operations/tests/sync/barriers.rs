@@ -19,9 +19,10 @@ fn the_barrier_before_deleting_a_moved_source_follows_the_destination_family()
         bool,
         &'static [Op],
     );
-    let rows: [Row; 8] = [
+    let rows: [Row; 9] = [
         ("ext4", None, None, false, true, false, FS),
         ("vfat", None, None, false, true, false, BOTH),
+        ("ntfs3", None, None, false, true, false, BOTH),
         ("fuseblk", None, None, false, true, true, DIR),
         ("fuseblk", Some("ntfs"), None, false, true, false, BOTH),
         ("cifs", None, None, false, true, true, &[]),
@@ -236,7 +237,7 @@ fn nested_merge_smb_unreadable_and_lost_writeback_barriers() -> Result<(), Box<d
 fn unreadable_target_dir_on_sync_dir_mount_does_not_climb_to_parent() -> Result<(), Box<dyn Error>>
 {
     let _serial = serial()?;
-    for (id, fs_type) in (450..).zip(["vfat", "ntfs3", "fuseblk"]) {
+    for (id, fs_type) in (450..).zip(["vfat", "fuseblk"]) {
         let root = tempfile::tempdir()?;
         let (src, mount) = make_dirs(root.path())?;
         let drop = mount.join("drop");

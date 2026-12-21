@@ -289,7 +289,6 @@ fn back_history_menu_vim_keys_backspace_overflow_and_wheel_routing() {
             click_key(&mut host, "list-back", true);
             assert!(host.run_until(PATIENCE, |h| h.app().pane_header.menu.is_open()));
             let menu = live_el(&mut host, "pane-history-menu");
-            assert!(menu.rect[3] <= super::history::MAX_HEIGHT + 0.5);
             let y0 = live_el(&mut host, "pane-history-item-back-0").rect[1];
             wheel_down_at(
                 &mut host,

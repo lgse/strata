@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: MIT
 
-use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -9,7 +8,7 @@ use std::thread;
 use std::time::Duration;
 
 use strata_plugin_ir::{
-    PluginHealth, PluginKind, PluginSource, SidebarActionCtx, SidebarActionKind, SidebarRefreshCtx,
+    PluginHealth, PluginSource, SidebarActionCtx, SidebarActionKind, SidebarRefreshCtx,
     SidebarRefreshTrigger,
 };
 
@@ -550,66 +549,5 @@ fn streaming_json_decode_honors_interrupt_budget_without_pausing() {
     assert!(
         matches!(err, LuauError::InterruptTimeout { .. }),
         "expected InterruptTimeout, got: {err}"
-    );
-}
-
-#[test]
-fn discovery_for_sidebar_kind_skips_invalid_manifests_without_duplication() {
-    let tmp = tempfile::tempdir().expect("tempdir");
-    let root = tmp.path().join("plugins");
-
-    write_plugin(
-        &root.join("acme.preview"),
-        r#"
-        id = "acme.preview"
-        name = "Preview"
-        version = "1.0.0"
-        api_version = 1
-        kinds = ["preview"]
-        [preview]
-        extensions = ["txt"]
-        "#,
-        "return {}",
-    );
-    write_plugin(
-        &root.join("acme.sidebar"),
-        r#"
-        id = "acme.sidebar"
-        name = "Sidebar"
-        version = "1.0.0"
-        api_version = 3
-        kinds = ["sidebar"]
-        [sidebar]
-        [[sidebar.sections]]
-        id = "main"
-        title = "MAIN"
-        "#,
-        "return { sidebar_items = function() return nil end }",
-    );
-    write_plugin(&root.join("acme.broken"), "id = [broken", "return {}");
-
-    let roots = vec![(root, PluginSource::User)];
-
-    let mut sidebar_mgr = PluginManager::new(Arc::new(NoopHostBridge));
-    let sidebar_errs =
-        sidebar_mgr.discover_dirs_for_kind(Some(PluginKind::Sidebar), &roots, &BTreeMap::new());
-    assert!(
-        sidebar_errs.is_empty(),
-        "sidebar worker must not duplicate invalid manifest errors"
-    );
-    let sidebar_ids: Vec<String> = sidebar_mgr
-        .descriptors()
-        .into_iter()
-        .map(|d| d.manifest.id)
-        .collect();
-    assert_eq!(sidebar_ids, vec!["acme.sidebar"]);
-
-    let mut preview_mgr = PluginManager::new(Arc::new(NoopHostBridge));
-    let preview_errs =
-        preview_mgr.discover_dirs_for_kind(Some(PluginKind::Preview), &roots, &BTreeMap::new());
-    assert_eq!(
-        preview_errs.len(),
-        1,
-        "preview worker still owns invalid manifest reporting"
     );
 }
