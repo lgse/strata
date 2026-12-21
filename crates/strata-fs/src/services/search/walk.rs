@@ -762,7 +762,8 @@ pub(super) fn build_index(
     let (uri_roots, native_roots): (Vec<_>, Vec<_>) =
         roots.into_iter().partition(|root| is_uri_path(root));
     if !uri_roots.is_empty() {
-        remote::walk_remote(index, uri_roots, show_hidden, budget, exclusions.clone());
+        let walk = remote::RemoteWalk::new(index, show_hidden, budget, exclusions.clone());
+        remote::walk_remote(walk, uri_roots);
     }
     if native_roots.is_empty() {
         return;

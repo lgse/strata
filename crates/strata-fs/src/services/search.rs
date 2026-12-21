@@ -194,7 +194,6 @@ impl SearchItem {
     pub(super) fn from_remote(
         path: PathBuf,
         display: &str,
-        is_directory: bool,
         kind: EntryKind,
         mode: MetadataValue<u32>,
     ) -> Self {
@@ -207,7 +206,7 @@ impl SearchItem {
         Self {
             path,
             name,
-            is_directory,
+            is_directory: kind == EntryKind::Directory,
             kind,
             mode,
             search_path,

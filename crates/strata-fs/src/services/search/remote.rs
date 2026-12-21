@@ -30,14 +30,7 @@ const LIST_ATTRIBUTES: &str = "standard::name,standard::type,standard::is-hidden
 /// Bounds an unresponsive mount even when the time budget is unlimited.
 const STALL_TIMEOUT: Duration = Duration::from_secs(30);
 
-pub(super) fn walk_remote(
-    index: &SharedIndex,
-    roots: Vec<PathBuf>,
-    show_hidden: bool,
-    budget: TraversalBudget,
-    exclusions: SearchExclusions,
-) {
-    let mut walk = RemoteWalk::new(index, show_hidden, budget, exclusions);
+pub(super) fn walk_remote(mut walk: RemoteWalk<'_>, roots: Vec<PathBuf>) {
     for root in super::unique_roots(roots) {
         match walk.walk_root(root) {
             Ok(()) => {}
@@ -60,7 +53,92 @@ struct RootRun {
     cancellable: gio::Cancellable,
     /// The watcher cancelled because the mount went quiet.
     stalled: AtomicBool,
+    finished: AtomicBool,
     current: Mutex<Option<ProgressTracker>>,
+}
+
+impl RootRun {
+    fn new() -> Self {
+        Self {
+            cancellable: gio::Cancellable::new(),
+            stalled: AtomicBool::new(false),
+            finished: AtomicBool::new(false),
+            current: Mutex::new(None),
+        }
+    }
+
+    fn track(&self, listing: Option<ProgressTracker>) {
+        *self
+            .current
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = listing;
+    }
+
+    fn stalled_listing(&self) -> bool {
+        let stall_ms = u64::try_from(STALL_TIMEOUT.as_millis()).unwrap_or(u64::MAX);
+        self.current
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_ref()
+            .is_some_and(|tracker| tracker.quiet_ms() >= stall_ms)
+    }
+
+    /// Cancels the root's GIO calls once the index drops the walk, the time budget ends, or a
+    /// listing stalls.
+    fn watch(&self, index: &SharedIndex, walk_start: Instant, time_budget: Duration) {
+        loop {
+            std::thread::sleep(REMOTE_POLL_INTERVAL);
+            if self.finished.load(Ordering::Acquire) {
+                return;
+            }
+            if index.indexing_cancelled() || walk_start.elapsed() >= time_budget {
+                break;
+            }
+            if self.stalled_listing() {
+                self.stalled.store(true, Ordering::Release);
+                break;
+            }
+        }
+        self.cancellable.cancel();
+    }
+}
+
+struct Root<'r> {
+    run: &'r RootRun,
+    admitted: &'r mount_lanes::Admitted,
+    overrides: &'r ignore::overrides::Override,
+}
+
+struct Listing<'r> {
+    task: &'r RemoteTask,
+    root: &'r Root<'r>,
+    tracker: ProgressTracker,
+    enumerator: gio::FileEnumerator,
+}
+
+impl<'r> Listing<'r> {
+    fn open(task: &'r RemoteTask, root: &'r Root<'r>, tracker: ProgressTracker) -> Option<Self> {
+        // As the local walker: a link is listed, never entered, so a loop cannot refill the index.
+        let enumerator = gio::File::for_uri(&task.path.to_string_lossy())
+            .enumerate_children(
+                LIST_ATTRIBUTES,
+                gio::FileQueryInfoFlags::NOFOLLOW_SYMLINKS,
+                Some(&root.run.cancellable),
+            )
+            .ok()?;
+        let listing = Self {
+            task,
+            root,
+            tracker,
+            enumerator,
+        };
+        listing.beat();
+        Some(listing)
+    }
+
+    fn beat(&self) {
+        self.tracker.beat(self.root.admitted.progress());
+    }
 }
 
 enum DirOutcome {
@@ -69,7 +147,20 @@ enum DirOutcome {
     Halt(Halt),
 }
 
-struct RemoteWalk<'a> {
+struct Found {
+    path: PathBuf,
+    name: String,
+    kind: EntryKind,
+    mode: MetadataValue<u32>,
+}
+
+impl Found {
+    fn is_directory(&self) -> bool {
+        self.kind == EntryKind::Directory
+    }
+}
+
+pub(super) struct RemoteWalk<'a> {
     index: &'a SharedIndex,
     show_hidden: bool,
     budget: TraversalBudget,
@@ -83,7 +174,7 @@ struct RemoteWalk<'a> {
 }
 
 impl<'a> RemoteWalk<'a> {
-    fn new(
+    pub(super) fn new(
         index: &'a SharedIndex,
         show_hidden: bool,
         budget: TraversalBudget,
@@ -112,16 +203,11 @@ impl<'a> RemoteWalk<'a> {
         if self.exclusions.is_excluded(&root, &name, true) {
             return Ok(());
         }
-        let uri = root.to_string_lossy().into_owned();
-        let admitted = match mount_lanes::admit_remote(
-            mount_lanes::authority(&uri),
-            mount_lanes::Class::Interactive,
-        ) {
-            Ok(admitted) => admitted,
-            Err(_) => {
-                self.coverage.remote_unavailable = true;
-                return Ok(());
-            }
+        let authority = mount_lanes::authority(&root.to_string_lossy());
+        let Ok(admitted) = mount_lanes::admit_remote(authority, mount_lanes::Class::Interactive)
+        else {
+            self.coverage.remote_unavailable = true;
+            return Ok(());
         };
         let overrides = self.index.walk_overrides(&root);
         let mut queue = VecDeque::from([RemoteTask {
@@ -129,70 +215,41 @@ impl<'a> RemoteWalk<'a> {
             display: String::new(),
             depth: 0,
         }]);
-        let run = RootRun {
-            cancellable: gio::Cancellable::new(),
-            stalled: AtomicBool::new(false),
-            current: Mutex::new(None),
+        let run = RootRun::new();
+        let listed = Root {
+            run: &run,
+            admitted: &admitted,
+            overrides: &overrides,
         };
-        let finished = AtomicBool::new(false);
-        let index = self.index;
-        let walk_start = self.walk_start;
-        let time_budget = self.budget.time_budget;
-        let stall_ms = u64::try_from(STALL_TIMEOUT.as_millis()).unwrap_or(u64::MAX);
-
+        let (index, walk_start, time_budget) =
+            (self.index, self.walk_start, self.budget.time_budget);
         std::thread::scope(|scope| {
-            scope.spawn(|| {
-                loop {
-                    std::thread::sleep(REMOTE_POLL_INTERVAL);
-                    if finished.load(Ordering::Acquire) {
-                        break;
-                    }
-                    if index.indexing_cancelled() || walk_start.elapsed() >= time_budget {
-                        run.cancellable.cancel();
-                        break;
-                    }
-                    let tracker = run
-                        .current
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .clone();
-                    if tracker.is_some_and(|tracker| tracker.quiet_ms() >= stall_ms) {
-                        run.stalled.store(true, Ordering::Release);
-                        run.cancellable.cancel();
-                        break;
-                    }
-                }
-            });
-            let result = self.drain_root(&mut queue, &run, &overrides, &admitted);
-            finished.store(true, Ordering::Release);
+            scope.spawn(|| run.watch(index, walk_start, time_budget));
+            let result = self.drain_root(&listed, &mut queue);
+            run.finished.store(true, Ordering::Release);
             result
         })
     }
 
+    fn check_budget(&mut self) -> Result<(), Halt> {
+        if self.index.indexing_cancelled() {
+            return Err(Halt::Cancelled);
+        }
+        if self.walk_start.elapsed() >= self.budget.time_budget {
+            self.coverage.time_limit = true;
+            return Err(Halt::Limit);
+        }
+        Ok(())
+    }
+
     fn drain_root(
         &mut self,
+        root: &Root<'_>,
         queue: &mut VecDeque<RemoteTask>,
-        run: &RootRun,
-        overrides: &ignore::overrides::Override,
-        admitted: &mount_lanes::Admitted,
     ) -> Result<(), Halt> {
         while let Some(task) = queue.pop_front() {
-            if self.index.indexing_cancelled() {
-                return Err(Halt::Cancelled);
-            }
-            if self.walk_start.elapsed() >= self.budget.time_budget {
-                self.coverage.time_limit = true;
-                return Err(Halt::Limit);
-            }
-            let tracker = ProgressTracker::new();
-            *run.current
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(tracker.clone());
-            let outcome = self.visit(&task, run, &tracker, overrides, admitted, queue);
-            *run.current
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
-            match outcome {
+            self.check_budget()?;
+            match self.visit(&task, root, queue) {
                 DirOutcome::Done => {}
                 DirOutcome::RootFailed => return Ok(()),
                 DirOutcome::Halt(halt) => return Err(halt),
@@ -204,108 +261,115 @@ impl<'a> RemoteWalk<'a> {
     fn visit(
         &mut self,
         task: &RemoteTask,
-        run: &RootRun,
-        tracker: &ProgressTracker,
-        overrides: &ignore::overrides::Override,
-        admitted: &mount_lanes::Admitted,
+        root: &Root<'_>,
         queue: &mut VecDeque<RemoteTask>,
     ) -> DirOutcome {
-        let progress = admitted.progress();
-        let file = gio::File::for_uri(&task.path.to_string_lossy());
-        // As the local walker: a link is listed, never entered, so a loop cannot refill the index.
-        let enumerator = match file.enumerate_children(
-            LIST_ATTRIBUTES,
-            gio::FileQueryInfoFlags::NOFOLLOW_SYMLINKS,
-            Some(&run.cancellable),
-        ) {
-            Ok(enumerator) => {
-                tracker.beat(progress);
-                enumerator
-            }
-            Err(_) => return self.failure(task.depth, run),
+        let tracker = ProgressTracker::new();
+        root.run.track(Some(tracker.clone()));
+        let outcome = match Listing::open(task, root, tracker) {
+            Some(listing) => self.list(&listing, queue),
+            None => self.failure(task.depth, root.run),
         };
-        let outcome = loop {
-            if self.index.indexing_cancelled() {
-                break DirOutcome::Halt(Halt::Cancelled);
-            }
-            if self.walk_start.elapsed() >= self.budget.time_budget {
-                self.coverage.time_limit = true;
-                break DirOutcome::Halt(Halt::Limit);
-            }
-            match enumerator.next_file(Some(&run.cancellable)) {
-                Ok(None) => break DirOutcome::Done,
-                Ok(Some(info)) => {
-                    tracker.beat(progress);
-                    if let Err(halt) = self.process(task, &info, &enumerator, overrides, queue) {
-                        break DirOutcome::Halt(halt);
-                    }
-                }
-                Err(_) => break self.failure(task.depth, run),
-            }
-        };
-        tracker.beat(progress);
-        // Close through the shared cancellable so the watcher can unblock a hung mount.
-        let _ = enumerator.close(Some(&run.cancellable));
+        root.run.track(None);
         outcome
+    }
+
+    fn list(&mut self, listing: &Listing<'_>, queue: &mut VecDeque<RemoteTask>) -> DirOutcome {
+        let outcome = loop {
+            if let Some(outcome) = self.step(listing, queue) {
+                break outcome;
+            }
+        };
+        listing.beat();
+        // Close through the shared cancellable so the watcher can unblock a hung mount.
+        let _ = listing
+            .enumerator
+            .close(Some(&listing.root.run.cancellable));
+        outcome
+    }
+
+    /// Reads the listing's next entry; `Some` once the listing is over.
+    fn step(
+        &mut self,
+        listing: &Listing<'_>,
+        queue: &mut VecDeque<RemoteTask>,
+    ) -> Option<DirOutcome> {
+        if let Err(halt) = self.check_budget() {
+            return Some(DirOutcome::Halt(halt));
+        }
+        let run = listing.root.run;
+        match listing.enumerator.next_file(Some(&run.cancellable)) {
+            Ok(None) => Some(DirOutcome::Done),
+            Ok(Some(info)) => {
+                listing.beat();
+                self.process(listing, &info, queue)
+                    .err()
+                    .map(DirOutcome::Halt)
+            }
+            Err(_) => Some(self.failure(listing.task.depth, run)),
+        }
     }
 
     /// Records a failed GIO call and how the walk continues.
     fn failure(&mut self, depth: usize, run: &RootRun) -> DirOutcome {
-        if self.index.indexing_cancelled() {
-            return DirOutcome::Halt(Halt::Cancelled);
-        }
-        if self.walk_start.elapsed() >= self.budget.time_budget {
-            self.coverage.time_limit = true;
-            return DirOutcome::Halt(Halt::Limit);
-        }
-        if run.stalled.load(Ordering::Acquire) {
-            // A stalled mount keeps what was indexed; reopening the search retries.
-            if depth == 0 {
-                self.coverage.remote_unavailable = true;
-            } else {
-                self.coverage.unreadable = true;
-            }
-            return DirOutcome::Halt(Halt::Limit);
+        if let Err(halt) = self.check_budget() {
+            return DirOutcome::Halt(halt);
         }
         if depth == 0 {
             self.coverage.remote_unavailable = true;
-            DirOutcome::RootFailed
         } else {
             self.coverage.unreadable = true;
-            DirOutcome::Done
         }
+        match (run.stalled.load(Ordering::Acquire), depth) {
+            // A stalled mount keeps what was indexed; reopening the search retries.
+            (true, _) => DirOutcome::Halt(Halt::Limit),
+            (false, 0) => DirOutcome::RootFailed,
+            (false, _) => DirOutcome::Done,
+        }
+    }
+
+    /// The entry `info` describes, unless it is hidden, excluded, or past the depth limit.
+    fn found(&mut self, listing: &Listing<'_>, info: &gio::FileInfo) -> Option<Found> {
+        let name = info.name().to_string_lossy().into_owned();
+        let hidden = info_is_hidden(info) || name.starts_with('.');
+        if hidden && !self.show_hidden {
+            return None;
+        }
+        let kind = entry_kind(info.file_type());
+        let is_directory = kind == EntryKind::Directory;
+        let path = child_uri_path(&listing.enumerator.child(info));
+        let ignored = listing
+            .root
+            .overrides
+            .matched(&path, is_directory)
+            .is_ignore();
+        if ignored || self.exclusions.is_excluded(&path, &name, is_directory) {
+            return None;
+        }
+        if listing.task.depth >= self.budget.max_depth {
+            self.coverage.depth_limit = true;
+            return None;
+        }
+        Some(Found {
+            path,
+            name,
+            kind,
+            mode: file_mode(info, is_directory),
+        })
     }
 
     fn process(
         &mut self,
-        task: &RemoteTask,
+        listing: &Listing<'_>,
         info: &gio::FileInfo,
-        enumerator: &gio::FileEnumerator,
-        overrides: &ignore::overrides::Override,
         queue: &mut VecDeque<RemoteTask>,
     ) -> Result<(), Halt> {
-        let name = info.name();
-        let name = name.to_string_lossy();
-        if (info_is_hidden(info) || name.starts_with('.')) && !self.show_hidden {
+        let Some(found) = self.found(listing, info) else {
             return Ok(());
-        }
-        let file_type = info.file_type();
-        let is_directory = file_type == gio::FileType::Directory;
-        let child_path = child_uri_path(&enumerator.child(info));
-        if self
-            .exclusions
-            .is_excluded(&child_path, &name, is_directory)
-            || overrides.matched(&child_path, is_directory).is_ignore()
-        {
-            return Ok(());
-        }
-        if task.depth >= self.budget.max_depth {
-            self.coverage.depth_limit = true;
-            return Ok(());
-        }
+        };
         match admit_path(
             &mut self.indexed_paths,
-            &child_path,
+            &found.path,
             self.budget.max_entries,
         ) {
             PathAdmission::Duplicate => return Ok(()),
@@ -315,53 +379,40 @@ impl<'a> RemoteWalk<'a> {
             }
             PathAdmission::Unique => {}
         }
-        let kind = match file_type {
-            gio::FileType::Directory => EntryKind::Directory,
-            gio::FileType::Regular => EntryKind::File,
-            gio::FileType::SymbolicLink => EntryKind::SymbolicLink,
-            _ => EntryKind::Other,
+        let task = listing.task;
+        let display = match task.display.is_empty() {
+            true => found.name.clone(),
+            false => format!("{}/{}", task.display, found.name),
         };
-        let mode = if is_directory || !info.has_attribute("unix::mode") {
-            MetadataValue::Unknown
-        } else {
-            MetadataValue::Known(info.attribute_uint32("unix::mode"))
-        };
-        let display = if task.display.is_empty() {
-            name.to_string()
-        } else {
-            format!("{}/{}", task.display, name)
-        };
-        if is_directory {
-            let child = RemoteTask {
-                path: child_path.clone(),
-                display: display.clone(),
-                depth: task.depth + 1,
-            };
-            if queue.len() < self.budget.max_pending_directories {
-                queue.push_back(child);
-            } else {
-                self.coverage.directory_limit = true;
-            }
+        if found.is_directory() {
+            self.queue_folder(
+                queue,
+                RemoteTask {
+                    path: found.path.clone(),
+                    display: display.clone(),
+                    depth: task.depth + 1,
+                },
+            );
         }
         self.pending_items.push(SearchItem::from_remote(
-            child_path,
-            &display,
-            is_directory,
-            kind,
-            mode,
+            found.path, &display, found.kind, found.mode,
         ));
         self.indexed_entries += 1;
-        self.publish();
-        Ok(())
-    }
-
-    fn publish(&mut self) {
         publish_pending(
             self.index,
             &mut self.pending_items,
             self.coverage,
             &mut self.last_publish,
         );
+        Ok(())
+    }
+
+    fn queue_folder(&mut self, queue: &mut VecDeque<RemoteTask>, folder: RemoteTask) {
+        if queue.len() < self.budget.max_pending_directories {
+            queue.push_back(folder);
+        } else {
+            self.coverage.directory_limit = true;
+        }
     }
 
     fn finish(mut self) {
@@ -382,6 +433,22 @@ impl<'a> RemoteWalk<'a> {
             );
         }
         self.index.broadcast_change();
+    }
+}
+
+fn entry_kind(file_type: gio::FileType) -> EntryKind {
+    match file_type {
+        gio::FileType::Directory => EntryKind::Directory,
+        gio::FileType::Regular => EntryKind::File,
+        gio::FileType::SymbolicLink => EntryKind::SymbolicLink,
+        _ => EntryKind::Other,
+    }
+}
+
+fn file_mode(info: &gio::FileInfo, is_directory: bool) -> MetadataValue<u32> {
+    match is_directory || !info.has_attribute("unix::mode") {
+        true => MetadataValue::Unknown,
+        false => MetadataValue::Known(info.attribute_uint32("unix::mode")),
     }
 }
 
