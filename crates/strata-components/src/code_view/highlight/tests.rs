@@ -148,8 +148,7 @@ fn all_lines(pump: &mut Pump, doc: &mut CodeDoc) -> Vec<Runs> {
         .map(|i| runs_of(&doc.line_spans(i).expect("line")))
         .collect()
 }
-fn wrong_exact(doc: &CodeDoc, text: &str, name: &str) -> Option<usize> {
-    let want = reference(text, syntax_for(name, text), &light(), LONG_LINE);
+fn wrong_exact(doc: &CodeDoc, want: &[Runs]) -> Option<usize> {
     (0..doc.line_count()).find(|&i| {
         !doc.is_provisional(i) && doc.line_spans(i).is_some_and(|s| runs_of(&s) != want[i])
     })
@@ -304,18 +303,16 @@ fn detection_long_line_crlf_and_random_queued_edits() {
                 pump.step();
             }
             doc.poll();
-            assert_eq!(wrong_exact(&doc, &text, name), None);
+            let want = reference(&text, syntax_for(name, &text), &light(), LONG_LINE);
+            assert_eq!(wrong_exact(&doc, &want), None);
             if round % 5 == 4 {
                 pump.run();
                 doc.poll();
                 assert_eq!(
-                    (doc.provisional_from(), wrong_exact(&doc, &text, name)),
+                    (doc.provisional_from(), wrong_exact(&doc, &want)),
                     (None, None)
                 );
-                assert_eq!(
-                    all_lines(&mut pump, &mut doc),
-                    reference(&text, syntax_for(name, &text), &light(), LONG_LINE)
-                );
+                assert_eq!(all_lines(&mut pump, &mut doc), want);
             }
         }
     }

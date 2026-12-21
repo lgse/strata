@@ -34,17 +34,18 @@ fn blocked_ui_thread_reports_stall_and_recovery() {
     let context = glib::MainContext::default();
     let stopped = Arc::new(AtomicBool::new(false));
     let (lines, reported) = mpsc::channel();
+    let limit = Duration::from_millis(500);
     let watched = Watched {
         context: context.clone(),
         thread: rustix::thread::gettid().as_raw_nonzero().get(),
-        limit: Duration::from_secs(1),
+        limit,
     };
     watch(watched, stopped.clone(), move |line| {
         let _ = lines.send(line);
     })
     .expect("ok");
 
-    let until = Instant::now() + Duration::from_secs(2);
+    let until = Instant::now() + limit * 2;
     while Instant::now() < until {
         context.iteration(false);
         std::thread::sleep(Duration::from_millis(10));

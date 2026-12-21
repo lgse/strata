@@ -7,19 +7,24 @@ use strata_components::list_table::{
 };
 use strata_desktop::settings::{ListColumnId, Preferences};
 
-use super::{LIST, MODULE, mixed, settle};
+use super::{LIST, MODULE, mixed};
 use crate::{
     host::offscreen::Offscreen,
     list::columns,
     startup::{self, UiThread},
     test_support::{
         PATIENCE, in_own_process,
-        view::{open, wheel},
+        view::{idle, open, wheel},
     },
 };
 
 fn cfg_path() -> std::path::PathBuf {
     strata_core::storage::config_directory().join("settings.toml")
+}
+
+fn settle_virtual(host: &mut Offscreen) {
+    host.step_virtual(0.3);
+    idle(host);
 }
 
 fn saved_text() -> String {
@@ -46,9 +51,9 @@ fn list_columns_persistence_optional_round_trip_and_reset() {
             let before = saved_text();
             let folder = mixed();
             open(&mut host, LIST, folder.path());
-            settle(&mut host);
+            settle_virtual(&mut host);
             host.runtime().set_viewport((640.0, 360.0), 1.0);
-            settle(&mut host);
+            settle_virtual(&mut host);
             wheel(&mut host, -60.0, 3);
             host.run_until(Duration::from_millis(300), |_| false);
             assert_eq!(saved_text(), before);

@@ -89,6 +89,11 @@ impl ImageViewer {
         })
     }
 
+    #[cfg(test)]
+    pub(super) fn sharpening(&self) -> bool {
+        self.sharpen.as_ref().is_some_and(Sharpen::rendering)
+    }
+
     pub(super) fn reset(&mut self) {
         let _ = self.viewport.reset();
         if let Some(sharpen) = &mut self.sharpen {

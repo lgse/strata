@@ -10,8 +10,8 @@ use std::{
 
 use super::{
     ARCHIVE_TOO_LARGE_MESSAGE, ARCHIVE_UNSUPPORTED_MESSAGE, ArchiveListingStatus, BudgetReader,
-    INVALID_ARCHIVE, MAX_ARCHIVE_ENTRIES, MAX_TAR_COMPRESSED_BYTES, MAX_TAR_DECOMPRESSED_BYTES,
-    collect_tar_seekable, decode_archive_listing, ensure_entry_budget, list_archive_entries_direct,
+    INVALID_ARCHIVE, MAX_ARCHIVE_ENTRIES, MAX_TAR_COMPRESSED_BYTES, collect_tar_seekable,
+    decode_archive_listing, ensure_entry_budget, list_archive_entries_direct, list_tar,
 };
 use crate::{
     adapters::local_operations::archive::fixtures::{
@@ -367,25 +367,29 @@ fn entry_size_decompression_caps_and_error_classification() {
         ARCHIVE_TOO_LARGE_MESSAGE
     );
 
+    // Over a small budget: inflating one byte past MAX_TAR_DECOMPRESSED_BYTES takes seconds.
+    let budget = 1024 * 1024;
     let bomb = dir.path().join("bomb.tar.gz");
     let mut b = tar::Builder::new(flate2::write::GzEncoder::new(
         std::fs::File::create(&bomb).expect("f"),
         flate2::Compression::default(),
     ));
     let mut h = tar::Header::new_gnu();
-    h.set_size(MAX_TAR_DECOMPRESSED_BYTES + 1);
+    h.set_size(budget + 1);
     h.set_entry_type(tar::EntryType::Regular);
     h.set_mode(0o644);
-    b.append_data(
-        &mut h,
-        "big.bin",
-        std::io::repeat(0).take(MAX_TAR_DECOMPRESSED_BYTES + 1),
-    )
-    .expect("app");
+    b.append_data(&mut h, "big.bin", std::io::repeat(0).take(budget + 1))
+        .expect("app");
     b.into_inner().expect("in").finish().expect("fin");
+    let gzip = crate::model::ArchiveCompression::Gzip;
     assert_eq!(
-        list_err(&bomb, ArchiveFormat::TarGz),
-        ARCHIVE_TOO_LARGE_MESSAGE
+        list_tar(&bomb, gzip, budget, &never_cancelled()).err(),
+        Some(ARCHIVE_TOO_LARGE_MESSAGE.into())
+    );
+    assert_eq!(
+        list_archive_entries_direct(&bomb, ArchiveFormat::TarGz, None, &never_cancelled())
+            .map(|listing| listing.entries.len()),
+        Ok(1)
     );
 
     // Junk, RAR unsupported, and duplicate ZIP entries.

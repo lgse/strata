@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-use std::{sync::Arc, time::Duration};
+use std::sync::Arc;
 
 use rune::{Key, Mods};
 use strata_components::{
@@ -15,7 +15,6 @@ use super::*;
 use crate::{host::offscreen::Offscreen, preview::pdf, test_support::PATIENCE};
 
 pub(super) const PAGES: i32 = 30;
-const QUIET: Duration = Duration::from_millis(120);
 
 fn page_png(w: u32) -> Vec<u8> {
     png(w, w * 11 / 8)
@@ -104,6 +103,15 @@ fn answer_page(p: &Recorded, i: usize, pages: i32, text_layer: Option<Arc<PdfTex
     );
     usize::try_from(req.pdf_page).unwrap()
 }
+fn rendering(h: &Offscreen) -> bool {
+    matches!(&h.app().preview.viewer, Viewer::Pdf(pdf) if pdf.rendering())
+}
+/// Whether request `i` is asked once every render in flight has landed and the host is idle.
+fn asked(h: &mut Offscreen, p: &Recorded, i: usize) -> bool {
+    assert!(h.run_until(PATIENCE, |h| p.count() > i || !rendering(h)));
+    while h.turn() {}
+    p.count() > i
+}
 fn answer_pages(
     h: &mut Offscreen,
     p: &Recorded,
@@ -112,7 +120,7 @@ fn answer_pages(
     start: usize,
 ) -> usize {
     let mut i = start;
-    while h.run_until(QUIET, |_| p.count() > i) {
+    while asked(h, p, i) {
         let req = p.request(i);
         let pg = usize::try_from(req.pdf_page).unwrap();
         let text = texts.get(pg).copied().flatten().map(|t| {
@@ -463,15 +471,12 @@ hosted_test!(
                     && h.app().preview.viewer.busy().is_none()
                     && h.app().preview.viewer.find_partial()
             });
-            assert!(
-                has_element_key(&h, "preview-find-partial")
-                    && !h.run_until(QUIET, |_| pf.count() > init)
-            );
+            assert!(has_element_key(&h, "preview-find-partial") && !asked(&mut h, &pf, init));
 
             esc(&mut h);
             press(&mut h, Key::Command('f'), CTRL_CMD);
             assert!(
-                !h.run_until(QUIET, |_| pf.count() > init)
+                !asked(&mut h, &pf, init)
                     && pf.pdf_text_count() == 1
                     && h.app().preview.viewer.find_partial()
             );

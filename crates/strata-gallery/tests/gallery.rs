@@ -33,6 +33,34 @@ mod gallery {
         rt
     }
 
+    /// Whether every element in motion is a loop or inside one, as a spinner's frames are.
+    fn only_loops_move(rt: &Runtime<Gallery>) -> bool {
+        let elements = rt.elements();
+        let mut in_loop: Vec<bool> = Vec::with_capacity(elements.len());
+        for element in &elements {
+            let inherited = element
+                .parent
+                .is_some_and(|parent| in_loop.get(parent).copied().unwrap_or(false));
+            in_loop.push(element.loop_phase.is_some() || inherited);
+        }
+        elements
+            .iter()
+            .zip(&in_loop)
+            .all(|(element, &looping)| looping || !element.moving)
+    }
+
+    /// Frames, landing each motion, until only loops move and nothing waits on a report.
+    fn settle(rt: &mut Runtime<Gallery>) {
+        for _ in 0..30 {
+            let animating = rt.frame(1.0 / 60.0);
+            let due = rt.wake_deadline().is_some_and(|at| at <= rt.clock);
+            if !(animating && !only_loops_move(rt)) && !due && !rt.has_pending_input() {
+                break;
+            }
+            rt.settle_all();
+        }
+    }
+
     fn node<'a>(tree: &'a Value, key: &str) -> Option<&'a Value> {
         if tree["key"] == key {
             return Some(tree);
@@ -51,7 +79,8 @@ mod gallery {
         assert_eq!(rt.state.page, Some(scenes::PAGES[0].id));
 
         for p in scenes::PAGES {
-            let mut rt = from_index(p.id);
+            rt.update(|g, _| g.page = Some(p.id));
+            settle(&mut rt);
             for _ in 0..2 {
                 if rt.state.page.is_some() {
                     press(&mut rt, Key::Escape);

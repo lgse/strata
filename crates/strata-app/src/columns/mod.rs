@@ -46,6 +46,8 @@ mod view;
 mod width;
 
 pub(crate) use intents::spring_open;
+#[cfg(test)]
+pub(crate) use mirror::WAIT as MIRROR_WAIT;
 pub(crate) use selection::Input;
 #[cfg(test)]
 pub(crate) use view::row_marks;

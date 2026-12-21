@@ -22,7 +22,8 @@ use crate::{
 
 const REMOTE_POLL_INTERVAL: Duration = Duration::from_millis(50);
 /// Slight margin past `STALLED_AFTER` so `mount_lanes::responsiveness` is already `Stalled`.
-const REMOTE_STALL_TIMEOUT: Duration = Duration::from_millis(2_050);
+const REMOTE_STALL_TIMEOUT: Duration =
+    mount_lanes::STALLED_AFTER.saturating_add(Duration::from_millis(50));
 
 /// Records an `ignore::Error` on the active mount lane without crediting unanswered I/O errors.
 pub(super) fn record_ignore_error(error: &ignore::Error, progress: &mount_lanes::Progress) {

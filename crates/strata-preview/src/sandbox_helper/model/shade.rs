@@ -171,10 +171,11 @@ struct Raster {
     depths: Vec<f32>,
     side: u32,
     work: u64,
+    budget: u64,
 }
 
 impl Raster {
-    fn new(side: u32, surface: [u8; 4]) -> Result<Self, String> {
+    fn new(side: u32, surface: [u8; 4], budget: u64) -> Result<Self, String> {
         let mut pixmap = Pixmap::new(side, side).ok_or("Cannot allocate model preview")?;
         pixmap.fill(Color::from_rgba8(
             surface[0], surface[1], surface[2], surface[3],
@@ -184,6 +185,7 @@ impl Raster {
             depths: vec![f32::NEG_INFINITY; (side * side) as usize],
             side,
             work: 0,
+            budget,
         })
     }
 
@@ -192,7 +194,7 @@ impl Raster {
         let (left, right) = (lower(face, 0), upper(face, 0, self.side));
         let (top, bottom) = (lower(face, 1), upper(face, 1, self.side));
         self.work += u64::from(right.saturating_sub(left)) * u64::from(bottom.saturating_sub(top));
-        if self.work > MAX_MODEL_RASTER_WORK {
+        if self.work > self.budget {
             return Err(TOO_COMPLEX_MODEL_MESSAGE.into());
         }
         for y in top..bottom {
@@ -220,13 +222,22 @@ pub(super) fn shade(
     shading: &Shading,
     progress: &dyn Fn(ModelPreviewStage),
 ) -> Result<Vec<u8>, String> {
+    shade_within(faces, shading, MAX_MODEL_RASTER_WORK, progress)
+}
+
+pub(super) fn shade_within(
+    faces: &[[Point; 3]],
+    shading: &Shading,
+    budget: u64,
+    progress: &dyn Fn(ModelPreviewStage),
+) -> Result<Vec<u8>, String> {
     // Keep empty canvas from separating the model and its centred player controls.
     let side = shading.width.min(shading.height);
     progress(ModelPreviewStage::Rendering {
         triangles: faces.len(),
     });
     let camera = Camera::fit(faces, side, shading.view)?;
-    let mut raster = Raster::new(side, shading.surface)?;
+    let mut raster = Raster::new(side, shading.surface, budget)?;
     for face in faces {
         let points = camera.rotate(*face);
         let light = light(&points);

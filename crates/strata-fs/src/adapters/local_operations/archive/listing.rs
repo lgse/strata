@@ -35,7 +35,12 @@ pub fn list_archive_entries_direct(
     match format.layout() {
         ArchiveLayout::Zip => list_zip(archive_path, password, cancelled),
         ArchiveLayout::SevenZ => list_7z(archive_path, password, cancelled),
-        ArchiveLayout::Tar(compression) => list_tar(archive_path, compression, cancelled),
+        ArchiveLayout::Tar(compression) => list_tar(
+            archive_path,
+            compression,
+            MAX_TAR_DECOMPRESSED_BYTES,
+            cancelled,
+        ),
         ArchiveLayout::Rar | ArchiveLayout::Single(_) => {
             Err(ARCHIVE_UNSUPPORTED_MESSAGE.to_owned())
         }
@@ -236,6 +241,7 @@ fn list_7z(
 fn list_tar(
     archive_path: &Path,
     compression: ArchiveCompression,
+    decompressed_budget: u64,
     cancelled: &AtomicBool,
 ) -> Result<ArchiveListing, String> {
     let file =
@@ -247,7 +253,7 @@ fn list_tar(
         let compressed = compressed_input(file, compression).map_err(|_| invalid_archive())?;
         let reader = BudgetReader {
             inner: compressed,
-            remaining: MAX_TAR_DECOMPRESSED_BYTES,
+            remaining: decompressed_budget,
             cancelled,
         };
         let mut archive = tar::Archive::new(reader);
