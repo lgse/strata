@@ -1700,7 +1700,7 @@
   "Override built-in previews": "Beépített előnézetek felülírása",
   "Use this plugin before Strata’s built-in previewer for matching files.": "A bővítmény használata a Strata beépített előnézete előtt az egyező fájlokhoz.",
   "Reset to defaults": "Alapértelmezések visszaállítása",
-  "Restore this plugin’s settings to their default values.": "Bővítmény beállításainak visszaállítása alapértelmezett értékekre.",
+  "Restore this plugin’s settings to their default values.": "Bővítmény beállításainak helyreállítása alapértelmezett értékekre.",
   "This plugin has no configurable settings.": "Ez a bővítmény nem rendelkezik módosítható beállításokkal.",
   "Show secret": "Titok megjelenítése",
   "Hide secret": "Titok elrejtése",
@@ -1956,6 +1956,6 @@
   "Disconnected": "Leválasztva",
   "%{location} — Disconnected": "%{location} — Leválasztva",
   "Disconnected. This location is no longer mounted.": "Leválasztva. Ez a hely már nincs csatolva.",
-  "Type to search this remote location": "Kezdjen el gépelni a távoli hely megkereséséhez",
-  "the remote location could not be searched — check the connection and your sign-in, then reopen the search": "a távoli helyet nem sikerült átkutatni — ellenőrizze a kapcsolatot és a bejelentkezést, majd nyissa meg újra a keresést"
+  "Type to search this remote location": "Kezdjen el gépelni a kereséshez ezen a távoli helyen",
+  "the remote location could not be searched — check the connection and your sign-in, then reopen the search": "Nem sikerült lekérdezni a távoli helyről; ellenőrizze a kapcsolatot és a bejelentkezési adatait, majd indítsa el újra a keresést"
 }
