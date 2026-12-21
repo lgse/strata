@@ -208,7 +208,7 @@ builds compile the generated Rust source without a WebAssembly runtime.
 ## Darkline `reader-core` and hayro
 
 - Project: <https://github.com/anomalyco/darkline>
-- Revision: `6ebcd4d61fcd14b96979e51a8920f998697636fe` (`reader-core` 0.1.0 and its vendored `hayro-*` and `zune-jpeg` crates)
+- Revision: `be156f0c90627089b7357d31c599dba8fcf87c0b` (`reader-core` 0.1.0 and its vendored `hayro-*` and `zune-jpeg` crates)
 - Copyright: 2026 Anomaly (Darkline); The Hayro Authors (hayro, <https://github.com/LaurenzV/hayro>)
 - License: MIT OR Apache-2.0
 

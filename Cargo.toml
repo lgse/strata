@@ -50,8 +50,8 @@ mlua = { version = "0.11", features = ["luau", "vendored", "serialize", "send"] 
 notify = "8.2"
 pulldown-cmark = { version = "0.13", default-features = false }
 quick-xml = "0.41.0"
-# Darkline v1.1.3. Single-threaded: the preview helper runs under seccomp and prlimit.
-reader-core = { version = "0.1.0", git = "https://github.com/anomalyco/darkline", rev = "6ebcd4d61fcd14b96979e51a8920f998697636fe", default-features = false, features = ["system-fonts"] }
+# Darkline v1.4.0. Single-threaded: the preview helper runs under seccomp and prlimit.
+reader-core = { version = "0.1.0", git = "https://github.com/anomalyco/darkline", rev = "be156f0c90627089b7357d31c599dba8fcf87c0b", default-features = false, features = ["system-fonts"] }
 regex = "1.13.1"
 resvg = { version = "0.50.0", default-features = false, features = ["text", "system-fonts"] }
 ring = "0.17.14"
@@ -186,13 +186,13 @@ debug = 0
 # reader-core's fixes live in Darkline's vendored copies of these crates; Cargo doesn't carry a
 # dependency's [patch] over, so it is repeated here at the same rev (Darkline's root Cargo.toml).
 [patch.crates-io]
-hayro-syntax = { git = "https://github.com/anomalyco/darkline", rev = "6ebcd4d61fcd14b96979e51a8920f998697636fe" }
-hayro-interpret = { git = "https://github.com/anomalyco/darkline", rev = "6ebcd4d61fcd14b96979e51a8920f998697636fe" }
-hayro-font = { git = "https://github.com/anomalyco/darkline", rev = "6ebcd4d61fcd14b96979e51a8920f998697636fe" }
-hayro-cmap = { git = "https://github.com/anomalyco/darkline", rev = "6ebcd4d61fcd14b96979e51a8920f998697636fe" }
-hayro-jpeg2000 = { git = "https://github.com/anomalyco/darkline", rev = "6ebcd4d61fcd14b96979e51a8920f998697636fe" }
-hayro-jbig2 = { git = "https://github.com/anomalyco/darkline", rev = "6ebcd4d61fcd14b96979e51a8920f998697636fe" }
-zune-jpeg = { git = "https://github.com/anomalyco/darkline", rev = "6ebcd4d61fcd14b96979e51a8920f998697636fe" }
+hayro-syntax = { git = "https://github.com/anomalyco/darkline", rev = "be156f0c90627089b7357d31c599dba8fcf87c0b" }
+hayro-interpret = { git = "https://github.com/anomalyco/darkline", rev = "be156f0c90627089b7357d31c599dba8fcf87c0b" }
+hayro-font = { git = "https://github.com/anomalyco/darkline", rev = "be156f0c90627089b7357d31c599dba8fcf87c0b" }
+hayro-cmap = { git = "https://github.com/anomalyco/darkline", rev = "be156f0c90627089b7357d31c599dba8fcf87c0b" }
+hayro-jpeg2000 = { git = "https://github.com/anomalyco/darkline", rev = "be156f0c90627089b7357d31c599dba8fcf87c0b" }
+hayro-jbig2 = { git = "https://github.com/anomalyco/darkline", rev = "be156f0c90627089b7357d31c599dba8fcf87c0b" }
+zune-jpeg = { git = "https://github.com/anomalyco/darkline", rev = "be156f0c90627089b7357d31c599dba8fcf87c0b" }
 
 [profile.release]
 # Whole-program optimization for the hot listing/sort/insert paths. Build
