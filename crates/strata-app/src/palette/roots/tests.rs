@@ -149,3 +149,24 @@ fn global_search_adds_network_mounts_but_not_other_mount_table_entries() {
         },
     );
 }
+
+#[test]
+fn remote_root_is_the_open_network_share_and_no_other_view() {
+    let remote = Location::uri("smb://alice:secret@nas/Shared");
+    assert_eq!(
+        remote_root(Some(&remote)),
+        Some(PathBuf::from("smb://alice:secret@nas/Shared")),
+        "the root passes the URI through unchanged"
+    );
+    assert_eq!(remote_root(Some(&Location::local("/home/alice"))), None);
+    for view in [
+        "trash:///",
+        "network:///",
+        "recent:///",
+        "admin:///etc",
+        "mtp://[usb:001,005]/",
+    ] {
+        assert_eq!(remote_root(Some(&Location::uri(view))), None, "{view}");
+    }
+    assert_eq!(remote_root(None), None);
+}

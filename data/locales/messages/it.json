@@ -1233,5 +1233,6 @@
   "%{count} table(s)": "Tabelle: %{count}",
   "%{name} (view)": "%{name} (vista)",
   "Rows %{first}–%{last}": "Righe %{first}–%{last}",
-  "%{size} B page": "Pagina da %{size} B"
+  "%{size} B page": "Pagina da %{size} B",
+  "Search locations:\n%{locations}": "Posizioni di ricerca:\n%{locations}"
 }

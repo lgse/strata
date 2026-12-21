@@ -1955,5 +1955,7 @@
   "pt": "pt",
   "Disconnected": "Frånkopplad",
   "%{location} — Disconnected": "%{location} — Frånkopplad",
-  "Disconnected. This location is no longer mounted.": "Frånkopplad. Den här platsen är inte längre monterad."
+  "Disconnected. This location is no longer mounted.": "Frånkopplad. Den här platsen är inte längre monterad.",
+  "Type to search this remote location": "Skriv för att söka på den här fjärrplatsen",
+  "the remote location could not be searched — check the connection and your sign-in, then reopen the search": "det gick inte att söka på fjärrplatsen — kontrollera anslutningen och din inloggning och öppna sedan sökningen igen"
 }

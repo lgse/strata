@@ -1955,5 +1955,7 @@
   "pt": "pt",
   "Disconnected": "Déconnecté",
   "%{location} — Disconnected": "%{location} — Déconnecté",
-  "Disconnected. This location is no longer mounted.": "Déconnecté. Cet emplacement n’est plus monté."
+  "Disconnected. This location is no longer mounted.": "Déconnecté. Cet emplacement n’est plus monté.",
+  "Type to search this remote location": "Saisissez du texte pour rechercher dans cet emplacement distant",
+  "the remote location could not be searched — check the connection and your sign-in, then reopen the search": "l’emplacement distant n’a pas pu être recherché — vérifiez la connexion et votre authentification, puis rouvrez la recherche"
 }

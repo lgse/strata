@@ -1955,5 +1955,7 @@
   "pt": "pt",
   "Disconnected": "已中斷連線",
   "%{location} — Disconnected": "%{location}（已中斷連線）",
-  "Disconnected. This location is no longer mounted.": "已中斷連線。此位置已不再掛載。"
+  "Disconnected. This location is no longer mounted.": "已中斷連線。此位置已不再掛載。",
+  "Type to search this remote location": "輸入以搜尋此遠端位置",
+  "the remote location could not be searched — check the connection and your sign-in, then reopen the search": "無法搜尋遠端位置 — 請檢查連線與登入狀態，然後重新開啟搜尋"
 }

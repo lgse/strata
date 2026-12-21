@@ -1955,5 +1955,7 @@
   "pt": "pt",
   "Disconnected": "切断されました",
   "%{location} — Disconnected": "%{location}（切断されました）",
-  "Disconnected. This location is no longer mounted.": "切断されました。この場所はマウントされていません。"
+  "Disconnected. This location is no longer mounted.": "切断されました。この場所はマウントされていません。",
+  "Type to search this remote location": "入力してリモート場所を検索",
+  "the remote location could not be searched — check the connection and your sign-in, then reopen the search": "リモート場所を検索できませんでした — 接続とサインインを確認し、検索を開き直してください"
 }
