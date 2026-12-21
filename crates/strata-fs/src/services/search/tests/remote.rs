@@ -109,3 +109,24 @@ fn cancelled_uri_walk_publishes_nothing() {
         "a walk of a retired index must publish nothing"
     );
 }
+
+#[test]
+fn uri_walk_lists_a_symlinked_folder_without_entering_it() {
+    let tmp = tempfile::tempdir().expect("ok");
+    fixture_file(tmp.path(), "needle.txt");
+    std::os::unix::fs::symlink(tmp.path(), tmp.path().join("loop")).expect("symlink");
+    let root = PathBuf::from(format!("file://{}", tmp.path().display()));
+    let (s, e) = index_tree(root, false);
+
+    let (needles, coverage) = qitems(&s, &e, "needle");
+    assert_eq!(needles.len(), 1, "the link's target is walked only once");
+    assert!(!coverage.is_partial(), "{coverage:?}");
+    let (links, _) = qitems(&s, &e, "loop");
+    assert!(
+        links
+            .iter()
+            .any(|item| item.name == "loop" && !item.is_directory && item.kind.is_symbolic_link()),
+        "{links:?}"
+    );
+    drop(s);
+}

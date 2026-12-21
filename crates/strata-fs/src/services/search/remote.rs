@@ -214,9 +214,10 @@ impl<'a> RemoteWalk<'a> {
     ) -> DirOutcome {
         let progress = admitted.progress();
         let file = gio::File::for_uri(&task.path.to_string_lossy());
+        // As the local walker: a link is listed, never entered, so a loop cannot refill the index.
         let enumerator = match file.enumerate_children(
             LIST_ATTRIBUTES,
-            gio::FileQueryInfoFlags::NONE,
+            gio::FileQueryInfoFlags::NOFOLLOW_SYMLINKS,
             Some(&run.cancellable),
         ) {
             Ok(enumerator) => {
