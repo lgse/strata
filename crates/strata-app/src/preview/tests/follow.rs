@@ -389,11 +389,15 @@ hosted_test!(
         h.modifiers(Mods::default());
         wait_until(&mut h, |h| !h.app().preview.drawer.is_open());
 
-        let nr = mounted_row(&mut h, &dir, "notes.txt");
+        // The band starts on an unselected row: a selected one would start a file drag.
+        let (dr, nr) = (
+            mounted_row(&mut h, &dir, "data.csv"),
+            mounted_row(&mut h, &dir, "notes.txt"),
+        );
         drag_marquee(
             &mut h,
             bx,
-            fr[1] + fr[3] / 2.0,
+            dr[1] + dr[3] / 2.0,
             nr[1] + nr[3] / 2.0,
             SHIFT,
             false,
