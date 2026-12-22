@@ -16,6 +16,11 @@ pub(crate) mod windowed;
 
 pub(crate) const DISPATCH_BUDGET: Duration = Duration::from_millis(8);
 
+fn wayland_session() -> bool {
+    std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty())
+        || std::env::var_os("WAYLAND_SOCKET").is_some_and(|v| !v.is_empty())
+}
+
 /// What every window this crate opens starts from.
 ///
 /// Rune's own text drag-and-drop is off. With it on, a text field makes Rune bind a Wayland data

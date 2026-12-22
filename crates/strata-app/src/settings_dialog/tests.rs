@@ -423,6 +423,11 @@ fn run_appearance_controls(mut host: Offscreen) {
     assert!(subs.iter().all(|k| node_disabled(&host.tree(), k)));
 
     click(&mut host, "settings-switch-transparency");
+    // Opaque browser windows need an alpha surface even when the compositor lacks blur.
+    assert_eq!(
+        host.runtime_ref().host.window_transparent_request,
+        Some(true)
+    );
     assert!(
         host.app().look.transparency.enabled
             && shell::requested_window_backdrop(host.app()) == rune::WindowBackdrop::None
