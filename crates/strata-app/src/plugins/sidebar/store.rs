@@ -95,7 +95,7 @@ impl SidebarPluginStore {
 
             for section in &sidebar_manifest.sections {
                 let update = snapshot.and_then(|snap| find_section_update(snap, &section.id));
-                let title = text.tr(&section.title);
+                let title = text.title(&section.title);
                 let collapsed = config.sidebar_section_collapsed(
                     &desc.manifest.id,
                     &section.id,

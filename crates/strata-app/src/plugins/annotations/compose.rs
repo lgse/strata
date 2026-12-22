@@ -174,7 +174,7 @@ fn build_composed_column(
         column_id: plugin_column_id(plugin_id, &col.id),
         plugin_id: plugin_id.to_owned(),
         col_key: col.id.clone(),
-        title: text.tr(&col.title),
+        title: text.title(&col.title),
         width: col.width,
         min_width: col.min_width,
         align: col.align,
