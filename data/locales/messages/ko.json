@@ -1220,7 +1220,6 @@
   "Copied “%{text}”": "“%{text}” 복사됨",
   "%{algorithm} FINGERPRINT": "%{algorithm} 지문",
   "%{count} PEM block(s)": "PEM 블록 %{count}개",
-  "%{decoder} (sandboxed)": "%{decoder}(샌드박스)",
   "%{count} glyphs": "글리프 %{count}개",
   "%{count} tables": "테이블 %{count}개",
   "Asc %{ascender} · Desc %{descender} · Gap %{gap}": "어센더 %{ascender} · 디센더 %{descender} · 줄 간격 %{gap}",

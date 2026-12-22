@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use strata_components::sidebar::Step;
 use strata_core::i18n::{count, join_sentences, list, tr};
 use strata_desktop::services::{
-    extras::{ExtrasSource, IndexCache},
+    extras::{ExtrasSource, IndexCache, moved},
     integration_catalog::Status,
 };
 use strata_fs::services::error_detail;
@@ -16,6 +16,7 @@ use strata_test_support::FileServer;
 use super::{
     BROWSE_KEY, Page, UPDATE_ALL_KEY,
     actions::{cancel_key, confirm_key, install_key, remove_key, restore_key, update_key},
+    community::dismiss_key,
     updates,
 };
 use crate::{
@@ -473,6 +474,35 @@ fn failures(mut host: Offscreen) {
     });
     wait_focus(&mut host, &install_key(INTEGRATION));
     assert!(!env.file("providers/demo").exists());
+}
+
+#[test]
+fn a_plugin_that_moved_out_of_strata_is_pointed_to_until_dismissed() {
+    hosted(
+        MODULE,
+        "a_plugin_that_moved_out_of_strata_is_pointed_to_until_dismissed",
+        moved_plugins,
+    );
+}
+
+fn moved_plugins(mut host: Offscreen) {
+    let env = Env::mount(&mut host);
+    let [(used, name), (unused, _)] = moved::PLUGINS;
+    env.service.set_enabled(used, true);
+    let note = tr(
+        "%{name} no longer comes with Strata. To keep using it, install it from the community list.",
+    );
+    open(&mut host, "plugins");
+    wait(&mut host, "says where it went", |host| {
+        shows(host, &note.replace("%{name}", &tr(name)))
+    });
+    assert!(!mounted(&host, &dismiss_key(unused)));
+
+    activate(&mut host, &dismiss_key(used));
+    wait_focus(&mut host, BROWSE_KEY);
+    assert!(!mounted(&host, &dismiss_key(used)));
+    let config = env.service.plugins_config_snapshot();
+    assert_eq!(config.plugins[used].enabled, Some(false));
 }
 
 #[test]

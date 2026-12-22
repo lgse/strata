@@ -22,9 +22,8 @@ extend-exclude = [
   "data/locales/**/zh-TW.json",
   "integrations/*/locales/*.json",
   "data/plugins/*/locales/*.json",
-  # Provider translations; the English messages are checked in provider.py.
-  "integrations/kdeconnect/messages.json",
-  "integrations/localsend/messages.json",
+  # Provider translations; the English messages are checked in the provider.
+  "integrations/*/messages.json",
   # Reproducible upstream MathJax bundle and npm dependency lock.
   "data/math-renderer.js",
   "packaging/math-renderer/package-lock.json",

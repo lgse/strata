@@ -22,7 +22,7 @@ use crate::storage::{
 
 mod embedded;
 
-pub use embedded::restore_missing_bundled_plugins;
+pub use embedded::{bundled_plugin_ids, restore_missing_bundled_plugins};
 
 const PLUGINS_DIR_NAME: &str = "plugins";
 const PLUGINS_CONFIG_FILE: &str = "plugins.toml";

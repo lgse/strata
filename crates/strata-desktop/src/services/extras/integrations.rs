@@ -8,7 +8,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use super::{download::hex_digest, index::fingerprint};
+use super::{download::hex_digest, index::fingerprint, moved};
 use crate::services::{
     file_providers,
     integration_catalog::{
@@ -71,7 +71,13 @@ fn extra_record(root: &Path, id: &str) -> Option<(Record, ExtraOrigin)> {
         return None;
     }
     let record = read_record(&directory)?;
-    let origin = record.origin.clone()?;
+    let bundled_before = || {
+        moved::is_integration(id).then(|| ExtraOrigin {
+            commit: String::new(),
+            skipped: None,
+        })
+    };
+    let origin = record.origin.clone().or_else(bundled_before)?;
     Some((record, origin))
 }
 

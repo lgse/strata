@@ -725,8 +725,6 @@
   "events::tests::camera_scan_background_selection_keeps_scroll_across_views": 3.69,
   "events::tests::load_lifecycle_responsiveness_and_camera_reveal_policy": 0.01,
   "every_bundled_plugin_string_is_in_every_catalog": 0.07,
-  "farbfeld_falls_back_to_ff2png_metadata_only_and_rejects_invalid_magic": 0.01,
-  "farbfeld_uses_sandboxed_magick_thumbnail_with_binary_stdout_and_alpha_option": 0.02,
   "file_activity::tests::idle_and_symlink_listings_block_canonical_fence_drain_until_dropped": 0.04,
   "file_activity::tests::include_and_include_trees_after_end_do_not_leak_registry_refcounts": 0.01,
   "file_providers::tests::filtered_pane_badges_appear_unselected_and_past_200": 0.69,

@@ -36,10 +36,15 @@ struct CardLayout {
     stacked: bool,
 }
 
+/// Nothing when Strata bundles no integrations.
 pub(super) fn section(app: &App, state: &IntegrationsState, layout: ResponsiveLayout) -> Vec<El> {
     let look = &app.look;
     let bundled = || state.rows.iter().filter(|row| row.extra.is_none());
-    let mut items = vec![counted_heading(look, "CATALOG", bundled().count())];
+    let count = bundled().count();
+    if count == 0 {
+        return Vec::new();
+    }
+    let mut items = vec![counted_heading(look, "CATALOG", count)];
     if let Some(filters) = category_filters(look, state) {
         items.push(filters);
     }
@@ -57,15 +62,6 @@ pub(super) fn section(app: &App, state: &IntegrationsState, layout: ResponsiveLa
             .map(|row| catalog_card(look, state, row, card))
             .collect();
         items.push(catalog_grid(cols, cards));
-    } else if state.loaded {
-        items.push(
-            text(tr("No integrations are bundled with this build."))
-                .key("integrations-empty")
-                .font(fonts::description(look))
-                .color(look.kit.c.text_muted)
-                .px(4.0)
-                .wrap(),
-        );
     }
     items
 }

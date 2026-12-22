@@ -27,13 +27,10 @@ const KEY_NEEDLES: [&str; 4] = [
 ];
 
 /// Catalog keys a plugin chooses at run time, which no needle finds in its source.
-const RUNTIME_KEYS: [(&str, &[&str]); 2] = [
-    (
-        "strata.git-status",
-        &["merge", "rebase", "cherry-pick", "revert"],
-    ),
-    ("strata.tailscale-sftp", &["Expired", "Online", "Offline"]),
-];
+const RUNTIME_KEYS: [(&str, &[&str]); 1] = [(
+    "strata.git-status",
+    &["merge", "rebase", "cherry-pick", "revert"],
+)];
 
 /// Placeholders that show a literal value rather than prose, so they stay as written.
 const LITERAL_PLACEHOLDERS: [&str; 3] =
