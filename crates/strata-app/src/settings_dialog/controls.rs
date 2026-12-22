@@ -1019,9 +1019,9 @@ pub(super) fn segmented_toggles_named(
                 .label(seg.accessible)
                 .checked(seg.active)
                 .min_w(0.0)
-                .min_h(30.0)
+                .min_h(SEGMENT_MIN_HEIGHT)
                 .px(14.0)
-                .py(3.0)
+                .py(SEGMENT_PAD_Y)
                 .center()
                 .radius(look.round(4.0))
                 .fill(fill);
@@ -1043,13 +1043,23 @@ pub(super) fn segmented_toggles_named(
     buttons::horizontal_arrows::<App>(bar, keys)
 }
 
+const SEGMENT_MIN_HEIGHT: f32 = 30.0;
+const SEGMENT_PAD_Y: f32 = 3.0;
+const SEGMENT_TRACK_INSET: f32 = 2.0;
+
+/// How tall [`segmented_toggles`] is, for a button that stands beside it.
+pub(super) fn segmented_height(look: &Look) -> f32 {
+    let segment = fonts::text(look).line_height + 2.0 * SEGMENT_PAD_Y;
+    segment.max(SEGMENT_MIN_HEIGHT) + 2.0 * (SEGMENT_TRACK_INSET + 1.0)
+}
+
 /// The bordered track the segments sit in, two pixels inside its border.
 fn segment_track(look: &Look, count: usize) -> El {
     let kit = &look.kit;
     let c = &kit.c;
     row()
         .equal_columns(count)
-        .padding(2.0)
+        .padding(SEGMENT_TRACK_INSET)
         .radius(kit.radius.md)
         .fill(kit.alpha(c.bg_base, 0.25))
         .border(1.0, kit.alpha(c.std_border, c.std_border.a * 0.45))

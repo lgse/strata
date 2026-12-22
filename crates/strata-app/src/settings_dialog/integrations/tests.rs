@@ -214,7 +214,7 @@ fn run_catalog_and_stale(mut host: Offscreen) {
     assert_eq!(ig(&host).busy.get("example").copied(), Some(tok));
     itx.send(()).unwrap();
     wait(&mut host, |h| {
-        has(h, "integration-example") && !ig(h).busy.contains_key("example")
+        has(h, "integration-example-enabled") && !ig(h).busy.contains_key("example")
     });
     esc(&mut host);
 
@@ -264,10 +264,18 @@ fn run_catalog_and_stale(mut host: Offscreen) {
     });
 
     click(&mut host, "integration-filter-devices");
-    assert!(has(&host, "integration-phone-card") && !has(&host, "integration-example-card"));
+    assert!(has(&host, "integration-phone") && !has(&host, "integration-example"));
     click(&mut host, "integration-filter-all");
 
-    click(&mut host, "integration-example-requirements");
+    assert_eq!(
+        label(&host, "integration-example-select"),
+        tr("Select %{name}").replace("%{name}", "Example Cloud")
+    );
+    assert!(
+        !view::all(&host.tree(), &|n| n["name"] == tr("Missing requirements")).is_empty(),
+        "a closed row says that something it needs is missing"
+    );
+    click(&mut host, "integration-example-select");
     click(&mut host, "integration-example-copy-cmd-0");
     assert_eq!(
         clipboard::fallback_text(host.app()),
@@ -275,7 +283,7 @@ fn run_catalog_and_stale(mut host: Offscreen) {
     );
 
     click(&mut host, "integration-example-install");
-    wait(&mut host, |h| has(h, "integration-example"));
+    wait(&mut host, |h| has(h, "integration-example-enabled"));
     assert!(
         root.join("example/provider.json").exists()
             && reloads.get() == 1
@@ -311,6 +319,7 @@ fn run_catalog_and_stale(mut host: Offscreen) {
     wait(&mut host, |h| {
         has(h, "integration-handmade") && checks.load(Ordering::SeqCst) == 3
     });
+    click(&mut host, "integration-handmade-select");
     assert_eq!(
         label(&host, "integration-handmade-origin"),
         tr("Manually installed")
@@ -322,8 +331,7 @@ fn run_catalog_and_stale(mut host: Offscreen) {
 
     cat.lock().unwrap().clear();
     click(&mut host, "integrations-refresh");
-    wait(&mut host, |h| !has(h, "integrations-catalog-grid"));
-    assert!(!has(&host, "integrations-filters"));
+    wait(&mut host, |h| has(h, "integrations-empty"));
     click(&mut host, "integrations-open-folder");
     assert!(!host.app().settings_dialog.is_open() && *opened.lock().unwrap() == Some(root));
 }
@@ -436,10 +444,13 @@ fn run_focus_menu_and_security(mut host: Offscreen) {
             && focus_key(&host).as_deref() == Some("settings-search-field")
     );
 
+    // A removed one that can be installed again keeps its row, and the keyboard with it.
     click(&mut host, "integration-alpha-remove");
-    wait_focus(&mut host, "integration-beta-enabled");
+    wait_focus(&mut host, "integration-alpha-install");
+    click(&mut host, "integrations-status-1");
     click(&mut host, "integration-beta-remove");
-    wait_focus(&mut host, "integration-beta-install");
+    wait(&mut host, |h| has(h, "integrations-no-match"));
+    wait_focus(&mut host, "integrations-refresh");
     esc(&mut host);
 
     let cfg2 = tempfile::tempdir().unwrap();
@@ -474,17 +485,17 @@ fn run_focus_menu_and_security(mut host: Offscreen) {
     );
     open_integrations(&mut host);
     wait(&mut host, |h| {
-        has(h, "integration-handmade") && has(h, "integration-example-install")
+        has(h, "integration-handmade-enabled") && has(h, "integration-example-install")
     });
     assert!(
         ["strayfile", "linkfile", "linkdir", "example", "linked"]
             .iter()
-            .all(|id| !has(&host, &format!("integration-{id}")))
+            .all(|id| !has(&host, &format!("integration-{id}-enabled")))
     );
     for id in ["example", "linked"] {
         click(&mut host, &format!("integration-{id}-install"));
         wait(&mut host, |h| {
-            has(h, &format!("integration-{id}-card-message"))
+            has(h, &format!("integration-{id}-message-0"))
         });
         assert!(has(&host, &format!("integration-{id}-install")));
     }

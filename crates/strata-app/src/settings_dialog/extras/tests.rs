@@ -8,7 +8,7 @@ use strata_components::sidebar::Step;
 use strata_core::i18n::{count, join_sentences, list, tr};
 use strata_desktop::services::{
     extras::{ExtrasSource, IndexCache, moved},
-    integration_catalog::Status,
+    integration_catalog::{Status, parse},
 };
 use strata_fs::services::error_detail;
 use strata_test_support::FileServer;
@@ -180,15 +180,22 @@ fn integration(script: &str) -> (Value, Files) {
 }
 
 fn integration_run_by(runtime: &str, script: &str) -> (Value, Files) {
+    let (entry, mut files) = integration_filed((INTEGRATION, "Demo"), "other", runtime);
+    files.insert("demo.sh", script.to_owned());
+    (entry, files)
+}
+
+/// An integration of the community list, filed under `category`.
+fn integration_filed((id, name): (&str, &str), category: &str, runtime: &str) -> (Value, Files) {
     let manifest = format!(
-        "schema_version = 1\nid = \"{INTEGRATION}\"\nname = \"Demo\"\ndescription = \"A demo.\"\n\
-         category = \"other\"\nmaintainer = \"ada-l\"\nruntime = \"{runtime}\"\nentry = \"demo.sh\"\n"
+        "schema_version = 1\nid = \"{id}\"\nname = \"{name}\"\ndescription = \"A demo.\"\n\
+         category = \"{category}\"\nmaintainer = \"ada-l\"\nruntime = \"{runtime}\"\nentry = \"demo.sh\"\n"
     );
     let entry = json!({
-        "kind": "integration", "id": INTEGRATION, "name": "Demo", "description": "A demo.",
-        "category": "other", "protocol": 1, "runtime": runtime,
+        "kind": "integration", "id": id, "name": name, "description": "A demo.",
+        "category": category, "protocol": 1, "runtime": runtime, "maintainer": "ada-l",
     });
-    let files = Files::from([("catalog.toml", manifest), ("demo.sh", script.to_owned())]);
+    let files = Files::from([("catalog.toml", manifest), ("demo.sh", String::new())]);
     (entry, files)
 }
 
@@ -353,10 +360,8 @@ fn integration_lifecycle(mut host: Offscreen) {
     let mut env = Env::mount(&mut host);
     env.repository.publish(vec![integration("one")]);
     let review = format!("extras-review-{INTEGRATION}");
-    let row = format!("integration-{INTEGRATION}");
-
+    // The page downloads the list itself.
     open(&mut host, "integrations");
-    press(&mut host, BROWSE_KEY);
     activate(&mut host, &install_key(INTEGRATION));
     wait(&mut host, "review", |host| mounted(host, &review));
     wait_focus(&mut host, &cancel_key(INTEGRATION));
@@ -369,14 +374,14 @@ fn integration_lifecycle(mut host: Offscreen) {
     press(&mut host, &install_key(INTEGRATION));
     wait_focus(&mut host, &cancel_key(INTEGRATION));
     activate(&mut host, &confirm_key(INTEGRATION));
-    wait(&mut host, "installed", |host| mounted(host, &row));
     wait_focus(&mut host, "integration-demo-enabled");
     assert_eq!(env.read("providers/demo/demo.sh"), "one");
-    assert!(shows(&host, &tr("Installed from the community list")));
-    assert!(
-        !mounted(&host, "integration-demo-card"),
-        "not in the bundled catalog"
-    );
+    assert!(!shows(&host, &tr("Bundled")), "not in the bundled catalog");
+    press(&mut host, "integration-demo-select");
+    let maintainer = tr("Maintained by %{name} on GitHub.").replace("%{name}", "ada-l");
+    wait(&mut host, "says where it came from", |host| {
+        shows(host, &tr("Installed from the community list")) && shows(host, &maintainer)
+    });
 
     env.repository.publish(vec![integration("two")]);
     let served = format!("/files/{}/integrations/{INTEGRATION}/demo.sh", COMMITS[1]);
@@ -416,7 +421,7 @@ fn integration_lifecycle(mut host: Offscreen) {
     });
     assert_eq!(env.read("providers/demo/demo.sh"), "one");
     press(&mut host, "integration-demo-remove");
-    wait(&mut host, "removed", |host| !mounted(host, &row));
+    wait_focus(&mut host, &install_key(INTEGRATION));
     assert!(!env.file("providers/demo").exists());
 }
 
@@ -596,7 +601,7 @@ fn install_both(host: &mut Offscreen) {
     press(host, &install_key(INTEGRATION));
     press(host, &confirm_key(INTEGRATION));
     wait(host, "integration", |host| {
-        mounted(host, &format!("integration-{INTEGRATION}"))
+        mounted(host, &format!("integration-{INTEGRATION}-enabled"))
     });
     close(host);
 }
@@ -778,6 +783,10 @@ fn asked_for_list(mut host: Offscreen) {
     wait(&mut host, "says why nothing is offered", |host| {
         shows(host, &why) && shows(host, &tr("Load list"))
     });
+    click(&mut host, "settings-nav-integrations");
+    wait(&mut host, "the other list says it too", |host| {
+        shows(host, &why) && shows(host, &tr("Load list"))
+    });
     host.wait(std::time::Duration::from_millis(100));
     assert_eq!(
         env.repository.server.requests(),
@@ -785,6 +794,7 @@ fn asked_for_list(mut host: Offscreen) {
         "only the button asks"
     );
 
+    click(&mut host, "settings-nav-plugins");
     activate(&mut host, BROWSE_KEY);
     wait(&mut host, "listed", |host| {
         mounted(host, &install_key(PLUGIN))
@@ -825,7 +835,7 @@ fn put_plugin(env: &Env, folder: &str, (id, name): (&str, &str), filing: &str) {
     fs::write(directory.join("init.luau"), script).expect("script");
 }
 
-/// The plugins the page lists, from the top.
+/// The plugins or integrations the page lists, from the top.
 fn listed(host: &Offscreen) -> Vec<String> {
     let mut rows: Vec<(f32, String)> = host
         .elements()
@@ -835,7 +845,8 @@ fn listed(host: &Offscreen) -> Vec<String> {
             let key = element.key.as_deref()?;
             let id = key
                 .strip_prefix("settings-plugin-select-")
-                .or_else(|| key.strip_prefix("extras-entry-select-"))?;
+                .or_else(|| key.strip_prefix("extras-entry-select-"))
+                .or_else(|| key.strip_prefix("integration-")?.strip_suffix("-select"))?;
             Some((element.rect[1], id.to_owned()))
         })
         .collect();
@@ -919,5 +930,71 @@ fn narrowed_list(mut host: Offscreen) {
     click(&mut host, "settings-plugins-status-2");
     wait(&mut host, "nothing to update", |host| {
         listed(host).is_empty() && mounted(host, "settings-plugins-no-match")
+    });
+}
+
+#[test]
+fn one_list_holds_every_integration_and_search_category_and_status_narrow_it() {
+    hosted(
+        MODULE,
+        "one_list_holds_every_integration_and_search_category_and_status_narrow_it",
+        narrowed_integrations,
+    );
+}
+
+fn narrowed_integrations(mut host: Offscreen) {
+    const BUNDLED: &str = "phone";
+    const LOCAL: &str = "handmade";
+    const BOX: &str = "cloudbox";
+    let mut env = Env::mount(&mut host);
+    env.repository.publish(vec![
+        integration("one"),
+        integration_filed((BOX, "Cloud Box"), "cloud", "sh"),
+    ]);
+    let manifest = "schema_version = 1\nid = \"phone\"\nname = \"Phone Link\"\n\
+         description = \"Sends files to a phone.\"\ncategory = \"devices\"\n\
+         maintainer = \"octocat\"\nruntime = \"sh\"\nentry = \"provider.sh\"\n";
+    let files = [("catalog.toml", manifest), ("provider.sh", "#!/bin/sh\n")];
+    let files = files.map(|(name, text)| (name.to_owned(), text.as_bytes().to_vec()));
+    let bundled = parse(BUNDLED, files.into_iter().collect()).expect("bundled entry");
+    let providers = &mut host.app_mut().settings_dialog.integrations.source;
+    providers.catalog = Arc::new(move || vec![bundled.clone()]);
+    let by_hand = env.file(&format!("providers/{LOCAL}"));
+    fs::create_dir_all(&by_hand).expect("provider folder");
+    let registration =
+        json!({"version": 1, "id": LOCAL, "name": "Zebra Sync", "command": ["/bin/sh"]});
+    fs::write(by_hand.join("provider.json"), registration.to_string()).expect("registration");
+    let every = [LOCAL, BOX, INTEGRATION, BUNDLED];
+
+    open(&mut host, "integrations");
+    wait_listed(
+        &mut host,
+        "what is installed leads, the rest is by name",
+        &every,
+    );
+    wait(&mut host, "says where each came from", |host| {
+        shows(host, &tr("Bundled")) && shows(host, &tr("plugin_source.local"))
+    });
+
+    click(&mut host, "integrations-search");
+    type_text(&mut host, "SENDS files");
+    wait_listed(&mut host, "a description is searched too", &[BUNDLED]);
+    click(&mut host, "integrations-search-clear");
+    wait_listed(&mut host, "cleared", &every);
+
+    click(&mut host, "integration-filter-cloud");
+    wait_listed(&mut host, "one category", &[BOX]);
+    click(&mut host, "integration-filter-all");
+
+    click(&mut host, "integrations-status-1");
+    wait_listed(&mut host, "what is installed", &[LOCAL]);
+    click(&mut host, &format!("integration-{LOCAL}-select"));
+    wait(&mut host, "says whose it is", |host| {
+        shows(host, &tr("Manually installed"))
+    });
+
+    click(&mut host, "integrations-status-2");
+    wait(&mut host, "nothing to update", |host| {
+        listed(host).is_empty() && mounted(host, "integrations-no-match")
     });
 }

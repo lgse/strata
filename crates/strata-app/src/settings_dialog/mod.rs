@@ -50,6 +50,7 @@ mod general_more;
 mod install_command;
 mod integrations;
 mod keyboard;
+mod library;
 mod notice;
 mod pages;
 mod plugins;
@@ -480,6 +481,7 @@ impl SettingsDialog {
             || self.keyboard.query.focused
             || self.actions.has_focused_field()
             || (self.page == PageId::Plugins && self.plugins.has_focused_field())
+            || (self.page == PageId::Integrations && self.integrations.has_focused_field())
     }
 
     /// Whether one of the pages' choice menus is open over Settings, with no message over it.
