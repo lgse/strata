@@ -833,7 +833,7 @@ Missing capabilities raise a Luau runtime error:
 - `locales/en.json` is optional. It is needed only for keys that are not themselves the English text.
 - The same files translate what Strata shows from `manifest.toml`: `name`, `description`, column and sidebar section titles, and the labels, descriptions, sections, options, units and placeholders of `[[settings_schema]]`.
 - `tr` does not fill placeholders. Replace them in the returned text.
-- A file is at most 64 KiB, and a plugin has at most 64 of them. A file that is too large or not such a map is logged and ignored, and the plugin still loads.
+- A file is at most 64 KiB, and a plugin has at most 64 of them. A file that is too large or not such a map is logged and ignored, and the plugin still loads. So is a symbolic link, whether it is `locales` itself or a file in it.
 
 ### `strata.file` (active-file scoped)
 
