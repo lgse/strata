@@ -29,7 +29,7 @@ use crate::{
     host::offscreen::Offscreen,
     settings_dialog::{
         PageId,
-        tests::{click, press},
+        tests::{click, has_state, press},
     },
     test_support::{
         PATIENCE, hosted,
@@ -518,7 +518,7 @@ fn run_unsupported(mut host: Offscreen) {
     };
     host.app_mut().settings_dialog.integrations.source = make_source(
         Arc::new(move || vec![newer.clone()]),
-        Some(root.clone()),
+        Some(root),
         Arc::new(|_| Vec::new()),
         None,
         None,
@@ -530,7 +530,8 @@ fn run_unsupported(mut host: Offscreen) {
         label(&host, "integration-example-unsupported"),
         tr("Update Strata to install this integration.")
     );
-    click(&mut host, "integration-example-install");
-    idle(&mut host);
-    assert!(ig(&host).busy.is_empty() && !root.exists());
+    assert!(has_state(
+        find(&host.tree(), "integration-example-install").unwrap(),
+        "disabled"
+    ));
 }
