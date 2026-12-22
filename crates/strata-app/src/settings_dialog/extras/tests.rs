@@ -495,13 +495,21 @@ fn moved_plugins(mut host: Offscreen) {
     let (entry, files) = plugin_named(used, "1.0.0", &[]);
     let script = files["init.luau"].clone();
     env.repository.publish(vec![(entry, files)]);
-    env.service.set_enabled(used, true);
-    env.service
-        .set_setting(used, "max_edge".to_owned(), json!(512));
     let note = tr(
         "%{name} no longer comes with Strata. To keep using it, install it from the community list.",
     );
 
+    env.service.settle_workers();
+    open(&mut host, "plugins");
+    assert!(
+        !mounted(&host, &dismiss_key(used)),
+        "a plugin that was never turned on is not a missing one"
+    );
+    close(&mut host);
+
+    env.service.set_enabled(used, true);
+    env.service
+        .set_setting(used, "max_edge".to_owned(), json!(512));
     env.service.settle_workers();
     env.service.set_discovered_for_test(false);
     open(&mut host, "plugins");
