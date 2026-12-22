@@ -50,14 +50,12 @@ Enable state, `override_builtin`, schema setting overrides, List column layout o
 
 ## Bundled first-party plugins
 
-The seven bundled plugins in [`data/plugins/`](../../data/plugins/) are also the best production examples to read alongside the [Reference Guide](reference.md):
+The five bundled plugins in [`data/plugins/`](../../data/plugins/) are also the best production examples to read alongside the [Reference Guide](reference.md):
 
 | ID | Kind / Tier | `api_version` | Default | Capabilities | What it does |
 | --- | --- | --- | --- | --- | --- |
-| [`strata.git-status`](../../data/plugins/strata.git-status/) | Annotations | `2` | Enabled | `process` *(sandboxed `git`)* | Git branch header pill, status chips/dots, ignored-file dimming, configurable semantic hex colors, sortable `Git status` column, and clean repo badges in parent folders. |
-| [`strata.tailscale-sftp`](../../data/plugins/strata.tailscale-sftp/) | Sidebar | `3` | Enabled | `unix_http`, `clipboard` | Collapsible **TAILSCALE** sidebar section querying `tailscaled`'s read-only LocalAPI socket, opening peers over Strata's native SFTP pipeline with mounted-share deduplication and per-device overrides. |
+| [`strata.git-status`](../../data/plugins/strata.git-status/) | Annotations | `2` | Disabled | `process` *(sandboxed `git`)* | Git branch header pill, status chips/dots, ignored-file dimming, configurable semantic hex colors, sortable `Git status` column, and clean repo badges in parent folders. |
 | [`strata.font-preview`](../../data/plugins/strata.font-preview/) | Tier 1 preview | `1` | Disabled | `process` *(optional `magick`/`convert`)* | Previews `.ttf`, `.otf`, `.woff`, `.woff2`, and `font/*` files with a specimen render (pure-Luau RGBA fallback if ImageMagick or `bwrap` is absent). |
-| [`strata.farbfeld-preview`](../../data/plugins/strata.farbfeld-preview/) | Tier 1 preview | `1` | Disabled | `process` *(optional `magick`/`convert`/`ff2png`)* | Previews `.ff` (`image/x-farbfeld`) images using a sandboxed decoder, falling back to header metadata in pure Luau. |
 | [`strata.cert-preview`](../../data/plugins/strata.cert-preview/) | Tier 1 preview | `1` | Disabled | `process`, `clipboard` *(optional `openssl`)* | Previews `.pem`, `.crt`, `.cer`, `.der`, and X.509 certificates with a pure-Luau PEM/DER fallback. |
 | [`strata.hex-inspector`](../../data/plugins/strata.hex-inspector/) | Tier 2 preview | `1` | Disabled | *(none — pure Luau)* | Paged hexadecimal/ASCII viewer for `.bin`, `.elf`, `.o`, `.wasm`, `.rom`, `.img`, `.dat` with a byte-frequency canvas histogram and `Ctrl+F` search. |
 | [`strata.sqlite-preview`](../../data/plugins/strata.sqlite-preview/) | Tier 2 preview | `1` | Disabled | `process`, `clipboard` *(optional `sqlite3`)* | Interactive SQLite database browser for `.sqlite`, `.sqlite3`, `.db` with a pure-Luau header fallback. |
@@ -76,6 +74,8 @@ Select a plugin name to open its settings directly below the row. Select it agai
 ## Community plugins
 
 [lgse/strata-extras](https://github.com/lgse/strata-extras) collects plugins and integrations made by other people. To share yours, see its contribution guide.
+
+Up to 1.5.0, Strata came with four entries that are now there: the plugins `strata.tailscale-sftp` and `strata.farbfeld-preview`, and the integrations KDE Connect and LocalSend. The plugins keep their settings when you install them from the list. An integration that is already installed keeps working and is updated from the list.
 
 Under **COMMUNITY** in **Settings → Plugins**, **Browse** downloads the list from GitHub and shows what each plugin asks for. Strata never contacts the repository before you press it, or later if you install nothing.
 

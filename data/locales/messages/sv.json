@@ -1220,7 +1220,6 @@
   "Copied “%{text}”": "Kopierade ”%{text}”",
   "%{algorithm} FINGERPRINT": "%{algorithm}-FINGERAVTRYCK",
   "%{count} PEM block(s)": "PEM-block: %{count}",
-  "%{decoder} (sandboxed)": "%{decoder} (isolerad)",
   "%{count} glyphs": "Glyfer: %{count}",
   "%{count} tables": "Tabeller: %{count}",
   "Asc %{ascender} · Desc %{descender} · Gap %{gap}": "Uppstapel %{ascender} · Nedstapel %{descender} · Radavstånd %{gap}",

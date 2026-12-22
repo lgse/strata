@@ -62,9 +62,16 @@ fn parses_only_check_launches() {
 }
 
 #[test]
-fn bundled_entries_pass_and_kinds_are_not_mixed_up() {
+fn valid_entries_pass_and_kinds_are_not_mixed_up() {
     let plugin = repository("data/plugins/strata.git-status");
-    let integration = repository("integrations/localsend");
+    let root = tempfile::tempdir().expect("temporary directory");
+    let integration = root.path().join("example");
+    std::fs::create_dir_all(integration.join("tests")).expect("create entry");
+    let manifest = "schema_version = 1\nid = \"example\"\nname = \"Example\"\n\
+        description = \"An example.\"\ncategory = \"other\"\nmaintainer = \"ada-l\"\n\
+        runtime = \"sh\"\nentry = \"provider.sh\"\n";
+    std::fs::write(integration.join("catalog.toml"), manifest).expect("write manifest");
+    std::fs::write(integration.join("provider.sh"), "").expect("write entry");
     assert_eq!(
         check(Kind::Plugin { load: false }, &plugin),
         Vec::<String>::new()

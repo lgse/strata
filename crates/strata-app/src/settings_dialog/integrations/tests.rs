@@ -322,7 +322,7 @@ fn run_catalog_and_stale(mut host: Offscreen) {
 
     cat.lock().unwrap().clear();
     click(&mut host, "integrations-refresh");
-    wait(&mut host, |h| has(h, "integrations-empty"));
+    wait(&mut host, |h| !has(h, "integrations-catalog-grid"));
     assert!(!has(&host, "integrations-filters"));
     click(&mut host, "integrations-open-folder");
     assert!(!host.app().settings_dialog.is_open() && *opened.lock().unwrap() == Some(root));

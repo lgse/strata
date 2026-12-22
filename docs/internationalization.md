@@ -50,8 +50,7 @@ read when it loads, not compiled in, and looked up before anything here, so one
 from outside this repository needs no change to these catalogs. See the
 [plugin reference](plugins/reference.md#translation-files) and
 [Bundled integrations](../integrations/README.md#catalogtoml). The bundled
-integrations keep their text there. The bundled plugins' text is still in
-`data/locales/`, which a user plugin never reads.
+plugins' text is still in `data/locales/`, which a user plugin never reads.
 
 ## Adding or changing text
 

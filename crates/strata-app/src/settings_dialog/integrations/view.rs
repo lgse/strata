@@ -18,7 +18,7 @@ use crate::{
     },
 };
 
-const HEADER_DESCRIPTION: &str = "Optional integrations bundled with Strata connect the context menu to other apps and services, such as sending files to a phone. They run with your permissions, like any program you install.";
+const HEADER_DESCRIPTION: &str = "Integrations connect the context menu to other apps and services, such as sending files to a phone. They run with your permissions, like any program you install.";
 
 pub(in crate::settings_dialog) fn build(ctx: PageCtx<'_>) -> Vec<El> {
     let app = ctx.app;

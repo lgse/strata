@@ -9,7 +9,9 @@ use strata_desktop::services::extras::{
 };
 use strata_fs::services::{error_detail, io_error_message};
 
-use super::{Page, PluginChange, Review, error_text, keyboard_waits, refresh_installed, run};
+use super::{
+    Page, PluginChange, Review, community, error_text, keyboard_waits, refresh_installed, run,
+};
 use crate::{
     App,
     settings_dialog::{integrations as page, plugins as plugins_page},
@@ -59,6 +61,23 @@ enum Outcome {
 
 type Work = Box<dyn FnOnce() -> Result<Outcome, String> + Send>;
 
+struct Change {
+    kind: PluginChange,
+    work: Work,
+    /// The plugin has a note saying it moved out of Strata, which a failure must not take away.
+    missed: bool,
+}
+
+impl Change {
+    fn of(kind: PluginChange, work: Work) -> Self {
+        Self {
+            kind,
+            work,
+            missed: false,
+        }
+    }
+}
+
 struct Download {
     source: ExtrasSource,
     index: Arc<Index>,
@@ -82,6 +101,7 @@ pub(super) fn install_plugin(app: &mut App, id: &str, discard_edits: bool, tx: &
     let Some(download) = download_of(app, id) else {
         return;
     };
+    let missed = community::missed(app).iter().any(|(moved, _)| *moved == id);
     let service = crate::plugins::service(app);
     if !service
         .descriptors()
@@ -108,7 +128,12 @@ pub(super) fn install_plugin(app: &mut App, id: &str, discard_edits: bool, tx: &
             .map(|_| Outcome::Done)
             .map_err(|error| install_error_text(&error))
     });
-    change_plugin(app, id, (PluginChange::Update, work), tx);
+    let change = Change {
+        kind: PluginChange::Update,
+        work,
+        missed,
+    };
+    change_plugin(app, id, change, tx);
 }
 
 pub(super) fn remove_plugin(app: &mut App, id: &str, discard_edits: bool, tx: &Tx) {
@@ -122,7 +147,7 @@ pub(super) fn remove_plugin(app: &mut App, id: &str, discard_edits: bool, tx: &T
             .map(|()| Outcome::Done)
             .map_err(|error| install_error_text(&error))
     });
-    change_plugin(app, id, (PluginChange::Remove, work), tx);
+    change_plugin(app, id, Change::of(PluginChange::Remove, work), tx);
 }
 
 pub(super) fn restore_plugin(app: &mut App, id: &str, tx: &Tx) {
@@ -133,14 +158,19 @@ pub(super) fn restore_plugin(app: &mut App, id: &str, tx: &Tx) {
             .map(|()| Outcome::Done)
             .map_err(|error| install_error_text(&error))
     });
-    change_plugin(app, id, (PluginChange::Update, work), tx);
+    change_plugin(app, id, Change::of(PluginChange::Update, work), tx);
 }
 
 fn edited(directory: &std::path::Path, id: &str) -> bool {
     plugins::installed(directory, id).is_some_and(|installed| installed.modified)
 }
 
-fn change_plugin(app: &mut App, id: &str, (change, work): (PluginChange, Work), tx: &Tx) {
+fn change_plugin(app: &mut App, id: &str, change: Change, tx: &Tx) {
+    let Change {
+        kind: change,
+        work,
+        missed,
+    } = change;
     let state = &mut app.settings_dialog.extras;
     if !state.busy.insert(id.to_owned()) {
         return;
@@ -179,6 +209,10 @@ fn change_plugin(app: &mut App, id: &str, (change, work): (PluginChange, Work), 
                     if installed && !open {
                         plugins_page::reveal_plugin(app, &id, tx);
                     }
+                }
+                if missed {
+                    // Installing turned it off, and the note is for a plugin that is on.
+                    crate::plugins::service(app).set_enabled(&id, true);
                 }
                 error_focus(app, &id, change)
             }

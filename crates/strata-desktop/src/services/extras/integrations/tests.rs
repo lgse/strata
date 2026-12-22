@@ -97,6 +97,28 @@ fn a_bundled_or_manual_copy_is_not_an_extra_and_is_not_replaced() {
 }
 
 #[test]
+fn a_copy_of_an_integration_that_moved_out_of_strata_gets_updates() {
+    let (_home, root) = fixture();
+    let moved = |script: &str| {
+        let mut files = release(script).files;
+        let manifest = String::from_utf8(files["catalog.toml"].clone()).expect("text");
+        let manifest = manifest.replace("\"demo\"", "\"localsend\"");
+        files.insert("catalog.toml".to_owned(), manifest.into_bytes());
+        integration_catalog::parse("localsend", files).expect("entry")
+    };
+    integration_catalog::install(&moved("one"), &root).expect("installed by Strata 1.5");
+    let found = installed(&root).remove(0);
+    assert_eq!(found.fingerprint, fingerprint_of(&moved("one")));
+    assert!(!found.modified && found.skipped.is_none());
+
+    install(&root, &moved("two"), COMMIT).expect("updated");
+    restore_previous(&root, "localsend").expect("restored");
+    let restored = installed(&root).remove(0);
+    assert_eq!(restored.entry, moved("one"));
+    assert_eq!(restored.skipped, Some(fingerprint_of(&moved("two"))));
+}
+
+#[test]
 fn removing_deletes_the_version_kept_for_it_too() {
     let (home, root) = fixture();
     install(&root, &release("one"), COMMIT).expect("installed");

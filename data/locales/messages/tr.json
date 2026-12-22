@@ -1220,7 +1220,6 @@
   "Copied “%{text}”": "“%{text}” kopyalandı",
   "%{algorithm} FINGERPRINT": "%{algorithm} PARMAK İZİ",
   "%{count} PEM block(s)": "%{count} PEM bloğu",
-  "%{decoder} (sandboxed)": "%{decoder} (korumalı alanda)",
   "%{count} glyphs": "%{count} glif",
   "%{count} tables": "%{count} tablo",
   "Asc %{ascender} · Desc %{descender} · Gap %{gap}": "Yükselen %{ascender} · Alçalan %{descender} · Satır boşluğu %{gap}",

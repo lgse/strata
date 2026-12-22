@@ -1220,7 +1220,6 @@
   "Copied “%{text}”": "已复制“%{text}”",
   "%{algorithm} FINGERPRINT": "%{algorithm} 指纹",
   "%{count} PEM block(s)": "%{count} 个 PEM 块",
-  "%{decoder} (sandboxed)": "%{decoder}（沙盒）",
   "%{count} glyphs": "%{count} 个字形",
   "%{count} tables": "%{count} 个表",
   "Asc %{ascender} · Desc %{descender} · Gap %{gap}": "上伸 %{ascender} · 下伸 %{descender} · 行间距 %{gap}",

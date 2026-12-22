@@ -1220,7 +1220,6 @@
   "Copied “%{text}”": "「%{text}」をコピーしました",
   "%{algorithm} FINGERPRINT": "%{algorithm} フィンガープリント",
   "%{count} PEM block(s)": "PEM ブロック %{count} 個",
-  "%{decoder} (sandboxed)": "%{decoder}（サンドボックス化）",
   "%{count} glyphs": "%{count} グリフ",
   "%{count} tables": "%{count} テーブル",
   "Asc %{ascender} · Desc %{descender} · Gap %{gap}": "アセンダー %{ascender} · ディセンダー %{descender} · 行間 %{gap}",

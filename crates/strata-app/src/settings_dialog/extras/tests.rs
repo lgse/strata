@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use strata_components::sidebar::Step;
 use strata_core::i18n::{count, join_sentences, list, tr};
 use strata_desktop::services::{
-    extras::{ExtrasSource, IndexCache},
+    extras::{ExtrasSource, IndexCache, moved},
     integration_catalog::Status,
 };
 use strata_fs::services::error_detail;
@@ -16,6 +16,7 @@ use strata_test_support::FileServer;
 use super::{
     BROWSE_KEY, Page, UPDATE_ALL_KEY,
     actions::{cancel_key, confirm_key, install_key, remove_key, restore_key, update_key},
+    community::dismiss_key,
     updates,
 };
 use crate::{
@@ -148,8 +149,12 @@ impl Env {
 }
 
 fn plugin(version: &str, capabilities: &[&str]) -> (Value, Files) {
+    plugin_named(PLUGIN, version, capabilities)
+}
+
+fn plugin_named(id: &str, version: &str, capabilities: &[&str]) -> (Value, Files) {
     let manifest = format!(
-        "id = \"{PLUGIN}\"\nname = \"Words\"\nversion = \"{version}\"\napi_version = 1\n\
+        "id = \"{id}\"\nname = \"Words\"\nversion = \"{version}\"\napi_version = 1\n\
          entry = \"init.luau\"\nkinds = [\"preview\"]\ncapabilities = {capabilities:?}\n\
          [preview]\nextensions = [\"words\"]\n"
     );
@@ -159,7 +164,7 @@ fn plugin(version: &str, capabilities: &[&str]) -> (Value, Files) {
     let mut grants = vec!["run"];
     grants.extend(capabilities);
     let entry = json!({
-        "kind": "plugin", "id": PLUGIN, "name": "Words", "description": "Counts words.",
+        "kind": "plugin", "id": id, "name": "Words", "description": "Counts words.",
         "version": version, "api_version": 1, "grants": grants, "maintainer": "ada-l",
     });
     let files = Files::from([("manifest.toml", manifest), ("init.luau", script)]);
@@ -473,6 +478,69 @@ fn failures(mut host: Offscreen) {
     });
     wait_focus(&mut host, &install_key(INTEGRATION));
     assert!(!env.file("providers/demo").exists());
+}
+
+#[test]
+fn a_plugin_that_moved_out_of_strata_is_pointed_to_until_installed_or_dismissed() {
+    hosted(
+        MODULE,
+        "a_plugin_that_moved_out_of_strata_is_pointed_to_until_installed_or_dismissed",
+        moved_plugins,
+    );
+}
+
+fn moved_plugins(mut host: Offscreen) {
+    let mut env = Env::mount(&mut host);
+    let [(used, name), (other, _)] = moved::PLUGINS;
+    let (entry, files) = plugin_named(used, "1.0.0", &[]);
+    let script = files["init.luau"].clone();
+    env.repository.publish(vec![(entry, files)]);
+    env.service.set_enabled(used, true);
+    env.service
+        .set_setting(used, "max_edge".to_owned(), json!(512));
+    let note = tr(
+        "%{name} no longer comes with Strata. To keep using it, install it from the community list.",
+    );
+
+    env.service.settle_workers();
+    env.service.set_discovered_for_test(false);
+    open(&mut host, "plugins");
+    assert!(
+        !mounted(&host, &dismiss_key(used)),
+        "a plugin that is not found yet is not a missing one"
+    );
+    env.service.set_discovered_for_test(true);
+    wait(&mut host, "says where it went", |host| {
+        shows(host, &note.replace("%{name}", &tr(name)))
+    });
+    assert!(!mounted(&host, &dismiss_key(other)));
+
+    let served = format!("/files/{}/plugins/{used}/init.luau", COMMITS[0]);
+    env.repository.server.put(&served, "changed on the way");
+    press(&mut host, BROWSE_KEY);
+    press(&mut host, &install_key(used));
+    let mismatch = "The downloaded files are not the published ones. Nothing was changed.";
+    wait(&mut host, "refused", |host| shows(host, &tr(mismatch)));
+    assert!(mounted(&host, &dismiss_key(used)), "still not installed");
+
+    env.repository.server.put(served, script);
+    press(&mut host, &install_key(used));
+    wait(&mut host, "installed", |host| {
+        mounted(host, &format!("settings-plugin-row-{used}"))
+    });
+    assert!(!mounted(&host, &dismiss_key(used)));
+    let stored = &env.service.plugins_config_snapshot().plugins[used];
+    assert_eq!(stored.enabled, Some(false), "off until it is allowed again");
+    assert_eq!(stored.settings["max_edge"], json!(512));
+
+    env.service.set_enabled(other, true);
+    click(&mut host, "settings-nav-integrations");
+    click(&mut host, "settings-nav-plugins");
+    activate(&mut host, &dismiss_key(other));
+    wait_focus(&mut host, BROWSE_KEY);
+    assert!(!mounted(&host, &dismiss_key(other)));
+    let config = env.service.plugins_config_snapshot();
+    assert_eq!(config.plugins[other].enabled, Some(false));
 }
 
 #[test]

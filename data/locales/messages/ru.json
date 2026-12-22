@@ -1220,7 +1220,6 @@
   "Copied “%{text}”": "Скопировано «%{text}»",
   "%{algorithm} FINGERPRINT": "ОТПЕЧАТОК %{algorithm}",
   "%{count} PEM block(s)": "Блоков PEM: %{count}",
-  "%{decoder} (sandboxed)": "%{decoder} (изолированно)",
   "%{count} glyphs": "Глифов: %{count}",
   "%{count} tables": "Таблиц: %{count}",
   "Asc %{ascender} · Desc %{descender} · Gap %{gap}": "Верх. %{ascender} · Нижн. %{descender} · Интерлиньяж %{gap}",

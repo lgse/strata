@@ -3,6 +3,7 @@
 use serde_json::{Value, json};
 
 use super::{EntryVersion, Index, Kind, Removed};
+use crate::services::extras::moved;
 
 fn plugin() -> Value {
     json!({
@@ -75,7 +76,7 @@ fn entries_that_break_a_rule_are_left_out_and_the_others_kept() {
     let files = |path: &str| with(plugin(), "files", json!({path: hash()}));
     for broken in [
         with(plugin(), "kind", json!("theme")),
-        with(plugin(), "id", json!("strata.wc")),
+        with(plugin(), "id", json!("strata.git-status")),
         with(plugin(), "id", json!("../ada.wc")),
         with(plugin(), "id", json!("ada")),
         with(integration(), "id", json!("../nextcloud")),
@@ -99,6 +100,18 @@ fn entries_that_break_a_rule_are_left_out_and_the_others_kept() {
         let ids: Vec<_> = index.entries.iter().map(|entry| &entry.id).collect();
         assert_eq!(ids, ["nextcloud"], "{broken}");
     }
+}
+
+#[test]
+fn a_plugin_that_moved_out_of_strata_keeps_its_id() {
+    let ids = moved::PLUGINS.map(|(id, _)| id);
+    let index = parse(ids.map(|id| with(plugin(), "id", json!(id))).to_vec());
+    let listed: Vec<_> = index
+        .entries
+        .iter()
+        .map(|entry| entry.id.as_str())
+        .collect();
+    assert_eq!(listed, ids);
 }
 
 #[test]

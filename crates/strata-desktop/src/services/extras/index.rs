@@ -12,8 +12,9 @@ use crate::{
     build_info,
     services::{
         Version, file_providers,
-        integration_catalog::{Category, PROTOCOL},
+        integration_catalog::{self, Category, PROTOCOL},
     },
+    settings::plugins::bundled_plugin_ids,
 };
 
 const SCHEMA_VERSION: u32 = 1;
@@ -192,6 +193,9 @@ impl Entry {
         if !valid_id(&raw.id, plugin) {
             return Err("invalid id".to_owned());
         }
+        if bundled(&raw.id, plugin) {
+            return Err("this Strata bundles it".to_owned());
+        }
         if !shown_text(&raw.name, MAX_NAME_BYTES)
             || !(raw.description.is_empty() || shown_text(&raw.description, MAX_DESCRIPTION_BYTES))
         {
@@ -310,8 +314,18 @@ fn lowercase_hex(text: &str, length: usize) -> bool {
             .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
 }
 
-/// `<author>.<name>` for a plugin, a provider slug for an integration. The `strata.` namespace
-/// is for the plugins Strata bundles, which an extra must not replace.
+/// An extra must not replace what Strata bundles, nor get the consent given to it.
+fn bundled(id: &str, plugin: bool) -> bool {
+    if plugin {
+        bundled_plugin_ids().any(|bundled| bundled == id)
+    } else {
+        integration_catalog::bundled()
+            .iter()
+            .any(|entry| entry.id == id)
+    }
+}
+
+/// `<author>.<name>` for a plugin, a provider slug for an integration.
 fn valid_id(id: &str, plugin: bool) -> bool {
     if !plugin {
         return file_providers::slug(id);
@@ -326,7 +340,7 @@ fn valid_id(id: &str, plugin: bool) -> bool {
     id.len() <= 128
         && id
             .split_once('.')
-            .is_some_and(|(author, name)| author != "strata" && part(author) && part(name))
+            .is_some_and(|(author, name)| part(author) && part(name))
 }
 
 /// A relative path of plain names, none hidden, that also needs no escaping in a URL.

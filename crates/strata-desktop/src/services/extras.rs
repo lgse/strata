@@ -14,6 +14,7 @@ mod cache;
 mod download;
 mod index;
 pub mod integrations;
+pub mod moved;
 pub mod plugins;
 pub mod updates;
 mod version;

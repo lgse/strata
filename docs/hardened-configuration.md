@@ -41,7 +41,8 @@ off does not weaken update verification; it only means you check manually.
 
 **Browse** under **COMMUNITY** in Settings → Plugins and Settings → Integrations
 downloads a list from GitHub, and **Install** or an update downloads files from
-it. If you installed something from it, automatic checks download the list too;
+it. If you installed something from it, or have KDE Connect or LocalSend installed
+from Strata 1.5.0 or older, automatic checks download the list too;
 they send nothing about what is installed. Files are downloaded only when you
 press a button, unless **Install plugin updates automatically** is on. It covers
 plugin updates that ask for no new permissions, never integrations, which run

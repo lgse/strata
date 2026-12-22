@@ -18,6 +18,11 @@ mod bundle {
     include!(concat!(env!("OUT_DIR"), "/bundled_plugins.rs"));
 }
 
+/// The plugins that ship with this build, wherever it finds them.
+pub fn bundled_plugin_ids() -> impl Iterator<Item = &'static str> {
+    bundle::BUNDLED.iter().map(|(id, _)| *id)
+}
+
 /// Does nothing in a build that never updates itself, when `STRATA_BUNDLED_PLUGINS_DIR` names
 /// the plugins to use, or when any bundled plugin directory exists. A failure only leaves the
 /// plugins missing.

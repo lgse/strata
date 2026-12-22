@@ -1220,7 +1220,6 @@
   "Copied “%{text}”": "Đã sao chép “%{text}”",
   "%{algorithm} FINGERPRINT": "DẤU VÂN TAY %{algorithm}",
   "%{count} PEM block(s)": "%{count} khối PEM",
-  "%{decoder} (sandboxed)": "%{decoder} (trong sandbox)",
   "%{count} glyphs": "%{count} glyph",
   "%{count} tables": "%{count} bảng",
   "Asc %{ascender} · Desc %{descender} · Gap %{gap}": "Nhô lên %{ascender} · Nhô xuống %{descender} · Giãn dòng %{gap}",

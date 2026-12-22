@@ -6,7 +6,7 @@ use rune::{El, col, row, text};
 use strata_core::i18n::{join_sentences, list, tr};
 use strata_desktop::build_info::updater_enabled;
 use strata_desktop::services::{
-    extras::{Entry, Kind},
+    extras::{Entry, Kind, moved},
     integration_catalog::RequirementResult,
 };
 use strata_kit::{icons::IconName, look::Look};
@@ -64,6 +64,10 @@ pub(in crate::settings_dialog) fn section(ctx: PageCtx<'_>, page: Page) -> Vec<E
     let mut rows = vec![browse];
     if page == Page::Plugins {
         rows.push(automatic_row(ctx));
+        if browsing {
+            let moved = missed(ctx.app).into_iter();
+            rows.extend(moved.map(|(id, name)| Some(moved_row(ctx, id, &tr(name)))));
+        }
     }
     if rows.iter().all(Option::is_none) {
         return Vec::new();
@@ -99,6 +103,64 @@ fn automatic_row(ctx: PageCtx<'_>) -> Option<El> {
             }
         },
     )
+}
+
+/// The plugins, each with its English name, that the user had turned on while Strata still
+/// bundled them and has not installed since. None until every worker has looked: a plugin that
+/// is not found yet is not a missing one.
+pub(super) fn missed(app: &App) -> Vec<(&'static str, &'static str)> {
+    let service = crate::plugins::service(app);
+    if !service.discovered() {
+        return Vec::new();
+    }
+    let config = service.plugins_config_snapshot();
+    let known = service.descriptors();
+    moved::PLUGINS
+        .into_iter()
+        .filter(|(id, _)| {
+            let turned_on = config.plugins.get(*id).and_then(|stored| stored.enabled);
+            turned_on == Some(true) && !known.iter().any(|desc| desc.manifest.id == *id)
+        })
+        .collect()
+}
+
+fn moved_row(ctx: PageCtx<'_>, id: &'static str, name: &str) -> El {
+    let look = &ctx.app.look;
+    let note = rust_i18n::t!(
+        "%{name} no longer comes with Strata. To keep using it, install it from the community list.",
+        name = name
+    );
+    let dismiss = icon_label_button(
+        look,
+        IconLabelButton {
+            key: dismiss_key(id),
+            icon: IconName::Close,
+            label: tr("Dismiss"),
+            accessible: join_sentences(&tr("Dismiss"), name),
+            disabled: false,
+            on_press: Rc::new(move |app, tx| {
+                crate::plugins::service(app).set_enabled(id, false);
+                tx.focus_when_shown(BROWSE_KEY, tx.focus_visible() || tx.by_keys());
+            }),
+        },
+    );
+    row()
+        .key(format!("extras-moved-{id}"))
+        .w_full()
+        .min_w(0.0)
+        .padding(row_pad(ctx.app))
+        .gap(16.0)
+        .items_center()
+        .child(
+            note_text(look, note.into_owned(), false)
+                .min_w(0.0)
+                .grow(1.0),
+        )
+        .child(dismiss)
+}
+
+pub(super) fn dismiss_key(id: &str) -> String {
+    format!("extras-moved-dismiss-{id}")
 }
 
 fn buttons(app: &App, page: Page) -> El {

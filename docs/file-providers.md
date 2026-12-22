@@ -56,9 +56,11 @@ dark backgrounds. Strata's own interface continues to use themed Lucide icons.
 ## Bundled integrations
 
 Integrations maintained in this repository live under [`integrations/`](../integrations/README.md),
-one directory per integration with a `catalog.toml` beside the program. Strata
-embeds that directory at build time and shows it in **Settings → Integrations**
-as a catalog grid that can be filtered by category and searched. Each card
+one directory per integration with a `catalog.toml` beside the program. There are
+none at the moment; KDE Connect and LocalSend are in the
+[community list](plugins/README.md#community-plugins). Strata embeds that
+directory at build time and shows it in **Settings → Integrations** as a catalog
+grid that can be filtered by category and searched. Each card
 summarizes its requirement checks and expands to list them with, for anything
 missing, an install command that can be copied or run in a terminal.
 **Install** copies the files into the registration directory above, writes

@@ -1220,7 +1220,6 @@
   "Copied “%{text}”": "„%{text}” másolva",
   "%{algorithm} FINGERPRINT": "%{algorithm}-UJJLENYOMAT",
   "%{count} PEM block(s)": "%{count} PEM-blokk",
-  "%{decoder} (sandboxed)": "%{decoder} (homokozóban)",
   "%{count} glyphs": "%{count} szimbólum",
   "%{count} tables": "%{count} tábla",
   "Asc %{ascender} · Desc %{descender} · Gap %{gap}": "Felnyúló %{ascender} · Lenyúló %{descender} · Sorköz %{gap}",

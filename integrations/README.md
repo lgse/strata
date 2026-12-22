@@ -1,8 +1,11 @@
 # Bundled integrations
 
-Integrations are [external file providers](../docs/file-providers.md) that ship
-with Strata but stay off until a user installs them from **Settings →
-Integrations**. Each subdirectory here is one catalog entry. Strata embeds the
+Strata bundles no integrations at the moment. KDE Connect and LocalSend, which came
+with Strata up to 1.5.0, are in [lgse/strata-extras](https://github.com/lgse/strata-extras).
+
+Integrations are [external file providers](../docs/file-providers.md) that stay off
+until a user installs them from **Settings → Integrations**. Each subdirectory here
+is one that ships with Strata. Strata embeds the
 directory at build time, so adding an integration needs no packaging change; the
 Settings page copies it into `~/.config/strata/providers/<id>/` on install and
 removes it on request.
@@ -71,8 +74,9 @@ A command is found when one of its names sits in a trusted system directory
 under one of those directories or a Nix or Guix store, or be owned by root, with
 every directory above it, none writable by group or others, as with programs
 that packages install under `/opt` or `/usr/lib` and link into `/usr/bin`. A
-provider that runs the command should resolve it the same way; the LocalSend
-provider shows how.
+provider that runs the command should resolve it the same way; the
+[LocalSend provider](https://github.com/lgse/strata-extras/blob/main/integrations/localsend/provider.py)
+shows how.
 
 `name` and `description` are written in English here and translated in the
 entry's own `locales/<language>.json`, a flat map from the English text to the
@@ -139,7 +143,7 @@ them out.
   manifest bounds; `./scripts/test-headless.py integrations` covers the
   Settings page.
 - **No network at review time.** Reviewers run the provider against a mock or
-  local service, as the KDE Connect tests do with a private D-Bus daemon.
+  local service, such as one on a private D-Bus daemon.
 
 ## Developing an entry
 

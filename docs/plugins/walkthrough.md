@@ -926,7 +926,7 @@ end
 return M
 ```
 
-> Remember: `M.sidebar_items` cannot call `strata.clipboard.copy` directly (to prevent background clipboard hijacking). Use declarative `kind = "copy_text"` actions or return `copy_text` from user-initiated `M.on_sidebar_action`. For a full Unix-socket LocalAPI example, inspect [`data/plugins/strata.tailscale-sftp/`](../../data/plugins/strata.tailscale-sftp/).
+> Remember: `M.sidebar_items` cannot call `strata.clipboard.copy` directly (to prevent background clipboard hijacking). Use declarative `kind = "copy_text"` actions or return `copy_text` from user-initiated `M.on_sidebar_action`. For a full Unix-socket LocalAPI example, inspect [`strata.tailscale-sftp`](https://github.com/lgse/strata-extras/tree/main/plugins/strata.tailscale-sftp) in the community list.
 
 ---
 

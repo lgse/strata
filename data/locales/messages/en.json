@@ -1220,7 +1220,6 @@
   "Copied “%{text}”": "Copied “%{text}”",
   "%{algorithm} FINGERPRINT": "%{algorithm} FINGERPRINT",
   "%{count} PEM block(s)": "%{count} PEM block(s)",
-  "%{decoder} (sandboxed)": "%{decoder} (sandboxed)",
   "%{count} glyphs": "%{count} glyphs",
   "%{count} tables": "%{count} tables",
   "Asc %{ascender} · Desc %{descender} · Gap %{gap}": "Asc %{ascender} · Desc %{descender} · Gap %{gap}",
