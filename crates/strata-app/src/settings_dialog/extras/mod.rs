@@ -26,6 +26,7 @@ pub(super) use actions::update_integration;
 pub(super) use community::section;
 pub(super) use installed::{integration_offer, plugin_badges, plugin_controls};
 
+use super::PageId;
 use crate::{App, slots::Later};
 
 pub(super) const BROWSE_KEY: &str = "extras-browse";
@@ -39,6 +40,19 @@ pub(super) enum Page {
 impl Page {
     fn lists(self, entry: &Entry) -> bool {
         matches!(entry.kind, Kind::Plugin(_)) == (self == Self::Plugins)
+    }
+
+    fn id(self) -> PageId {
+        match self {
+            Self::Plugins => PageId::Plugins,
+            Self::Integrations => PageId::Integrations,
+        }
+    }
+
+    fn shown(app: &App) -> Option<Self> {
+        [Self::Plugins, Self::Integrations]
+            .into_iter()
+            .find(|page| app.settings_dialog.page == page.id())
     }
 }
 
@@ -141,6 +155,19 @@ fn run<T: Send + 'static>(
     });
 }
 
+/// Whether an answer on `page` may move the keyboard: the page still shows, and the keyboard is
+/// nowhere, on the page's entry in the rail, where a press with the pointer leaves it, or on one
+/// of `asked_from`, which waiting disabled or the answer took away. Elsewhere, the user moved it.
+fn keyboard_waits(app: &App, tx: &Tx, page: Page, asked_from: &[String]) -> bool {
+    let dialog = &app.settings_dialog;
+    if !dialog.is_open() || dialog.page != page.id() {
+        return false;
+    }
+    tx.focused().is_none_or(|focused| {
+        focused == page.id().nav_key() || asked_from.iter().any(|key| key == focused)
+    })
+}
+
 /// Reads the cached list and which plugins came from it. Contacts nothing.
 pub(super) fn refresh_installed(app: &mut App) {
     let directory = crate::plugins::service(app).plugins_dir();
@@ -172,19 +199,19 @@ pub(super) fn refresh_installed(app: &mut App) {
     });
 }
 
-/// Downloads the list and shows it.
-fn browse(app: &mut App) {
+fn browse(app: &mut App, tx: &Tx) {
     let state = &mut app.settings_dialog.extras;
     if state.browse == Browse::Loading {
         return;
     }
     state.browse = Browse::Loading;
     let session = state.session;
+    let ring = tx.focus_visible() || tx.by_keys();
     let (source, cache) = (state.source.clone(), state.cache.clone());
     run(
         app,
         move || cache.refresh(&source),
-        move |app, result, _| {
+        move |app, result, tx| {
             let state = &mut app.settings_dialog.extras;
             let outcome = match result {
                 Some(Ok(index)) => {
@@ -201,6 +228,11 @@ fn browse(app: &mut App) {
                 return false;
             }
             state.browse = outcome;
+            // The button could not hold the keyboard while the list loaded.
+            let button = [BROWSE_KEY.to_owned()];
+            if Page::shown(app).is_some_and(|page| keyboard_waits(app, tx, page, &button)) {
+                tx.focus_when_shown(BROWSE_KEY, ring);
+            }
             true
         },
     );

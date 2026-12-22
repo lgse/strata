@@ -9,7 +9,7 @@ use strata_desktop::services::extras::{
 };
 use strata_fs::services::io_error_message;
 
-use super::{PluginChange, Review, error_text, refresh_installed, run};
+use super::{Page, PluginChange, Review, error_text, keyboard_waits, refresh_installed, run};
 use crate::{
     App,
     settings_dialog::{integrations as page, plugins as plugins_page},
@@ -37,6 +37,18 @@ pub(super) fn cancel_key(id: &str) -> String {
 
 pub(super) fn confirm_key(id: &str) -> String {
     format!("extras-confirm-{id}")
+}
+
+/// The controls of `id` that a change may be asked from.
+fn controls(id: &str) -> [String; 6] {
+    [
+        install_key(id),
+        update_key(id),
+        restore_key(id),
+        remove_key(id),
+        cancel_key(id),
+        confirm_key(id),
+    ]
 }
 
 enum Outcome {
@@ -165,7 +177,7 @@ fn change_plugin(app: &mut App, id: &str, (change, work): (PluginChange, Work), 
                 error_focus(app, &id, change)
             }
         };
-        if shown && tx.focused().is_none() {
+        if shown && keyboard_waits(app, tx, Page::Plugins, &controls(&id)) {
             tx.focus_when_shown(focus, ring);
         }
         shown
@@ -256,7 +268,7 @@ pub(super) fn review_integration(app: &mut App, id: &str, tx: &Tx) {
                 install_key(&id)
             }
         };
-        if tx.focused().is_none() {
+        if keyboard_waits(app, tx, Page::Integrations, &controls(&id)) {
             tx.focus_when_shown(focus, ring);
         }
         true

@@ -84,7 +84,7 @@ fn browse_button(look: &Look, state: &ExtrasState) -> El {
             label: tr(label),
             accessible: tr(label),
             disabled: state.browse == Browse::Loading,
-            on_press: Rc::new(|app, _| browse(app)),
+            on_press: Rc::new(|app, tx| browse(app, tx)),
         },
     ))
 }

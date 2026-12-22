@@ -2,6 +2,7 @@
 
 use std::{collections::BTreeMap, fs, path::PathBuf, rc::Rc, sync::Arc};
 
+use rune::{Key, Mods};
 use serde_json::{Value, json};
 use strata_core::i18n::tr;
 use strata_desktop::services::extras::{ExtrasSource, IndexCache};
@@ -14,7 +15,7 @@ use super::{
 use crate::{
     host::offscreen::Offscreen,
     plugins::{PluginService, TestServiceGuard, install_test_service},
-    settings_dialog::tests::{click, element_help, has_state},
+    settings_dialog::tests::{click, element_help, has_state, press as press_key},
     test_support::{
         PATIENCE, hosted,
         view::{self, idle},
@@ -166,6 +167,15 @@ fn press(host: &mut Offscreen, key: &str) {
     click(host, key);
 }
 
+/// Presses Return on `key`, as someone without a pointer does.
+fn activate(host: &mut Offscreen, key: &str) {
+    wait(host, key, |host| mounted(host, key) && enabled(host, key));
+    let target = key.to_owned();
+    host.runtime().update(move |_, tx| tx.focus(target, true));
+    idle(host);
+    press_key(host, Key::Enter, Mods::default());
+}
+
 fn enabled(host: &Offscreen, key: &str) -> bool {
     let tree = host.tree();
     let nodes = view::all(&tree, &|node| node["key"] == key);
@@ -176,6 +186,18 @@ fn enabled(host: &Offscreen, key: &str) -> bool {
 
 fn shows(host: &Offscreen, text: &str) -> bool {
     !view::all(&host.tree(), &|node| node["name"] == text).is_empty()
+}
+
+fn focused(host: &Offscreen) -> Option<String> {
+    let mut elements = host.elements().into_iter();
+    elements
+        .find(|element| !element.exiting && element.focused)
+        .and_then(|element| element.key)
+}
+
+fn wait_focus(host: &mut Offscreen, key: &str) {
+    let arrived = host.run_until(PATIENCE, |host| focused(host).as_deref() == Some(key));
+    assert!(arrived, "the keyboard is on {:?}, not {key}", focused(host));
 }
 
 fn open(host: &mut Offscreen, page: &str) {
@@ -197,6 +219,7 @@ fn plugin_lifecycle(mut host: Offscreen) {
     env.repository.publish(vec![plugin("1.0.0", &[])]);
     let script = format!("plugins/{PLUGIN}/init.luau");
     let row = format!("settings-plugin-row-{PLUGIN}");
+    let select = format!("settings-plugin-select-{PLUGIN}");
 
     open(&mut host, "plugins");
     host.wait(std::time::Duration::from_millis(100));
@@ -206,9 +229,14 @@ fn plugin_lifecycle(mut host: Offscreen) {
         "only Browse asks"
     );
 
-    press(&mut host, BROWSE_KEY);
-    press(&mut host, &install_key(PLUGIN));
+    activate(&mut host, BROWSE_KEY);
+    wait(&mut host, "listed", |host| {
+        mounted(host, &install_key(PLUGIN))
+    });
+    wait_focus(&mut host, BROWSE_KEY);
+    activate(&mut host, &install_key(PLUGIN));
     wait(&mut host, "installed", |host| mounted(host, &row));
+    wait_focus(&mut host, &select);
     assert!(env.read(&script).starts_with("-- 1.0.0"));
     assert!(!env.service.effective_descriptors()[0].enabled);
     wait(&mut host, "says how to use it", |host| {
@@ -222,31 +250,37 @@ fn plugin_lifecycle(mut host: Offscreen) {
     wait(&mut host, "an update is shown", |host| {
         shows(host, &tr("Update available"))
     });
-    press(&mut host, &format!("settings-plugin-select-{PLUGIN}"));
+    press(&mut host, &select);
     let asks = "The update asks for new permissions: %{items}. The plugin stays off until you turn it on again.";
     let asks = tr(asks).replace("%{items}", &tr("plugin_capability.clipboard"));
     assert!(shows(&host, &asks));
 
     fs::write(env.file(&script), "-- mine").expect("edit");
     press(&mut host, &update_key(PLUGIN));
-    press(&mut host, &cancel_key(PLUGIN));
+    wait_focus(&mut host, &cancel_key(PLUGIN));
+    activate(&mut host, &cancel_key(PLUGIN));
+    wait_focus(&mut host, &update_key(PLUGIN));
     assert_eq!(env.read(&script), "-- mine");
-    press(&mut host, &update_key(PLUGIN));
-    press(&mut host, &confirm_key(PLUGIN));
+    activate(&mut host, &update_key(PLUGIN));
+    wait_focus(&mut host, &cancel_key(PLUGIN));
+    activate(&mut host, &confirm_key(PLUGIN));
     wait(&mut host, "updated", |host| {
         !mounted(host, &update_key(PLUGIN)) && shows(host, &tr("New permissions"))
     });
+    wait_focus(&mut host, &select);
     assert!(env.read(&script).starts_with("-- 1.1.0"));
 
-    press(&mut host, &restore_key(PLUGIN));
+    activate(&mut host, &restore_key(PLUGIN));
     wait(&mut host, "restored", |host| {
         mounted(host, &update_key(PLUGIN))
     });
+    wait_focus(&mut host, &select);
     assert_eq!(env.read(&script), "-- mine");
 
-    press(&mut host, &remove_key(PLUGIN));
-    press(&mut host, &confirm_key(PLUGIN));
+    activate(&mut host, &remove_key(PLUGIN));
+    activate(&mut host, &confirm_key(PLUGIN));
     wait(&mut host, "removed", |host| !mounted(host, &row));
+    wait_focus(&mut host, BROWSE_KEY);
     assert!(!env.file(&format!("plugins/{PLUGIN}")).exists());
     let config = env.service.plugins_config_snapshot();
     assert!(config.plugins[PLUGIN].granted.is_empty());
@@ -269,16 +303,20 @@ fn integration_lifecycle(mut host: Offscreen) {
 
     open(&mut host, "integrations");
     press(&mut host, BROWSE_KEY);
-    press(&mut host, &install_key(INTEGRATION));
+    activate(&mut host, &install_key(INTEGRATION));
     wait(&mut host, "review", |host| mounted(host, &review));
+    wait_focus(&mut host, &cancel_key(INTEGRATION));
     assert!(shows(&host, "sh demo.sh"));
-    press(&mut host, &cancel_key(INTEGRATION));
+    activate(&mut host, &cancel_key(INTEGRATION));
     wait(&mut host, "cancelled", |host| !mounted(host, &review));
+    wait_focus(&mut host, &install_key(INTEGRATION));
     assert!(!env.file("providers").exists());
 
     press(&mut host, &install_key(INTEGRATION));
-    press(&mut host, &confirm_key(INTEGRATION));
+    wait_focus(&mut host, &cancel_key(INTEGRATION));
+    activate(&mut host, &confirm_key(INTEGRATION));
     wait(&mut host, "installed", |host| mounted(host, &row));
+    wait_focus(&mut host, "integration-demo-enabled");
     assert_eq!(env.read("providers/demo/demo.sh"), "one");
     assert!(shows(&host, &tr("Installed from the community list")));
     assert!(
