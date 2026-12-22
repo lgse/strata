@@ -61,6 +61,7 @@
   "Install missing dependencies with:": "Zainstaluj brakujące zależności za pomocą:",
   "Installed": "Zainstalowano",
   "Installed via catalog": "Zainstalowano z katalogu",
+  "Update Strata to install this integration.": "Zaktualizuj program Strata, aby zainstalować tę integrację.",
   "Integrations": "Integracje",
   "Interface font": "Czcionka interfejsu",
   "Font weight": "Grubość czcionki",

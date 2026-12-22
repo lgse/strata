@@ -61,6 +61,7 @@
   "Install missing dependencies with:": "누락된 의존성 설치 명령:",
   "Installed": "설치됨",
   "Installed via catalog": "카탈로그에서 설치됨",
+  "Update Strata to install this integration.": "이 통합을 설치하려면 Strata를 업데이트하세요.",
   "Integrations": "통합",
   "Interface font": "인터페이스 글꼴",
   "Font weight": "글꼴 굵기",

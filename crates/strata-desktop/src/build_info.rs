@@ -65,6 +65,12 @@ pub fn installed_version() -> Version {
         })
 }
 
+/// The release this build was stamped with; `None` for a source build, whose Cargo version is a
+/// placeholder.
+pub fn release_version() -> Option<Version> {
+    (RELEASE_TAG != concat!("v", env!("STRATA_APP_VERSION"))).then(installed_version)
+}
+
 pub fn displayed_version() -> String {
     let version = installed_version().to_string();
     if cfg!(debug_assertions) {

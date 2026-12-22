@@ -33,6 +33,9 @@ and `catalog-install.json` itself; do not ship them.
 ```toml
 schema_version = 1
 id = "kdeconnect"                 # the directory name, a slug
+version = "1.0.0"                 # optional; MAJOR.MINOR.PATCH, see below
+protocol = 1                      # optional; the provider protocol it speaks, 1 by default
+min_strata = "1.6.0"              # optional; the oldest Strata release it works with
 name = "KDE Connect"              # at most 64 bytes
 description = "Send files to paired phones and computers from the Send to… menu."
 category = "devices"              # cloud | devices | version-control | other
@@ -79,7 +82,23 @@ packages.
 Strata records a content hash of the installed files. When the bundled files
 change in a release, installed copies show **Update available**; the user
 chooses when to update, and local edits are detected before anything is
-replaced. There is no version field to bump.
+replaced. The hash decides that, not `version`, which is there for people to read
+and for catalogs outside this repository to compare.
+
+### Compatibility
+
+`version`, `min_strata` and the version Strata compares it with are
+`MAJOR.MINOR.PATCH`, optionally followed by `-alpha.N`, `-beta.N` or `-rc.N`.
+Name the prerelease in `min_strata` when the entry already works with it:
+`1.6.0-beta.1` is older than `1.6.0`. A build from source has no release version
+and satisfies any `min_strata`.
+
+Strata lists an entry that needs a newer `protocol` or `min_strata` but does not
+install it, and offers no update to it when an older copy is installed.
+Unknown top-level keys are an error in an entry this Strata supports and are
+ignored in one it does not. Strata 1.5 and older reject all three keys, so an
+entry that must also load there from `STRATA_INTEGRATION_CATALOG` has to leave
+them out.
 
 ## Policy
 

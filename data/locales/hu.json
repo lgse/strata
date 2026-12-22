@@ -61,6 +61,7 @@
   "Install missing dependencies with:": "Hiányzó függőségek telepítése ezzel:",
   "Installed": "Telepítve",
   "Installed via catalog": "Katalógusból telepítve",
+  "Update Strata to install this integration.": "Az integráció telepítéséhez frissítse a Strata fájlkezelőt.",
   "Integrations": "Integrációk",
   "Interface font": "Felület betűkészlete",
   "Font weight": "Betűvastagság",

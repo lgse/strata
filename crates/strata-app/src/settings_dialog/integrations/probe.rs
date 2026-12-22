@@ -418,6 +418,7 @@ fn visible_install_key(state: &IntegrationsState, id: &str) -> Option<String> {
     let visible = state.rows.iter().any(|row| {
         row.entry.id == id
             && row.status == Status::NotInstalled
+            && row.entry.supported
             && state.category.is_none_or(|cat| row.entry.category == cat)
     });
     visible.then(|| install_key(id))

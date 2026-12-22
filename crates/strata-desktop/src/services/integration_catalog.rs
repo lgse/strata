@@ -13,7 +13,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-use super::{file_providers, package_manager::PackageManager};
+use super::{Version, file_providers, package_manager::PackageManager};
+use crate::build_info;
 
 /// One embedded file: its plain name and contents.
 pub type BundledFile = (&'static str, &'static [u8]);
@@ -31,6 +32,8 @@ pub const CATALOG_FILE: &str = "catalog.toml";
 /// Written beside an installed copy; its absence marks a manual installation.
 pub const RECORD_FILE: &str = "catalog-install.json";
 pub const CATALOG_OVERRIDE: &str = "STRATA_INTEGRATION_CATALOG";
+/// The newest provider protocol this build speaks; see `docs/file-providers.md`.
+pub const PROTOCOL: u32 = 1;
 const MANIFEST_FILE: &str = "provider.json";
 const FILE_LIMIT: usize = 32;
 const FILE_SIZE_LIMIT: usize = 1024 * 1024;
@@ -136,11 +139,20 @@ impl Requirement {
     }
 }
 
+fn default_protocol() -> u32 {
+    1
+}
+
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct Manifest {
     schema_version: u32,
     id: String,
+    #[serde(default)]
+    version: Option<String>,
+    #[serde(default = "default_protocol")]
+    protocol: u32,
+    #[serde(default)]
+    min_strata: Option<String>,
     name: String,
     description: String,
     category: Category,
@@ -153,11 +165,16 @@ struct Manifest {
     icons: BTreeMap<String, String>,
     #[serde(default)]
     requirements: Vec<Requirement>,
+    #[serde(flatten)]
+    unknown: BTreeMap<String, toml::Value>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Entry {
     pub id: String,
+    pub version: Option<String>,
+    /// Whether this build speaks the entry's protocol and is at least its `min_strata`.
+    pub supported: bool,
     pub name: String,
     pub description: String,
     pub category: Category,
@@ -200,6 +217,26 @@ impl Entry {
         }
         requirements
     }
+}
+
+fn parse_version(key: &str, value: Option<&str>) -> Result<Option<Version>, String> {
+    let Some(value) = value else {
+        return Ok(None);
+    };
+    Version::parse(value)
+        .filter(|version| version.to_string() == value)
+        .map(Some)
+        .ok_or_else(|| {
+            format!("{key} must be MAJOR.MINOR.PATCH, optionally with -alpha.N, -beta.N or -rc.N")
+        })
+}
+
+/// `running` is `None` for a build that carries no release version, which is taken as new enough.
+fn supports(protocol: u32, min_strata: Option<&Version>, running: Option<&Version>) -> bool {
+    protocol <= PROTOCOL
+        && min_strata
+            .zip(running)
+            .is_none_or(|(needed, running)| running >= needed)
 }
 
 fn single_basename(name: &str) -> bool {
@@ -249,6 +286,20 @@ pub fn parse(id: &str, files: BTreeMap<String, Vec<u8>>) -> Result<Entry, String
     if manifest.id != id {
         return Err(format!("id {:?} does not match the directory", manifest.id));
     }
+    if manifest.protocol == 0 {
+        return Err("protocol starts at 1".into());
+    }
+    parse_version("version", manifest.version.as_deref())?;
+    let min_strata = parse_version("min_strata", manifest.min_strata.as_deref())?;
+    let supported = supports(
+        manifest.protocol,
+        min_strata.as_ref(),
+        build_info::release_version().as_ref(),
+    );
+    // An entry for a newer Strata may use keys this one has never heard of.
+    if supported && let Some(key) = manifest.unknown.keys().next() {
+        return Err(format!("{CATALOG_FILE}: unknown field `{key}`"));
+    }
     if !plain_text(&manifest.name, 64) {
         return Err("name must be plain text of at most 64 bytes".into());
     }
@@ -297,6 +348,8 @@ pub fn parse(id: &str, files: BTreeMap<String, Vec<u8>>) -> Result<Entry, String
     let hash = content_hash(&files);
     Ok(Entry {
         id: manifest.id,
+        version: manifest.version,
+        supported,
         name: manifest.name,
         description: manifest.description,
         category: manifest.category,
@@ -468,7 +521,7 @@ pub fn status(entry: &Entry, root: &Path) -> Status {
     }
     match read_record(&directory) {
         Some(record) if record.version == 1 => Status::Installed {
-            update: record.catalog != entry.hash,
+            update: entry.supported && record.catalog != entry.hash,
             modified: record.files.iter().any(|(name, digest)| {
                 fs::read(directory.join(name))
                     .ok()
@@ -606,6 +659,9 @@ fn private_directory(path: &Path) -> Result<(), String> {
 }
 
 pub fn install(entry: &Entry, root: &Path) -> Result<PathBuf, String> {
+    if !entry.supported {
+        return Err(format!("{} needs a newer version of Strata", entry.id));
+    }
     let interpreter = crate::trusted_command::resolve(&entry.runtime)
         .map_err(|_| format!("{} is not installed in a system directory", entry.runtime))?;
     if let Some(parent) = root.parent()

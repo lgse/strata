@@ -500,3 +500,37 @@ fn run_focus_menu_and_security(mut host: Offscreen) {
             && !target_dir.join("provider.sh").exists()
     );
 }
+
+#[test]
+fn an_entry_for_a_newer_strata_cannot_be_installed() {
+    hosted(
+        MODULE,
+        "an_entry_for_a_newer_strata_cannot_be_installed",
+        run_unsupported,
+    );
+}
+fn run_unsupported(mut host: Offscreen) {
+    let config = tempfile::tempdir().unwrap();
+    let root = config.path().join("strata/providers");
+    let newer = Entry {
+        supported: false,
+        ..example(b"#!/bin/sh\ncat\n")
+    };
+    host.app_mut().settings_dialog.integrations.source = make_source(
+        Arc::new(move || vec![newer.clone()]),
+        Some(root.clone()),
+        Arc::new(|_| Vec::new()),
+        None,
+        None,
+    );
+
+    open_integrations(&mut host);
+    wait(&mut host, |h| has(h, "integration-example-install"));
+    assert_eq!(
+        label(&host, "integration-example-unsupported"),
+        tr("Update Strata to install this integration.")
+    );
+    click(&mut host, "integration-example-install");
+    idle(&mut host);
+    assert!(ig(&host).busy.is_empty() && !root.exists());
+}

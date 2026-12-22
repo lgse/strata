@@ -61,6 +61,7 @@
   "Install missing dependencies with:": "Eksik bağımlılıkları şu komutla kurun:",
   "Installed": "Kurulu",
   "Installed via catalog": "Katalogdan kuruldu",
+  "Update Strata to install this integration.": "Bu tümleştirmeyi kurmak için Strata'yı güncelleyin.",
   "Integrations": "Tümleştirmeler",
   "Interface font": "Arayüz yazı tipi",
   "Font weight": "Yazı tipi kalınlığı",

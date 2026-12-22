@@ -236,6 +236,16 @@ fn catalog_card(
                 .key(format!("integration-{}-card-message", entry.id)),
         );
     }
+    if row_data.status == Status::NotInstalled && !entry.supported {
+        copy = copy.child(
+            note_text(
+                look,
+                tr("Update Strata to install this integration."),
+                false,
+            )
+            .key(format!("integration-{}-unsupported", entry.id)),
+        );
+    }
     let trailing = card_trailing(look, state, row_data, &name);
     let logo = logo_tile(look, row_data.logo.as_ref(), entry.category);
     let body = catalog_card_body(look, (logo, copy, trailing), (pad, card.stacked));
@@ -300,7 +310,7 @@ fn card_trailing(look: &Look, state: &IntegrationsState, row_data: &CatalogRow, 
                 icon: IconName::Downloads,
                 label: tr("Install"),
                 accessible: rust_i18n::t!("Install %{name}", name = name).into_owned(),
-                disabled: state.busy.contains_key(&entry.id),
+                disabled: !entry.supported || state.busy.contains_key(&entry.id),
                 on_press: Rc::new(move |app, tx| install_entry(app, entry_clone.clone(), tx)),
             },
         );

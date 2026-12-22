@@ -61,6 +61,7 @@
   "Install missing dependencies with:": "安装缺失依赖项的命令：",
   "Installed": "已安装",
   "Installed via catalog": "通过目录安装",
+  "Update Strata to install this integration.": "更新 Strata 后才能安装此集成。",
   "Integrations": "集成",
   "Interface font": "界面字体",
   "Font weight": "字体粗细",
