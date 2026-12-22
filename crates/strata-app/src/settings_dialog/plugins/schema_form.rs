@@ -10,8 +10,7 @@ use strata_core::i18n::tr;
 use strata_desktop::keys::bindings::ENTER;
 use strata_kit::{icons::IconName, look::Look};
 use strata_plugin_ir::{
-    EnumOption, PluginDescriptor, PluginHealth, PluginKind, PluginSource, SettingFieldKind,
-    SettingFieldSchema,
+    EnumOption, PluginDescriptor, PluginHealth, PluginKind, SettingFieldKind, SettingFieldSchema,
 };
 
 use super::super::{
@@ -29,11 +28,11 @@ use super::fields::{
     field_state_key, icon_action_button, keyed_choice_menu, keyed_number_field, keyed_slider_field,
     keyed_text_input, mutate_array_at_path, numeric_control_kind,
 };
-use super::{NumericCommitFn, manifest_text, setting_target_id};
+use super::{NumericCommitFn, setting_target_id};
 use crate::{
     App, buttons,
     commands::{self, Situation},
-    plugins::PluginService,
+    plugins::{PluginService, PluginText},
 };
 
 pub(super) const ERROR_CARD_KEY: &str = "settings-plugin-error-card";
@@ -54,7 +53,7 @@ pub(super) fn build_selected_plugin(
     let searching = ctx.app.settings_dialog.search.searching();
 
     if let PluginHealth::Error { message, traceback } = &desc.health {
-        let name = manifest_text(desc.source, &desc.manifest.name);
+        let name = PluginText::of(desc).tr(&desc.manifest.name);
         out.push(build_error_diagnostics_card(
             ctx,
             &desc.manifest.id,
@@ -317,6 +316,7 @@ fn build_schema_sections(
             .unwrap_or_default();
     }
 
+    let plugin_text = PluginText::of(desc);
     let groups = group_fields_by_section(&desc.manifest.settings_schema);
     let mut out = Vec::new();
     for (section_key, fields) in groups {
@@ -337,7 +337,7 @@ fn build_schema_sections(
             let row_el = render_schema_field_row(
                 ctx,
                 FieldRenderSpec {
-                    source: desc.source,
+                    text: &plugin_text,
                     path,
                     state_key: &state_key,
                     element_prefix: &el_prefix,
@@ -351,8 +351,7 @@ fn build_schema_sections(
             rows.push(ctx.search.row(ctx.app, look, &target, row_el));
         }
         if let Some(card) = group_card(look, rows) {
-            let heading =
-                section_key.map_or_else(|| tr("SETTINGS"), |sec| manifest_text(desc.source, sec));
+            let heading = section_key.map_or_else(|| tr("SETTINGS"), |sec| plugin_text.tr(sec));
             out.push(section_title_text(look, heading, 24.0));
             out.push(card);
         }
@@ -389,7 +388,7 @@ fn section_title_text(look: &Look, heading: String, top_pad: f32) -> El {
 }
 
 struct FieldRenderSpec<'a> {
-    source: PluginSource,
+    text: &'a PluginText,
     path: SettingPath,
     state_key: &'a str,
     element_prefix: &'a str,
@@ -430,7 +429,7 @@ fn render_inline_control(
 ) -> El {
     let app = ctx.app;
     let look = &app.look;
-    let label = manifest_text(spec.source, &spec.field.label);
+    let label = spec.text.tr(&spec.field.label);
     match &spec.field.kind {
         SettingFieldKind::Bool => {
             let checked = spec.current.and_then(Value::as_bool).unwrap_or(false);
@@ -442,7 +441,7 @@ fn render_inline_control(
                         commit(app, Value::Bool(!checked));
                     });
             if let Some(desc) = spec.field.description.as_deref().filter(|s| !s.is_empty()) {
-                sw = sw.description(manifest_text(spec.source, desc));
+                sw = sw.description(spec.text.tr(desc));
             }
             sw.build(look).key(spec.element_prefix.to_owned())
         }
@@ -455,9 +454,7 @@ fn render_inline_control(
         } => {
             let commit = Rc::clone(&spec.commit);
             let width = (!ctx.layout.compact_content).then_some(220.0);
-            let placeholder = placeholder
-                .as_deref()
-                .map(|p| manifest_text(spec.source, p));
+            let placeholder = placeholder.as_deref().map(|p| spec.text.tr(p));
             keyed_text_input(
                 app,
                 KeyedTextSpec {
@@ -509,7 +506,7 @@ fn render_numeric_control(ctx: PageCtx<'_>, spec: &FieldRenderSpec<'_>, is_int: 
             commit(app, json!(v));
         }
     });
-    let label = manifest_text(spec.source, &spec.field.label);
+    let label = spec.text.tr(&spec.field.label);
     match numeric_control_kind(&spec.field.kind) {
         NumericControlKind::Slider => keyed_slider_field(
             ctx.app,
@@ -540,14 +537,14 @@ fn render_enum_control(
     menu_layer: &mut Vec<El>,
 ) -> El {
     let current = spec.current.and_then(Value::as_str).unwrap_or("");
-    let field_label = manifest_text(spec.source, &spec.field.label);
+    let field_label = spec.text.tr(&spec.field.label);
     if options.len() <= 3 {
         let segments: Vec<NamedSegment> = options
             .iter()
             .map(|opt| {
                 let val = opt.value.clone();
                 let commit = Rc::clone(&spec.commit);
-                let opt_label = manifest_text(spec.source, &opt.label);
+                let opt_label = spec.text.tr(&opt.label);
                 NamedSegment {
                     visible: opt_label.clone(),
                     accessible: opt_label,
@@ -568,9 +565,9 @@ fn render_enum_control(
         || {
             options
                 .first()
-                .map_or_else(String::new, |o| manifest_text(spec.source, &o.label))
+                .map_or_else(String::new, |o| spec.text.tr(&o.label))
         },
-        |o| manifest_text(spec.source, &o.label),
+        |o| spec.text.tr(&o.label),
     );
     let choice_options: Vec<ChoiceOption> = options
         .iter()
@@ -578,14 +575,14 @@ fn render_enum_control(
             let val = opt.value.clone();
             let commit = Rc::clone(&spec.commit);
             let mut item = ChoiceOption::new(
-                manifest_text(spec.source, &opt.label),
+                spec.text.tr(&opt.label),
                 opt.value == current,
                 move |app, _| {
                     commit(app, Value::String(val.clone()));
                 },
             );
             if let Some(desc) = opt.description.as_deref().filter(|s| !s.is_empty()) {
-                item = item.subtitle(manifest_text(spec.source, desc));
+                item = item.subtitle(spec.text.tr(desc));
             }
             item
         })
@@ -640,7 +637,7 @@ fn build_string_list_input_row(app: &App, spec: &FieldRenderSpec<'_>) -> El {
     let add_on_enter = Rc::clone(&add_handler);
     let dk_edit = draft_key;
     let field = TextInput::new(draft_edit)
-        .label(manifest_text(spec.source, &spec.field.label))
+        .label(spec.text.tr(&spec.field.label))
         .placeholder(tr("Add item…"))
         .width(None)
         .on_edit(move |app: &mut App| {
@@ -917,7 +914,7 @@ fn build_object_sub_field(
         commit_setting_path(app, &path_for_commit, val);
     });
     let sub_spec = FieldRenderSpec {
-        source: spec.source,
+        text: spec.text,
         path: sub_path,
         state_key: &sub_state_key,
         element_prefix: &sub_el_prefix,
@@ -933,7 +930,7 @@ fn build_object_sub_field(
         } => render_object_list_row(ctx, &sub_spec, nested, menu_layer),
         _ => {
             let control = render_inline_control(ctx, &sub_spec, menu_layer);
-            let sub_label = manifest_text(spec.source, &sub.label);
+            let sub_label = spec.text.tr(&sub.label);
             sub_field_row(
                 &ctx.app.look,
                 sub_label,
@@ -987,7 +984,7 @@ fn prune_object_list_prefix(state: &mut super::PluginsPageState, prefix: &str) {
 
 fn build_field_header(ctx: PageCtx<'_>, spec: &FieldRenderSpec<'_>) -> El {
     let look = &ctx.app.look;
-    let label = manifest_text(spec.source, &spec.field.label);
+    let label = spec.text.tr(&spec.field.label);
     let title = if spec.highlight_title {
         ctx.search.title(ctx.app, look, &label, fonts::title(look))
     } else {
@@ -998,7 +995,7 @@ fn build_field_header(ctx: PageCtx<'_>, spec: &FieldRenderSpec<'_>) -> El {
     let mut header = col().w_full().min_w(0.0).gap(2.0).child(title);
     if let Some(desc) = spec.field.description.as_deref().filter(|s| !s.is_empty()) {
         header = header.child(
-            text(manifest_text(spec.source, desc))
+            text(spec.text.tr(desc))
                 .font(fonts::description(look))
                 .color(look.kit.c.text_muted)
                 .wrap(),
@@ -1014,7 +1011,7 @@ fn field_option_row(
     stacked: bool,
 ) -> El {
     let look = &ctx.app.look;
-    let label = manifest_text(spec.source, &spec.field.label);
+    let label = spec.text.tr(&spec.field.label);
     let title = if spec.highlight_title {
         ctx.search.title(ctx.app, look, &label, fonts::title(look))
     } else {
@@ -1030,7 +1027,7 @@ fn field_option_row(
     .child(title);
     if let Some(desc) = spec.field.description.as_deref().filter(|s| !s.is_empty()) {
         copy = copy.child(
-            text(manifest_text(spec.source, desc))
+            text(spec.text.tr(desc))
                 .font(fonts::description(look))
                 .color(look.kit.c.text_muted)
                 .wrap(),

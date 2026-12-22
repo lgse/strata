@@ -204,10 +204,10 @@ fn catalog_card(
     let c = &kit.c;
     let compact = card.compact;
     let pad = if compact { 10.0 } else { 18.0 };
-    let name = tr(&entry.name);
+    let name = entry.shown_name().to_owned();
     let description_min_h =
         typography::line_of(fonts::description(look)) * f32::from(DESCRIPTION_MAX_LINES);
-    let description = note_text(look, tr(&entry.description), false)
+    let description = note_text(look, entry.shown_description().to_owned(), false)
         .key(format!("integration-{}-description", entry.id))
         .wrap_anywhere()
         .max_lines(usize::from(DESCRIPTION_MAX_LINES));

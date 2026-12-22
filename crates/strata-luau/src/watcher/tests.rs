@@ -10,7 +10,7 @@ use strata_plugin_ir::{PluginPreviewOutput, PluginSource, PreviewCtx, PreviewFil
 use crate::host_bridge::NoopHostBridge;
 use crate::runtime::{PluginLoadOptions, PluginManager};
 
-use super::PluginWatcher;
+use super::{PluginWatcher, is_plugin_source_file};
 
 #[test]
 fn watcher_detects_script_edit_and_reloads_plugin_in_manager() {
@@ -218,4 +218,16 @@ fn watcher_recovers_initially_broken_manifest_and_ignores_root_manifest() {
             .health,
         PluginHealth::Active
     );
+}
+
+#[test]
+fn translation_files_reload_a_plugin_and_other_json_does_not() {
+    for (path, reloads) in [
+        ("acme.live/locales/de.json", true),
+        ("acme.live/locales/notes.json.bak", false),
+        ("acme.live/data/de.json", false),
+        ("acme.live/manifest.toml", true),
+    ] {
+        assert_eq!(is_plugin_source_file(path.as_ref()), reloads, "{path}");
+    }
 }

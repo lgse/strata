@@ -110,7 +110,8 @@ fn configure_integrations() {
     }
 }
 
-/// Embeds each directory under `directory` with its files, as `BUNDLED` in `output`.
+/// Embeds each directory under `directory` with its files and those in its `locales`, as
+/// `BUNDLED` in `output`.
 fn write_bundle(directory: &str, output: &str) {
     let root = workspace_root().join(directory);
     let mut directories: Vec<PathBuf> = fs::read_dir(&root)
@@ -132,8 +133,10 @@ fn write_bundle(directory: &str, output: &str) {
         if id.starts_with(['.', '_']) {
             continue;
         }
-        let mut files: Vec<PathBuf> = fs::read_dir(&directory)
-            .expect("read bundled directory")
+        let mut files: Vec<PathBuf> = [directory.clone(), directory.join("locales")]
+            .iter()
+            .filter(|directory| directory.is_dir())
+            .flat_map(|directory| fs::read_dir(directory).expect("read bundled directory"))
             .filter_map(Result::ok)
             .map(|entry| entry.path())
             .filter(|path| path.is_file())
@@ -142,10 +145,12 @@ fn write_bundle(directory: &str, output: &str) {
         writeln!(source, "({id:?}, &[").expect("format bundle");
         for file in files {
             let name = file
-                .file_name()
-                .and_then(|name| name.to_str())
+                .strip_prefix(&directory)
+                .ok()
+                .and_then(Path::to_str)
                 .expect("bundled file name");
-            if name.starts_with('.') || name == "README.md" {
+            let base = name.rsplit('/').next().expect("bundled file name");
+            if base.starts_with('.') || base == "README.md" {
                 continue;
             }
             writeln!(

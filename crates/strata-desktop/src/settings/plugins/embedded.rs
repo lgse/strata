@@ -58,6 +58,11 @@ fn write_plugins(target: &Path) -> io::Result<()> {
         create_directory(&directory)?;
         for (name, contents) in *files {
             let file = directory.join(name);
+            if let Some(parent) = file.parent()
+                && !parent.is_dir()
+            {
+                create_directory(parent)?;
+            }
             fs::write(&file, contents)?;
             fs::set_permissions(&file, fs::Permissions::from_mode(0o644))?;
         }

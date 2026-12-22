@@ -173,7 +173,7 @@ Configuration for `"annotations"` plugins (`api_version >= 2`). Although manifes
 | Field | Type | Default | Validation & Semantics |
 | --- | --- | --- | --- |
 | `id` | `string` | *(required)* | `1..=32` ASCII chars matching `[a-z0-9_-]`, unique within the plugin. Exposed in List view as `plugin:<plugin_id>:<col_id>`. |
-| `title` | `string` | *(required)* | Non-empty trimmed display title, `<= 48` bytes. Translated via `tr()` for bundled plugins. |
+| `title` | `string` | *(required)* | Non-empty trimmed display title, `<= 48` bytes. Translated from the plugin's [`locales/`](#translation-files), and for bundled plugins from Strata's catalogs. |
 | `width` | `integer` (`i32`) | `120` | Preferred width in points (`48..=600`). |
 | `min_width` | `integer` (`i32`) | `48` | Minimum width in points (`48..=width`). |
 | `align` | `"start" \| "center" \| "end"` | `"start"` | Horizontal cell alignment. |
@@ -207,7 +207,7 @@ Required whenever `"sidebar"` is declared in `kinds` (and rejected otherwise). R
 | Field | Type | Default | Validation & Semantics |
 | --- | --- | --- | --- |
 | `id` | `string` | *(required)* | `1..=32` ASCII chars matching `[a-z0-9_-]` (forbids `/` and `:`), unique within the plugin. |
-| `title` | `string` | *(required)* | Non-empty after trim, `<= 48` bytes, no control characters. Translated via `tr()` for bundled plugins. |
+| `title` | `string` | *(required)* | Non-empty after trim, `<= 48` bytes, no control characters. Translated from the plugin's [`locales/`](#translation-files), and for bundled plugins from Strata's catalogs. |
 | `default_collapsed` | `boolean` | `false` | Initial collapse state when no override is stored in `plugins.toml`. |
 | `hide_when_empty` | `boolean` | `true` | Hides the section **only** when its visible `items` are empty **and** `error_text` is `nil`. |
 | `claim_mounted_shares` | `boolean` | `false` | When `true`, mounted network shares matching an item's `uri` or `match_uris` in this section are deduplicated out of the built-in **DEVICES** section while listed here (local/removable drives are never affected; shares reappear automatically in **DEVICES** if the item leaves the section or the plugin is disabled). |
@@ -223,7 +223,7 @@ Required whenever `"unix_http"` is declared in `capabilities` (and rejected othe
 
 ### `[[settings_schema]]` & `plugins.toml` storage
 
-Each `[[settings_schema]]` entry defines a setting control rendered in **Settings → Plugins** and indexed by **Search settings**. For bundled plugins, `label`, `description`, `section`, `placeholder`, a numeric `unit`, and enum option `label`/`description` are localized via `tr()`; user plugin strings render verbatim.
+Each `[[settings_schema]]` entry defines a setting control rendered in **Settings → Plugins** and indexed by **Search settings**. `label`, `description`, `section`, `placeholder`, a numeric `unit`, and enum option `label`/`description` are translated from the plugin's [`locales/`](#translation-files), and for bundled plugins from Strata's catalogs.
 
 #### Common field attributes
 
@@ -779,7 +779,7 @@ Strata enforces its icon-only tooltip policy in `LuauView`:
 Synchronous host bridge I/O calls **pause** the Luau VM's CPU interrupt budget while host work is in flight so I/O latency does not consume Luau's CPU time:
 
 - **Pauses CPU budget:** `strata.file.{read_text, read_bytes, lines}`, `strata.fs.*`, `strata.process.run`, `strata.unix_http.get`, `strata.theme.*`, `strata.i18n.tr` (bundled plugins only), `strata.clipboard.copy`, and `strata.timer.*`.
-- **Does NOT pause CPU budget:** `strata.log.*`, `strata.config.get`, `strata.file.info`, `strata.i18n.tr` (user plugins), and `strata.json.decode`.
+- **Does NOT pause CPU budget:** `strata.log.*`, `strata.config.get`, `strata.file.info`, `strata.i18n.tr` (user plugins, and keys in the plugin's own `locales/`), and `strata.json.decode`.
 - Hard wall-clock caps (`ANNOTATE_WALL_CLOCK_BUDGET`, `SIDEBAR_WALL_CLOCK_BUDGET`) always continue counting during paused I/O.
 
 Missing capabilities raise a Luau runtime error:
@@ -814,8 +814,27 @@ Missing capabilities raise a Luau runtime error:
 
 - **Capability:** None
 - `strata.i18n.tr(key: string) -> string`:
-  - For **Bundled** first-party plugins (`PluginSource::Bundled`), resolves `key` against Strata's active locale catalog (falling back to `key` verbatim if not found).
-  - For **User** plugins (`PluginSource::User`), returns `key` unchanged without calling the host catalog, preventing accidental key collisions with Strata's internal translations.
+  - Looks `key` up in the plugin's own `locales/<language>.json` for the language Strata is shown in, then in its `locales/en.json`.
+  - For **Bundled** first-party plugins (`PluginSource::Bundled`), a key found in neither resolves against Strata's active locale catalog (falling back to `key` verbatim if not found).
+  - For **User** plugins (`PluginSource::User`), a key found in neither is returned unchanged without calling the host catalog, preventing accidental key collisions with Strata's internal translations.
+
+#### Translation files
+
+`locales/<language>.json` is a flat JSON map from the English text (or a key of your choice) to its translation:
+
+```json
+{
+  "Git status": "Git-Status",
+  "Page %{page}/%{pages}": "Seite %{page}/%{pages}"
+}
+```
+
+- Name each file by language tag, as in `de.json` or `pt-BR.json`. Strata's languages are listed in [Internationalization](../internationalization.md#catalogs); files for others are not used.
+- `locales/en.json` is optional. It is needed only for keys that are not themselves the English text.
+- The same files translate what Strata shows from `manifest.toml`: `name`, `description`, column and sidebar section titles, and the labels, descriptions, sections, options, units and placeholders of `[[settings_schema]]`.
+- `tr` does not fill placeholders. Replace them in the returned text.
+- A file is at most 64 KiB, and a plugin has at most 64 of them. A file that is too large or not such a map is logged and ignored, and the plugin still loads. So is a symbolic link, whether it is `locales` itself or a file in it.
+- For text from `manifest.toml`, a translation left blank counts as missing, and a column or sidebar section title is shown in English when its translation has a control character or is longer than 192 bytes.
 
 ### `strata.file` (active-file scoped)
 

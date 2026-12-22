@@ -13,10 +13,12 @@ use std::{
     time::{Duration, Instant},
 };
 
+use strata_plugin_ir::{ExtraMessages, LOCALES_DIR, MAX_LOCALE_FILES, locale_of_file};
+
 use super::{BuildKind, Version, file_providers, package_manager::PackageManager};
 use crate::build_info;
 
-/// One embedded file: its plain name and contents.
+/// One embedded file: its plain name or `locales/<language>.json`, and its contents.
 pub type BundledFile = (&'static str, &'static [u8]);
 /// One embedded integration directory: its id and files.
 pub type BundledEntry = (&'static str, &'static [BundledFile]);
@@ -185,13 +187,30 @@ pub struct Entry {
     pub icon: Option<String>,
     pub icons: BTreeMap<String, String>,
     pub requirements: Vec<Requirement>,
-    /// Every installed file keyed by plain filename, including the catalog manifest.
+    /// The entry's own translations of its name and description.
+    pub messages: ExtraMessages,
+    /// Every installed file keyed by plain filename or `locales/<language>.json`, including the
+    /// catalog manifest.
     pub files: BTreeMap<String, Vec<u8>>,
     /// Content hash recorded at install time; a different bundled hash is an update.
     pub hash: String,
 }
 
 impl Entry {
+    pub fn shown_name(&self) -> &str {
+        self.translated(&self.name)
+    }
+
+    pub fn shown_description(&self) -> &str {
+        self.translated(&self.description)
+    }
+
+    fn translated<'a>(&'a self, english: &'a str) -> &'a str {
+        self.messages
+            .get(&rust_i18n::locale(), english)
+            .unwrap_or(english)
+    }
+
     pub fn icon_bytes(&self) -> Option<&[u8]> {
         self.files
             .get(self.icons.get(self.icon.as_ref()?)?)
@@ -250,6 +269,11 @@ fn single_basename(name: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b"._+-".contains(&b))
 }
 
+/// The language of `locales/<language>.json`.
+fn locale_file(name: &str) -> Option<&str> {
+    locale_of_file(name.strip_prefix(LOCALES_DIR)?.strip_prefix('/')?)
+}
+
 fn plain_text(text: &str, limit: usize) -> bool {
     !text.trim().is_empty() && text.len() <= limit && !text.chars().any(char::is_control)
 }
@@ -258,11 +282,23 @@ pub fn parse(id: &str, files: BTreeMap<String, Vec<u8>>) -> Result<Entry, String
     if !file_providers::slug(id) {
         return Err("directory name must be a slug".into());
     }
-    if files.len() > FILE_LIMIT {
+    let mut messages = ExtraMessages::default();
+    for (name, bytes) in &files {
+        if let Some(locale) = locale_file(name) {
+            messages
+                .insert(locale, bytes)
+                .map_err(|error| format!("{name}: {error}"))?;
+        }
+    }
+    let locale_files = messages.locales().count();
+    if locale_files > MAX_LOCALE_FILES {
+        return Err(format!("at most {MAX_LOCALE_FILES} files in {LOCALES_DIR}"));
+    }
+    if files.len() - locale_files > FILE_LIMIT {
         return Err(format!("at most {FILE_LIMIT} files"));
     }
     for (name, bytes) in &files {
-        if !single_basename(name) {
+        if !single_basename(name) && locale_file(name).is_none() {
             return Err(format!("invalid filename {name:?}"));
         }
         if [MANIFEST_FILE, RECORD_FILE, file_providers::DISABLED_FILE].contains(&name.as_str()) {
@@ -308,6 +344,7 @@ pub fn parse(id: &str, files: BTreeMap<String, Vec<u8>>) -> Result<Entry, String
     if !plain_text(&manifest.description, 400) {
         return Err("description must be plain text of at most 400 bytes".into());
     }
+    check_translations(&messages, &manifest)?;
     if !(1..=39).contains(&manifest.maintainer.len())
         || !manifest
             .maintainer
@@ -361,9 +398,30 @@ pub fn parse(id: &str, files: BTreeMap<String, Vec<u8>>) -> Result<Entry, String
         icon: manifest.icon,
         icons: manifest.icons,
         requirements: manifest.requirements,
+        messages,
         files,
         hash,
     })
+}
+
+/// Other scripts take up to three bytes a character, and translations run longer than English.
+fn check_translations(messages: &ExtraMessages, manifest: &Manifest) -> Result<(), String> {
+    for locale in messages.locales() {
+        for (key, english, limit) in [
+            ("name", &manifest.name, 256),
+            ("description", &manifest.description, 1600),
+        ] {
+            if messages
+                .get(locale, english)
+                .is_some_and(|text| !plain_text(text, limit))
+            {
+                return Err(format!(
+                    "{LOCALES_DIR}/{locale}.json: the {key} must be plain text of at most {limit} bytes"
+                ));
+            }
+        }
+    }
+    Ok(())
 }
 
 fn content_hash(files: &BTreeMap<String, Vec<u8>>) -> String {
@@ -387,7 +445,8 @@ fn sha256(bytes: &[u8]) -> String {
 
 /// Reads and validates the catalog entry in `directory`, named by its id, as Settings does for
 /// the bundled catalog: the first problem is the error. `README.md`, hidden files and
-/// subdirectories such as `tests/` are left out, since they are never installed.
+/// subdirectories other than `locales/`, such as `tests/`, are left out, since they are never
+/// installed.
 ///
 /// The directory may come from an untrusted pull request, and a problem can quote the file it
 /// is about. So a symbolic link is a problem instead of being followed out of the directory,
@@ -398,6 +457,25 @@ pub fn read_directory(directory: &Path) -> Result<Entry, String> {
         .and_then(|name| name.to_str())
         .ok_or("directory name is not UTF-8")?;
     let mut files = BTreeMap::new();
+    read_files(directory, "", &mut files)?;
+    let locales = directory.join(LOCALES_DIR);
+    match fs::symlink_metadata(&locales) {
+        Ok(metadata) if metadata.is_dir() => {
+            read_files(&locales, &format!("{LOCALES_DIR}/"), &mut files)?;
+        }
+        Ok(_) => return Err(format!("{LOCALES_DIR} is not a directory")),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(format!("{LOCALES_DIR}: {error}")),
+    }
+    parse(id, files)
+}
+
+/// Adds the regular files directly in `directory` to `files`, their names prefixed.
+fn read_files(
+    directory: &Path,
+    prefix: &str,
+    files: &mut BTreeMap<String, Vec<u8>>,
+) -> Result<(), String> {
     for entry in fs::read_dir(directory).map_err(|error| error.to_string())? {
         let entry = entry.map_err(|error| error.to_string())?;
         let path = entry.path();
@@ -407,6 +485,7 @@ pub fn read_directory(directory: &Path) -> Result<Entry, String> {
         if name.starts_with('.') || name == "README.md" {
             continue;
         }
+        let name = format!("{prefix}{name}");
         let kind = entry
             .file_type()
             .map_err(|error| format!("{name}: {error}"))?;
@@ -423,9 +502,9 @@ pub fn read_directory(directory: &Path) -> Result<Entry, String> {
                     .read_to_end(&mut bytes)
             })
             .map_err(|error| format!("{name}: {error}"))?;
-        files.insert(name.to_owned(), bytes);
+        files.insert(name, bytes);
     }
-    parse(id, files)
+    Ok(())
 }
 
 pub fn load_directory(root: &Path) -> Vec<Entry> {
@@ -698,6 +777,10 @@ pub fn install(entry: &Entry, root: &Path) -> Result<PathBuf, String> {
         catalog: entry.hash.clone(),
         files: BTreeMap::new(),
     };
+    let locales = directory.join(LOCALES_DIR);
+    if files.iter().any(|(name, _)| locale_file(name).is_some()) {
+        private_directory(&locales)?;
+    }
     for (name, bytes) in &files {
         write_private(&directory.join(name), bytes)?;
         record.files.insert((*name).to_owned(), sha256(bytes));
@@ -707,10 +790,13 @@ pub fn install(entry: &Entry, root: &Path) -> Result<PathBuf, String> {
         &serde_json::to_vec_pretty(&record).map_err(|error| error.to_string())?,
     )?;
     for stale in previous.into_iter().flatten().map(|(name, _)| name) {
-        if single_basename(&stale) && !record.files.contains_key(&stale) {
+        let ours = single_basename(&stale) || locale_file(&stale).is_some();
+        if ours && !record.files.contains_key(&stale) {
             let _ = fs::remove_file(directory.join(stale));
         }
     }
+    // Only succeeds once the last translation is gone.
+    let _ = fs::remove_dir(&locales);
     Ok(directory)
 }
 
