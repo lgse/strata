@@ -369,6 +369,8 @@ fn bubble(st: &MediaState, key: &str, look: &Look) -> Option<El> {
                         ..k.ty.small
                     })
                     .color(k.c.text_base)
+                    .w_full()
+                    .align(rune::Align::Center)
                     .truncate(),
             ),
     )
