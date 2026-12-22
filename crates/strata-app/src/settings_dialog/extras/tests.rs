@@ -4,7 +4,8 @@ use std::{collections::BTreeMap, fs, path::PathBuf, rc::Rc, sync::Arc};
 
 use rune::{Key, Mods};
 use serde_json::{Value, json};
-use strata_core::i18n::{count, tr};
+use strata_components::sidebar::Step;
+use strata_core::i18n::{count, join_sentences, list, tr};
 use strata_desktop::services::{
     extras::{ExtrasSource, IndexCache},
     integration_catalog::Status,
@@ -18,6 +19,7 @@ use super::{
     updates,
 };
 use crate::{
+    commands::{self, On},
     host::offscreen::Offscreen,
     launch::Initial,
     plugins::{PluginService, TestServiceGuard, install_test_service},
@@ -521,7 +523,22 @@ fn update_notices(mut host: Offscreen) {
     env.repository.publish(release("1.1.0"));
     check(&mut host);
     wait(&mut host, "announced", |host| mounted(host, EXTRAS_KEY));
-    assert!(shows(&host, &count("extra_updates", 2)));
+    let ready = count("extra_updates", 2);
+    assert!(shows(&host, &ready));
+    let narrow = |host: &mut Offscreen, to| {
+        host.runtime()
+            .update(|app, tx| _ = commands::run(app, "toggle-sidebar", On::Focus, tx));
+        wait(host, "sidebar", |host| host.app().sidebar.step() == to);
+    };
+    narrow(&mut host, Step::Rail);
+    let pages = list([tr("Plugins"), tr("Integrations")]);
+    assert_eq!(
+        element_help(&host, EXTRAS_KEY),
+        Some(join_sentences(&ready, &pages)),
+        "the rail says what the icon is about"
+    );
+    narrow(&mut host, Step::Hidden);
+    narrow(&mut host, Step::Full);
     click(&mut host, EXTRAS_KEY);
     assert!(mounted(&host, "settings-nav-plugins-badge"));
     let left = updates::notice(host.app()).expect("the integration is still new");

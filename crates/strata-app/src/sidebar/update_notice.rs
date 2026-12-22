@@ -5,7 +5,7 @@
 
 use rune::{Color, Cursor, El, Side, Tx, col, el, icon, row, text};
 use strata_components::sidebar::Step;
-use strata_core::i18n::{count, list, tr};
+use strata_core::i18n::{count, join_sentences, list, tr};
 use strata_desktop::services::{InstallSource, ManagedInstall, ReleaseMetadata, UpdateMethod};
 use strata_kit::{icons::IconName, look::Look, slots::sidebar as slot, typography};
 
@@ -78,12 +78,14 @@ pub(super) fn build(look: &Look, notices: &Notices, step: Step) -> El {
 }
 
 fn app_button(look: &Look, notice: &AvailableUpdate, step: Step) -> El {
+    let tooltip = update_tooltip(&notice.release, notice.method);
     let button = button(
         look,
         Copy {
             title: tr("Update available"),
             detail: format!("v{}", notice.release.version),
-            description: update_tooltip(&notice.release, notice.method),
+            description: tooltip.clone(),
+            tooltip,
         },
         step,
     );
@@ -106,10 +108,12 @@ fn extras_button(look: &Look, notice: ExtrasNotice, step: Step) -> El {
             .filter(|(updates, _)| *updates > 0)
             .map(|(_, page)| tr(page)),
     );
+    let title = count("extra_updates", notice.plugins + notice.integrations);
     let button = button(
         look,
         Copy {
-            title: count("extra_updates", notice.plugins + notice.integrations),
+            tooltip: join_sentences(&title, &detail),
+            title,
             description: detail.clone(),
             detail,
         },
@@ -126,8 +130,10 @@ fn extras_button(look: &Look, notice: ExtrasNotice, step: Step) -> El {
 struct Copy {
     title: String,
     detail: String,
-    /// What the button is called beside its title, and its tooltip on the rail.
+    /// What the button is called beside its title.
     description: String,
+    /// On the rail, which shows neither `title` nor `detail`.
+    tooltip: String,
 }
 
 fn button(look: &Look, copy: Copy, step: Step) -> El {
@@ -177,8 +183,8 @@ fn notice_icon(look: &Look) -> El {
 }
 
 fn rail_button(look: &Look, copy: Copy) -> El {
-    notice_button_base(look, copy.title, copy.description.clone())
-        .help(copy.description)
+    notice_button_base(look, copy.title, copy.description)
+        .help(copy.tooltip)
         .help_side(Side::Right)
         .px(look.space.xs)
         .py(look.space.xs)
