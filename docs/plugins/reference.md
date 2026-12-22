@@ -796,6 +796,7 @@ Missing capabilities raise a Luau runtime error:
 - **Capability:** None
 - Functions: `strata.log.debug(msg)`, `strata.log.info(msg)`, `strata.log.warn(msg)`, `strata.log.error(msg)` (all take `string`, return nothing).
 - Emits structured `tracing` events tagged with `plugin_id = <id>`.
+- Luau's `print(...)` logs the same way at `info`, up to 16 KiB a call. It does not write to standard output.
 
 ### `strata.config`
 

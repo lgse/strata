@@ -15,6 +15,7 @@ use crate::view_parse::register_ui_module;
 pub(crate) const MODULE_KEY: &str = "__strata_plugin_module";
 pub(crate) const SESSION_STATE_KEY: &str = "__strata_plugin_session_state";
 const LOADED_MODULES_KEY: &str = "__strata_plugin_loaded_modules";
+const MAX_PRINT_BYTES: usize = 16 * 1024;
 
 #[derive(Debug)]
 pub(crate) enum VmFailure {
@@ -126,6 +127,11 @@ pub(crate) fn spawn_plugin_vm(
     }
     wrap_protected_calls(&lua, &globals, interrupt_budget)
         .map_err(|e| classify_lua_error(&e, AbortReason::None, load_budget))?;
+    let print = logged_print(&lua, &globals, &manifest.id)
+        .map_err(|e| classify_lua_error(&e, AbortReason::None, load_budget))?;
+    globals
+        .set("print", print)
+        .map_err(|e| classify_lua_error(&e, AbortReason::None, load_budget))?;
     globals
         .set("ui", ui_table)
         .map_err(|e| classify_lua_error(&e, AbortReason::None, load_budget))?;
@@ -175,6 +181,28 @@ pub(crate) fn spawn_plugin_vm(
 /// a control byte to the VM as bytecode, which Luau runs without verifying.
 pub(super) fn text_chunk<'a>(lua: &Lua, source: &'a str, name: &str) -> mlua::Chunk<'a> {
     lua.load(source).set_name(name).set_mode(ChunkMode::Text)
+}
+
+/// Luau's own `print` writes to standard output, which is Strata's: `strata --check-plugin
+/// --load` reports there. A plugin's `print` is logged like `strata.log.info`, cut to
+/// [`MAX_PRINT_BYTES`] since the line is built outside the VM's memory limit.
+fn logged_print(lua: &Lua, globals: &Table, plugin_id: &str) -> mlua::Result<Function> {
+    let tostring: Function = globals.get("tostring")?;
+    let plugin_id = plugin_id.to_owned();
+    lua.create_function(move |_, values: MultiValue| {
+        let mut line = Vec::new();
+        for (index, value) in values.into_iter().enumerate() {
+            if index > 0 {
+                line.push(b'\t');
+            }
+            let text = tostring.call::<mlua::String>(value)?;
+            let text = text.as_bytes();
+            let room = MAX_PRINT_BYTES.saturating_sub(line.len());
+            line.extend_from_slice(&text[..text.len().min(room)]);
+        }
+        tracing::info!(plugin_id = %plugin_id, "{}", String::from_utf8_lossy(&line));
+        Ok(())
+    })
 }
 
 /// Wraps `pcall` and `xpcall` so interrupt timeout and cancellation errors cannot be trapped
