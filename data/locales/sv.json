@@ -1793,7 +1793,6 @@
   "PEM BLOCKS": "PEM-BLOCK",
   "BLOCK TYPES": "BLOCKTYPER",
   "DER SIZE": "DER-STORLEK",
-  "Farbfeld Image Preview": "Förhandsgranskning av Farbfeld-bilder",
   "Font Preview": "Förhandsgranskning av teckensnitt",
   "Inspects TrueType, OpenType, WOFF, and WOFF2 font metadata and renders a specimen preview.": "Inspekterar metadata för teckensnitt i formaten TrueType, OpenType, WOFF och WOFF2 samt renderar ett stilprov.",
   "Sample text": "Exempeltext",

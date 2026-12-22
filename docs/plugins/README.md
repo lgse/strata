@@ -75,7 +75,7 @@ Select a plugin name to open its settings directly below the row. Select it agai
 
 [lgse/strata-extras](https://github.com/lgse/strata-extras) collects plugins and integrations made by other people. To share yours, see its contribution guide.
 
-Up to 1.5.0, Strata came with four entries that are now there: the plugins `strata.tailscale-sftp` and `strata.farbfeld-preview`, and the integrations KDE Connect and LocalSend. The plugins keep their settings when you install them from the list. An integration that is already installed keeps working and is updated from the list.
+Up to 1.5.0, Strata came with three entries that are now there: the plugin `strata.tailscale-sftp`, and the integrations KDE Connect and LocalSend. The plugin keeps its settings when you install it from the list. An integration that is already installed keeps working and is updated from the list. The plugin `strata.farbfeld-preview` is gone: with ImageMagick installed, Strata previews `.ff` images itself.
 
 Under **COMMUNITY** in **Settings → Plugins**, **Browse** downloads the list from GitHub and shows what each plugin asks for. Strata never contacts the repository before you press it, or later if you install nothing.
 

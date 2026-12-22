@@ -1793,7 +1793,6 @@
   "PEM BLOCKS": "PEM ブロック",
   "BLOCK TYPES": "ブロックの種類",
   "DER SIZE": "DER サイズ",
-  "Farbfeld Image Preview": "farbfeld 画像プレビュー",
   "Font Preview": "フォントプレビュー",
   "Inspects TrueType, OpenType, WOFF, and WOFF2 font metadata and renders a specimen preview.": "TrueType、OpenType、WOFF、WOFF2 フォントのメタデータを検査し、見本プレビューを描画します。",
   "Sample text": "サンプルテキスト",
