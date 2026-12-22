@@ -507,6 +507,13 @@ const TARGETS: &[TargetDef] = &[
         "browse download install extras add-ons addons extensions third-party store",
     ),
     row!(
+        "plugins-auto-updates",
+        "plugins",
+        "plugins-community",
+        "Install plugin updates automatically",
+        "automatic auto update upgrade community background",
+    ),
+    row!(
         KEYBOARD_SHORTCUTS,
         "keyboard",
         "keyboard-group",

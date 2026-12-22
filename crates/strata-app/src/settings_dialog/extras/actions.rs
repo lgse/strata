@@ -172,7 +172,13 @@ fn change_plugin(app: &mut App, id: &str, (change, work): (PluginChange, Work), 
             Ok(Outcome::Edited) => return false,
             Err(message) => {
                 if shown {
+                    let installed = state.plugins.contains_key(&id);
                     state.messages.insert(id.clone(), message);
+                    let open = app.settings_dialog.plugins.selected_id.as_ref() == Some(&id);
+                    // Update all changes plugins whose drawer, which shows why, is closed.
+                    if installed && !open {
+                        plugins_page::reveal_plugin(app, &id, tx);
+                    }
                 }
                 error_focus(app, &id, change)
             }

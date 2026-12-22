@@ -112,6 +112,7 @@ impl Default for Preferences {
             list_hidden_columns: Vec::new(),
             list_shown_columns: Vec::new(),
             plugins_enabled: true,
+            install_plugin_updates: false,
             keymap: KeymapOverrides::default(),
         }
     }

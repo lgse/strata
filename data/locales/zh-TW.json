@@ -1985,5 +1985,9 @@
   "The downloaded files are not the published ones. Nothing was changed.": "下載的檔案與發布的檔案不一致。未做任何變更。",
   "You already have a copy of this plugin that Strata did not install. Remove it first.": "你已有此外掛的一個副本，且不是由 Strata 安裝的。請先將其移除。",
   "settings_keywords.plugins-community": "瀏覽 下載 安裝 擴充功能 附加元件 第三方 商店",
-  "settings_keywords.integrations-community": "瀏覽 下載 安裝 擴充功能 附加元件 第三方 商店"
+  "settings_keywords.integrations-community": "瀏覽 下載 安裝 擴充功能 附加元件 第三方 商店",
+  "Update all": "全部更新",
+  "Install plugin updates automatically": "自動安裝外掛更新",
+  "Updates that ask for new permissions, and plugins you changed, still wait for you.": "要求新權限的更新以及你變更過的外掛仍會等待你確認。",
+  "settings_keywords.plugins-auto-updates": "自動 更新 升級 社群 背景"
 }

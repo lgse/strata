@@ -94,6 +94,10 @@ pub fn install(root: &Path, entry: &Entry, commit: &str) -> Result<(), String> {
     }
     let (current, _) = extra_record(root, &entry.id)
         .ok_or_else(|| format!("{} was not installed from the extras", entry.id))?;
+    // Installing it again would lose the version kept from the last real update.
+    if current.catalog == entry.hash && !current.modified(&root.join(&entry.id)) {
+        return Ok(());
+    }
     replace(root, entry, origin, &current)
 }
 

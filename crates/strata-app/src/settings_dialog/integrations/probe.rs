@@ -8,7 +8,7 @@ use std::sync::{
 use rune::{Pixels, Tx};
 use strata_core::i18n::tr;
 use strata_desktop::services::{
-    extras::integrations as extras,
+    extras::integrations as installed_extras,
     integration_catalog::{self, Entry, Installation, RequirementResult, Status},
     package_manager::PackageManager,
 };
@@ -18,7 +18,11 @@ use super::{
     PendingFocus, REFRESH_KEY, confirm_key, enabled_key, install_key, installed, reload_providers,
     remove_key, update_key,
 };
-use crate::{App, settings_dialog::PageId, slots::WeakLater};
+use crate::{
+    App,
+    settings_dialog::{PageId, extras},
+    slots::WeakLater,
+};
 
 struct DecodedIcon {
     width: u32,
@@ -90,6 +94,7 @@ pub(super) fn start_scan(app: &mut App) -> u64 {
         };
         later.then(move |app, tx| apply_scan(app, generation, payload, tx));
     });
+    extras::refresh_installed(app);
     generation
 }
 
@@ -140,7 +145,7 @@ fn scan_blocking(
 /// The integrations installed from the community list. One that Strata now bundles is updated
 /// from the bundled copy instead.
 fn scan_extras(root: &std::path::Path, bundled: &[ScannedCatalogRow]) -> Vec<ScannedCatalogRow> {
-    extras::installed(root)
+    installed_extras::installed(root)
         .into_iter()
         .filter(|found| !bundled.iter().any(|row| row.entry.id == found.entry.id))
         .map(|found| ScannedCatalogRow {
@@ -319,6 +324,7 @@ fn finish_mutation(app: &mut App, result: MutationResult, tx: &mut Tx) -> bool {
                 pending.await_scan = Some(scan_gen);
             }
         } else {
+            extras::refresh_installed(app);
             clear_pending_for_token(app, token);
         }
         return owned || show_in_page || reloaded;

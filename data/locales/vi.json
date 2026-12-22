@@ -1985,5 +1985,9 @@
   "The downloaded files are not the published ones. Nothing was changed.": "Các tệp đã tải xuống không khớp với các tệp đã công bố. Không có gì thay đổi.",
   "You already have a copy of this plugin that Strata did not install. Remove it first.": "Bạn đã có một bản sao của tiện ích mở rộng này không do Strata cài đặt. Hãy xóa bản sao đó trước.",
   "settings_keywords.plugins-community": "duyệt tải xuống cài đặt phần mở rộng bên thứ ba cửa hàng",
-  "settings_keywords.integrations-community": "duyệt tải xuống cài đặt phần mở rộng bên thứ ba cửa hàng"
+  "settings_keywords.integrations-community": "duyệt tải xuống cài đặt phần mở rộng bên thứ ba cửa hàng",
+  "Update all": "Cập nhật tất cả",
+  "Install plugin updates automatically": "Tự động cài đặt bản cập nhật tiện ích mở rộng",
+  "Updates that ask for new permissions, and plugins you changed, still wait for you.": "Các bản cập nhật yêu cầu quyền mới và những tiện ích mở rộng bạn đã thay đổi vẫn chờ bạn quyết định.",
+  "settings_keywords.plugins-auto-updates": "tự động cập nhật cộng đồng nền"
 }

@@ -102,6 +102,9 @@ fn an_update_keeps_the_version_it_replaces_and_can_be_undone() {
     assert_eq!(fixture.script(), "-- 1.2.0");
     let updated = installed(&fixture.plugins, ID).expect("installed");
     assert_eq!(updated.previous, version("1.1.0"));
+    fixture.install("1.2.0");
+    let again = installed(&fixture.plugins, ID).expect("installed");
+    assert_eq!(again, updated, "installing it again changes nothing");
 
     restore_previous(&fixture.plugins, ID).expect("restored");
     assert_eq!(fixture.script(), "-- 1.1.0");

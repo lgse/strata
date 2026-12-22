@@ -4,6 +4,7 @@ use std::rc::Rc;
 
 use rune::{El, col, row, text};
 use strata_core::i18n::{join_sentences, list, tr};
+use strata_desktop::build_info::updater_enabled;
 use strata_desktop::services::{
     extras::{Entry, Kind},
     integration_catalog::RequirementResult,
@@ -11,18 +12,21 @@ use strata_desktop::services::{
 use strata_kit::{icons::IconName, look::Look};
 
 use super::{
-    BROWSE_KEY, Browse, ExtrasState, Page, Review,
+    BROWSE_KEY, Browse, ExtrasState, Page, Review, UPDATE_ALL_KEY,
     actions::{
         cancel_key, cancel_review, confirm_key, install_integration, install_key, install_plugin,
         review_integration,
     },
     browse,
     installed::permission_chips,
+    updates,
 };
 use crate::{
     App,
     settings_dialog::{
-        controls::{PageCtx, RowSpec, group_card, option_row, row_pad, section_heading},
+        controls::{
+            PageCtx, RowSpec, group_card, option_row, row_pad, section_heading, switch_row,
+        },
         fonts,
         integrations::{
             ConfirmButtonSpec, IconLabelButton, confirm_button, icon_label_button, installed_label,
@@ -30,6 +34,7 @@ use crate::{
         },
         plugins::{BadgeTone, badge_pill},
     },
+    shell,
 };
 
 /// The card that opens the community list, and the list once it is open.
@@ -54,14 +59,21 @@ pub(in crate::settings_dialog) fn section(ctx: PageCtx<'_>, page: Page) -> Vec<E
         ),
     };
     let look = &ctx.app.look;
-    let mut rows = vec![option_row(ctx, row, browse_button(look, state))];
-    if rows[0].is_none() {
+    let browse = option_row(ctx, row, buttons(ctx.app, page));
+    let browsing = browse.is_some();
+    let mut rows = vec![browse];
+    if page == Page::Plugins {
+        rows.push(automatic_row(ctx));
+    }
+    if rows.iter().all(Option::is_none) {
         return Vec::new();
     }
     match &state.browse {
-        Browse::Failed(message) => rows.push(Some(message_row(ctx, message.clone(), true))),
-        Browse::Open => rows.extend(listed_rows(ctx, page)),
-        Browse::Closed | Browse::Loading => {}
+        Browse::Failed(message) if browsing => {
+            rows.push(Some(message_row(ctx, message.clone(), true)))
+        }
+        Browse::Open if browsing => rows.extend(listed_rows(ctx, page)),
+        _ => {}
     }
     section_heading(ctx, section_key, "COMMUNITY")
         .into_iter()
@@ -69,14 +81,56 @@ pub(in crate::settings_dialog) fn section(ctx: PageCtx<'_>, page: Page) -> Vec<E
         .collect()
 }
 
+fn automatic_row(ctx: PageCtx<'_>) -> Option<El> {
+    let prefs = shell::preferences(ctx.app);
+    switch_row(
+        ctx,
+        RowSpec::new(
+            "plugins-auto-updates",
+            "Install plugin updates automatically",
+            "Updates that ask for new permissions, and plugins you changed, still wait for you.",
+        )
+        .disabled(!prefs.check_for_updates || !updater_enabled()),
+        prefs.install_plugin_updates,
+        |app, on, _| {
+            shell::saved(app).change(|saved| saved.install_plugin_updates = on);
+            if on {
+                updates::check(app);
+            }
+        },
+    )
+}
+
+fn buttons(app: &App, page: Page) -> El {
+    let (look, state) = (&app.look, &app.settings_dialog.extras);
+    let update_all = updates::any_ready(page).then(|| {
+        icon_label_button(
+            look,
+            IconLabelButton {
+                key: UPDATE_ALL_KEY.to_owned(),
+                icon: IconName::Downloads,
+                label: tr("Update all"),
+                accessible: tr("Update all"),
+                disabled: !updates::any_idle(app, page),
+                on_press: Rc::new(move |app, tx| updates::update_all(app, page, tx)),
+            },
+        )
+    });
+    row()
+        .gap(8.0)
+        .flex_wrap()
+        .children(update_all)
+        .child(browse_button(look, state))
+}
+
 fn browse_button(look: &Look, state: &ExtrasState) -> El {
     let (icon, label) = match state.browse {
         Browse::Closed => (IconName::Globe, "Browse"),
         Browse::Loading => (IconName::Globe, "Loading…"),
-        Browse::Open => (IconName::Refresh, "Refresh"),
+        Browse::Open => (IconName::Refresh, "Reload"),
         Browse::Failed(_) => (IconName::Refresh, "Try again"),
     };
-    row().child(icon_label_button(
+    icon_label_button(
         look,
         IconLabelButton {
             key: BROWSE_KEY.to_owned(),
@@ -86,7 +140,7 @@ fn browse_button(look: &Look, state: &ExtrasState) -> El {
             disabled: state.browse == Browse::Loading,
             on_press: Rc::new(|app, tx| browse(app, tx)),
         },
-    ))
+    )
 }
 
 fn message_row(ctx: PageCtx<'_>, message: String, error: bool) -> El {

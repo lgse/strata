@@ -28,6 +28,7 @@ hardware acceleration. None of them are required.
 |---|---|---|
 | **Release channel** | Settings → Updates | **Stable** |
 | **Check for updates automatically** | Settings → Updates | On, or off if startup requests to GitHub are unwanted |
+| **Install plugin updates automatically** | Settings → Plugins | Off |
 
 Preview and Nightly builds receive less testing than Stable releases. Every
 channel uses the same signed-manifest verification, and an update is installed
@@ -40,7 +41,11 @@ off does not weaken update verification; it only means you check manually.
 
 **Browse** under **COMMUNITY** in Settings → Plugins and Settings → Integrations
 downloads a list from GitHub, and **Install** or an update downloads files from
-it. Neither happens unless you press the button.
+it. If you installed something from it, automatic checks download the list too;
+they send nothing about what is installed. Files are downloaded only when you
+press a button, unless **Install plugin updates automatically** is on. It covers
+plugin updates that ask for no new permissions, never integrations, which run
+outside the sandbox.
 
 ## Previews and thumbnails
 

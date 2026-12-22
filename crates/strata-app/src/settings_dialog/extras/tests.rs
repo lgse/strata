@@ -4,7 +4,8 @@ use std::{collections::BTreeMap, fs, path::PathBuf, rc::Rc, sync::Arc};
 
 use rune::{Key, Mods};
 use serde_json::{Value, json};
-use strata_core::i18n::tr;
+use strata_components::sidebar::Step;
+use strata_core::i18n::{count, join_sentences, list, tr};
 use strata_desktop::services::{
     extras::{ExtrasSource, IndexCache},
     integration_catalog::Status,
@@ -13,13 +14,21 @@ use strata_fs::services::error_detail;
 use strata_test_support::FileServer;
 
 use super::{
-    BROWSE_KEY,
+    BROWSE_KEY, Page, UPDATE_ALL_KEY,
     actions::{cancel_key, confirm_key, install_key, remove_key, restore_key, update_key},
+    updates,
 };
 use crate::{
+    commands::{self, On},
     host::offscreen::Offscreen,
+    launch::Initial,
     plugins::{PluginService, TestServiceGuard, install_test_service},
-    settings_dialog::tests::{click, element_help, has_state, press as press_key},
+    settings_dialog::{
+        PageId, close_settings,
+        tests::{click, element_help, has_state, press as press_key},
+    },
+    shell,
+    sidebar::update_notice::EXTRAS_KEY,
     test_support::{
         PATIENCE, hosted,
         view::{self, idle},
@@ -107,6 +116,26 @@ impl Env {
             service,
             _guard: guard,
         }
+    }
+
+    /// Another window on the same repository and folders as `first`.
+    fn window(&self, first: &Offscreen) -> Offscreen {
+        let mut other = Offscreen::new(first.ui(), shell::share_settings(first.app()));
+        other.start(Initial::Plain(None));
+        let shown = Rc::clone(&self.service);
+        other.runtime().update(move |app, _| {
+            app.plugins.swap_service_for_test(shown);
+        });
+        let from = &first.app().settings_dialog;
+        let dialog = &mut other.app_mut().settings_dialog;
+        dialog.extras.source = from.extras.source.clone();
+        dialog.extras.cache = from.extras.cache.clone();
+        let providers = &mut dialog.integrations.source;
+        providers.catalog = Arc::new(Vec::new);
+        providers.root = from.integrations.source.root.clone();
+        providers.reload = Some(Rc::new(|_| {}));
+        idle(&mut other);
+        other
     }
 
     fn file(&self, path: &str) -> PathBuf {
@@ -444,4 +473,193 @@ fn failures(mut host: Offscreen) {
     });
     wait_focus(&mut host, &install_key(INTEGRATION));
     assert!(!env.file("providers/demo").exists());
+}
+
+#[test]
+fn updates_are_announced_once_counted_and_installed_together_or_unasked() {
+    hosted(
+        MODULE,
+        "updates_are_announced_once_counted_and_installed_together_or_unasked",
+        update_notices,
+    );
+}
+
+fn check(host: &mut Offscreen) {
+    host.runtime().update(|app, _| updates::check(app));
+}
+
+fn close(host: &mut Offscreen) {
+    host.runtime().update(|app, _| close_settings(app));
+    idle(host);
+}
+
+/// Installs the published plugin and integration, and closes Settings.
+fn install_both(host: &mut Offscreen) {
+    open(host, "plugins");
+    press(host, BROWSE_KEY);
+    press(host, &install_key(PLUGIN));
+    wait(host, "plugin", |host| {
+        mounted(host, &format!("settings-plugin-row-{PLUGIN}"))
+    });
+    click(host, "settings-nav-integrations");
+    press(host, &install_key(INTEGRATION));
+    press(host, &confirm_key(INTEGRATION));
+    wait(host, "integration", |host| {
+        mounted(host, &format!("integration-{INTEGRATION}"))
+    });
+    close(host);
+}
+
+fn update_notices(mut host: Offscreen) {
+    let mut env = Env::mount(&mut host);
+    let release = |version| vec![plugin(version, &[]), integration(version)];
+    env.repository.publish(release("1.0.0"));
+    check(&mut host);
+    host.wait(std::time::Duration::from_millis(100));
+    assert_eq!(env.repository.server.requests(), [""; 0]);
+
+    install_both(&mut host);
+
+    env.repository.publish(release("1.1.0"));
+    check(&mut host);
+    wait(&mut host, "announced", |host| mounted(host, EXTRAS_KEY));
+    let ready = count("extra_updates", 2);
+    assert!(shows(&host, &ready));
+    let narrow = |host: &mut Offscreen, to| {
+        host.runtime()
+            .update(|app, tx| _ = commands::run(app, "toggle-sidebar", On::Focus, tx));
+        wait(host, "sidebar", |host| host.app().sidebar.step() == to);
+    };
+    narrow(&mut host, Step::Rail);
+    let pages = list([tr("Plugins"), tr("Integrations")]);
+    assert_eq!(
+        element_help(&host, EXTRAS_KEY),
+        Some(join_sentences(&ready, &pages)),
+        "the rail says what the icon is about"
+    );
+    narrow(&mut host, Step::Hidden);
+    narrow(&mut host, Step::Full);
+    click(&mut host, EXTRAS_KEY);
+    assert!(mounted(&host, "settings-nav-plugins-badge"));
+    let left = updates::notice(host.app()).expect("the integration is still new");
+    assert_eq!((left.plugins, left.integrations), (0, 1));
+    press(&mut host, UPDATE_ALL_KEY);
+    wait(&mut host, "plugin updated", |host| {
+        !mounted(host, "settings-nav-plugins-badge")
+    });
+    let script = format!("plugins/{PLUGIN}/init.luau");
+    assert!(env.read(&script).starts_with("-- 1.1.0"));
+    close(&mut host);
+    host.app_mut().settings_dialog.page = PageId::Integrations;
+    click(&mut host, "header-settings");
+    wait(&mut host, "seen", |host| !mounted(host, EXTRAS_KEY));
+    close(&mut host);
+    wait(&mut host, "recorded", |_| {
+        env.read("../cache/extras-seen-updates.json")
+            .contains(INTEGRATION)
+    });
+    updates::forget();
+    check(&mut host);
+    wait(&mut host, "found again", |_| {
+        updates::count(Page::Integrations) == 1
+    });
+    idle(&mut host);
+    assert!(
+        !mounted(&host, EXTRAS_KEY),
+        "announced once, not at every start"
+    );
+
+    env.repository.publish(release("1.2.0"));
+    open(&mut host, "plugins");
+    press(&mut host, "settings-switch-plugins-auto-updates");
+    wait(&mut host, "updated unasked", |_| {
+        env.read(&script).starts_with("-- 1.2.0")
+    });
+    wait(&mut host, "the integration waits", |host| {
+        mounted(host, "settings-nav-integrations-badge")
+    });
+    assert_eq!(env.read("providers/demo/demo.sh"), "1.0.0");
+}
+
+#[test]
+fn update_all_says_why_it_failed_and_starts_each_update_once() {
+    hosted(
+        MODULE,
+        "update_all_says_why_it_failed_and_starts_each_update_once",
+        update_all_twice_and_refused,
+    );
+}
+
+fn update_all_twice_and_refused(mut host: Offscreen) {
+    let mut env = Env::mount(&mut host);
+    let release = |version| vec![plugin(version, &[]), integration(version)];
+    env.repository.publish(release("1.0.0"));
+    install_both(&mut host);
+
+    env.repository.publish(release("1.1.0"));
+    let served = format!("/files/{}/plugins/{PLUGIN}/init.luau", COMMITS[1]);
+    env.repository.server.put(served, "changed on the way");
+    check(&mut host);
+    wait(&mut host, "announced", |host| mounted(host, EXTRAS_KEY));
+    click(&mut host, EXTRAS_KEY);
+    activate(&mut host, UPDATE_ALL_KEY);
+    let mismatch = "The downloaded files are not the published ones. Nothing was changed.";
+    wait(&mut host, "says why", |host| shows(host, &tr(mismatch)));
+    wait_focus(&mut host, &update_key(PLUGIN));
+    let script = format!("plugins/{PLUGIN}/init.luau");
+    assert!(env.read(&script).starts_with("-- 1.0.0"));
+
+    click(&mut host, "settings-nav-integrations");
+    wait(&mut host, "offered", |host| mounted(host, UPDATE_ALL_KEY));
+    let asked = env.repository.server.requests().len();
+    host.runtime().update(|app, tx| {
+        updates::update_all(app, Page::Integrations, tx);
+        updates::update_all(app, Page::Integrations, tx);
+    });
+    host.runtime().frame(0.0);
+    assert!(!enabled(&host, UPDATE_ALL_KEY), "nothing is left to start");
+    wait(&mut host, "integration updated", |host| {
+        let changing = &host.app().settings_dialog.integrations.busy;
+        changing.is_empty() && !mounted(host, UPDATE_ALL_KEY)
+    });
+    let files = env.repository.server.requests().len() - asked;
+    assert_eq!(files, 2, "each file is downloaded once");
+    assert_eq!(env.read("providers/demo/demo.sh"), "1.1.0");
+}
+
+#[test]
+fn a_list_one_window_reloads_is_the_list_of_every_window() {
+    hosted(
+        MODULE,
+        "a_list_one_window_reloads_is_the_list_of_every_window",
+        shared_list,
+    );
+}
+
+fn shared_list(mut host: Offscreen) {
+    let mut env = Env::mount(&mut host);
+    env.repository.publish(vec![plugin("1.0.0", &[])]);
+    open(&mut host, "plugins");
+    press(&mut host, BROWSE_KEY);
+    press(&mut host, &install_key(PLUGIN));
+    wait(&mut host, "installed", |host| {
+        mounted(host, &format!("settings-plugin-row-{PLUGIN}"))
+    });
+    let mut other = env.window(&host);
+    open(&mut other, "plugins");
+    press(&mut other, BROWSE_KEY);
+    wait(&mut other, "listed", |other| {
+        mounted(other, &format!("extras-installed-{PLUGIN}"))
+    });
+
+    env.repository.publish(vec![plugin("1.1.0", &[])]);
+    press(&mut host, BROWSE_KEY);
+    wait(&mut host, "counted", |host| {
+        mounted(host, "settings-nav-plugins-badge")
+    });
+    press(&mut other, UPDATE_ALL_KEY);
+    let script = format!("plugins/{PLUGIN}/init.luau");
+    wait(&mut other, "updated from the other window", |_| {
+        env.read(&script).starts_with("-- 1.1.0")
+    });
 }

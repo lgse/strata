@@ -1985,5 +1985,9 @@
   "The downloaded files are not the published ones. Nothing was changed.": "Pobrane pliki nie są tymi, które opublikowano. Niczego nie zmieniono.",
   "You already have a copy of this plugin that Strata did not install. Remove it first.": "Masz już kopię tej wtyczki, której nie zainstalował program Strata. Najpierw ją usuń.",
   "settings_keywords.plugins-community": "przeglądaj pobierz zainstaluj rozszerzenia dodatki sklep",
-  "settings_keywords.integrations-community": "przeglądaj pobierz zainstaluj rozszerzenia dodatki sklep"
+  "settings_keywords.integrations-community": "przeglądaj pobierz zainstaluj rozszerzenia dodatki sklep",
+  "Update all": "Aktualizuj wszystko",
+  "Install plugin updates automatically": "Automatycznie instaluj aktualizacje wtyczek",
+  "Updates that ask for new permissions, and plugins you changed, still wait for you.": "Aktualizacje wymagające nowych uprawnień i zmienione przez Ciebie wtyczki nadal czekają na Twoją decyzję.",
+  "settings_keywords.plugins-auto-updates": "automatycznie aktualizacja społeczność tło"
 }

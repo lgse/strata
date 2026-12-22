@@ -799,8 +799,8 @@ fn element(
     .trash_icon(|el| crate::motion::dress_trash_icon(app, el))
     .on_background_drag(crate::pointer::leading_origin_drag)
     .on_intent(heard);
-    if let Some(notice) = update_notice::for_sidebar(app) {
-        sidebar = sidebar.footer(move |step| update_notice::build(look, &notice, step));
+    if let Some(notices) = update_notice::for_sidebar(app) {
+        sidebar = sidebar.footer(move |step| update_notice::build(look, &notices, step));
     }
     sidebar.build(look)
 }

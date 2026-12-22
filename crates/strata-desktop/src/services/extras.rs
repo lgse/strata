@@ -7,14 +7,15 @@
 //! the hash the index gives. [`plugins`] and [`integrations`] install the files, and keep the
 //! version an update replaces so it can be restored.
 //!
-//! Nothing here runs by itself: Strata contacts the repository only once the user opens Browse
-//! or has installed an entry from it.
+//! Nobody who has not opened Browse contacts the repository: [`updates::check`] does so only
+//! once an entry from it is installed.
 
 mod cache;
 mod download;
 mod index;
 pub mod integrations;
 pub mod plugins;
+pub mod updates;
 mod version;
 
 pub use cache::IndexCache;

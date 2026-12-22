@@ -15,7 +15,7 @@ use strata_components::{
     dialog::{ClosingShield, DialogShell},
     scroll::{Bar, overlay},
 };
-use strata_core::i18n::tr;
+use strata_core::i18n::{count, integer, tr};
 use strata_desktop::{
     build_info::updater_enabled,
     keys::{
@@ -64,6 +64,7 @@ mod theme_editor;
 mod transparency_section;
 mod updates;
 
+pub(crate) use extras::updates::{Notice as ExtrasNotice, notice as extras_notice};
 pub(crate) use notice::deliver as deliver_save_notice;
 pub(crate) use updates::{
     AvailableUpdate, available_update, register_window as register_updates_window,
@@ -599,6 +600,21 @@ pub(crate) fn open_plugins_settings_tx(app: &mut App, plugin_id: Option<&str>, t
     );
 }
 
+/// Opens the page that lists what `notice` is about.
+pub(crate) fn open_extras_updates_tx(app: &mut App, notice: ExtrasNotice, tx: &mut Tx) {
+    let page = if notice.plugins > 0 {
+        PageId::Plugins
+    } else {
+        PageId::Integrations
+    };
+    if app.settings_dialog.search.searching() {
+        app.settings_dialog.search.set_text("");
+    }
+    open_settings_tx(app, tx);
+    on_nav_press(app, page, tx);
+    tx.focus_when_shown(page.nav_key(), tx.focus_visible() || tx.by_keys());
+}
+
 pub(crate) fn open_update_dialog_tx(app: &mut App, opener: Option<String>, tx: &mut Tx) {
     if !updater_enabled() {
         return;
@@ -830,6 +846,9 @@ fn sync_open_settings(app: &mut App) -> bool {
         PageId::Integrations => integrations::ensure_scanned(app),
         PageId::Updates => updates::on_updates_page_shown(app),
         _ => {}
+    }
+    if let Some(page) = extras_page(app.settings_dialog.page) {
+        extras::updates::page_shown(app, page);
     }
     changed
 }
@@ -1141,8 +1160,8 @@ fn nav_button(app: &App, entry: &NavEntry, compact: bool) -> El {
     let kit = &look.kit;
     let colors = nav_colors(look, app.settings_dialog.page == entry.id);
     let page = entry.id;
-    let show_badge = entry.id == PageId::Updates && updates::available_update(app).is_some();
-    let mut btn = nav_button_body(look, entry, &colors, (compact, show_badge))
+    let badge = nav_badge(app, entry);
+    let mut btn = nav_button_body(look, entry, &colors, (compact, badge))
         .radius(look.round(8.0))
         .fill(colors.fill)
         .hover_group()
@@ -1152,6 +1171,10 @@ fn nav_button(app: &App, entry: &NavEntry, compact: bool) -> El {
         .focus_ring(2.0, -2.0, kit.c.border_focus)
         .cursor(Cursor::Pointer)
         .on_press(move |app: &mut App, tx: &mut Tx| on_nav_press(app, page, tx));
+    let updates = extras_page(page).map_or(0, extras::updates::count);
+    if updates > 0 {
+        btn = btn.description(count("extra_updates", updates));
+    }
     if entry.id == app.settings_dialog.page {
         btn = btn.autofocus();
     }
@@ -1162,14 +1185,14 @@ fn nav_button_body(
     look: &strata_kit::look::Look,
     entry: &NavEntry,
     colors: &NavColors,
-    (compact, show_badge): (bool, bool),
+    (compact, badge): (bool, Option<El>),
 ) -> El {
     let kit = &look.kit;
     let glyph = icon(look.icon(entry.icon), fonts::icon_size(look, 18.0))
         .color(colors.icon)
         .a11y_hidden();
     if compact {
-        let mut body = el()
+        let body = el()
             .role("button")
             .label(tr(entry.accessible))
             .help(tr(entry.label))
@@ -1177,12 +1200,9 @@ fn nav_button_body(
             .size(44.0, 44.0)
             .center()
             .child(glyph);
-        if show_badge {
-            body = body.child(nav_badge_dot(kit, entry.key).pin(None, Some(6.0), Some(6.0), None));
-        }
-        return body;
+        return body.children(badge.map(|badge| badge.pin(None, Some(6.0), Some(6.0), None)));
     }
-    let mut body = row()
+    let body = row()
         .role("button")
         .label(tr(entry.accessible))
         .w_full()
@@ -1213,18 +1233,42 @@ fn nav_button_body(
                         .a11y_hidden(),
                 ),
         );
-    if show_badge {
-        body = body.child(nav_badge_dot(kit, entry.key));
-    }
-    body
+    body.children(badge)
 }
 
-fn nav_badge_dot(kit: &rune_kit::Kit, page_key: &str) -> El {
-    el().key(format!("settings-nav-{page_key}-badge"))
-        .size(6.0, 6.0)
-        .radius(3.0)
-        .fill(kit.c.icon_accent)
-        .a11y_hidden()
+/// A dot for an update of Strata, a number for those of plugins and integrations.
+fn nav_badge(app: &App, entry: &NavEntry) -> Option<El> {
+    let look = &app.look;
+    let c = &look.kit.c;
+    let badge = match extras_page(entry.id) {
+        Some(page) => {
+            let updates = extras::updates::count(page);
+            let number = text(integer(updates as u64))
+                .font(fonts::badge(look))
+                .color(c.text_accent);
+            let pill = el()
+                .px(6.0)
+                .py(1.0)
+                .radius(look.round(8.0))
+                .fill(look.kit.alpha(c.bg_accent, 0.18));
+            (updates > 0).then(|| pill.child(number))
+        }
+        None => (entry.id == PageId::Updates && updates::available_update(app).is_some())
+            .then(|| el().size(6.0, 6.0).radius(3.0).fill(c.icon_accent)),
+    };
+    badge.map(|badge| {
+        badge
+            .key(format!("settings-nav-{}-badge", entry.key))
+            .a11y_hidden()
+    })
+}
+
+const fn extras_page(page: PageId) -> Option<extras::Page> {
+    match page {
+        PageId::Plugins => Some(extras::Page::Plugins),
+        PageId::Integrations => Some(extras::Page::Integrations),
+        _ => None,
+    }
 }
 
 fn on_nav_press(app: &mut App, page: PageId, tx: &mut Tx) {

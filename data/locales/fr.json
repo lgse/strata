@@ -1985,5 +1985,9 @@
   "The downloaded files are not the published ones. Nothing was changed.": "Les fichiers téléchargés ne sont pas ceux qui ont été publiés. Rien n’a été modifié.",
   "You already have a copy of this plugin that Strata did not install. Remove it first.": "Vous avez déjà une copie de ce greffon que Strata n’a pas installée. Supprimez-la d’abord.",
   "settings_keywords.plugins-community": "parcourir télécharger installer extensions modules tiers boutique",
-  "settings_keywords.integrations-community": "parcourir télécharger installer extensions modules tiers boutique"
+  "settings_keywords.integrations-community": "parcourir télécharger installer extensions modules tiers boutique",
+  "Update all": "Tout mettre à jour",
+  "Install plugin updates automatically": "Installer automatiquement les mises à jour des greffons",
+  "Updates that ask for new permissions, and plugins you changed, still wait for you.": "Les mises à jour qui demandent de nouvelles autorisations et les greffons que vous avez modifiés attendent toujours votre décision.",
+  "settings_keywords.plugins-auto-updates": "automatique mettre à jour communauté arrière-plan"
 }

@@ -1985,5 +1985,9 @@
   "The downloaded files are not the published ones. Nothing was changed.": "The downloaded files are not the published ones. Nothing was changed.",
   "You already have a copy of this plugin that Strata did not install. Remove it first.": "You already have a copy of this plugin that Strata did not install. Remove it first.",
   "settings_keywords.plugins-community": "browse download install extras add-ons addons extensions third-party store",
-  "settings_keywords.integrations-community": "browse download install extras add-ons addons extensions third-party store"
+  "settings_keywords.integrations-community": "browse download install extras add-ons addons extensions third-party store",
+  "Update all": "Update all",
+  "Install plugin updates automatically": "Install plugin updates automatically",
+  "Updates that ask for new permissions, and plugins you changed, still wait for you.": "Updates that ask for new permissions, and plugins you changed, still wait for you.",
+  "settings_keywords.plugins-auto-updates": "automatic auto update upgrade community background"
 }

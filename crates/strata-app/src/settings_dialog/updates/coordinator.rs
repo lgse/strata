@@ -28,6 +28,7 @@ use super::{
 use crate::{
     App,
     settings::Saved,
+    settings_dialog::extras,
     shell,
     slots::{Later, WeakLater},
 };
@@ -368,6 +369,7 @@ pub(super) fn maybe_run_due_check(app: &mut App) {
     let generation = begin_due_check(requested_channel);
     let guard = InFlightGuard::new(generation);
     let settings = shell::share_settings(app);
+    extras::updates::check(app);
 
     resolve_update_method_async(move |method| {
         let mut guard = guard;
@@ -787,9 +789,18 @@ fn notify_windows_sync() {
 }
 
 fn wake_windows_redraw() {
+    for_each_window(|_| {});
+}
+
+/// Runs `work` in every browser window, which then redraws.
+pub(in crate::settings_dialog) fn for_each_window(work: impl Fn(&mut App) + Clone + 'static) {
     let windows = COORDINATOR.with(|c| c.borrow_mut().live_windows());
     for later in windows {
-        later.then(|_, _| true);
+        let work = work.clone();
+        later.then(move |app, _| {
+            work(app);
+            true
+        });
     }
     crate::host::queues::wake_pending();
 }

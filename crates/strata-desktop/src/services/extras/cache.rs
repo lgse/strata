@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: MIT
 
-use std::{fs, path::PathBuf};
+use std::{collections::BTreeSet, fs, path::PathBuf};
 
 use serde::{Deserialize, Serialize};
 
 use super::{ExtrasError, ExtrasSource, Index, download::IndexFetch};
 
 const CACHE_FILE: &str = "extras-index.json";
+const SEEN_FILE: &str = "extras-seen-updates.json";
 const CACHE_VERSION: u32 = 1;
 
 /// The last downloaded index, so installed entries can be compared with it offline and an
@@ -68,6 +69,20 @@ impl IndexCache {
                 Err(ExtrasError::Index("nothing to compare with".to_owned()))
             }
         }
+    }
+
+    /// The updates the user was already told about, as [`write_seen`](Self::write_seen) got them.
+    pub fn read_seen(&self) -> BTreeSet<String> {
+        fs::read(self.directory.join(SEEN_FILE))
+            .ok()
+            .and_then(|json| serde_json::from_slice(&json).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn write_seen(&self, seen: &BTreeSet<String>) -> std::io::Result<()> {
+        fs::create_dir_all(&self.directory)?;
+        let json = serde_json::to_vec(seen).map_err(std::io::Error::other)?;
+        crate::storage::atomic_write(&self.directory.join(SEEN_FILE), &json)
     }
 
     fn write(&self, json: &[u8], etag: Option<String>) -> std::io::Result<()> {
