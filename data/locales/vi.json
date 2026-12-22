@@ -1978,6 +1978,7 @@
   "Update Strata to get the latest version.": "Cập nhật Strata để nhận phiên bản mới nhất.",
   "Go back to the previous version": "Quay lại phiên bản trước",
   "The installed copy has local changes. Updating replaces them.": "Bản sao đã cài đặt có các thay đổi cục bộ. Cập nhật sẽ ghi đè chúng.",
+  "The installed copy has local changes. Going back to the previous version replaces them.": "Bản sao đã cài đặt có các thay đổi cục bộ. Quay lại phiên bản trước sẽ ghi đè chúng.",
   "This was removed from the community list. Your copy keeps working but gets no updates.": "Mục này đã bị xóa khỏi danh sách cộng đồng. Bản sao của bạn vẫn hoạt động nhưng không nhận bản cập nhật.",
   "Nobody maintains this integration any more.": "Không còn ai bảo trì tích hợp này.",
   "The community list could not be read. Try again later or update Strata.": "Không thể đọc danh sách cộng đồng. Hãy thử lại sau hoặc cập nhật Strata.",

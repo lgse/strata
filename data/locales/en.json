@@ -1978,6 +1978,7 @@
   "Update Strata to get the latest version.": "Update Strata to get the latest version.",
   "Go back to the previous version": "Go back to the previous version",
   "The installed copy has local changes. Updating replaces them.": "The installed copy has local changes. Updating replaces them.",
+  "The installed copy has local changes. Going back to the previous version replaces them.": "The installed copy has local changes. Going back to the previous version replaces them.",
   "This was removed from the community list. Your copy keeps working but gets no updates.": "This was removed from the community list. Your copy keeps working but gets no updates.",
   "Nobody maintains this integration any more.": "Nobody maintains this integration any more.",
   "The community list could not be read. Try again later or update Strata.": "The community list could not be read. Try again later or update Strata.",

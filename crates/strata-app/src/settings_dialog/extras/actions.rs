@@ -7,9 +7,9 @@ use strata_core::i18n::tr;
 use strata_desktop::services::extras::{
     Entry, ExtrasSource, Index, integrations, plugins, plugins::PluginInstallError,
 };
-use strata_fs::services::io_error_message;
+use strata_fs::services::{error_detail, io_error_message};
 
-use super::{PluginChange, Review, error_text, refresh_installed, run};
+use super::{Page, PluginChange, Review, error_text, keyboard_waits, refresh_installed, run};
 use crate::{
     App,
     settings_dialog::{integrations as page, plugins as plugins_page},
@@ -37,6 +37,18 @@ pub(super) fn cancel_key(id: &str) -> String {
 
 pub(super) fn confirm_key(id: &str) -> String {
     format!("extras-confirm-{id}")
+}
+
+/// The controls of `id` that a change may be asked from.
+fn controls(id: &str) -> [String; 6] {
+    [
+        install_key(id),
+        update_key(id),
+        restore_key(id),
+        remove_key(id),
+        cancel_key(id),
+        confirm_key(id),
+    ]
 }
 
 enum Outcome {
@@ -165,7 +177,7 @@ fn change_plugin(app: &mut App, id: &str, (change, work): (PluginChange, Work), 
                 error_focus(app, &id, change)
             }
         };
-        if shown && tx.focused().is_none() {
+        if shown && keyboard_waits(app, tx, Page::Plugins, &controls(&id)) {
             tx.focus_when_shown(focus, ring);
         }
         shown
@@ -219,11 +231,13 @@ pub(super) fn review_integration(app: &mut App, id: &str, tx: &Tx) {
     let Some(download) = download_of(app, id) else {
         return;
     };
-    let check = Arc::clone(&app.settings_dialog.integrations.source.check);
+    let page = &mut app.settings_dialog.integrations;
+    let check = Arc::clone(&page.source.check);
     let state = &mut app.settings_dialog.extras;
     if !state.busy.insert(id.to_owned()) {
         return;
     }
+    page.row_messages.remove(id);
     state.messages.remove(id);
     state.review = None;
     let session = state.session;
@@ -256,7 +270,7 @@ pub(super) fn review_integration(app: &mut App, id: &str, tx: &Tx) {
                 install_key(&id)
             }
         };
-        if tx.focused().is_none() {
+        if keyboard_waits(app, tx, Page::Integrations, &controls(&id)) {
             tx.focus_when_shown(focus, ring);
         }
         true
@@ -287,10 +301,11 @@ pub(in crate::settings_dialog) fn update_integration(app: &mut App, id: &str, tx
     };
     let on_error = page::update_key(id);
     page::change(app, (id.to_owned(), on_error), tx, move |root| {
+        // The page shows the reason after a colon.
         let entry = download
             .source
             .fetch_integration(&download.index, &download.entry)
-            .map_err(|error| error_text(&error))?;
+            .map_err(|error| error_detail(error_text(&error)))?;
         integrations::install(root, &entry, &download.index.commit)
     });
 }

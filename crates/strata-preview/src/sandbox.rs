@@ -118,7 +118,7 @@ pub fn parse(
     parse_with_progress(request, &|_| {})
 }
 
-/// Extracts plain text for all pages of a PDF in one sandboxed Poppler pass.
+/// Extracts plain text for all pages of a PDF in one sandboxed pass.
 pub fn extract_pdf_text(
     input: &Path,
     cancellation: &Cancellation,

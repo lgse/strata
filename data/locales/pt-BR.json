@@ -1978,6 +1978,7 @@
   "Update Strata to get the latest version.": "Atualize o Strata para obter a versão mais recente.",
   "Go back to the previous version": "Voltar para a versão anterior",
   "The installed copy has local changes. Updating replaces them.": "A cópia instalada tem alterações locais. Atualizar substitui essas alterações.",
+  "The installed copy has local changes. Going back to the previous version replaces them.": "A cópia instalada tem alterações locais. Voltar para a versão anterior substitui essas alterações.",
   "This was removed from the community list. Your copy keeps working but gets no updates.": "Isto foi removido da lista da comunidade. A sua cópia continua funcionando, mas não recebe atualizações.",
   "Nobody maintains this integration any more.": "Ninguém mais mantém esta integração.",
   "The community list could not be read. Try again later or update Strata.": "Não foi possível ler a lista da comunidade. Tente novamente mais tarde ou atualize o Strata.",

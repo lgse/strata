@@ -1978,6 +1978,7 @@
   "Update Strata to get the latest version.": "更新 Strata 后才能获取最新版本。",
   "Go back to the previous version": "恢复到上一版本",
   "The installed copy has local changes. Updating replaces them.": "已安装的副本包含本地更改。更新会替换这些更改。",
+  "The installed copy has local changes. Going back to the previous version replaces them.": "已安装的副本包含本地更改。恢复到上一版本会替换这些更改。",
   "This was removed from the community list. Your copy keeps working but gets no updates.": "此项已从社区列表中移除。你的副本仍可使用，但不会再收到更新。",
   "Nobody maintains this integration any more.": "此集成已无人维护。",
   "The community list could not be read. Try again later or update Strata.": "无法读取社区列表。稍后重试，或更新 Strata。",

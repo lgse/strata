@@ -120,11 +120,16 @@ fn an_update_keeps_the_version_it_replaces_and_can_be_undone() {
 #[test]
 fn a_changed_added_or_removed_file_is_noticed() {
     type Change = fn(&Path);
-    let changes: [Change; 4] = [
+    let changes: [Change; 5] = [
         |plugin| fs::write(plugin.join("main.luau"), "-- mine").expect("write"),
         |plugin| fs::write(plugin.join("src/new.luau"), "").expect("write"),
         |plugin| fs::remove_file(plugin.join("src/count.luau")).expect("remove"),
         |plugin| symlink("main.luau", plugin.join("link.luau")).expect("link"),
+        |plugin| {
+            let same = plugin.with_file_name("same.luau");
+            fs::rename(plugin.join("main.luau"), &same).expect("move");
+            symlink(same, plugin.join("main.luau")).expect("link");
+        },
     ];
     for change in changes {
         let fixture = Fixture::new();
@@ -151,6 +156,30 @@ fn a_plugin_added_by_hand_is_neither_replaced_nor_removed() {
         Err(PluginInstallError::NotInstalled)
     ));
     assert_eq!(fixture.script(), "-- mine");
+}
+
+#[test]
+fn a_copy_added_by_hand_under_another_name_is_not_joined_by_a_second_one() {
+    let fixture = Fixture::new();
+    let (entry, files) = release("1.0.0");
+    let mine = fixture.plugins.join("my-word-count");
+    fs::create_dir_all(&mine).expect("plugin");
+    fs::write(mine.join("manifest.toml"), &files["manifest.toml"]).expect("manifest");
+    assert!(matches!(
+        install(&fixture.plugins, &entry, COMMIT, &files),
+        Err(PluginInstallError::Manual)
+    ));
+    assert!(!fixture.plugins.join(ID).exists());
+}
+
+#[test]
+fn the_deepest_file_an_index_may_list_is_not_taken_for_an_edit() {
+    let (_, mut files) = release("1.0.0");
+    files.insert("a/b/c/d/e/f/g/h/deep.luau".to_owned(), Vec::new());
+    let fixture = Fixture::new();
+    let entry = indexed("1.0.0", &["clipboard", "run"], &files);
+    install(&fixture.plugins, &entry, COMMIT, &files).expect("installed");
+    assert!(!installed(&fixture.plugins, ID).expect("installed").modified);
 }
 
 #[test]

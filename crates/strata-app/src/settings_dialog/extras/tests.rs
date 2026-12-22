@@ -2,9 +2,14 @@
 
 use std::{collections::BTreeMap, fs, path::PathBuf, rc::Rc, sync::Arc};
 
+use rune::{Key, Mods};
 use serde_json::{Value, json};
 use strata_core::i18n::{count, tr};
-use strata_desktop::services::extras::{ExtrasSource, IndexCache};
+use strata_desktop::services::{
+    extras::{ExtrasSource, IndexCache},
+    integration_catalog::Status,
+};
+use strata_fs::services::error_detail;
 use strata_test_support::FileServer;
 
 use super::{
@@ -17,7 +22,7 @@ use crate::{
     plugins::{PluginService, TestServiceGuard, install_test_service},
     settings_dialog::{
         PageId, close_settings,
-        tests::{click, element_help, has_state},
+        tests::{click, element_help, has_state, press as press_key},
     },
     sidebar::update_notice::EXTRAS_KEY,
     test_support::{
@@ -138,13 +143,17 @@ fn plugin(version: &str, capabilities: &[&str]) -> (Value, Files) {
 }
 
 fn integration(script: &str) -> (Value, Files) {
+    integration_run_by("sh", script)
+}
+
+fn integration_run_by(runtime: &str, script: &str) -> (Value, Files) {
     let manifest = format!(
         "schema_version = 1\nid = \"{INTEGRATION}\"\nname = \"Demo\"\ndescription = \"A demo.\"\n\
-         category = \"other\"\nmaintainer = \"ada-l\"\nruntime = \"sh\"\nentry = \"demo.sh\"\n"
+         category = \"other\"\nmaintainer = \"ada-l\"\nruntime = \"{runtime}\"\nentry = \"demo.sh\"\n"
     );
     let entry = json!({
         "kind": "integration", "id": INTEGRATION, "name": "Demo", "description": "A demo.",
-        "category": "other", "protocol": 1, "runtime": "sh",
+        "category": "other", "protocol": 1, "runtime": runtime,
     });
     let files = Files::from([("catalog.toml", manifest), ("demo.sh", script.to_owned())]);
     (entry, files)
@@ -171,6 +180,15 @@ fn press(host: &mut Offscreen, key: &str) {
     click(host, key);
 }
 
+/// Presses Return on `key`, as someone without a pointer does.
+fn activate(host: &mut Offscreen, key: &str) {
+    wait(host, key, |host| mounted(host, key) && enabled(host, key));
+    let target = key.to_owned();
+    host.runtime().update(move |_, tx| tx.focus(target, true));
+    idle(host);
+    press_key(host, Key::Enter, Mods::default());
+}
+
 fn enabled(host: &Offscreen, key: &str) -> bool {
     let tree = host.tree();
     let nodes = view::all(&tree, &|node| node["key"] == key);
@@ -181,6 +199,27 @@ fn enabled(host: &Offscreen, key: &str) -> bool {
 
 fn shows(host: &Offscreen, text: &str) -> bool {
     !view::all(&host.tree(), &|node| node["name"] == text).is_empty()
+}
+
+fn shows_start(host: &Offscreen, start: &str) -> bool {
+    let starts = |node: &Value| {
+        node["name"]
+            .as_str()
+            .is_some_and(|name| name.starts_with(start))
+    };
+    !view::all(&host.tree(), &starts).is_empty()
+}
+
+fn focused(host: &Offscreen) -> Option<String> {
+    let mut elements = host.elements().into_iter();
+    elements
+        .find(|element| !element.exiting && element.focused)
+        .and_then(|element| element.key)
+}
+
+fn wait_focus(host: &mut Offscreen, key: &str) {
+    let arrived = host.run_until(PATIENCE, |host| focused(host).as_deref() == Some(key));
+    assert!(arrived, "the keyboard is on {:?}, not {key}", focused(host));
 }
 
 fn open(host: &mut Offscreen, page: &str) {
@@ -202,6 +241,7 @@ fn plugin_lifecycle(mut host: Offscreen) {
     env.repository.publish(vec![plugin("1.0.0", &[])]);
     let script = format!("plugins/{PLUGIN}/init.luau");
     let row = format!("settings-plugin-row-{PLUGIN}");
+    let select = format!("settings-plugin-select-{PLUGIN}");
 
     open(&mut host, "plugins");
     host.wait(std::time::Duration::from_millis(100));
@@ -211,9 +251,14 @@ fn plugin_lifecycle(mut host: Offscreen) {
         "only Browse asks"
     );
 
-    press(&mut host, BROWSE_KEY);
-    press(&mut host, &install_key(PLUGIN));
+    activate(&mut host, BROWSE_KEY);
+    wait(&mut host, "listed", |host| {
+        mounted(host, &install_key(PLUGIN))
+    });
+    wait_focus(&mut host, BROWSE_KEY);
+    activate(&mut host, &install_key(PLUGIN));
     wait(&mut host, "installed", |host| mounted(host, &row));
+    wait_focus(&mut host, &select);
     assert!(env.read(&script).starts_with("-- 1.0.0"));
     assert!(!env.service.effective_descriptors()[0].enabled);
     wait(&mut host, "says how to use it", |host| {
@@ -227,31 +272,37 @@ fn plugin_lifecycle(mut host: Offscreen) {
     wait(&mut host, "an update is shown", |host| {
         shows(host, &tr("Update available"))
     });
-    press(&mut host, &format!("settings-plugin-select-{PLUGIN}"));
+    press(&mut host, &select);
     let asks = "The update asks for new permissions: %{items}. The plugin stays off until you turn it on again.";
     let asks = tr(asks).replace("%{items}", &tr("plugin_capability.clipboard"));
     assert!(shows(&host, &asks));
 
     fs::write(env.file(&script), "-- mine").expect("edit");
     press(&mut host, &update_key(PLUGIN));
-    press(&mut host, &cancel_key(PLUGIN));
+    wait_focus(&mut host, &cancel_key(PLUGIN));
+    activate(&mut host, &cancel_key(PLUGIN));
+    wait_focus(&mut host, &update_key(PLUGIN));
     assert_eq!(env.read(&script), "-- mine");
-    press(&mut host, &update_key(PLUGIN));
-    press(&mut host, &confirm_key(PLUGIN));
+    activate(&mut host, &update_key(PLUGIN));
+    wait_focus(&mut host, &cancel_key(PLUGIN));
+    activate(&mut host, &confirm_key(PLUGIN));
     wait(&mut host, "updated", |host| {
         !mounted(host, &update_key(PLUGIN)) && shows(host, &tr("New permissions"))
     });
+    wait_focus(&mut host, &select);
     assert!(env.read(&script).starts_with("-- 1.1.0"));
 
-    press(&mut host, &restore_key(PLUGIN));
+    activate(&mut host, &restore_key(PLUGIN));
     wait(&mut host, "restored", |host| {
         mounted(host, &update_key(PLUGIN))
     });
+    wait_focus(&mut host, &select);
     assert_eq!(env.read(&script), "-- mine");
 
-    press(&mut host, &remove_key(PLUGIN));
-    press(&mut host, &confirm_key(PLUGIN));
+    activate(&mut host, &remove_key(PLUGIN));
+    activate(&mut host, &confirm_key(PLUGIN));
     wait(&mut host, "removed", |host| !mounted(host, &row));
+    wait_focus(&mut host, BROWSE_KEY);
     assert!(!env.file(&format!("plugins/{PLUGIN}")).exists());
     let config = env.service.plugins_config_snapshot();
     assert!(config.plugins[PLUGIN].granted.is_empty());
@@ -274,16 +325,20 @@ fn integration_lifecycle(mut host: Offscreen) {
 
     open(&mut host, "integrations");
     press(&mut host, BROWSE_KEY);
-    press(&mut host, &install_key(INTEGRATION));
+    activate(&mut host, &install_key(INTEGRATION));
     wait(&mut host, "review", |host| mounted(host, &review));
+    wait_focus(&mut host, &cancel_key(INTEGRATION));
     assert!(shows(&host, "sh demo.sh"));
-    press(&mut host, &cancel_key(INTEGRATION));
+    activate(&mut host, &cancel_key(INTEGRATION));
     wait(&mut host, "cancelled", |host| !mounted(host, &review));
+    wait_focus(&mut host, &install_key(INTEGRATION));
     assert!(!env.file("providers").exists());
 
     press(&mut host, &install_key(INTEGRATION));
-    press(&mut host, &confirm_key(INTEGRATION));
+    wait_focus(&mut host, &cancel_key(INTEGRATION));
+    activate(&mut host, &confirm_key(INTEGRATION));
     wait(&mut host, "installed", |host| mounted(host, &row));
+    wait_focus(&mut host, "integration-demo-enabled");
     assert_eq!(env.read("providers/demo/demo.sh"), "one");
     assert!(shows(&host, &tr("Installed from the community list")));
     assert!(
@@ -292,7 +347,19 @@ fn integration_lifecycle(mut host: Offscreen) {
     );
 
     env.repository.publish(vec![integration("two")]);
+    let served = format!("/files/{}/integrations/{INTEGRATION}/demo.sh", COMMITS[1]);
+    env.repository.server.put(&served, "changed on the way");
     press(&mut host, BROWSE_KEY);
+    rust_i18n::set_locale("fr");
+    press(&mut host, "integration-demo-update");
+    let mismatch = "The downloaded files are not the published ones. Nothing was changed.";
+    let refused =
+        tr("The change failed: %{error}").replace("%{error}", &error_detail(tr(mismatch)));
+    wait(&mut host, "refused", |host| shows(host, &refused));
+    assert_eq!(env.read("providers/demo/demo.sh"), "one");
+    rust_i18n::set_locale("en");
+
+    env.repository.server.put(served, "two");
     press(&mut host, "integration-demo-update");
     wait(&mut host, "updated", |host| {
         !mounted(host, "integration-demo-update") && mounted(host, "integration-demo-restore")
@@ -300,7 +367,18 @@ fn integration_lifecycle(mut host: Offscreen) {
     assert_eq!(env.read("providers/demo/demo.sh"), "two");
     assert!(element_help(&host, "integration-demo-restore").is_some());
 
+    fs::write(env.file("providers/demo/demo.sh"), "mine").expect("edit");
+    press(&mut host, "integrations-refresh");
+    wait(&mut host, "the edit is seen", |host| {
+        let rows = &host.app().settings_dialog.integrations.rows;
+        let edited = |status: &Status| matches!(status, Status::Installed { modified: true, .. });
+        rows.iter().any(|row| edited(&row.status))
+    });
     press(&mut host, "integration-demo-restore");
+    press(&mut host, "integration-demo-cancel");
+    assert_eq!(env.read("providers/demo/demo.sh"), "mine");
+    press(&mut host, "integration-demo-restore");
+    press(&mut host, "integration-demo-confirm");
     wait(&mut host, "restored", |host| {
         mounted(host, "integration-demo-update")
     });
@@ -353,6 +431,24 @@ fn failures(mut host: Offscreen) {
     let mismatch = "The downloaded files are not the published ones. Nothing was changed.";
     wait(&mut host, "refused", |host| shows(host, &tr(mismatch)));
     assert!(!env.file(&format!("plugins/{PLUGIN}")).exists());
+
+    let absent = "strata-test-absent-runtime";
+    env.repository
+        .publish(vec![integration_run_by(absent, "one")]);
+    click(&mut host, "settings-nav-integrations");
+    press(&mut host, BROWSE_KEY);
+    press(&mut host, &install_key(INTEGRATION));
+    let missing = tr("Missing on this computer: %{items}").replace("%{items}", absent);
+    wait(&mut host, "says what is missing", |host| {
+        shows(host, &missing)
+    });
+    press(&mut host, &confirm_key(INTEGRATION));
+    let failed = tr("The change failed: %{error}").replace("%{error}", absent);
+    wait(&mut host, "says why it was not installed", |host| {
+        shows_start(host, &failed)
+    });
+    wait_focus(&mut host, &install_key(INTEGRATION));
+    assert!(!env.file("providers/demo").exists());
 }
 
 #[test]

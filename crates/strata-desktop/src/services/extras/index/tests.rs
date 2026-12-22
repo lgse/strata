@@ -92,6 +92,7 @@ fn entries_that_break_a_rule_are_left_out_and_the_others_kept() {
         files("a?b"),
         files(".strata-install.json"),
         files("src/.hidden"),
+        files("a/b/c/d/e/f/g/h/i/too-deep.luau"),
         files("locales/README.md"),
     ] {
         let index = parse(vec![broken.clone(), integration()]);

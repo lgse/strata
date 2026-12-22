@@ -6,7 +6,7 @@ use serde_json::json;
 use strata_test_support::FileServer;
 
 use super::{ExtrasError, ExtrasSource, IndexFetch, hex_digest};
-use crate::services::extras::IndexCache;
+use crate::services::extras::{Index, IndexCache};
 
 const COMMIT: &str = "0123456789012345678901234567890123456789";
 
@@ -80,12 +80,18 @@ fn a_cached_index_is_used_until_it_changes_and_a_damaged_cache_is_replaced() {
 }
 
 #[test]
-fn a_repository_without_a_release_has_an_empty_index() {
-    let source = source_of(&FileServer::start());
-    let Ok(IndexFetch::Fetched { index, .. }) = source.fetch_index(None) else {
-        panic!("not fetched");
-    };
-    assert!(index.entries.is_empty());
+fn a_repository_without_an_index_leaves_the_cached_one_in_use() {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let cache = IndexCache::new(directory.path().to_path_buf());
+    let nothing = source_of(&FileServer::start());
+    assert_eq!(cache.refresh(&nothing).expect("empty"), Index::default());
+    assert!(cache.read().is_none());
+
+    let files: [(&str, &[u8]); 1] = [("catalog.toml", b"x")];
+    let released = source(&files, &files);
+    let known = cache.refresh(&released).expect("index");
+    assert_eq!(cache.refresh(&nothing).expect("cached"), known);
+    assert_eq!(cache.read(), Some(known));
 }
 
 #[test]

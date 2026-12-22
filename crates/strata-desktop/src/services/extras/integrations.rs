@@ -12,12 +12,14 @@ use super::{download::hex_digest, index::fingerprint};
 use crate::services::{
     file_providers,
     integration_catalog::{
-        self, Entry, ExtraOrigin, MANIFEST_FILE, RECORD_FILE, Record, Status, private_directory,
-        read_installed, read_record, write_private,
+        self, Entry, ExtraOrigin, MANIFEST_FILE, RECORD_FILE, Record, Status, installed_files,
+        private_directory, read_installed, read_record, write_private,
     },
 };
 
 const PREVIOUS_DIRECTORY: &str = "providers-previous";
+/// Not a provider id, so what it names is never taken for a kept version.
+const STAGED_PREFIX: &str = ".new-";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Installed {
@@ -87,12 +89,12 @@ pub fn install(root: &Path, entry: &Entry, commit: &str) -> Result<(), String> {
         commit: commit.to_owned(),
         skipped: None,
     };
-    if root.join(&entry.id).exists() {
-        let (record, _) = extra_record(root, &entry.id)
-            .ok_or_else(|| format!("{} was not installed from the extras", entry.id))?;
-        keep(root, &entry.id, &record)?;
+    if !root.join(&entry.id).exists() {
+        return integration_catalog::install_from(entry, root, Some(origin)).map(|_| ());
     }
-    integration_catalog::install_from(entry, root, Some(origin)).map(|_| ())
+    let (current, _) = extra_record(root, &entry.id)
+        .ok_or_else(|| format!("{} was not installed from the extras", entry.id))?;
+    replace(root, entry, origin, &current)
 }
 
 /// Reinstalls the version the last update replaced and keeps the current one in its place.
@@ -100,8 +102,7 @@ pub fn restore_previous(root: &Path, id: &str) -> Result<(), String> {
     let (current, _) = extra_record(root, id).ok_or_else(|| format!("{id} is not installed"))?;
     let (entry, mut origin) = read_previous(root, id)?;
     origin.skipped = Some(recorded_fingerprint(&current));
-    keep(root, id, &current)?;
-    integration_catalog::install_from(&entry, root, Some(origin)).map(|_| ())
+    replace(root, &entry, origin, &current)
 }
 
 /// Deletes an integration and the version kept for it.
@@ -138,38 +139,75 @@ fn read_previous(root: &Path, id: &str) -> Result<(Entry, ExtraOrigin), String> 
     Ok((entry, origin))
 }
 
-/// Copies the installed files to the previous version's place. Changes the user made are not
-/// kept: the copy would then not be the version its record names.
-fn keep(root: &Path, id: &str, record: &Record) -> Result<(), String> {
+/// Installs `entry` over the copy `current` records, which becomes the previous version. The
+/// kept version changes only once the installed one did, so an install that is refused leaves
+/// both as they were.
+fn replace(
+    root: &Path,
+    entry: &Entry,
+    origin: ExtraOrigin,
+    current: &Record,
+) -> Result<(), String> {
+    let id = &entry.id;
+    let staged = stage_current(root, id, current)?;
+    let installed = integration_catalog::install_from(entry, root, Some(origin)).map(|_| ());
+    let previous = previous_root(root)?.join(id);
+    let settled = match staged {
+        // Written over, if only in part: the staged copy is the last one of that version.
+        Some(staged) if installed.is_ok() || current.modified(&root.join(id)) => {
+            remove_directory(&previous).and_then(|()| fs::rename(staged, &previous))
+        }
+        Some(staged) => fs::remove_dir_all(staged),
+        // A copy the user changed is not kept, and what was kept before is then older than
+        // "previous" says, unless an install that failed half way had kept this very version.
+        None if installed.is_ok() && !keeps(root, id, current) => remove_directory(&previous),
+        None => Ok(()),
+    };
+    if let Err(error) = settled {
+        tracing::warn!(id, %error, "unable to keep the previous version of an integration");
+    }
+    installed
+}
+
+/// Whether the kept version is the one `record` names, as it was installed.
+fn keeps(root: &Path, id: &str, record: &Record) -> bool {
+    read_previous(root, id).is_ok_and(|(kept, _)| kept.hash == record.catalog)
+}
+
+fn remove_directory(path: &Path) -> std::io::Result<()> {
+    if integration_catalog::is_directory(path) {
+        fs::remove_dir_all(path)?;
+    }
+    Ok(())
+}
+
+/// Copies the installed files beside the kept version, for [`replace`] to put in its place.
+/// `None` if the user changed them: the copy would then not be the version its record names.
+fn stage_current(root: &Path, id: &str, record: &Record) -> Result<Option<PathBuf>, String> {
     let previous = previous_root(root)?;
     private_directory(&previous)?;
-    let describe = |error: std::io::Error| format!("{}: {error}", previous.display());
-    let target = previous.join(id);
-    if integration_catalog::is_directory(&target) {
-        fs::remove_dir_all(&target).map_err(describe)?;
+    let staged = previous.join(format!("{STAGED_PREFIX}{id}"));
+    // One may be left by a run that was cut short.
+    remove_directory(&staged).map_err(|error| format!("{}: {error}", staged.display()))?;
+    let Ok(files) = installed_files(&root.join(id), record) else {
+        return Ok(None);
+    };
+    let changed =
+        |(name, bytes): (&String, &Vec<u8>)| record.files.get(name) != Some(&hex_digest(bytes));
+    if files.iter().any(changed) {
+        return Ok(None);
     }
-    let installed = root.join(id);
-    let mut files = Vec::new();
-    for (name, hash) in record
-        .files
-        .iter()
-        .filter(|(name, _)| *name != MANIFEST_FILE)
-    {
-        match fs::read(installed.join(name)) {
-            Ok(bytes) if hex_digest(&bytes) == *hash => files.push((name, bytes)),
-            _ => return Ok(()),
-        }
-    }
-    private_directory(&target)?;
-    for (name, bytes) in files {
-        let path = target.join(name);
-        if let Some(parent) = path.parent().filter(|parent| *parent != target) {
+    private_directory(&staged)?;
+    for (name, bytes) in &files {
+        let path = staged.join(name);
+        if let Some(parent) = path.parent().filter(|parent| *parent != staged) {
             private_directory(parent)?;
         }
-        write_private(&path, &bytes)?;
+        write_private(&path, bytes)?;
     }
     let record = serde_json::to_vec_pretty(record).map_err(|error| error.to_string())?;
-    write_private(&target.join(RECORD_FILE), &record)
+    write_private(&staged.join(RECORD_FILE), &record)?;
+    Ok(Some(staged))
 }
 
 #[cfg(test)]

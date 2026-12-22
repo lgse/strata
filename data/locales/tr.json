@@ -1978,6 +1978,7 @@
   "Update Strata to get the latest version.": "En son sürümü almak için Strata'yı güncelleyin.",
   "Go back to the previous version": "Önceki sürüme dön",
   "The installed copy has local changes. Updating replaces them.": "Kurulu kopyanın yerel değişiklikleri var. Güncelleme bunların yerine geçer.",
+  "The installed copy has local changes. Going back to the previous version replaces them.": "Kurulu kopyanın yerel değişiklikleri var. Önceki sürüme dönmek bunların yerine geçer.",
   "This was removed from the community list. Your copy keeps working but gets no updates.": "Bu, topluluk listesinden kaldırıldı. Kopyanız çalışmaya devam eder ama güncelleme almaz.",
   "Nobody maintains this integration any more.": "Bu tümleştirmenin bakımını artık kimse yapmıyor.",
   "The community list could not be read. Try again later or update Strata.": "Topluluk listesi okunamadı. Daha sonra yeniden deneyin veya Strata'yı güncelleyin.",

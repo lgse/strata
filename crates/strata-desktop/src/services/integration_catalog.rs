@@ -579,7 +579,7 @@ pub enum Status {
 #[derive(Clone, Deserialize, Serialize)]
 pub(super) struct Record {
     version: u32,
-    catalog: String,
+    pub(super) catalog: String,
     pub(super) files: BTreeMap<String, String>,
     #[serde(flatten)]
     pub(super) origin: Option<ExtraOrigin>,
@@ -596,15 +596,30 @@ pub(super) struct ExtraOrigin {
 }
 
 impl Record {
-    fn modified(&self, directory: &Path) -> bool {
+    pub(super) fn modified(&self, directory: &Path) -> bool {
         self.files.iter().any(|(name, digest)| {
-            fs::read(directory.join(name))
+            read_regular(&directory.join(name))
                 .ok()
                 .map(|bytes| sha256(&bytes))
                 .as_ref()
                 != Some(digest)
         })
     }
+}
+
+/// A link or a special file is not opened: it could lead out of the folder, or never end.
+fn read_regular(path: &Path) -> std::io::Result<Vec<u8>> {
+    if !fs::symlink_metadata(path)?.is_file() {
+        return Err(std::io::Error::other("not a regular file"));
+    }
+    let mut bytes = Vec::new();
+    fs::File::open(path)?
+        .take(FILE_SIZE_LIMIT as u64 + 1)
+        .read_to_end(&mut bytes)?;
+    if bytes.len() > FILE_SIZE_LIMIT {
+        return Err(std::io::Error::other("too large"));
+    }
+    Ok(bytes)
 }
 
 pub(super) fn read_record(directory: &Path) -> Option<Record> {
@@ -759,16 +774,25 @@ pub(super) fn private_directory(path: &Path) -> Result<(), String> {
 
 /// The entry installed as `root/<id>`, read back from the files `record` lists.
 pub(super) fn read_installed(root: &Path, id: &str, record: &Record) -> Result<Entry, String> {
-    let directory = root.join(id);
+    parse(id, installed_files(&root.join(id), record)?)
+}
+
+/// The files of an entry that `record` lists in `directory`. The record is read from that
+/// folder, so a name in it that no entry could have is refused.
+pub(super) fn installed_files(
+    directory: &Path,
+    record: &Record,
+) -> Result<BTreeMap<String, Vec<u8>>, String> {
     let mut files = BTreeMap::new();
     for name in record.files.keys().filter(|name| *name != MANIFEST_FILE) {
         if !single_basename(name) && locale_file(name).is_none() {
             return Err(format!("invalid filename {name:?}"));
         }
-        let bytes = fs::read(directory.join(name)).map_err(|error| format!("{name}: {error}"))?;
+        let bytes =
+            read_regular(&directory.join(name)).map_err(|error| format!("{name}: {error}"))?;
         files.insert(name.clone(), bytes);
     }
-    parse(id, files)
+    Ok(files)
 }
 
 pub fn install(entry: &Entry, root: &Path) -> Result<PathBuf, String> {

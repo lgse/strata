@@ -1978,6 +1978,7 @@
   "Update Strata to get the latest version.": "最新バージョンを入手するには Strata を更新してください。",
   "Go back to the previous version": "前のバージョンに戻す",
   "The installed copy has local changes. Updating replaces them.": "インストール済みのコピーにはローカルの変更があります。更新すると置き換えられます。",
+  "The installed copy has local changes. Going back to the previous version replaces them.": "インストール済みのコピーにはローカルの変更があります。前のバージョンに戻すと置き換えられます。",
   "This was removed from the community list. Your copy keeps working but gets no updates.": "コミュニティの一覧から削除されました。お使いのコピーは引き続き動作しますが、更新はありません。",
   "Nobody maintains this integration any more.": "この連携は現在、誰も管理していません。",
   "The community list could not be read. Try again later or update Strata.": "コミュニティの一覧を読み取れませんでした。後でもう一度試すか、Strata を更新してください。",

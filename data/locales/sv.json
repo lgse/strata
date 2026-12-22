@@ -1978,6 +1978,7 @@
   "Update Strata to get the latest version.": "Uppdatera Strata för att få den senaste versionen.",
   "Go back to the previous version": "Gå tillbaka till föregående version",
   "The installed copy has local changes. Updating replaces them.": "Den installerade kopian har lokala ändringar. En uppdatering ersätter dem.",
+  "The installed copy has local changes. Going back to the previous version replaces them.": "Den installerade kopian har lokala ändringar. Att gå tillbaka till föregående version ersätter dem.",
   "This was removed from the community list. Your copy keeps working but gets no updates.": "Det här har tagits bort från gemenskapens lista. Din kopia fungerar fortfarande men får inga uppdateringar.",
   "Nobody maintains this integration any more.": "Ingen underhåller den här integrationen längre.",
   "The community list could not be read. Try again later or update Strata.": "Det gick inte att läsa gemenskapens lista. Försök igen senare eller uppdatera Strata.",
