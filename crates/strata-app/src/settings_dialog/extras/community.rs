@@ -126,7 +126,7 @@ fn browse_button(look: &Look, state: &ExtrasState) -> El {
     let (icon, label) = match state.browse {
         Browse::Closed => (IconName::Globe, "Browse"),
         Browse::Loading => (IconName::Globe, "Loading…"),
-        Browse::Open => (IconName::Refresh, "Refresh"),
+        Browse::Open => (IconName::Refresh, "Reload"),
         Browse::Failed(_) => (IconName::Refresh, "Try again"),
     };
     icon_label_button(
