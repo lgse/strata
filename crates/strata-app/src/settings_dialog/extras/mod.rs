@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: MIT
 
-//! Community plugins and integrations on the Plugins and Integrations pages. The list is
-//! downloaded only when the user opens it or has installed something from it; until then the
-//! pages show what the last download says about the installed ones.
+//! Community plugins and integrations on the Plugins and Integrations pages. The Plugins page
+//! downloads the list when it opens, unless the user turned checking for updates off; the
+//! Integrations page when the user asks. Until then both show what the last download says.
 
 mod actions;
 mod community;
 mod installed;
+mod offered;
+mod plugin_list;
 #[cfg(test)]
 mod tests;
 pub(super) mod updates;
@@ -19,16 +21,24 @@ use std::{
 use rune::Tx;
 use strata_core::i18n::tr;
 use strata_desktop::services::{
-    extras::{Entry, ExtrasError, ExtrasSource, Index, IndexCache, Kind, plugins},
+    extras::{Entry, ExtrasError, ExtrasSource, Index, IndexCache, Kind, PluginInfo, plugins},
     integration_catalog::{self, RequirementResult},
 };
 
 pub(super) use actions::update_integration;
 pub(super) use community::section;
-pub(super) use installed::{integration_offer, plugin_badges, plugin_controls};
+pub(super) use installed::{has_update, integration_offer, plugin_badges, plugin_controls};
+pub(super) use offered::{
+    alerts as offered_alerts, install_button, maintained_by, maintainer_note,
+    permissions as offered_permissions,
+};
+pub(super) use plugin_list::{automatic_row, list_notice, load_button, moved_notes, update_all};
 
 use super::PageId;
-use crate::{App, slots::Later};
+use crate::{App, shell, slots::Later};
+
+/// How the community list files a plugin.
+pub(super) type PluginListing = PluginInfo;
 
 pub(super) const BROWSE_KEY: &str = "extras-browse";
 const UPDATE_ALL_KEY: &str = "extras-update-all";
@@ -96,6 +106,12 @@ pub(super) struct ExtrasState {
     review: Option<Review>,
     /// Told apart so that a download the user walked away from does not open anything.
     session: u64,
+    /// Whether opening the Plugins page may download the list. Off in tests, which must not
+    /// reach GitHub; one about the download turns it on for its own repository.
+    pub(super) loads_unasked: bool,
+    /// Whether the plugins on the disk were looked at, so that one not found among those from
+    /// the list is the user's own.
+    installed_known: bool,
 }
 
 impl ExtrasState {
@@ -113,6 +129,8 @@ impl ExtrasState {
             confirm: None,
             review: None,
             session: 0,
+            loads_unasked: !cfg!(test),
+            installed_known: false,
         }
     }
 
@@ -126,6 +144,11 @@ impl ExtrasState {
 
     fn plugin_entry(&self, id: &str) -> Option<&Entry> {
         self.index.as_ref()?.plugin(id)
+    }
+
+    /// Whether the user put the plugin in the folder: Strata never updates or removes it.
+    pub(super) fn is_local(&self, id: &str) -> bool {
+        self.installed_known && !self.plugins.contains_key(id)
     }
 
     fn integration_entry(&self, id: &str) -> Option<&Entry> {
@@ -203,19 +226,64 @@ pub(super) fn refresh_installed(app: &mut App) {
             state.index = index;
         }
         state.plugins = installed;
+        state.installed_known = true;
         updates::publish(updates, seen);
         app.settings_dialog.is_open()
     });
 }
 
+/// The plugins of the community list, with how it files each.
+pub(super) fn offered_plugins(app: &App) -> impl Iterator<Item = (&Entry, &PluginListing)> {
+    let index = app.settings_dialog.extras.index.as_ref();
+    let entries = index.into_iter().flat_map(|index| &index.entries);
+    entries.filter_map(|entry| match &entry.kind {
+        Kind::Plugin(listing) => Some((entry, listing)),
+        Kind::Integration(_) => None,
+    })
+}
+
+pub(super) fn plugin_listing<'a>(app: &'a App, id: &str) -> Option<&'a PluginListing> {
+    match &app.settings_dialog.extras.plugin_entry(id)?.kind {
+        Kind::Plugin(listing) => Some(listing),
+        Kind::Integration(_) => None,
+    }
+}
+
+/// Whether the Plugins page downloads the list when it opens: the user left checking for
+/// updates on, which is what tells Strata it may ask GitHub unasked.
+fn loads_unasked(app: &App) -> bool {
+    app.settings_dialog.extras.loads_unasked
+        && shell::preferences(app).check_for_updates
+        && !super::updates::qa_mode_active()
+}
+
+/// Settings shows a page that lists the community's work: its updates are seen, and the
+/// Plugins page downloads the list, once for as long as Settings stays open. A download that
+/// failed waits for the user to try again.
+pub(super) fn page_shown(app: &mut App) {
+    let Some(page) = Page::shown(app) else {
+        return;
+    };
+    updates::page_shown(app, page);
+    let closed = app.settings_dialog.extras.browse == Browse::Closed;
+    if page == Page::Plugins && closed && loads_unasked(app) {
+        load(app, None);
+    }
+}
+
 fn browse(app: &mut App, tx: &Tx) {
+    load(app, Some(tx.focus_visible() || tx.by_keys()));
+}
+
+/// `asked_with` is whether the keyboard asked, when the user did; nobody did otherwise, and
+/// the answer leaves the keyboard where it is.
+fn load(app: &mut App, asked_with: Option<bool>) {
     let state = &mut app.settings_dialog.extras;
     if state.browse == Browse::Loading {
         return;
     }
     state.browse = Browse::Loading;
     let session = state.session;
-    let ring = tx.focus_visible() || tx.by_keys();
     let (source, cache) = (state.source.clone(), state.cache.clone());
     run(
         app,
@@ -243,7 +311,9 @@ fn browse(app: &mut App, tx: &Tx) {
             state.browse = outcome;
             // The button could not hold the keyboard while the list loaded.
             let button = [BROWSE_KEY.to_owned()];
-            if Page::shown(app).is_some_and(|page| keyboard_waits(app, tx, page, &button)) {
+            if let Some(ring) = asked_with
+                && Page::shown(app).is_some_and(|page| keyboard_waits(app, tx, page, &button))
+            {
                 tx.focus_when_shown(BROWSE_KEY, ring);
             }
             true

@@ -847,9 +847,7 @@ fn sync_open_settings(app: &mut App) -> bool {
         PageId::Updates => updates::on_updates_page_shown(app),
         _ => {}
     }
-    if let Some(page) = extras_page(app.settings_dialog.page) {
-        extras::updates::page_shown(app, page);
-    }
+    extras::page_shown(app);
     changed
 }
 

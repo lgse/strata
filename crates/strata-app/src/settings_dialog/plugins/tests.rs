@@ -17,7 +17,8 @@ use super::super::{
 use super::fields::{
     NumericControlKind, default_object_for_fields, float_range, int_range, numeric_control_kind,
 };
-use super::list::{EMPTY_OPEN_FOLDER_KEY, OPEN_FOLDER_KEY};
+use super::general::OPEN_FOLDER_KEY;
+use super::list::EMPTY_OPEN_FOLDER_KEY;
 use super::schema_form::{COPY_TRACEBACK_KEY, ERROR_CARD_KEY, group_fields_by_section};
 use crate::{
     host::offscreen::Offscreen,
