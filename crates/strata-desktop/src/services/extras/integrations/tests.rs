@@ -59,6 +59,7 @@ fn an_update_keeps_the_version_it_replaces_and_can_be_undone() {
     integration_catalog::set_enabled(&root, "demo", false).expect("disabled");
     install(&root, &release("two"), COMMIT).expect("updated");
     assert!(installed(&root)[0].has_previous);
+    install(&root, &release("two"), COMMIT).expect("installing it again changes nothing");
     restore_previous(&root, "demo").expect("restored");
 
     let restored = installed(&root).remove(0);
