@@ -7,7 +7,7 @@ use strata_core::i18n::tr;
 use strata_desktop::services::extras::{
     Entry, ExtrasSource, Index, integrations, plugins, plugins::PluginInstallError,
 };
-use strata_fs::services::io_error_message;
+use strata_fs::services::{error_detail, io_error_message};
 
 use super::{Page, PluginChange, Review, error_text, keyboard_waits, refresh_installed, run};
 use crate::{
@@ -301,10 +301,11 @@ pub(in crate::settings_dialog) fn update_integration(app: &mut App, id: &str, tx
     };
     let on_error = page::update_key(id);
     page::change(app, (id.to_owned(), on_error), tx, move |root| {
+        // The page shows the reason after a colon.
         let entry = download
             .source
             .fetch_integration(&download.index, &download.entry)
-            .map_err(|error| error_text(&error))?;
+            .map_err(|error| error_detail(error_text(&error)))?;
         integrations::install(root, &entry, &download.index.commit)
     });
 }

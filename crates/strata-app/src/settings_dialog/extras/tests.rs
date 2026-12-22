@@ -9,6 +9,7 @@ use strata_desktop::services::{
     extras::{ExtrasSource, IndexCache},
     integration_catalog::Status,
 };
+use strata_fs::services::error_detail;
 use strata_test_support::FileServer;
 
 use super::{
@@ -341,7 +342,19 @@ fn integration_lifecycle(mut host: Offscreen) {
     );
 
     env.repository.publish(vec![integration("two")]);
+    let served = format!("/files/{}/integrations/{INTEGRATION}/demo.sh", COMMITS[1]);
+    env.repository.server.put(&served, "changed on the way");
     press(&mut host, BROWSE_KEY);
+    rust_i18n::set_locale("fr");
+    press(&mut host, "integration-demo-update");
+    let mismatch = "The downloaded files are not the published ones. Nothing was changed.";
+    let refused =
+        tr("The change failed: %{error}").replace("%{error}", &error_detail(tr(mismatch)));
+    wait(&mut host, "refused", |host| shows(host, &refused));
+    assert_eq!(env.read("providers/demo/demo.sh"), "one");
+    rust_i18n::set_locale("en");
+
+    env.repository.server.put(served, "two");
     press(&mut host, "integration-demo-update");
     wait(&mut host, "updated", |host| {
         !mounted(host, "integration-demo-update") && mounted(host, "integration-demo-restore")
