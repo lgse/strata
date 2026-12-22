@@ -275,8 +275,13 @@ impl Pool {
         if self.reading >= READERS {
             return None;
         }
-        self.reads
-            .retain(|queued| !queued.job.cancellation.is_cancelled());
+        while self
+            .reads
+            .front()
+            .is_some_and(|queued| queued.job.cancellation.is_cancelled())
+        {
+            self.reads.pop_front();
+        }
         let queued = self.reads.pop_front()?;
         self.reading += 1;
         Some(queued)
@@ -292,16 +297,22 @@ impl Pool {
         if self.running >= limit {
             return None;
         }
-        self.renders
-            .retain(|queued| !queued.job.cancellation.is_cancelled());
         let heavy_room = self.heavy < limit.saturating_sub(1).max(1);
-        let index = self.renders.iter().position(|queued| {
+        let mut index = 0;
+        loop {
+            let queued = self.renders.get(index)?;
+            if queued.job.cancellation.is_cancelled() {
+                self.renders.remove(index)?;
+                continue;
+            }
             let kind = queued.job.target.kind;
-            (kind != Kind::RenderedModel || !self.model) && (!kind.heavy() || heavy_room)
-        })?;
-        let queued = self.renders.remove(index)?;
-        self.count(queued.job.target.kind, true);
-        Some(queued)
+            if (kind != Kind::RenderedModel || !self.model) && (!kind.heavy() || heavy_room) {
+                let queued = self.renders.remove(index)?;
+                self.count(kind, true);
+                return Some(queued);
+            }
+            index += 1;
+        }
     }
 
     fn count(&mut self, kind: Kind, starting: bool) {
