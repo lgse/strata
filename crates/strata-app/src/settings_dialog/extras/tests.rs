@@ -532,24 +532,33 @@ fn update_notices(mut host: Offscreen) {
 }
 
 #[test]
-fn update_all_starts_each_update_once() {
+fn update_all_says_why_it_failed_and_starts_each_update_once() {
     hosted(
         MODULE,
-        "update_all_starts_each_update_once",
-        update_all_twice,
+        "update_all_says_why_it_failed_and_starts_each_update_once",
+        update_all_twice_and_refused,
     );
 }
 
-fn update_all_twice(mut host: Offscreen) {
+fn update_all_twice_and_refused(mut host: Offscreen) {
     let mut env = Env::mount(&mut host);
     let release = |version| vec![plugin(version, &[]), integration(version)];
     env.repository.publish(release("1.0.0"));
     install_both(&mut host);
 
     env.repository.publish(release("1.1.0"));
+    let served = format!("/files/{}/plugins/{PLUGIN}/init.luau", COMMITS[1]);
+    env.repository.server.put(served, "changed on the way");
     check(&mut host);
     wait(&mut host, "announced", |host| mounted(host, EXTRAS_KEY));
     click(&mut host, EXTRAS_KEY);
+    activate(&mut host, UPDATE_ALL_KEY);
+    let mismatch = "The downloaded files are not the published ones. Nothing was changed.";
+    wait(&mut host, "says why", |host| shows(host, &tr(mismatch)));
+    wait_focus(&mut host, &update_key(PLUGIN));
+    let script = format!("plugins/{PLUGIN}/init.luau");
+    assert!(env.read(&script).starts_with("-- 1.0.0"));
+
     click(&mut host, "settings-nav-integrations");
     wait(&mut host, "offered", |host| mounted(host, UPDATE_ALL_KEY));
     let asked = env.repository.server.requests().len();
