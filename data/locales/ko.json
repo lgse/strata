@@ -1984,5 +1984,9 @@
   "The downloaded files are not the published ones. Nothing was changed.": "다운로드한 파일이 게시된 파일과 다릅니다. 변경된 내용이 없습니다.",
   "You already have a copy of this plugin that Strata did not install. Remove it first.": "Strata가 설치하지 않은 이 플러그인의 사본이 이미 있습니다. 먼저 제거하세요.",
   "settings_keywords.plugins-community": "찾아보기 다운로드 설치 확장 추가 기능 타사 스토어",
-  "settings_keywords.integrations-community": "찾아보기 다운로드 설치 확장 추가 기능 타사 스토어"
+  "settings_keywords.integrations-community": "찾아보기 다운로드 설치 확장 추가 기능 타사 스토어",
+  "Update all": "모두 업데이트",
+  "Install plugin updates automatically": "플러그인 업데이트 자동 설치",
+  "Updates that ask for new permissions, and plugins you changed, still wait for you.": "새 권한을 요청하는 업데이트와 직접 변경한 플러그인은 계속 사용자의 결정을 기다립니다.",
+  "settings_keywords.plugins-auto-updates": "자동 업데이트 커뮤니티 백그라운드"
 }

@@ -1984,5 +1984,9 @@
   "The downloaded files are not the published ones. Nothing was changed.": "İndirilen dosyalar yayımlananlarla aynı değil. Hiçbir şey değiştirilmedi.",
   "You already have a copy of this plugin that Strata did not install. Remove it first.": "Bu eklentinin Strata'nın kurmadığı bir kopyası zaten var. Önce onu kaldırın.",
   "settings_keywords.plugins-community": "göz at indir kur uzantılar ek üçüncü taraf mağaza",
-  "settings_keywords.integrations-community": "göz at indir kur uzantılar ek üçüncü taraf mağaza"
+  "settings_keywords.integrations-community": "göz at indir kur uzantılar ek üçüncü taraf mağaza",
+  "Update all": "Tümünü güncelle",
+  "Install plugin updates automatically": "Eklenti güncellemelerini otomatik kur",
+  "Updates that ask for new permissions, and plugins you changed, still wait for you.": "Yeni izin isteyen güncellemeler ve değiştirdiğiniz eklentiler yine sizin kararınızı bekler.",
+  "settings_keywords.plugins-auto-updates": "otomatik güncelleme topluluk arka plan"
 }

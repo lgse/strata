@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: MIT
 
 //! Community plugins and integrations on the Plugins and Integrations pages. The list is
-//! downloaded only when the user opens it; until then the pages show what the last download
-//! says about the installed ones.
+//! downloaded only when the user opens it or has installed something from it; until then the
+//! pages show what the last download says about the installed ones.
 
 mod actions;
 mod community;
 mod installed;
 #[cfg(test)]
 mod tests;
+pub(super) mod updates;
 
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
@@ -29,6 +30,7 @@ pub(super) use installed::{integration_offer, plugin_badges, plugin_controls};
 use crate::{App, slots::Later};
 
 pub(super) const BROWSE_KEY: &str = "extras-browse";
+const UPDATE_ALL_KEY: &str = "extras-update-all";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Page {
@@ -143,31 +145,38 @@ fn run<T: Send + 'static>(
 
 /// Reads the cached list and which plugins came from it. Contacts nothing.
 pub(super) fn refresh_installed(app: &mut App) {
-    let directory = crate::plugins::service(app).plugins_dir();
+    let places = updates::places(app);
     let state = &mut app.settings_dialog.extras;
     state.installed_generation += 1;
     let generation = state.installed_generation;
-    let cache = state.index.is_none().then(|| state.cache.clone());
+    let (known, cache) = (state.index.clone(), state.cache.clone());
     let read = move || {
-        let index = cache.and_then(|cache| cache.read());
-        let installed: BTreeMap<_, _> = plugins::installed_ids(&directory)
+        let index = known.or_else(|| cache.read().map(Arc::new));
+        let installed: BTreeMap<_, _> = plugins::installed_ids(&places.plugins)
             .into_iter()
-            .filter_map(|id| plugins::installed(&directory, &id).map(|found| (id, found)))
+            .filter_map(|id| plugins::installed(&places.plugins, &id).map(|found| (id, found)))
             .collect();
-        (index, installed)
+        let updates = index.as_ref().map(|index| places.updates(index));
+        (
+            index,
+            installed,
+            updates.unwrap_or_default(),
+            cache.read_seen(),
+        )
     };
     run(app, read, move |app, result, _| {
         let state = &mut app.settings_dialog.extras;
-        let Some((index, installed)) = result else {
+        let Some((index, installed, updates, seen)) = result else {
             return false;
         };
         if state.installed_generation != generation {
             return false;
         }
         if state.index.is_none() {
-            state.index = index.map(Arc::new);
+            state.index = index;
         }
         state.plugins = installed;
+        updates::publish(updates, seen);
         app.settings_dialog.is_open()
     });
 }
@@ -189,6 +198,7 @@ fn browse(app: &mut App) {
             let outcome = match result {
                 Some(Ok(index)) => {
                     state.index = Some(Arc::new(index));
+                    refresh_installed(app);
                     Browse::Open
                 }
                 Some(Err(error)) => {
@@ -197,6 +207,7 @@ fn browse(app: &mut App) {
                 }
                 None => Browse::Failed(tr("The change failed.")),
             };
+            let state = &mut app.settings_dialog.extras;
             if state.session != session {
                 return false;
             }

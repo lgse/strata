@@ -296,7 +296,6 @@ pub(in crate::settings_dialog) fn ensure_scanned(app: &mut App) {
     }
     app.settings_dialog.integrations.needs_scan = false;
     probe::start_scan(app);
-    super::extras::refresh_installed(app);
 }
 
 pub(in crate::settings_dialog) fn poll(app: &mut App, clock: f64, tx: &mut Tx) -> bool {

@@ -1984,5 +1984,9 @@
   "The downloaded files are not the published ones. Nothing was changed.": "Los archivos descargados no son los publicados. No se cambió nada.",
   "You already have a copy of this plugin that Strata did not install. Remove it first.": "Ya tienes una copia de este complemento que Strata no instaló. Quítala primero.",
   "settings_keywords.plugins-community": "explorar descargar instalar extras extensiones terceros tienda",
-  "settings_keywords.integrations-community": "explorar descargar instalar extras extensiones terceros tienda"
+  "settings_keywords.integrations-community": "explorar descargar instalar extras extensiones terceros tienda",
+  "Update all": "Actualizar todo",
+  "Install plugin updates automatically": "Instalar automáticamente las actualizaciones de complementos",
+  "Updates that ask for new permissions, and plugins you changed, still wait for you.": "Las actualizaciones que piden nuevos permisos y los complementos que modificaste siguen esperando tu decisión.",
+  "settings_keywords.plugins-auto-updates": "automático actualizar actualización comunidad segundo plano"
 }

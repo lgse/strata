@@ -11,12 +11,13 @@ use std::{
     fs, io,
     os::unix::fs::PermissionsExt as _,
     path::{Path, PathBuf},
+    sync::{Mutex, MutexGuard, PoisonError},
 };
 
 use serde::{Deserialize, Serialize};
 use strata_plugin_ir::PluginManifest;
 
-use super::{Entry, EntryVersion, ExtrasError, Kind, download::hex_digest};
+use super::{Entry, EntryVersion, ExtrasError, Kind, download::hex_digest, updates::Update};
 
 const RECORD_FILE: &str = ".strata-install.json";
 const RECORD_VERSION: u32 = 1;
@@ -124,6 +125,51 @@ pub fn installed_ids(plugins: &Path) -> Vec<String> {
     ids
 }
 
+/// The update `entry` is to the installed copy, if it is one to offer.
+pub(super) fn update_of(plugins: &Path, entry: &Entry) -> Option<Update> {
+    let found = installed(plugins, &entry.id)?;
+    let version = entry.version.as_ref()?;
+    let Kind::Plugin(info) = &entry.kind else {
+        return None;
+    };
+    if !entry.supported || *version <= found.version || found.skipped.as_ref() == Some(version) {
+        return None;
+    }
+    let manifest = fs::read_to_string(plugins.join(&entry.id).join(MANIFEST_FILE)).ok();
+    let allowed = manifest
+        .and_then(|text| PluginManifest::from_toml_str(&text).ok())
+        .map(|manifest| manifest.permissions())
+        .unwrap_or_default();
+    Some(Update {
+        plugin: true,
+        id: entry.id.clone(),
+        release: version.to_string(),
+        modified: found.modified,
+        asks_more: !info.permissions.is_subset(&allowed),
+    })
+}
+
+/// One change at a time: an update nobody asked for must not meet one the user makes.
+fn changing() -> MutexGuard<'static, ()> {
+    static CHANGING: Mutex<()> = Mutex::new(());
+    CHANGING.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Like [`install`], but only while the update still needs no decision from the user. Returns
+/// whether it was installed.
+pub(super) fn install_unattended(
+    plugins: &Path,
+    entry: &Entry,
+    commit: &str,
+    files: &BTreeMap<String, Vec<u8>>,
+) -> Result<bool, PluginInstallError> {
+    let _changing = changing();
+    if update_of(plugins, entry).is_none_or(|update| update.needs_decision()) {
+        return Ok(false);
+    }
+    install_files(plugins, entry, commit, files).map(|_| true)
+}
+
 /// Installs `files`, downloaded for `entry` at `commit`, or updates the installed copy, whose
 /// files are kept for [`restore_previous`]. Returns the manifest that is now installed.
 ///
@@ -135,18 +181,21 @@ pub fn install(
     commit: &str,
     files: &BTreeMap<String, Vec<u8>>,
 ) -> Result<PluginManifest, PluginInstallError> {
+    let _changing = changing();
+    install_files(plugins, entry, commit, files)
+}
+
+fn install_files(
+    plugins: &Path,
+    entry: &Entry,
+    commit: &str,
+    files: &BTreeMap<String, Vec<u8>>,
+) -> Result<PluginManifest, PluginInstallError> {
     let manifest = check(entry, files).map_err(PluginInstallError::Entry)?;
     fs::create_dir_all(plugins)?;
     let target = plugins.join(&entry.id);
     let replaces = fs::symlink_metadata(&target).is_ok();
-    if replaces && Record::read(&target).is_none() {
-        return Err(PluginInstallError::Manual);
-    }
-
-    let stage = stage(plugins)?;
-    let staged = stage.path().join(&entry.id);
-    write_files(&staged, files)?;
-    Record {
+    let record = Record {
         record_version: RECORD_VERSION,
         commit: commit.to_owned(),
         version: manifest.version.clone(),
@@ -155,8 +204,19 @@ pub fn install(
             .map(|(path, bytes)| (path.clone(), hex_digest(bytes)))
             .collect(),
         skipped: None,
+    };
+    if replaces {
+        let current = Record::read(&target).ok_or(PluginInstallError::Manual)?;
+        // Installing it again would lose the version kept from the last real update.
+        if current.files == record.files && current.matches(&target)? {
+            return Ok(manifest);
+        }
     }
-    .write(&staged)?;
+
+    let stage = stage(plugins)?;
+    let staged = stage.path().join(&entry.id);
+    write_files(&staged, files)?;
+    record.write(&staged)?;
 
     if replaces {
         let previous = previous_directory(plugins)?;
@@ -171,6 +231,7 @@ pub fn install(
 /// Swaps the installed copy with the one the last update replaced, which can be undone the
 /// same way.
 pub fn restore_previous(plugins: &Path, id: &str) -> Result<(), PluginInstallError> {
+    let _changing = changing();
     let target = plugins.join(id);
     let previous = previous_directory(plugins)?.join(id);
     let (Some(current), Some(mut restored)) = (Record::read(&target), Record::read(&previous))
@@ -191,6 +252,7 @@ pub fn restore_previous(plugins: &Path, id: &str) -> Result<(), PluginInstallErr
 
 /// Deletes a plugin installed from the extras repository, and the version kept for it.
 pub fn remove(plugins: &Path, id: &str) -> Result<(), PluginInstallError> {
+    let _changing = changing();
     let target = plugins.join(id);
     if Record::read(&target).is_none() {
         return Err(PluginInstallError::NotInstalled);

@@ -365,6 +365,8 @@ pub struct Preferences {
     pub list_shown_columns: Vec<ListColumnId>,
     #[serde(default = "default_enabled")]
     pub plugins_enabled: bool,
+    #[serde(default)]
+    pub install_plugin_updates: bool,
     #[serde(default, skip_serializing_if = "KeymapOverrides::is_empty")]
     pub keymap: KeymapOverrides,
 }

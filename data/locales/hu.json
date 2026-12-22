@@ -1984,5 +1984,9 @@
   "The downloaded files are not the published ones. Nothing was changed.": "A letöltött fájlok nem egyeznek a közzétettekkel. Semmi sem változott.",
   "You already have a copy of this plugin that Strata did not install. Remove it first.": "Már van egy példánya ebből a bővítményből, amelyet nem a Strata telepített. Előbb távolítsa el.",
   "settings_keywords.plugins-community": "böngészés letöltés telepítés kiegészítők harmadik fél áruház",
-  "settings_keywords.integrations-community": "böngészés letöltés telepítés kiegészítők harmadik fél áruház"
+  "settings_keywords.integrations-community": "böngészés letöltés telepítés kiegészítők harmadik fél áruház",
+  "Update all": "Összes frissítése",
+  "Install plugin updates automatically": "Bővítményfrissítések automatikus telepítése",
+  "Updates that ask for new permissions, and plugins you changed, still wait for you.": "Az új engedélyt kérő frissítések és az Ön által módosított bővítmények továbbra is az Ön döntésére várnak.",
+  "settings_keywords.plugins-auto-updates": "automatikus frissítés közösségi háttér"
 }

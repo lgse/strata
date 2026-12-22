@@ -1984,5 +1984,9 @@
   "The downloaded files are not the published ones. Nothing was changed.": "Загруженные файлы не совпадают с опубликованными. Ничего не изменено.",
   "You already have a copy of this plugin that Strata did not install. Remove it first.": "У вас уже есть копия этого плагина, установленная не через Strata. Сначала удалите её.",
   "settings_keywords.plugins-community": "обзор скачать установить расширения дополнения сторонние магазин",
-  "settings_keywords.integrations-community": "обзор скачать установить расширения дополнения сторонние магазин"
+  "settings_keywords.integrations-community": "обзор скачать установить расширения дополнения сторонние магазин",
+  "Update all": "Обновить все",
+  "Install plugin updates automatically": "Автоматически устанавливать обновления плагинов",
+  "Updates that ask for new permissions, and plugins you changed, still wait for you.": "Обновления, запрашивающие новые разрешения, и изменённые вами плагины по-прежнему ждут вашего решения.",
+  "settings_keywords.plugins-auto-updates": "автоматически обновление обновить сообщество фон"
 }

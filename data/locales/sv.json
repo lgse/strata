@@ -1984,5 +1984,9 @@
   "The downloaded files are not the published ones. Nothing was changed.": "De hämtade filerna är inte de som publicerats. Inget har ändrats.",
   "You already have a copy of this plugin that Strata did not install. Remove it first.": "Du har redan en kopia av det här tillägget som Strata inte har installerat. Ta bort den först.",
   "settings_keywords.plugins-community": "bläddra hämta installera utökningar tredje part butik",
-  "settings_keywords.integrations-community": "bläddra hämta installera utökningar tredje part butik"
+  "settings_keywords.integrations-community": "bläddra hämta installera utökningar tredje part butik",
+  "Update all": "Uppdatera alla",
+  "Install plugin updates automatically": "Installera tilläggsuppdateringar automatiskt",
+  "Updates that ask for new permissions, and plugins you changed, still wait for you.": "Uppdateringar som begär nya behörigheter och tillägg som du har ändrat väntar fortfarande på dig.",
+  "settings_keywords.plugins-auto-updates": "automatisk uppdatera uppdatering gemenskap bakgrund"
 }

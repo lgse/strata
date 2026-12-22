@@ -1984,5 +1984,9 @@
   "The downloaded files are not the published ones. Nothing was changed.": "ダウンロードしたファイルが公開されたものと一致しません。何も変更されていません。",
   "You already have a copy of this plugin that Strata did not install. Remove it first.": "Strata がインストールしたものではないこのプラグインのコピーがすでにあります。先に削除してください。",
   "settings_keywords.plugins-community": "参照 ダウンロード インストール 拡張機能 追加 サードパーティ ストア",
-  "settings_keywords.integrations-community": "参照 ダウンロード インストール 拡張機能 追加 サードパーティ ストア"
+  "settings_keywords.integrations-community": "参照 ダウンロード インストール 拡張機能 追加 サードパーティ ストア",
+  "Update all": "すべて更新",
+  "Install plugin updates automatically": "プラグインの更新を自動的にインストール",
+  "Updates that ask for new permissions, and plugins you changed, still wait for you.": "新しい権限を求める更新と、自分で変更したプラグインは、これまでどおり確認を待ちます。",
+  "settings_keywords.plugins-auto-updates": "自動 更新 アップデート コミュニティ バックグラウンド"
 }
