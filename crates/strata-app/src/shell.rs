@@ -161,8 +161,9 @@ pub(crate) struct Window {
     size: (f32, f32),
 }
 
-/// Bound work between paints without paying Rune's O(k) key scan for every small batch (#203).
-const RUNE_TAIL_PUBLISH_CHUNK: usize = 16_384;
+/// Tail chunk size for Rune's staged publication: first paint still lands 128 rows
+/// immediately, and larger tails avoid repeated O(k) virtual-list key scans (Rune #203).
+const RUNE_TAIL_PUBLISH_CHUNK: usize = 131_072;
 
 fn browser_with_source(
     source: Rc<dyn strata_fs::services::FileSource>,

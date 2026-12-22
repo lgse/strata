@@ -255,8 +255,6 @@ impl Browser {
     fn fire_publish_tails(self: &Rc<Self>) {
         self.publish_timer.borrow_mut().take();
         let started = Instant::now();
-        // Observers may only enqueue work, so elapsed time alone misses the cost of applying it.
-        let mut rows_left = self.publication_chunks.get().1;
         loop {
             let depth = self.staged_publishes.borrow().keys().copied().next();
             let Some(depth) = depth else {
@@ -265,11 +263,11 @@ impl Browser {
             if self.discard_stale_publication(depth) {
                 continue;
             }
-            if rows_left == 0 || started.elapsed() >= PUBLISH_SLICE_BUDGET {
+            if started.elapsed() >= PUBLISH_SLICE_BUDGET {
                 self.arm_publish_timer();
                 return;
             }
-            rows_left -= self.publish_next_chunk(depth, rows_left);
+            self.publish_next_chunk(depth);
         }
     }
 
@@ -300,21 +298,16 @@ impl Browser {
             })
     }
 
-    fn publish_next_chunk(self: &Rc<Self>, depth: usize, rows_left: usize) -> usize {
+    fn publish_next_chunk(self: &Rc<Self>, depth: usize) {
         match self.next_publication_chunk(depth) {
-            None => {
-                self.drop_staged_publish(depth);
-                0
-            }
+            None => self.drop_staged_publish(depth),
             Some((_, 0)) => {
                 let staged = self.staged_publishes.borrow_mut().remove(&depth);
                 if let Some(staged) = staged {
                     self.complete_publication(depth, staged.plan);
                 }
-                0
             }
             Some((position, count)) => {
-                let count = count.min(rows_left);
                 let started = Instant::now();
                 self.emit(BrowserEvent::EntriesPublished {
                     depth,
@@ -331,7 +324,6 @@ impl Browser {
                     }
                     staged.measured_chunks += 1;
                 }
-                count
             }
         }
     }
