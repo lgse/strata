@@ -129,7 +129,7 @@ impl<S: 'static> Shared<S> {
 
     fn built(&self, s: &S) -> Built {
         let m = self.metrics(s);
-        let w = (self.parts)(s).collection.viewport().w;
+        let w = (self.parts)(s).collection.line_width(&self.key);
         let per = m.per_line(w);
         let cell_w = m.cell_width(w, per);
         Built {

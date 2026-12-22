@@ -574,6 +574,10 @@ impl Placed {
         if let Some(wrap) = app.window.here.parts.drawer() {
             files = files.map(|files| wrap(app, files, &mut chrome_frame));
         }
+        if view_switched {
+            // Columns' reserved preview slot must not ease shut and slide the new view open.
+            files = files.map(rune::El::instant_changes);
+        }
         let footer = built(app, Slot::Footer, &mut chrome_frame);
         // Ambient non-modal overlays paint below popovers, menus, and dialogs so
         // visual stacking matches Rune's modal hit-test stack.

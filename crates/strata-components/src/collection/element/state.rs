@@ -187,6 +187,15 @@ impl CollectionState {
         self.viewport
     }
 
+    /// The width lines lay out in. Before the first layout it is what this build measures, so
+    /// the first frame drawn already holds the right number of entries per line.
+    pub(crate) fn line_width(&self, scope: &str) -> f32 {
+        if self.viewport.w > 0.0 {
+            return self.viewport.w;
+        }
+        rune::memo::layout_with(&viewport_path(scope), |r| r[2]).unwrap_or(0.0)
+    }
+
     /// Whether a vertical scrollbar registered with `Collection::vertical_bar_clearance` is currently shown.
     pub fn vertical_bar_shown(&self) -> bool {
         self.v_bar_shown.get()

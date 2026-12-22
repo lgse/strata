@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 
 use rune::{Color, Key, KeyEvent, Mods, PointerButton};
+use strata_components::preview_drawer::FILES_KEY;
 use strata_core::model::Location;
 
 use super::mouse_history_blocked;
@@ -196,10 +197,30 @@ fn assert_view_switch_frames(
     transparent: bool,
     ctx: &str,
 ) {
+    let mut landed = None;
+    let mut landed_lines = None;
     for frame in 0..8 {
         host.step_virtual(if frame == 0 { 0.0 } else { FRAME_DT });
         assert_body_files_fill(host, transparent, ctx);
+        let files = &host.runtime_ref().elements()[element_index(host, FILES_KEY)];
+        assert_eq!(
+            *landed.get_or_insert(files.rect),
+            files.rect,
+            "{ctx} frame {frame}: the files area must not slide to its new width"
+        );
         let elements = host.runtime_ref().elements();
+        let lines: Vec<_> = elements
+            .iter()
+            .filter(|e| !e.exiting)
+            .filter_map(|e| Some((e.key.clone()?, e.rect)))
+            .filter(|(key, _)| key.starts_with("row-") || key.starts_with("line-"))
+            .collect();
+        assert!(!lines.is_empty(), "{ctx} frame {frame}: entries shown");
+        assert_eq!(
+            *landed_lines.get_or_insert_with(|| lines.clone()),
+            lines,
+            "{ctx} frame {frame}: entries must not lay out again after the first frame"
+        );
         for key in VIEW_ROOTS {
             let exiting = elements
                 .iter()
