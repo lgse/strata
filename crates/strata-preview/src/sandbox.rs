@@ -49,7 +49,7 @@ use output::{OutputError, prune_orphaned_private_outputs};
 use output::{
     PrivateOutput, archive_output_error, read_metadata, read_private_output, valid_output,
 };
-pub(crate) use process::Renderer;
+pub(crate) use process::{Renderer, child_pidfd, wait_step};
 use process::{
     kill_renderer, monitor_renderer, spawn_renderer, terminate, wait_for_renderer,
     wait_for_renderer_reporting,

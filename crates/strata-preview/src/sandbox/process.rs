@@ -168,12 +168,12 @@ fn reported_init(report: &[u8]) -> Option<Pid> {
 }
 
 /// `None` on kernels without pidfd support; wait loops fall back to interval polling.
-pub(super) fn child_pidfd(child: &Child) -> Option<rustix::fd::OwnedFd> {
+pub(crate) fn child_pidfd(child: &Child) -> Option<rustix::fd::OwnedFd> {
     let pid = rustix::process::Pid::from_raw(i32::try_from(child.id()).ok()?)?;
     rustix::process::pidfd_open(pid, rustix::process::PidfdFlags::empty()).ok()
 }
 
-fn wait_step(pidfd: Option<&rustix::fd::OwnedFd>, deadline: Instant) {
+pub(crate) fn wait_step(pidfd: Option<&rustix::fd::OwnedFd>, deadline: Instant) {
     let remaining = deadline.saturating_duration_since(Instant::now());
     let quantum = remaining.min(Duration::from_millis(20));
     let Some(pidfd) = pidfd else {
