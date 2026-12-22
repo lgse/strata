@@ -1793,7 +1793,6 @@
   "PEM BLOCKS": "PEM 块",
   "BLOCK TYPES": "块类型",
   "DER SIZE": "DER 大小",
-  "Farbfeld Image Preview": "farbfeld 图片预览",
   "Font Preview": "字体预览",
   "Inspects TrueType, OpenType, WOFF, and WOFF2 font metadata and renders a specimen preview.": "检查 TrueType、OpenType、WOFF 和 WOFF2 字体的元数据，并渲染样张预览。",
   "Sample text": "示例文本",

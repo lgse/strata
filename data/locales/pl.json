@@ -1793,7 +1793,6 @@
   "PEM BLOCKS": "BLOKI PEM",
   "BLOCK TYPES": "TYPY BLOKÓW",
   "DER SIZE": "ROZMIAR DER",
-  "Farbfeld Image Preview": "Podgląd obrazów farbfeld",
   "Font Preview": "Podgląd czcionek",
   "Inspects TrueType, OpenType, WOFF, and WOFF2 font metadata and renders a specimen preview.": "Odczytuje metadane czcionek TrueType, OpenType, WOFF i WOFF2 oraz renderuje podgląd próbki.",
   "Sample text": "Tekst przykładowy",

@@ -1793,7 +1793,6 @@
   "PEM BLOCKS": "PEM 블록",
   "BLOCK TYPES": "블록 유형",
   "DER SIZE": "DER 크기",
-  "Farbfeld Image Preview": "farbfeld 이미지 미리 보기",
   "Font Preview": "글꼴 미리 보기",
   "Inspects TrueType, OpenType, WOFF, and WOFF2 font metadata and renders a specimen preview.": "TrueType, OpenType, WOFF, WOFF2 글꼴의 메타데이터를 검사하고 견본 미리 보기를 렌더링합니다.",
   "Sample text": "샘플 텍스트",

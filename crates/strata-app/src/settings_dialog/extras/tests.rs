@@ -491,7 +491,7 @@ fn a_plugin_that_moved_out_of_strata_is_pointed_to_until_installed_or_dismissed(
 
 fn moved_plugins(mut host: Offscreen) {
     let mut env = Env::mount(&mut host);
-    let [(used, name), (other, _)] = moved::PLUGINS;
+    let [(used, name)] = moved::PLUGINS;
     let (entry, files) = plugin_named(used, "1.0.0", &[]);
     let script = files["init.luau"].clone();
     env.repository.publish(vec![(entry, files)]);
@@ -513,8 +513,16 @@ fn moved_plugins(mut host: Offscreen) {
     wait(&mut host, "says where it went", |host| {
         shows(host, &note.replace("%{name}", &tr(name)))
     });
-    assert!(!mounted(&host, &dismiss_key(other)));
+    activate(&mut host, &dismiss_key(used));
+    wait_focus(&mut host, BROWSE_KEY);
+    assert!(!mounted(&host, &dismiss_key(used)));
+    let config = env.service.plugins_config_snapshot();
+    assert_eq!(config.plugins[used].enabled, Some(false));
 
+    env.service.set_enabled(used, true);
+    wait(&mut host, "says it again", |host| {
+        mounted(host, &dismiss_key(used))
+    });
     let served = format!("/files/{}/plugins/{used}/init.luau", COMMITS[0]);
     env.repository.server.put(&served, "changed on the way");
     press(&mut host, BROWSE_KEY);
@@ -532,15 +540,6 @@ fn moved_plugins(mut host: Offscreen) {
     let stored = &env.service.plugins_config_snapshot().plugins[used];
     assert_eq!(stored.enabled, Some(false), "off until it is allowed again");
     assert_eq!(stored.settings["max_edge"], json!(512));
-
-    env.service.set_enabled(other, true);
-    click(&mut host, "settings-nav-integrations");
-    click(&mut host, "settings-nav-plugins");
-    activate(&mut host, &dismiss_key(other));
-    wait_focus(&mut host, BROWSE_KEY);
-    assert!(!mounted(&host, &dismiss_key(other)));
-    let config = env.service.plugins_config_snapshot();
-    assert_eq!(config.plugins[other].enabled, Some(false));
 }
 
 #[test]
