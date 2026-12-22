@@ -1,7 +1,7 @@
 --!strict
 -- Strata Luau Plugin API Type Definitions
 --
--- Used by `luau-lsp` and `luau-analyze --strict` for bundled and user plugins
+-- Used by `luau-lsp`, in editors and as `luau-lsp analyze`, for bundled and user plugins
 -- under `data/plugins/**/*.luau` and `~/.config/strata/plugins/**/*.luau`.
 
 --------------------------------------------------------------------------------

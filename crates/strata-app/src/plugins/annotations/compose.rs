@@ -11,14 +11,16 @@ use std::collections::{BTreeMap, HashSet};
 use strata_plugin_ir::{
     AnnotationTone, ColumnAlign, ColumnCell, ColumnDeclaration, ColumnSortDir, DirectoryAnnotation,
     HeaderBadge, ItemAnnotation, ItemBadge, MAX_ACTIVE_PLUGIN_COLUMNS, MAX_COLUMNS_PER_PLUGIN,
-    MAX_HEADER_BADGES_GLOBAL, MAX_HEADER_BADGES_PER_PLUGIN, PluginManifest, PluginSource,
+    MAX_HEADER_BADGES_GLOBAL, MAX_HEADER_BADGES_PER_PLUGIN, PluginManifest,
 };
+
+use crate::plugins::PluginText;
 
 pub(crate) const MAX_COMPOSED_A11Y_BYTES: usize = 256;
 
 pub(crate) struct PluginAnnotationInput<'a> {
     pub(crate) manifest: &'a PluginManifest,
-    pub(crate) source: PluginSource,
+    pub(crate) text: PluginText,
     pub(crate) annotation: &'a DirectoryAnnotation,
 }
 
@@ -135,14 +137,6 @@ fn annotation_priority(manifest: &PluginManifest) -> i32 {
     manifest.annotations.as_ref().map_or(0, |a| a.priority)
 }
 
-fn localize_for_source(source: PluginSource, text: &str) -> String {
-    if source == PluginSource::Bundled {
-        strata_core::i18n::tr(text)
-    } else {
-        text.to_owned()
-    }
-}
-
 fn collect_plugin_columns(
     input: &PluginAnnotationInput<'_>,
     plugin_priority: i32,
@@ -162,7 +156,7 @@ fn collect_plugin_columns(
         accepted.insert(col.id.clone());
         out.push(build_composed_column(
             &input.manifest.id,
-            input.source,
+            &input.text,
             plugin_priority,
             col,
         ));
@@ -172,7 +166,7 @@ fn collect_plugin_columns(
 
 fn build_composed_column(
     plugin_id: &str,
-    source: PluginSource,
+    text: &PluginText,
     plugin_priority: i32,
     col: &ColumnDeclaration,
 ) -> ComposedColumn {
@@ -180,7 +174,7 @@ fn build_composed_column(
         column_id: plugin_column_id(plugin_id, &col.id),
         plugin_id: plugin_id.to_owned(),
         col_key: col.id.clone(),
-        title: localize_for_source(source, &col.title),
+        title: text.title(&col.title),
         width: col.width,
         min_width: col.min_width,
         align: col.align,
@@ -200,7 +194,7 @@ fn collect_plugin_header_badges(
     if !input.annotation.active || out.len() >= MAX_HEADER_BADGES_GLOBAL {
         return;
     }
-    let plugin_name = localize_for_source(input.source, &input.manifest.name);
+    let plugin_name = input.text.tr(&input.manifest.name);
     for badge in input
         .annotation
         .header_badges

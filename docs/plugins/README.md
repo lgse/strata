@@ -31,18 +31,19 @@ A plugin declares one or more `kinds` in its `manifest.toml`:
 
 ## Where plugins live
 
-Each plugin is a directory containing a `manifest.toml`, an entry script (default `init.luau`), and any local helper `.luau` modules:
+Each plugin is a directory containing a `manifest.toml`, an entry script (default `init.luau`), any local helper `.luau` modules, and optionally [its translations](reference.md#translation-files):
 
 ```text
 ~/.config/strata/plugins/you.csv-inspector/
 ├── manifest.toml
 ├── init.luau
-└── parser.luau    # loaded via require("./parser")
+├── parser.luau    # loaded via require("./parser")
+└── locales/       # optional translations, such as de.json
 ```
 
 Strata discovers plugins from two tiers:
 
-- **User plugins (`$XDG_CONFIG_HOME/strata/plugins/`, typically `~/.config/strata/plugins/`):** Off until you turn them on in **Settings → Plugins**, where each row lists what the plugin asks for. Turning one on records that list in `plugins.toml`; a plugin whose manifest later asks for more stays off, marked **New permissions**, until you turn it on again. A user plugin with the same `id` always overrides a bundled plugin. Changes to `manifest.toml` and `*.luau` files here hot-reload automatically.
+- **User plugins (`$XDG_CONFIG_HOME/strata/plugins/`, typically `~/.config/strata/plugins/`):** Off until you turn them on in **Settings → Plugins**, where each row lists what the plugin asks for. Turning one on records that list in `plugins.toml`; a plugin whose manifest later asks for more stays off, marked **New permissions**, until you turn it on again. A user plugin with the same `id` always overrides a bundled plugin. Changes to `manifest.toml`, `*.luau` files and `locales/*.json` here hot-reload automatically.
 - **Bundled first-party plugins (`data/plugins/` in the repo, installed in `share/strata/plugins/` under the binary's prefix, such as `/usr/share/strata/plugins/` or `~/.local/share/strata/plugins/`):** Shipped with Strata. Every bundled plugin is off until you turn it on in **Settings → Plugins**; a manifest can set `default_enabled = true` to start on, and none of the shipped ones does.
 
 Enable state, `override_builtin`, schema setting overrides, List column layout overrides, and sidebar section collapse states are stored separately from `settings.toml` in `$XDG_CONFIG_HOME/strata/plugins.toml`.
@@ -87,14 +88,22 @@ Select a plugin name to open its settings directly below the row. Select it agai
    You can also check files from the command line:
 
    ```bash
-   luau-analyze --defs=types/strata.d.luau ~/.config/strata/plugins/you.my-plugin/init.luau
+   luau-lsp analyze --platform=standard --definitions=types/strata.d.luau ~/.config/strata/plugins/you.my-plugin/init.luau
    ```
 
-2. **Live auto-reload:** Saving `manifest.toml` or any `*.luau` file under `~/.config/strata/plugins/` automatically reloads that plugin (40 ms debounce) and refreshes any open preview drawer displaying it.
+2. **Live auto-reload:** Saving `manifest.toml`, a `*.luau` file or a `locales/*.json` file under `~/.config/strata/plugins/` automatically reloads that plugin (40 ms debounce) and refreshes any open preview drawer displaying it.
 3. **Debug logging:** Run Strata with structured tracing to inspect `strata.log.*` calls, manifest warnings, blocked image paths, and reload events:
 
    ```bash
    RUST_LOG=strata_luau=debug,strata_app::plugins=debug strata
    ```
+
+4. **Check before sharing:** `strata --check-plugin` reports, without opening a window, what would stop a plugin from loading before its code runs: manifest errors, a missing entry script or one that escapes the plugin directory, and an entry script or `.luau` file that does not compile (`.d.luau` definition files and hidden directories are skipped). It also reports each file in `locales/` that Strata would ignore. Add `--load` to then run the plugin's code as far as Strata does to load it, in the same sandbox and with the same limits, which finds errors it raises and a top-level `require` of a missing module. Nothing outside the sandbox answers there, so a plugin that reads a file or runs a program while loading fails the check. Each directory prints as `DIRECTORY: ok`, or as `DIRECTORY: PROBLEM` for each problem, and the exit status is non-zero when any has a problem; `--json` prints `[{"path", "ok", "problems"}]` for CI:
+
+   ```bash
+   strata --check-plugin --load ~/.config/strata/plugins/you.my-plugin
+   ```
+
+   A problem can quote the plugin: an error message it raises, or one of its file names. When CI checks a plugin it does not trust, it must not let that text act on the log it is printed in. In GitHub Actions, where a printed line can be a [workflow command](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-commands#stopping-and-starting-workflow-commands), stop workflow commands around the check and whatever prints its result.
 
 Ready to build your first plugin? Continue to the **[Plugin Walkthrough](walkthrough.md)**, or dive straight into the **[Luau Plugin Reference Guide](reference.md)**.

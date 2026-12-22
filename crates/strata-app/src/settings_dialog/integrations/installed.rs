@@ -39,7 +39,7 @@ pub(super) fn ordered_ids(state: &IntegrationsState) -> Vec<String> {
         .rows
         .iter()
         .filter(|row| row.status != Status::NotInstalled)
-        .map(|row| (tr(&row.entry.name).to_lowercase(), row.entry.id.as_str()))
+        .map(|row| (row.entry.shown_name().to_lowercase(), row.entry.id.as_str()))
         .collect();
     rows.extend(state.manual.iter().map(|row| {
         (
@@ -87,7 +87,7 @@ fn collect_installed_rows(state: &IntegrationsState) -> Vec<(String, InstalledRo
 }
 
 fn catalog_installed_data(row: &CatalogRow) -> (String, InstalledRowData<'_>) {
-    let name = tr(&row.entry.name);
+    let name = row.entry.shown_name().to_owned();
     let (update, modified) = match row.status {
         Status::Installed { update, modified } => (update, modified),
         Status::Manual | Status::NotInstalled => (false, false),

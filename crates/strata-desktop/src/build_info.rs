@@ -65,6 +65,12 @@ pub fn installed_version() -> Version {
         })
 }
 
+/// `None` for a build that was not given `STRATA_RELEASE_TAG`: its Cargo version is that of the
+/// last stable release, whatever the checkout has gained since.
+pub fn release_version() -> Option<Version> {
+    cfg!(strata_release_stamped).then(installed_version)
+}
+
 pub fn displayed_version() -> String {
     let version = installed_version().to_string();
     if cfg!(debug_assertions) {

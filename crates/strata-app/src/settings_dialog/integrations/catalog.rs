@@ -204,10 +204,10 @@ fn catalog_card(
     let c = &kit.c;
     let compact = card.compact;
     let pad = if compact { 10.0 } else { 18.0 };
-    let name = tr(&entry.name);
+    let name = entry.shown_name().to_owned();
     let description_min_h =
         typography::line_of(fonts::description(look)) * f32::from(DESCRIPTION_MAX_LINES);
-    let description = note_text(look, tr(&entry.description), false)
+    let description = note_text(look, entry.shown_description().to_owned(), false)
         .key(format!("integration-{}-description", entry.id))
         .wrap_anywhere()
         .max_lines(usize::from(DESCRIPTION_MAX_LINES));
@@ -234,6 +234,16 @@ fn catalog_card(
         copy = copy.child(
             note_text(look, message.clone(), true)
                 .key(format!("integration-{}-card-message", entry.id)),
+        );
+    }
+    if row_data.status == Status::NotInstalled && !entry.supported {
+        copy = copy.child(
+            note_text(
+                look,
+                tr("Update Strata to install this integration."),
+                false,
+            )
+            .key(format!("integration-{}-unsupported", entry.id)),
         );
     }
     let trailing = card_trailing(look, state, row_data, &name);
@@ -300,7 +310,7 @@ fn card_trailing(look: &Look, state: &IntegrationsState, row_data: &CatalogRow, 
                 icon: IconName::Downloads,
                 label: tr("Install"),
                 accessible: rust_i18n::t!("Install %{name}", name = name).into_owned(),
-                disabled: state.busy.contains_key(&entry.id),
+                disabled: !entry.supported || state.busy.contains_key(&entry.id),
                 on_press: Rc::new(move |app, tx| install_entry(app, entry_clone.clone(), tx)),
             },
         );

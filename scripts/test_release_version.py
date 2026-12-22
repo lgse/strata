@@ -14,6 +14,12 @@ Stdlib `unittest` only -- no dependencies, matching the script it tests.
 
 from __future__ import annotations
 
+import os
+import pathlib
+import shutil
+import subprocess
+import tempfile
+import textwrap
 import unittest
 
 from release_version import (
@@ -223,6 +229,30 @@ class SplitTagsTests(unittest.TestCase):
     def test_empty_input_yields_no_tags(self) -> None:
         self.assertEqual(split_tags(""), [])
         self.assertEqual(split_tags("   \n  "), [])
+
+
+class ReleaseTagTests(unittest.TestCase):
+    def test_every_mode_builds_with_its_release_tag(self) -> None:
+        root = pathlib.Path(__file__).resolve().parents[1]
+        workflow = (root / ".github/workflows/release.yml").read_text(encoding="utf-8")
+        step = workflow.split("- name: Set release version", 1)[1].split("\n      - name:", 1)[0]
+        script = textwrap.dedent(step.split("        run: |\n", 1)[1])
+        for mode in ("stable", "rc"):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as directory:
+                work = pathlib.Path(directory)
+                for name in ("Cargo.toml", "Cargo.lock", "crates/strata-desktop/build.rs"):
+                    (work / name).parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy(root / name, work / name)
+                github_env = work / "github-env"
+                done = subprocess.run(
+                    ["bash", "-euo", "pipefail", "-c", script],
+                    cwd=work,
+                    env={**os.environ, "MODE": mode, "VERSION": "9.8.7", "GITHUB_ENV": str(github_env)},
+                    capture_output=True,
+                    text=True,
+                )
+                self.assertEqual(done.returncode, 0, done.stderr)
+                self.assertIn("STRATA_RELEASE_TAG=v9.8.7", github_env.read_text().splitlines())
 
 
 if __name__ == "__main__":

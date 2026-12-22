@@ -579,6 +579,10 @@ impl PluginHostBridge for StrataHostBridge {
             .clone()
     }
 
+    fn locale(&self) -> String {
+        rust_i18n::locale().to_string()
+    }
+
     fn i18n_tr(&self, key: &str) -> String {
         strata_core::i18n::tr(key)
     }

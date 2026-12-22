@@ -85,7 +85,7 @@ deny = [
   { crate = "strata-preview", wrappers = ["strata-app", "strata-desktop", "strata-fs"] },
   { crate = "strata-fs", wrappers = ["strata-app", "strata-desktop"] },
   { crate = "strata-desktop", wrappers = ["strata-app"] },
-  { crate = "strata-plugin-ir", wrappers = ["strata-app", "strata-components", "strata-gallery", "strata-luau"] },
+  { crate = "strata-plugin-ir", wrappers = ["strata-app", "strata-components", "strata-desktop", "strata-gallery", "strata-luau"] },
   { crate = "strata-luau", wrappers = ["strata-app"] },
   { crate = "strata-qa", wrappers = ["strata", "strata-app"] },
   { crate = "rune", wrappers = ["rune-headless", "rune-kit-core", "strata-app", "strata-components", "strata-gallery", "strata-kit", "strata-platform"] },
@@ -104,5 +104,6 @@ deny = [
 unknown-registry = "deny"
 unknown-git = "deny"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]
-# Rune is pinned by git rev until it is on crates.io.
-allow-git = ["https://github.com/anomalyco/rune"]
+# Rune is pinned by git rev until it is on crates.io. Darkline is pinned for reader-core (the
+# PDF preview engine) and its vendored hayro/zune-jpeg patches, which are not on crates.io.
+allow-git = ["https://github.com/anomalyco/rune", "https://github.com/anomalyco/darkline"]

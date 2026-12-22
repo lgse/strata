@@ -9,6 +9,7 @@ pub(crate) mod images;
 mod part;
 mod shutdown;
 pub(crate) mod sidebar;
+mod text;
 mod theme_sync;
 mod unix_http;
 mod worker;
@@ -45,6 +46,7 @@ pub(crate) use annotations::{ComposedColumn, ComposedDirectoryAnnotation};
 pub(crate) use images::DecodedPluginImage;
 pub(crate) use part::{Plugins, service, sync_globally_enabled, sync_theme};
 pub(crate) use sidebar::ComposedSidebarSection;
+pub(crate) use text::PluginText;
 pub(crate) use theme_sync::{is_light_look, theme_info_from_look};
 
 use annotations::{ActiveJobCancel, AnnotationStore, AnnotatorCmd, AnnotatorEvent};

@@ -54,10 +54,8 @@ pub struct PointerSettings {
     pub modes: ClickModes,
     /// Whether a slow second click on a name renames. Off in file choosers and in Trash.
     pub rename: bool,
-    /// Whether a press on an entry can start a file drag.
+    /// Whether a press on an entry can start a file drag: on its content, or anywhere on it once it is selected.
     pub drags: bool,
-    /// Whether blank row or card space on an already-selected entry starts a file drag when `drags` is also enabled.
-    pub drag_selected_rows: bool,
     /// Whether more than one entry may be selected (Ctrl/Shift clicks and marquee bands).
     pub multiple: bool,
     /// How Ctrl+Shift+click combines its range with the selection.
@@ -77,7 +75,6 @@ impl Default for PointerSettings {
             modes: ClickModes::default(),
             rename: true,
             drags: true,
-            drag_selected_rows: true,
             multiple: true,
             ctrl_shift: Extend::Replace,
             already_open: None,
@@ -108,12 +105,6 @@ impl PointerSettings {
     /// The same settings with outgoing file drags on or off.
     pub const fn drags(mut self, drags: bool) -> Self {
         self.drags = drags;
-        self
-    }
-
-    /// The same settings with selected-row blank space reserved for file drags, or kept as marquee selection space.
-    pub const fn drag_selected_rows(mut self, drag: bool) -> Self {
-        self.drag_selected_rows = drag;
         self
     }
 

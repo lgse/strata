@@ -42,6 +42,17 @@ modes, whose output the installer shows, print in the same system locale.
 Do not point `i18n!` at `data/locales`; its per-message initializer needs megabytes of
 stack in unoptimized builds and overflows worker and test threads.
 
+### Plugins and integrations
+
+A plugin or integration can carry its own translations in
+`locales/<language>.json` beside its manifest, in the same flat format. They are
+read when it loads, not compiled in, and looked up before anything here, so one
+from outside this repository needs no change to these catalogs. See the
+[plugin reference](plugins/reference.md#translation-files) and
+[Bundled integrations](../integrations/README.md#catalogtoml). The bundled
+integrations keep their text there. The bundled plugins' text is still in
+`data/locales/`, which a user plugin never reads.
+
 ## Adding or changing text
 
 Translate at the presentation boundary, not in filesystem or protocol code:

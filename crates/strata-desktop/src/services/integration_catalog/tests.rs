@@ -280,18 +280,193 @@ fn manifest_install_security_requirements_and_bundled_i18n() {
     );
 
     assert_eq!(bundled().len(), bundle::BUNDLED.len());
-    let locales_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/locales");
     for locale in rust_i18n::available_locales!() {
-        let cat: serde_json::Value = serde_json::from_str(
-            &fs::read_to_string(locales_dir.join(format!("{locale}.json"))).expect("ok"),
-        )
-        .expect("ok");
-        for e in bundled() {
+        for e in bundled().iter().filter(|_| locale != "en") {
             assert!(
-                cat.get(&e.name).is_some() && cat.get(&e.description).is_some(),
+                e.messages.get(&locale, &e.description).is_some(),
                 "{} in {locale}",
                 e.id
             );
         }
     }
+}
+
+#[test]
+fn read_directory_checks_an_entry_on_disk() {
+    let root = tempfile::tempdir().expect("temporary directory");
+    let directory = root.path().join("example");
+    fs::create_dir_all(directory.join("tests")).expect("create entry");
+    for (name, bytes) in files(MANIFEST) {
+        fs::write(directory.join(name), bytes).expect("write file");
+    }
+    fs::write(directory.join("README.md"), "# Example").expect("write readme");
+    fs::write(directory.join("tests/test_provider.py"), "").expect("write test");
+    assert_eq!(
+        read_directory(&directory).map(|entry| entry.id),
+        Ok("example".to_owned())
+    );
+
+    fs::write(directory.join("provider.json"), "{}").expect("write registration");
+    assert_eq!(
+        read_directory(&directory).map(|entry| entry.id),
+        Err("provider.json is written by Strata at install time".to_owned())
+    );
+    fs::remove_file(directory.join("provider.json")).expect("remove registration");
+
+    let big = directory.join("big.bin");
+    fs::write(&big, vec![0; FILE_SIZE_LIMIT + 1]).expect("write big file");
+    assert_eq!(
+        read_directory(&directory).map(|entry| entry.id),
+        Err(format!("big.bin exceeds {FILE_SIZE_LIMIT} bytes"))
+    );
+    fs::remove_file(big).expect("remove big file");
+
+    let outside = root.path().join("outside.toml");
+    fs::write(&outside, "secret =").expect("write outside file");
+    fs::remove_file(directory.join(CATALOG_FILE)).expect("remove catalog");
+    std::os::unix::fs::symlink(outside, directory.join(CATALOG_FILE)).expect("symlink");
+    assert_eq!(
+        read_directory(&directory).map(|entry| entry.id),
+        Err(format!("{CATALOG_FILE} is not a regular file"))
+    );
+}
+
+fn with_keys(keys: &str) -> Result<Entry, String> {
+    parse("example", files(&format!("{keys}\n{MANIFEST}")))
+}
+
+#[test]
+fn entries_declare_their_version_and_what_they_need() {
+    let plain = example();
+    assert!(plain.version.is_none() && plain.supported);
+
+    let entry = with_keys("version = \"1.2.0\"\nprotocol = 1").expect("ok");
+    assert_eq!(entry.version.as_deref(), Some("1.2.0"));
+    assert!(entry.supported);
+
+    for (keys, want) in [
+        ("version = \"1.2\"", "version must be"),
+        ("version = \"v1.2.0\"", "version must be"),
+        ("min_strata = \"soon\"", "min_strata must be"),
+        (
+            "min_strata = \"1.6.0-nightly.20261201\"",
+            "min_strata must be",
+        ),
+        ("protocol = 0", "protocol starts at 1"),
+        ("sandbox = true", "unknown field `sandbox`"),
+    ] {
+        assert!(with_keys(keys).expect_err("err").contains(want), "{keys}");
+    }
+}
+
+#[test]
+fn support_needs_the_protocol_and_the_release() {
+    let version = |text: &str| Version::parse(text).expect("ok");
+    let (old, new) = (version("1.5.0"), version("1.6.0"));
+    assert!(supports(PROTOCOL, None, Some(&old)));
+    assert!(supports(PROTOCOL, Some(&new), Some(&new)));
+    assert!(!supports(PROTOCOL, Some(&new), Some(&old)));
+    assert!(!supports(
+        PROTOCOL,
+        Some(&new),
+        Some(&version("1.6.0-beta.1"))
+    ));
+    assert!(!supports(PROTOCOL + 1, None, Some(&new)));
+    assert!(supports(PROTOCOL, Some(&new), None));
+    assert!(!supports(PROTOCOL + 1, None, None));
+}
+
+#[test]
+fn an_entry_for_a_newer_protocol_is_listed_but_never_installed() {
+    let newer = with_keys("protocol = 2\nsandbox = true").expect("ok");
+    assert!(!newer.supported);
+
+    let config = tempfile::tempdir().expect("ok");
+    let root = config.path().join("strata/providers");
+    assert!(
+        install(&newer, &root)
+            .expect_err("err")
+            .contains("newer version of Strata")
+    );
+    assert_eq!(status(&newer, &root), Status::NotInstalled);
+
+    install(&example(), &root).expect("ok");
+    assert_eq!(
+        status(&newer, &root),
+        Status::Installed {
+            update: false,
+            modified: false
+        }
+    );
+}
+
+fn translated(locales: &[(&str, &str)]) -> Result<Entry, String> {
+    let mut files = files(MANIFEST);
+    for (name, json) in locales {
+        files.insert(format!("locales/{name}"), json.as_bytes().to_vec());
+    }
+    parse("example", files)
+}
+
+#[test]
+fn an_entry_translates_its_own_name_and_description() {
+    let entry = translated(&[
+        ("en.json", r#"{"Example Cloud": "Example"}"#),
+        ("de.json", r#"{"Example Cloud": "Beispiel-Cloud"}"#),
+    ])
+    .expect("ok");
+    assert_eq!(
+        entry.messages.get("de", &entry.name),
+        Some("Beispiel-Cloud")
+    );
+    assert_eq!(entry.shown_name(), "Example");
+    assert_eq!(entry.shown_description(), entry.description);
+    assert_ne!(entry.hash, example().hash);
+
+    let too_long = format!(r#"{{"Example Cloud": "{}"}}"#, "x".repeat(300));
+    for (name, json, want) in [
+        ("de.json", "{", "locales/de.json"),
+        ("de.json", r#"{"Example Cloud": ""}"#, "the name must be"),
+        ("de.json", &too_long, "the name must be"),
+        ("de.txt", "{}", "invalid filename"),
+        ("../de.json", "{}", "invalid filename"),
+    ] {
+        let error = translated(&[(name, json)]).expect_err("err");
+        assert!(error.contains(want), "{name}: {error}");
+    }
+}
+
+#[test]
+fn translations_are_read_installed_and_removed_with_their_entry() {
+    let temporary = tempfile::tempdir().expect("temporary directory");
+    let source = temporary.path().join("example");
+    fs::create_dir_all(source.join("locales")).expect("create entry");
+    let entry = translated(&[("de.json", "{}"), ("fr.json", "{}")]).expect("ok");
+    for (name, bytes) in &entry.files {
+        fs::write(source.join(name), bytes).expect("write file");
+    }
+    assert_eq!(read_directory(&source), Ok(entry.clone()));
+
+    let root = temporary.path().join("strata/providers");
+    let directory = install(&entry, &root).expect("install");
+    assert_eq!(
+        status(&entry, &root),
+        Status::Installed {
+            update: false,
+            modified: false
+        }
+    );
+    install(&translated(&[("de.json", "{}")]).expect("ok"), &root).expect("update");
+    assert!(directory.join("locales/de.json").exists());
+    assert!(!directory.join("locales/fr.json").exists());
+    install(&example(), &root).expect("update");
+    assert!(!directory.join("locales").exists());
+
+    fs::remove_dir_all(source.join("locales")).expect("remove locales");
+    std::os::unix::fs::symlink(temporary.path(), source.join("locales")).expect("link");
+    assert!(
+        read_directory(&source)
+            .expect_err("err")
+            .contains("locales is not a regular file")
+    );
 }
