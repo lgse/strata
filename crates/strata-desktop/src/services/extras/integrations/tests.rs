@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-use std::{collections::BTreeMap, fs, path::PathBuf};
+use std::{collections::BTreeMap, fs, os::unix::fs::symlink, path::PathBuf};
 
 use super::{install, installed, remove, restore_previous};
 use crate::services::{
@@ -96,4 +96,21 @@ fn removing_deletes_the_version_kept_for_it_too() {
     remove(&root, "demo").expect("removed");
     assert!(installed(&root).is_empty());
     assert!(!home.path().join("providers-previous/demo").exists());
+}
+
+#[test]
+fn a_file_replaced_by_a_link_is_not_read() {
+    let (home, root) = fixture();
+    install(&root, &release("one"), COMMIT).expect("installed");
+    let same = home.path().join("same.sh");
+    fs::rename(root.join("demo/demo.sh"), &same).expect("move");
+    symlink(same, root.join("demo/demo.sh")).expect("link");
+    assert_eq!(
+        integration_catalog::status(&release("one"), &root),
+        Status::Installed {
+            update: false,
+            modified: true
+        }
+    );
+    assert!(installed(&root).is_empty());
 }
