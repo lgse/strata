@@ -1236,5 +1236,12 @@
   "%{size} B page": "Page de %{size} B",
   "Search locations:\n%{locations}": "Emplacements de recherche :\n%{locations}",
   "%{path} — %{free} free of %{total}": "%{path} — %{free} libres sur %{total}",
-  "%{free} free of %{total}": "%{free} libres sur %{total}"
+  "%{free} free of %{total}": "%{free} libres sur %{total}",
+  "Maintained by %{name} on GitHub.": "Maintenu par %{name} sur GitHub.",
+  "Missing on this computer: %{items}": "Absent de cet ordinateur : %{items}",
+  "Update Strata to get version %{version}.": "Mettez à jour Strata pour obtenir la version %{version}.",
+  "Update to %{version}": "Mettre à jour vers %{version}",
+  "Go back to %{version}": "Revenir à %{version}",
+  "Go back to the previous version of %{name}": "Revenir à la version précédente de « %{name} »",
+  "The update asks for new permissions: %{items}. The plugin stays off until you turn it on again.": "La mise à jour demande de nouvelles autorisations : %{items}. Le greffon reste désactivé jusqu’à ce que vous le réactiviez."
 }

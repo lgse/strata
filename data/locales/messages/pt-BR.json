@@ -1236,5 +1236,12 @@
   "%{size} B page": "Página de %{size} B",
   "Search locations:\n%{locations}": "Locais de busca:\n%{locations}",
   "%{path} — %{free} free of %{total}": "%{path} — %{free} livres de %{total}",
-  "%{free} free of %{total}": "%{free} livres de %{total}"
+  "%{free} free of %{total}": "%{free} livres de %{total}",
+  "Maintained by %{name} on GitHub.": "Mantido por %{name} no GitHub.",
+  "Missing on this computer: %{items}": "Ausente neste computador: %{items}",
+  "Update Strata to get version %{version}.": "Atualize o Strata para obter a versão %{version}.",
+  "Update to %{version}": "Atualizar para %{version}",
+  "Go back to %{version}": "Voltar para %{version}",
+  "Go back to the previous version of %{name}": "Voltar para a versão anterior de “%{name}”",
+  "The update asks for new permissions: %{items}. The plugin stays off until you turn it on again.": "A atualização pede novas permissões: %{items}. O plugin fica desativado até você ativá-lo novamente."
 }

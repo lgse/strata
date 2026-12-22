@@ -16,7 +16,7 @@ use super::super::{
         PageCtx, RowSpec, action_surface, first_section_heading, form_button, group_card,
         option_row, row_pad, section_heading, switch_row,
     },
-    fonts, general_more,
+    extras, fonts, general_more,
 };
 use super::fields::{BadgeTone, IconActionSpec, badge_pill, icon_action_button};
 use super::{
@@ -292,6 +292,7 @@ fn plugin_info_button(ctx: PageCtx<'_>, desc: &PluginDescriptor, name: &str, exp
             BadgeTone::Muted,
         ))
         .child(source_badge(look, desc.source))
+        .children(extras::plugin_badges(ctx.app, &desc.manifest.id))
         .child(health_badge(look, &desc.health))
         .children(
             crate::plugins::service(ctx.app)
@@ -327,7 +328,12 @@ fn plugin_drawer(ctx: PageCtx<'_>, desc: &PluginDescriptor, menu_layer: &mut Vec
                 .color(look.kit.c.text_base)
                 .wrap(),
         )
-        .children(plugin_chips_row(look, desc));
+        .children(plugin_chips_row(look, desc))
+        .children(extras::plugin_controls(
+            ctx.app,
+            desc,
+            &PluginText::of(desc).tr(&desc.manifest.name),
+        ));
 
     col()
         .w_full()

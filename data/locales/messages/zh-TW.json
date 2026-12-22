@@ -1236,5 +1236,12 @@
   "%{size} B page": "頁面大小 %{size} B",
   "Search locations:\n%{locations}": "搜尋位置：\n%{locations}",
   "%{path} — %{free} free of %{total}": "%{path} — 可用 %{free}，共 %{total}",
-  "%{free} free of %{total}": "可用 %{free}，共 %{total}"
+  "%{free} free of %{total}": "可用 %{free}，共 %{total}",
+  "Maintained by %{name} on GitHub.": "由 GitHub 使用者 %{name} 維護。",
+  "Missing on this computer: %{items}": "此電腦上缺少：%{items}",
+  "Update Strata to get version %{version}.": "更新 Strata 後才能取得版本 %{version}。",
+  "Update to %{version}": "更新至 %{version}",
+  "Go back to %{version}": "還原至 %{version}",
+  "Go back to the previous version of %{name}": "將“%{name}”還原至上一個版本",
+  "The update asks for new permissions: %{items}. The plugin stays off until you turn it on again.": "此更新要求新的權限：%{items}。在你重新啟用之前，外掛會保持停用。"
 }

@@ -1236,5 +1236,12 @@
   "%{size} B page": "页大小 %{size} B",
   "Search locations:\n%{locations}": "搜索位置：\n%{locations}",
   "%{path} — %{free} free of %{total}": "%{path} — 可用 %{free}，共 %{total}",
-  "%{free} free of %{total}": "可用 %{free}，共 %{total}"
+  "%{free} free of %{total}": "可用 %{free}，共 %{total}",
+  "Maintained by %{name} on GitHub.": "由 GitHub 用户 %{name} 维护。",
+  "Missing on this computer: %{items}": "此电脑上缺少：%{items}",
+  "Update Strata to get version %{version}.": "更新 Strata 后才能获取版本 %{version}。",
+  "Update to %{version}": "更新到 %{version}",
+  "Go back to %{version}": "恢复到 %{version}",
+  "Go back to the previous version of %{name}": "将“%{name}”恢复到上一版本",
+  "The update asks for new permissions: %{items}. The plugin stays off until you turn it on again.": "此更新要求新的权限：%{items}。在你重新启用之前，插件会保持停用。"
 }

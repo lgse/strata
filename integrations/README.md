@@ -10,6 +10,11 @@ removes it on request.
 Providers run with the user's permissions, outside any sandbox. Review every
 contribution as you would a program the user is asked to run.
 
+Integrations that do not need to ship with Strata belong in
+[lgse/strata-extras](https://github.com/lgse/strata-extras), which uses the same
+layout. Users install them from the
+[community list](../docs/plugins/README.md#community-plugins).
+
 ## Layout
 
 ```text

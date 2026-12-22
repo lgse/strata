@@ -51,7 +51,7 @@ pub(super) enum NumericControlKind {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum BadgeTone {
+pub(in crate::settings_dialog) enum BadgeTone {
     Accent,
     Success,
     Warning,
@@ -1097,7 +1097,7 @@ pub(super) fn icon_action_button(look: &Look, spec: IconActionSpec) -> El {
     buttons::on_return(spec.key, btn)
 }
 
-pub(super) fn badge_pill(look: &Look, label: String, tone: BadgeTone) -> El {
+pub(in crate::settings_dialog) fn badge_pill(look: &Look, label: String, tone: BadgeTone) -> El {
     let kit = &look.kit;
     let c = &kit.c;
     let (fill, border, ink) = match tone {

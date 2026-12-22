@@ -1236,5 +1236,12 @@
   "%{size} B page": "Cỡ trang %{size} B",
   "Search locations:\n%{locations}": "Vị trí tìm kiếm:\n%{locations}",
   "%{path} — %{free} free of %{total}": "%{path} — còn trống %{free} / %{total}",
-  "%{free} free of %{total}": "Còn trống %{free} / %{total}"
+  "%{free} free of %{total}": "Còn trống %{free} / %{total}",
+  "Maintained by %{name} on GitHub.": "Do %{name} bảo trì trên GitHub.",
+  "Missing on this computer: %{items}": "Thiếu trên máy tính này: %{items}",
+  "Update Strata to get version %{version}.": "Cập nhật Strata để nhận phiên bản %{version}.",
+  "Update to %{version}": "Cập nhật lên %{version}",
+  "Go back to %{version}": "Quay lại %{version}",
+  "Go back to the previous version of %{name}": "Quay lại phiên bản trước của “%{name}”",
+  "The update asks for new permissions: %{items}. The plugin stays off until you turn it on again.": "Bản cập nhật yêu cầu quyền mới: %{items}. Tiện ích mở rộng sẽ tắt cho đến khi bạn bật lại."
 }

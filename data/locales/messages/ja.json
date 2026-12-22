@@ -1236,5 +1236,12 @@
   "%{size} B page": "ページ %{size} B",
   "Search locations:\n%{locations}": "検索場所:\n%{locations}",
   "%{path} — %{free} free of %{total}": "%{path} — 空き %{free} / %{total}",
-  "%{free} free of %{total}": "空き %{free} / %{total}"
+  "%{free} free of %{total}": "空き %{free} / %{total}",
+  "Maintained by %{name} on GitHub.": "GitHub の %{name} が管理しています。",
+  "Missing on this computer: %{items}": "このコンピューターにないもの: %{items}",
+  "Update Strata to get version %{version}.": "バージョン %{version} を入手するには Strata を更新してください。",
+  "Update to %{version}": "%{version} に更新",
+  "Go back to %{version}": "%{version} に戻す",
+  "Go back to the previous version of %{name}": "「%{name}」を前のバージョンに戻す",
+  "The update asks for new permissions: %{items}. The plugin stays off until you turn it on again.": "この更新は新しい権限を求めています: %{items}。もう一度オンにするまで、プラグインはオフのままです。"
 }

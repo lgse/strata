@@ -38,13 +38,12 @@ struct CardLayout {
 
 pub(super) fn section(app: &App, state: &IntegrationsState, layout: ResponsiveLayout) -> Vec<El> {
     let look = &app.look;
-    let mut items = vec![counted_heading(look, "CATALOG", state.rows.len())];
+    let bundled = || state.rows.iter().filter(|row| row.extra.is_none());
+    let mut items = vec![counted_heading(look, "CATALOG", bundled().count())];
     if let Some(filters) = category_filters(look, state) {
         items.push(filters);
     }
-    let shown: Vec<&CatalogRow> = state
-        .rows
-        .iter()
+    let shown: Vec<&CatalogRow> = bundled()
         .filter(|row| state.category.is_none_or(|cat| row.entry.category == cat))
         .collect();
     if !shown.is_empty() {
@@ -92,11 +91,10 @@ pub(super) fn card_stacks_action(layout: ResponsiveLayout, cols: usize) -> bool 
 }
 
 fn category_filters(look: &Look, state: &IntegrationsState) -> Option<El> {
-    let mut options = vec![(None, state.rows.len())];
+    let bundled = || state.rows.iter().filter(|row| row.extra.is_none());
+    let mut options = vec![(None, bundled().count())];
     for category in Category::ALL {
-        let count = state
-            .rows
-            .iter()
+        let count = bundled()
             .filter(|row| row.entry.category == category)
             .count();
         if count > 0 {
@@ -315,10 +313,14 @@ fn card_trailing(look: &Look, state: &IntegrationsState, row_data: &CatalogRow, 
             },
         );
     }
+    installed_label(look, format!("integration-{}-installed", entry.id))
+}
+
+pub(in crate::settings_dialog) fn installed_label(look: &Look, key: String) -> El {
     let c = &look.kit.c;
     let action_min_h = 28.0_f32.max(typography::line_of(look.kit.ty.ui) + 8.0);
     row()
-        .key(format!("integration-{}-installed", entry.id))
+        .key(key)
         .min_h(action_min_h)
         .gap(6.0)
         .items_center()

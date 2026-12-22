@@ -1236,5 +1236,12 @@
   "%{size} B page": "%{size} B page",
   "Search locations:\n%{locations}": "Search locations:\n%{locations}",
   "%{path} — %{free} free of %{total}": "%{path} — %{free} free of %{total}",
-  "%{free} free of %{total}": "%{free} free of %{total}"
+  "%{free} free of %{total}": "%{free} free of %{total}",
+  "Maintained by %{name} on GitHub.": "Maintained by %{name} on GitHub.",
+  "Missing on this computer: %{items}": "Missing on this computer: %{items}",
+  "Update Strata to get version %{version}.": "Update Strata to get version %{version}.",
+  "Update to %{version}": "Update to %{version}",
+  "Go back to %{version}": "Go back to %{version}",
+  "Go back to the previous version of %{name}": "Go back to the previous version of %{name}",
+  "The update asks for new permissions: %{items}. The plugin stays off until you turn it on again.": "The update asks for new permissions: %{items}. The plugin stays off until you turn it on again."
 }
