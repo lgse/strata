@@ -13,7 +13,7 @@ use strata_fs::services::error_detail;
 use strata_test_support::FileServer;
 
 use super::{
-    BROWSE_KEY, UPDATE_ALL_KEY,
+    BROWSE_KEY, Page, UPDATE_ALL_KEY,
     actions::{cancel_key, confirm_key, install_key, remove_key, restore_key, update_key},
     updates,
 };
@@ -469,6 +469,23 @@ fn close(host: &mut Offscreen) {
     idle(host);
 }
 
+/// Installs the published plugin and integration, and closes Settings.
+fn install_both(host: &mut Offscreen) {
+    open(host, "plugins");
+    press(host, BROWSE_KEY);
+    press(host, &install_key(PLUGIN));
+    wait(host, "plugin", |host| {
+        mounted(host, &format!("settings-plugin-row-{PLUGIN}"))
+    });
+    click(host, "settings-nav-integrations");
+    press(host, &install_key(INTEGRATION));
+    press(host, &confirm_key(INTEGRATION));
+    wait(host, "integration", |host| {
+        mounted(host, &format!("integration-{INTEGRATION}"))
+    });
+    close(host);
+}
+
 fn update_notices(mut host: Offscreen) {
     let mut env = Env::mount(&mut host);
     let release = |version| vec![plugin(version, &[]), integration(version)];
@@ -477,19 +494,7 @@ fn update_notices(mut host: Offscreen) {
     host.wait(std::time::Duration::from_millis(100));
     assert_eq!(env.repository.server.requests(), [""; 0]);
 
-    open(&mut host, "plugins");
-    press(&mut host, BROWSE_KEY);
-    press(&mut host, &install_key(PLUGIN));
-    wait(&mut host, "plugin", |host| {
-        mounted(host, &format!("settings-plugin-row-{PLUGIN}"))
-    });
-    click(&mut host, "settings-nav-integrations");
-    press(&mut host, &install_key(INTEGRATION));
-    press(&mut host, &confirm_key(INTEGRATION));
-    wait(&mut host, "integration", |host| {
-        mounted(host, &format!("integration-{INTEGRATION}"))
-    });
-    close(&mut host);
+    install_both(&mut host);
 
     env.repository.publish(release("1.1.0"));
     check(&mut host);
@@ -524,4 +529,41 @@ fn update_notices(mut host: Offscreen) {
         mounted(host, "settings-nav-integrations-badge")
     });
     assert_eq!(env.read("providers/demo/demo.sh"), "1.0.0");
+}
+
+#[test]
+fn update_all_starts_each_update_once() {
+    hosted(
+        MODULE,
+        "update_all_starts_each_update_once",
+        update_all_twice,
+    );
+}
+
+fn update_all_twice(mut host: Offscreen) {
+    let mut env = Env::mount(&mut host);
+    let release = |version| vec![plugin(version, &[]), integration(version)];
+    env.repository.publish(release("1.0.0"));
+    install_both(&mut host);
+
+    env.repository.publish(release("1.1.0"));
+    check(&mut host);
+    wait(&mut host, "announced", |host| mounted(host, EXTRAS_KEY));
+    click(&mut host, EXTRAS_KEY);
+    click(&mut host, "settings-nav-integrations");
+    wait(&mut host, "offered", |host| mounted(host, UPDATE_ALL_KEY));
+    let asked = env.repository.server.requests().len();
+    host.runtime().update(|app, tx| {
+        updates::update_all(app, Page::Integrations, tx);
+        updates::update_all(app, Page::Integrations, tx);
+    });
+    host.runtime().frame(0.0);
+    assert!(!enabled(&host, UPDATE_ALL_KEY), "nothing is left to start");
+    wait(&mut host, "integration updated", |host| {
+        let changing = &host.app().settings_dialog.integrations.busy;
+        changing.is_empty() && !mounted(host, UPDATE_ALL_KEY)
+    });
+    let files = env.repository.server.requests().len() - asked;
+    assert_eq!(files, 2, "each file is downloaded once");
+    assert_eq!(env.read("providers/demo/demo.sh"), "1.1.0");
 }

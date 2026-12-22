@@ -177,9 +177,26 @@ pub(super) fn any_ready(page: Page) -> bool {
     !ready(page).is_empty()
 }
 
+/// The updates [`update_all`] starts: those nothing is changing yet. A second change of an
+/// entry would download it again and meet the first.
+fn idle(app: &App, page: Page) -> Vec<String> {
+    let dialog = &app.settings_dialog;
+    let changing = |id: &String| match page {
+        Page::Plugins => dialog.extras.busy.contains(id),
+        Page::Integrations => dialog.integrations.busy.contains_key(id),
+    };
+    let mut ready = ready(page);
+    ready.retain(|id| !changing(id));
+    ready
+}
+
+pub(super) fn any_idle(app: &App, page: Page) -> bool {
+    !idle(app, page).is_empty()
+}
+
 /// Installs the updates that need no decision. The others stay listed, each with its question.
 pub(super) fn update_all(app: &mut App, page: Page, tx: &Tx) {
-    for id in ready(page) {
+    for id in idle(app, page) {
         match page {
             Page::Plugins => actions::install_plugin(app, &id, false, tx),
             Page::Integrations => actions::update_integration(app, &id, tx),

@@ -59,7 +59,7 @@ pub(in crate::settings_dialog) fn section(ctx: PageCtx<'_>, page: Page) -> Vec<E
         ),
     };
     let look = &ctx.app.look;
-    let browse = option_row(ctx, row, buttons(look, state, page));
+    let browse = option_row(ctx, row, buttons(ctx.app, page));
     let browsing = browse.is_some();
     let mut rows = vec![browse];
     if page == Page::Plugins {
@@ -101,7 +101,8 @@ fn automatic_row(ctx: PageCtx<'_>) -> Option<El> {
     )
 }
 
-fn buttons(look: &Look, state: &ExtrasState, page: Page) -> El {
+fn buttons(app: &App, page: Page) -> El {
+    let (look, state) = (&app.look, &app.settings_dialog.extras);
     let update_all = updates::any_ready(page).then(|| {
         icon_label_button(
             look,
@@ -110,7 +111,7 @@ fn buttons(look: &Look, state: &ExtrasState, page: Page) -> El {
                 icon: IconName::Downloads,
                 label: tr("Update all"),
                 accessible: tr("Update all"),
-                disabled: false,
+                disabled: !updates::any_idle(app, page),
                 on_press: Rc::new(move |app, tx| updates::update_all(app, page, tx)),
             },
         )
