@@ -73,11 +73,11 @@ and parts apply those events during Rune's `poll` or update turn. `NavigationSta
 about to be cleared for a reload, is still readable when they arrive.
 
 Pointer intent and marquee selection are shared across Columns, Icons, and List through
-`strata-components` (`collection`) and `strata-app` (`pointer`, `clicks`, `dnd`). List file
-drags start only on the icon or rendered filename; unused Name space, row padding, and metadata
-columns remain marquee origins. Columns and Icons treat unselected whitespace and gutters as
-marquee origins while allowing selected rows/cards to initiate drags; Alt-drag forces a marquee
-from an item in any mode. Plain presses on pane background or blank chrome clear the selection,
+`strata-components` (`collection`) and `strata-app` (`pointer`, `clicks`, `dnd`). On an
+unselected item, a file drag starts only on the icon or rendered filename; its whitespace and
+gutters (in List, unused Name space, row padding, and metadata columns) are marquee origins. A
+selected row or card starts a file drag from anywhere on it, so a marquee never starts on a
+selected item; Alt-drag forces a marquee from an item in any mode. Plain presses on pane background or blank chrome clear the selection,
 Ctrl/Shift presses preserve it for union/range selection, and presses on controls, drag handles,
 or scrollbars never start a marquee. Returning a folder drag to that same folder does not
 spring-open it; other destination folders retain hover navigation.

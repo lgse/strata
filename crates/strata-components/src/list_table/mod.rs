@@ -30,7 +30,6 @@ pub use sort::{SortDir, SortIntent, SortShown, next_direction, next_direction_wi
 pub use state::{ListTableState, MenuAt};
 
 use crate::collection::element::{Collection, CollectionState, Roles, RowCx, Slot, viewport_path};
-use crate::collection::pointer::PointerSettings;
 use crate::contract::{EntrySource, Rect};
 use crate::scroll::{BarLook, Target, WheelHandoff, anchor};
 use resolve::{Inputs, Resolved, resolve};
@@ -369,14 +368,8 @@ impl<S: 'static> ListTable<S> {
             viewport_path(base.scope()),
         );
         let edge_shared = shared.clone();
-        let pointer = base
-            .setting::<PointerSettings>()
-            .copied()
-            .unwrap_or_default()
-            .drag_selected_rows(false);
         let mut coll = base
             .roles(Roles::LIST)
-            .settings(pointer)
             .on_scroll(move |p| {
                 feed.set(p);
                 bar.follow(p);

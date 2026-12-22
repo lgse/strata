@@ -1,0 +1,10 @@
+diff --git a/crates/strata-components/src/collection/pointer/machine.rs b/crates/strata-components/src/collection/pointer/machine.rs
+--- a/crates/strata-components/src/collection/pointer/machine.rs
++++ b/crates/strata-components/src/collection/pointer/machine.rs
+@@ -433,5 +433,5 @@ fn primary(
+     g.sole_before = selected && len == 1;
+     // Blank space on a selected entry drags the selection; where entries are not dragged it stays band space.
+-    let on_entry = press.spot != Spot::Gutter || (settings.drags && selected);
++    let on_entry = press.spot != Spot::Gutter;
+     if !settings.multiple {
+         return primary_single(g, (index, on_entry), settings, s);
