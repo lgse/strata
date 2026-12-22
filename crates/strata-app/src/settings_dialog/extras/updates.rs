@@ -5,7 +5,10 @@
 use std::{cell::RefCell, collections::BTreeSet, rc::Rc, sync::Arc};
 
 use rune::Tx;
-use strata_desktop::services::extras::updates::{self as service, Check, Places, Update};
+use strata_desktop::services::extras::{
+    Index,
+    updates::{self as service, Check, Places, Update},
+};
 
 use super::{ExtrasState, Page, actions, refresh_installed};
 use crate::{App, settings_dialog::updates::for_each_window, shell};
@@ -153,9 +156,19 @@ fn finish(check: Check, seen: BTreeSet<String>, plugins: &Rc<crate::plugins::Plu
         plugins.reload_all();
     }
     publish(check.updates, seen);
-    let index = Arc::new(check.index);
+    share(&Arc::new(check.index));
+}
+
+/// Gives every window the list one of them downloaded. Each offers what its own list has, so
+/// one left with an older list would count other updates and install other versions.
+pub(super) fn share(index: &Arc<Index>) {
+    let index = Arc::clone(index);
     for_each_window(move |app| {
-        app.settings_dialog.extras.index = Some(Arc::clone(&index));
+        let held = &mut app.settings_dialog.extras.index;
+        if held.as_ref().is_some_and(|held| Arc::ptr_eq(held, &index)) {
+            return;
+        }
+        *held = Some(Arc::clone(&index));
         if app.settings_dialog.is_open() {
             refresh_installed(app);
         }

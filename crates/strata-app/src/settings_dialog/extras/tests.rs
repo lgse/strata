@@ -19,11 +19,13 @@ use super::{
 };
 use crate::{
     host::offscreen::Offscreen,
+    launch::Initial,
     plugins::{PluginService, TestServiceGuard, install_test_service},
     settings_dialog::{
         PageId, close_settings,
         tests::{click, element_help, has_state, press as press_key},
     },
+    shell,
     sidebar::update_notice::EXTRAS_KEY,
     test_support::{
         PATIENCE, hosted,
@@ -112,6 +114,26 @@ impl Env {
             service,
             _guard: guard,
         }
+    }
+
+    /// Another window on the same repository and folders as `first`.
+    fn window(&self, first: &Offscreen) -> Offscreen {
+        let mut other = Offscreen::new(first.ui(), shell::share_settings(first.app()));
+        other.start(Initial::Plain(None));
+        let shown = Rc::clone(&self.service);
+        other.runtime().update(move |app, _| {
+            app.plugins.swap_service_for_test(shown);
+        });
+        let from = &first.app().settings_dialog;
+        let dialog = &mut other.app_mut().settings_dialog;
+        dialog.extras.source = from.extras.source.clone();
+        dialog.extras.cache = from.extras.cache.clone();
+        let providers = &mut dialog.integrations.source;
+        providers.catalog = Arc::new(Vec::new);
+        providers.root = from.integrations.source.root.clone();
+        providers.reload = Some(Rc::new(|_| {}));
+        idle(&mut other);
+        other
     }
 
     fn file(&self, path: &str) -> PathBuf {
@@ -575,4 +597,41 @@ fn update_all_twice_and_refused(mut host: Offscreen) {
     let files = env.repository.server.requests().len() - asked;
     assert_eq!(files, 2, "each file is downloaded once");
     assert_eq!(env.read("providers/demo/demo.sh"), "1.1.0");
+}
+
+#[test]
+fn a_list_one_window_reloads_is_the_list_of_every_window() {
+    hosted(
+        MODULE,
+        "a_list_one_window_reloads_is_the_list_of_every_window",
+        shared_list,
+    );
+}
+
+fn shared_list(mut host: Offscreen) {
+    let mut env = Env::mount(&mut host);
+    env.repository.publish(vec![plugin("1.0.0", &[])]);
+    open(&mut host, "plugins");
+    press(&mut host, BROWSE_KEY);
+    press(&mut host, &install_key(PLUGIN));
+    wait(&mut host, "installed", |host| {
+        mounted(host, &format!("settings-plugin-row-{PLUGIN}"))
+    });
+    let mut other = env.window(&host);
+    open(&mut other, "plugins");
+    press(&mut other, BROWSE_KEY);
+    wait(&mut other, "listed", |other| {
+        mounted(other, &format!("extras-installed-{PLUGIN}"))
+    });
+
+    env.repository.publish(vec![plugin("1.1.0", &[])]);
+    press(&mut host, BROWSE_KEY);
+    wait(&mut host, "counted", |host| {
+        mounted(host, "settings-nav-plugins-badge")
+    });
+    press(&mut other, UPDATE_ALL_KEY);
+    let script = format!("plugins/{PLUGIN}/init.luau");
+    wait(&mut other, "updated from the other window", |_| {
+        env.read(&script).starts_with("-- 1.1.0")
+    });
 }

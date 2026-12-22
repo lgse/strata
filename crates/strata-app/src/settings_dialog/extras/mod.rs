@@ -224,7 +224,9 @@ fn browse(app: &mut App, tx: &Tx) {
             let state = &mut app.settings_dialog.extras;
             let outcome = match result {
                 Some(Ok(index)) => {
-                    state.index = Some(Arc::new(index));
+                    let index = Arc::new(index);
+                    state.index = Some(Arc::clone(&index));
+                    updates::share(&index);
                     refresh_installed(app);
                     Browse::Open
                 }
