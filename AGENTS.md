@@ -109,10 +109,19 @@ handoff.
   reporters for core dumps.
 - Keep PR descriptions concise: what changed and why, manual verification steps,
   expected result, and linked issue. Do not list checks CI already runs.
-- Agents cannot upload PR media attachments: for user-visible changes, mark the
-  Visual evidence section `pending` (owner upload) and describe the change in
-  words; for non-visual changes, write `N/A`. Never commit screenshots, logs,
-  capture scripts, or PR-specific reports to the repo.
+- **Always attach screenshots or a video of a user-visible change yourself.**
+  Never leave Visual evidence `pending` or ask the owner to capture or upload it.
+  - Capture the real app with `./scripts/qa-drive.sh screenshot`, before and
+    after where that helps; use a short video when the change is about motion.
+    Use made-up data, and look at each capture to check that it shows the change.
+  - Reference the files in the Visual evidence section, as in
+    `![What it shows](./after.png)`, and upload them with
+    `gh pr create`/`gh pr edit --body-file <file> --attach ./after.png`. `gh`
+    replaces the reference with the uploaded file's link. Update `gh` if it has
+    no `--attach`.
+  - Capture again when a later commit changes what they show.
+  - Write `N/A` only when nothing visible changes. Never commit screenshots, logs,
+    capture scripts, or PR-specific reports to the repo.
 
 ## Architecture and Rune workspace
 
