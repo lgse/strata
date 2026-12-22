@@ -110,6 +110,7 @@ fn check_integration(directory: &Path) -> Vec<String> {
     };
     integration_catalog::read_directory(&named)
         .err()
+        .map(|problem| problem.trim_end().to_owned())
         .into_iter()
         .collect()
 }

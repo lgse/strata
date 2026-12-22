@@ -4,7 +4,6 @@ use std::{ffi::OsString, path::PathBuf};
 
 use super::{Invocation, Kind, check, parse, report};
 
-/// What `parse` returns: `None` when the launch is not a check.
 type Parsed = Option<Result<Invocation, String>>;
 
 fn arguments(list: &[&str]) -> Vec<OsString> {
@@ -81,6 +80,18 @@ fn bundled_entries_pass_and_kinds_are_not_mixed_up() {
         check(Kind::Integration, &integration.join("tests/..")),
         Vec::<String>::new()
     );
+}
+
+#[test]
+fn integration_problem_of_several_lines_has_no_trailing_whitespace() {
+    let root = tempfile::tempdir().expect("temporary directory");
+    let entry = root.path().join("example");
+    std::fs::create_dir(&entry).expect("create entry");
+    std::fs::write(entry.join("catalog.toml"), "id =").expect("write catalog");
+    let problems = check(Kind::Integration, &entry);
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert!(problems[0].contains('\n'), "{problems:?}");
+    assert_eq!(problems[0], problems[0].trim_end());
 }
 
 #[test]
