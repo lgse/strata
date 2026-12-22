@@ -173,7 +173,7 @@ Configuration for `"annotations"` plugins (`api_version >= 2`). Although manifes
 | Field | Type | Default | Validation & Semantics |
 | --- | --- | --- | --- |
 | `id` | `string` | *(required)* | `1..=32` ASCII chars matching `[a-z0-9_-]`, unique within the plugin. Exposed in List view as `plugin:<plugin_id>:<col_id>`. |
-| `title` | `string` | *(required)* | Non-empty trimmed display title, `<= 48` bytes. Translated via `tr()` for bundled plugins. |
+| `title` | `string` | *(required)* | Non-empty trimmed display title, `<= 48` bytes. Translated from the plugin's [`locales/`](#translation-files), and for bundled plugins from Strata's catalogs. |
 | `width` | `integer` (`i32`) | `120` | Preferred width in points (`48..=600`). |
 | `min_width` | `integer` (`i32`) | `48` | Minimum width in points (`48..=width`). |
 | `align` | `"start" \| "center" \| "end"` | `"start"` | Horizontal cell alignment. |
@@ -207,7 +207,7 @@ Required whenever `"sidebar"` is declared in `kinds` (and rejected otherwise). R
 | Field | Type | Default | Validation & Semantics |
 | --- | --- | --- | --- |
 | `id` | `string` | *(required)* | `1..=32` ASCII chars matching `[a-z0-9_-]` (forbids `/` and `:`), unique within the plugin. |
-| `title` | `string` | *(required)* | Non-empty after trim, `<= 48` bytes, no control characters. Translated via `tr()` for bundled plugins. |
+| `title` | `string` | *(required)* | Non-empty after trim, `<= 48` bytes, no control characters. Translated from the plugin's [`locales/`](#translation-files), and for bundled plugins from Strata's catalogs. |
 | `default_collapsed` | `boolean` | `false` | Initial collapse state when no override is stored in `plugins.toml`. |
 | `hide_when_empty` | `boolean` | `true` | Hides the section **only** when its visible `items` are empty **and** `error_text` is `nil`. |
 | `claim_mounted_shares` | `boolean` | `false` | When `true`, mounted network shares matching an item's `uri` or `match_uris` in this section are deduplicated out of the built-in **DEVICES** section while listed here (local/removable drives are never affected; shares reappear automatically in **DEVICES** if the item leaves the section or the plugin is disabled). |
@@ -223,7 +223,7 @@ Required whenever `"unix_http"` is declared in `capabilities` (and rejected othe
 
 ### `[[settings_schema]]` & `plugins.toml` storage
 
-Each `[[settings_schema]]` entry defines a setting control rendered in **Settings → Plugins** and indexed by **Search settings**. For bundled plugins, `label`, `description`, `section`, `placeholder`, a numeric `unit`, and enum option `label`/`description` are localized via `tr()`; user plugin strings render verbatim.
+Each `[[settings_schema]]` entry defines a setting control rendered in **Settings → Plugins** and indexed by **Search settings**. `label`, `description`, `section`, `placeholder`, a numeric `unit`, and enum option `label`/`description` are translated from the plugin's [`locales/`](#translation-files), and for bundled plugins from Strata's catalogs.
 
 #### Common field attributes
 
