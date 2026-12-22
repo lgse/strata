@@ -8,7 +8,8 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fs, io,
+    fs,
+    io::{self, Read as _},
     os::unix::fs::PermissionsExt as _,
     path::{Path, PathBuf},
 };
@@ -79,13 +80,19 @@ impl Record {
 
     fn matches(&self, plugin: &Path) -> io::Result<bool> {
         let mut found = BTreeSet::new();
-        list_files(plugin, "", 0, &mut found)?;
+        if !list_files(plugin, "", 0, &mut found)? {
+            return Ok(false);
+        }
         found.remove(RECORD_FILE);
         if !found.iter().eq(self.files.keys()) {
             return Ok(false);
         }
         for (path, hash) in &self.files {
-            if hex_digest(&fs::read(plugin.join(path))?) != *hash {
+            let mut bytes = Vec::new();
+            fs::File::open(plugin.join(path))?
+                .take(super::download::MAX_FILE_BYTES + 1)
+                .read_to_end(&mut bytes)?;
+            if hex_digest(&bytes) != *hash {
                 return Ok(false);
             }
         }
@@ -291,26 +298,33 @@ fn is_real(path: &Path, kind: impl Fn(&fs::Metadata) -> bool) -> bool {
     fs::symlink_metadata(path).is_ok_and(|metadata| kind(&metadata))
 }
 
-/// Adds the path of everything below `directory` that is not itself a directory.
+/// Adds the path of every file below `directory`. `false` if it holds what Strata never
+/// installs: a link or special file, which could lead out of the plugin or never end when read,
+/// or a tree deeper or larger than an entry may be.
 fn list_files(
     directory: &Path,
     prefix: &str,
     depth: usize,
     found: &mut BTreeSet<String>,
-) -> io::Result<()> {
+) -> io::Result<bool> {
     if depth > super::index::MAX_DEPTH {
-        return Err(io::ErrorKind::InvalidInput.into());
+        return Ok(false);
     }
     for entry in fs::read_dir(directory)? {
         let entry = entry?;
         let path = format!("{prefix}{}", entry.file_name().to_string_lossy());
-        if entry.file_type()?.is_dir() {
-            list_files(&entry.path(), &format!("{path}/"), depth + 1, found)?;
+        let kind = entry.file_type()?;
+        let installable = if kind.is_dir() {
+            list_files(&entry.path(), &format!("{path}/"), depth + 1, found)?
         } else {
-            found.insert(path);
+            kind.is_file() && found.insert(path)
+        };
+        // One more than an entry's files: the record.
+        if !installable || found.len() > super::index::MAX_FILES + 1 {
+            return Ok(false);
         }
     }
-    Ok(())
+    Ok(true)
 }
 
 #[cfg(test)]

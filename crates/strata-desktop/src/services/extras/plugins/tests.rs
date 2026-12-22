@@ -117,11 +117,16 @@ fn an_update_keeps_the_version_it_replaces_and_can_be_undone() {
 #[test]
 fn a_changed_added_or_removed_file_is_noticed() {
     type Change = fn(&Path);
-    let changes: [Change; 4] = [
+    let changes: [Change; 5] = [
         |plugin| fs::write(plugin.join("main.luau"), "-- mine").expect("write"),
         |plugin| fs::write(plugin.join("src/new.luau"), "").expect("write"),
         |plugin| fs::remove_file(plugin.join("src/count.luau")).expect("remove"),
         |plugin| symlink("main.luau", plugin.join("link.luau")).expect("link"),
+        |plugin| {
+            let same = plugin.with_file_name("same.luau");
+            fs::rename(plugin.join("main.luau"), &same).expect("move");
+            symlink(same, plugin.join("main.luau")).expect("link");
+        },
     ];
     for change in changes {
         let fixture = Fixture::new();
