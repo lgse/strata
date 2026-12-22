@@ -1957,5 +1957,11 @@
   "%{location} — Disconnected": "%{location} — Đã ngắt kết nối",
   "Disconnected. This location is no longer mounted.": "Đã ngắt kết nối. Vị trí này không còn được gắn kết.",
   "Type to search this remote location": "Nhập để tìm kiếm ở vị trí từ xa",
-  "the remote location could not be searched — check the connection and your sign-in, then reopen the search": "không thể tìm kiếm ở vị trí từ xa — kiểm tra kết nối và đăng nhập của bạn, rồi mở lại tìm kiếm"
+  "the remote location could not be searched — check the connection and your sign-in, then reopen the search": "không thể tìm kiếm ở vị trí từ xa — kiểm tra kết nối và đăng nhập của bạn, rồi mở lại tìm kiếm",
+  "Root": "Gốc",
+  "Show system drives": "Hiển thị ổ đĩa hệ thống",
+  "Show internal drives such as Root under Devices.": "Hiển thị các ổ đĩa trong như Gốc trong mục Thiết bị.",
+  "settings_keywords.sidebar-system-mounts": "thanh bên thiết bị gốc root hệ thống ổ đĩa trong gắn kết phân vùng lưu trữ dung lượng",
+  "Hide from sidebar": "Ẩn khỏi thanh bên",
+  "Choose which system drives appear under Devices.": "Chọn các ổ đĩa hệ thống hiển thị trong mục Thiết bị."
 }

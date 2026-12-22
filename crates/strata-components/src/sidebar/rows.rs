@@ -8,7 +8,8 @@ use strata_kit::slots::sidebar as slot;
 
 use super::across::PinSpans;
 use super::data::{
-    CustomBadge, CustomItem, Device, ItemId, LockState, PlaceKind, RowIcon, SidebarLabels,
+    CustomBadge, CustomItem, Device, DeviceUsage, ItemId, LockState, PlaceKind, RowIcon,
+    SidebarLabels,
 };
 use super::drag::{self, Block, Landing, RowDrag};
 use super::intent::{DropSite, SidebarIntent, Via};
@@ -44,6 +45,9 @@ pub(crate) fn action_icon_size(look: &Look) -> f32 {
 /// Opacity applied to a disabled (pending-release) row's icon and label, matching `rune-kit`
 /// controls while keeping the trailing status spinner at full contrast.
 const DISABLED_CONTENT_OPACITY: f32 = 0.5;
+const USAGE_BAR_HEIGHT: f32 = 3.0;
+const USAGE_WARNING_THRESHOLD: f32 = 0.80;
+const USAGE_DANGER_THRESHOLD: f32 = 0.95;
 
 fn icon_cutout(look: &Look, selected: bool, lifted: bool) -> rune::Color {
     let c = &look.kit.c;
@@ -83,23 +87,26 @@ fn icon_slot(look: &Look, icon_el: El, dimmed: bool, error_cutout: Option<rune::
     }
 }
 
-fn row_shell(look: &Look, leading: El, selected: bool, interactive: bool) -> El {
-    let mut r = row()
+fn interactive_shell(look: &Look, el: El, selected: bool, interactive: bool) -> El {
+    let el = el
         .w_full()
-        .h(slot::row_height(look))
-        .center_y()
         .radius(look.kit.radius.md)
-        .motion(look.kit.motion.control)
-        .child(leading);
+        .motion(look.kit.motion.control);
     if interactive {
-        r = look.kit.interactive(
-            r.hover_group()
+        look.kit.interactive(
+            el.hover_group()
                 .hover_motion(rune::Anim::INSTANT, rune::Anim::INSTANT)
                 .focusable(true)
                 .focus_selected(selected),
-        );
+        )
+    } else {
+        el
     }
-    r
+}
+
+fn row_shell(look: &Look, leading: El, selected: bool, interactive: bool) -> El {
+    let r = row().h(slot::row_height(look)).center_y().child(leading);
+    interactive_shell(look, r, selected, interactive)
 }
 
 /// A rail row: the icon alone, where the full row has it, so a step moves no icon.
@@ -124,7 +131,7 @@ struct FullRow<'a> {
     trailing: Option<El>,
 }
 
-fn full_row(look: &Look, spec: FullRow<'_>) -> El {
+fn full_row_line(look: &Look, spec: FullRow<'_>) -> El {
     let mut label = text(spec.label)
         .key("label")
         .font(look.kit.ty.ui_compact)
@@ -136,19 +143,81 @@ fn full_row(look: &Look, spec: FullRow<'_>) -> El {
     if spec.dimmed {
         label = label.layer_opacity(DISABLED_CONTENT_OPACITY);
     }
-    let mut r = row_shell(
-        look,
-        icon_slot(look, spec.icon, spec.dimmed, spec.error_cutout),
-        spec.selected,
-        !spec.dimmed,
-    )
-    .pr(look.space.md)
-    .gap(look.space.md)
-    .child(label);
+    let mut r = row()
+        .w_full()
+        .h(slot::row_height(look))
+        .center_y()
+        .pr(look.space.md)
+        .gap(look.space.md)
+        .child(icon_slot(look, spec.icon, spec.dimmed, spec.error_cutout))
+        .child(label);
     if let Some(t) = spec.trailing {
         r = r.child(t);
     }
     r
+}
+
+fn full_row(look: &Look, spec: FullRow<'_>) -> El {
+    let selected = spec.selected;
+    let interactive = !spec.dimmed;
+    interactive_shell(look, full_row_line(look, spec), selected, interactive)
+}
+
+/// Device rows always use a `col()` container with a keyed `"line"` child so asynchronously
+/// attaching or removing the usage bar never changes the outer element kind or shifts the path
+/// of focusable inline action buttons.
+fn device_full_row(
+    look: &Look,
+    spec: FullRow<'_>,
+    key_prefix: &str,
+    usage: Option<DeviceUsage>,
+) -> El {
+    let selected = spec.selected;
+    let interactive = !spec.dimmed;
+    let mut stack = col().child(full_row_line(look, spec).key("line"));
+    if let Some(usage) = usage {
+        stack = stack.child(device_usage_bar(look, key_prefix, usage));
+    }
+    interactive_shell(look, stack, selected, interactive)
+}
+
+fn usage_fill_color(look: &Look, fraction: f32) -> rune::Color {
+    if fraction >= USAGE_DANGER_THRESHOLD {
+        look.kit.c.danger.fg
+    } else if fraction >= USAGE_WARNING_THRESHOLD {
+        look.kit.c.warning.fg
+    } else {
+        look.kit.c.border_active
+    }
+}
+
+fn device_usage_bar(look: &Look, key_prefix: &str, usage: DeviceUsage) -> El {
+    let fraction = usage.fraction();
+    let radius = look.round(USAGE_BAR_HEIGHT / 2.0);
+    let left = ((slot::icon_box(look) - slot::icon_glyph(look)) / 2.0).max(0.0);
+    let track = row()
+        .key(format!("{key_prefix}-usage-bar"))
+        .w_full()
+        .h(USAGE_BAR_HEIGHT)
+        .radius(radius)
+        .fill(look.kit.alpha(look.kit.c.text_base, 0.14))
+        .clip_rounded(radius)
+        .a11y_hidden()
+        .child(
+            el().key(format!("{key_prefix}-usage-fill"))
+                .h_full()
+                .w_frac(fraction)
+                .radius(radius)
+                .fill(usage_fill_color(look, fraction)),
+        );
+    row()
+        .key(format!("{key_prefix}-usage"))
+        .w_full()
+        .pl(left)
+        .pr(look.space.md)
+        .pb(look.space.xs)
+        .a11y_hidden()
+        .child(track)
 }
 
 /// The busy spinner shown while a device release is running (trailing in full mode, or in
@@ -800,16 +869,19 @@ pub(crate) fn device_row<S: 'static>(
     } else {
         let trailing =
             (d.lock.is_some() || d.release.is_some()).then(|| device_actions(ctx, d, nav));
-        full_row(
+        let row_spec = FullRow {
+            icon,
+            label: d.label.as_str(),
+            selected: focus_selected,
+            dimmed: false,
+            error_cutout: None,
+            trailing,
+        };
+        device_full_row(
             look,
-            FullRow {
-                icon,
-                label: d.label.as_str(),
-                selected: focus_selected,
-                dimmed: false,
-                error_cutout: None,
-                trailing,
-            },
+            row_spec,
+            &item.key(ctx.key),
+            d.usage.filter(|_| d.mounted),
         )
     };
     let first_action = first_device_action_key(ctx, d, &item);

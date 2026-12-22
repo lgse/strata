@@ -44,6 +44,7 @@ mod trash;
 pub(crate) mod update_notice;
 mod width;
 
+pub(crate) use devices::SystemMountEntry;
 pub(crate) use devices::unlock_argument;
 pub(crate) use drops::spring_open;
 pub(crate) use keys::restore_focus;
@@ -203,6 +204,12 @@ impl Part for Sidebar {
             if trash::changes_contents(event) {
                 heard.then(|app: &mut App, _: &mut Tx| trash::refresh(app));
             }
+            if changes_drive_usage(event) {
+                heard.then(|_: &mut App, _: &mut Tx| {
+                    devices::recheck_usage();
+                    false
+                });
+            }
         }))
     }
 
@@ -221,8 +228,8 @@ impl Part for Sidebar {
             return;
         }
         sync_preferences(app, tx);
-        relist(app, Some(tx));
         devices::refresh_if_stale(app, Some(tx));
+        relist(app, Some(tx));
         let _ = sync_plugin_sections(app, Some(tx));
     }
 
@@ -290,6 +297,7 @@ pub(crate) fn sync_preferences(app: &mut App, tx: &mut Tx) {
         saved.sidebar_devices_collapsed,
     );
     let custom_collapsed = sections::collapsed(saved);
+    let system_mounts_changed = !app.sidebar.devices.system_mounts.follows(saved);
     let sync_width = !app.browser.is_chooser_mode() && app.sidebar.state.width.chosen() != step;
     let state = &mut app.sidebar.state;
     if sync_width {
@@ -302,7 +310,21 @@ pub(crate) fn sync_preferences(app: &mut App, tx: &mut Tx) {
         leave_hidden_sidebar(app, tx);
     }
     menu::places_changed(app, Some(tx));
-    devices::redress(app, Some(tx));
+    if system_mounts_changed {
+        devices::refresh(app, Some(tx));
+    } else {
+        devices::redress(app, Some(tx));
+    }
+}
+
+pub(crate) fn refresh_devices(app: &mut App, tx: Option<&mut Tx>) {
+    if app.sidebar.started {
+        devices::refresh(app, tx);
+    }
+}
+
+pub(crate) fn available_system_mounts(app: &App) -> &[SystemMountEntry] {
+    app.sidebar.devices.system_mounts.available()
 }
 
 pub(crate) fn sync_plugin_sections(app: &mut App, mut tx: Option<&mut Tx>) -> bool {
@@ -333,6 +355,14 @@ pub(crate) fn redress_devices(app: &mut App) {
 pub(crate) fn relist_if_started(app: &mut App) {
     if app.sidebar.started {
         relist(app, None);
+    }
+}
+
+fn changes_drive_usage(event: &BrowserEvent) -> bool {
+    match event {
+        BrowserEvent::TransferFinished { .. } => true,
+        BrowserEvent::BackgroundOperation { event, .. } => changes_drive_usage(event),
+        _ => false,
     }
 }
 
@@ -686,6 +716,10 @@ impl Sidebar {
 
     pub(crate) fn keycaps_shown(&self) -> bool {
         self.state.keycaps
+    }
+
+    pub(crate) fn system_drives_listed_with(&self) -> (bool, &[String]) {
+        self.devices.system_mounts.listed_with()
     }
 
     /// The sections the user made, as listed: each one's name and whether it is folded.

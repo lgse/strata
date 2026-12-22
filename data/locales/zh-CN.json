@@ -1957,5 +1957,11 @@
   "%{location} — Disconnected": "%{location}（已断开连接）",
   "Disconnected. This location is no longer mounted.": "已断开连接。该位置已不再挂载。",
   "Type to search this remote location": "输入以搜索此远程位置",
-  "the remote location could not be searched — check the connection and your sign-in, then reopen the search": "无法搜索远程位置，请检查连接和登录状态，然后重新打开搜索"
+  "the remote location could not be searched — check the connection and your sign-in, then reopen the search": "无法搜索远程位置，请检查连接和登录状态，然后重新打开搜索",
+  "Root": "根目录",
+  "Show system drives": "显示系统驱动器",
+  "Show internal drives such as Root under Devices.": "在“设备”下显示根目录等内置驱动器。",
+  "settings_keywords.sidebar-system-mounts": "侧边栏 设备 根目录 系统 内置 驱动器 挂载 磁盘 分区 存储 空间",
+  "Hide from sidebar": "从侧边栏隐藏",
+  "Choose which system drives appear under Devices.": "选择在“设备”下显示哪些系统驱动器。"
 }

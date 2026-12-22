@@ -1234,5 +1234,7 @@
   "%{name} (view)": "%{name} (vue)",
   "Rows %{first}–%{last}": "Lignes %{first}–%{last}",
   "%{size} B page": "Page de %{size} B",
-  "Search locations:\n%{locations}": "Emplacements de recherche :\n%{locations}"
+  "Search locations:\n%{locations}": "Emplacements de recherche :\n%{locations}",
+  "%{path} — %{free} free of %{total}": "%{path} — %{free} libres sur %{total}",
+  "%{free} free of %{total}": "%{free} libres sur %{total}"
 }

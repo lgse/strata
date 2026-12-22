@@ -5,7 +5,10 @@ mod tests;
 
 use std::{
     os::fd::OwnedFd,
-    sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError},
+    sync::{
+        Arc, Mutex, MutexGuard, OnceLock, PoisonError,
+        atomic::{AtomicU64, Ordering},
+    },
     time::Duration,
 };
 
@@ -223,6 +226,52 @@ impl Source for Mountinfo {
 }
 
 static WATCHER: OnceLock<Option<Arc<Watcher>>> = OnceLock::new();
+static NEXT_SUBSCRIBER: AtomicU64 = AtomicU64::new(1);
+type SubscriberCallback = Arc<dyn Fn() + Send + Sync>;
+static SUBSCRIBERS: OnceLock<Mutex<Vec<(u64, SubscriberCallback)>>> = OnceLock::new();
+
+fn subscribers() -> &'static Mutex<Vec<(u64, SubscriberCallback)>> {
+    SUBSCRIBERS.get_or_init(|| Mutex::new(Vec::new()))
+}
+
+fn on_mount_table_changed() {
+    forget_mount_capabilities();
+    let callbacks: Vec<SubscriberCallback> = subscribers()
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .iter()
+        .map(|(_, callback)| Arc::clone(callback))
+        .collect();
+    for callback in callbacks {
+        if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| callback())).is_err() {
+            tracing::warn!("mount_watch subscriber panicked");
+        }
+    }
+}
+
+pub struct Subscription {
+    id: u64,
+}
+
+impl Drop for Subscription {
+    fn drop(&mut self) {
+        subscribers()
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .retain(|(id, _)| *id != self.id);
+    }
+}
+
+/// `callback` runs on the mount-watcher thread after each change of the mount table.
+pub fn subscribe(callback: impl Fn() + Send + Sync + 'static) -> Subscription {
+    start();
+    let id = NEXT_SUBSCRIBER.fetch_add(1, Ordering::Relaxed);
+    subscribers()
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .push((id, Arc::new(callback)));
+    Subscription { id }
+}
 
 fn watcher() -> Option<&'static Watcher> {
     WATCHER
@@ -230,7 +279,7 @@ fn watcher() -> Option<&'static Watcher> {
             #[cfg(not(any(test, feature = "test-support")))]
             crate::util::ui_thread::assert_off();
             match Mountinfo::open() {
-                Ok(source) => Some(Watcher::start(source, forget_mount_capabilities)),
+                Ok(source) => Some(Watcher::start(source, on_mount_table_changed)),
                 Err(error) => {
                     tracing::warn!(%error, "could not watch the mount table");
                     None
