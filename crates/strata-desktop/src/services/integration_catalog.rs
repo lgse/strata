@@ -579,7 +579,7 @@ pub enum Status {
 #[derive(Clone, Deserialize, Serialize)]
 pub(super) struct Record {
     version: u32,
-    catalog: String,
+    pub(super) catalog: String,
     pub(super) files: BTreeMap<String, String>,
     #[serde(flatten)]
     pub(super) origin: Option<ExtraOrigin>,
@@ -596,7 +596,7 @@ pub(super) struct ExtraOrigin {
 }
 
 impl Record {
-    fn modified(&self, directory: &Path) -> bool {
+    pub(super) fn modified(&self, directory: &Path) -> bool {
         self.files.iter().any(|(name, digest)| {
             read_regular(&directory.join(name))
                 .ok()

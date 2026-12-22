@@ -11,12 +11,19 @@ use crate::services::{
 const COMMIT: &str = "0123456789012345678901234567890123456789";
 
 fn release(script: &str) -> Entry {
-    let manifest = "schema_version = 1\nid = \"demo\"\nname = \"Demo\"\ndescription = \"A demo.\"\n\
-                    category = \"other\"\nmaintainer = \"ada-l\"\nruntime = \"sh\"\nentry = \"demo.sh\"\n";
+    release_with(script, "sh", None)
+}
+
+fn release_with(script: &str, runtime: &str, added: Option<&str>) -> Entry {
+    let manifest = format!(
+        "schema_version = 1\nid = \"demo\"\nname = \"Demo\"\ndescription = \"A demo.\"\n\
+         category = \"other\"\nmaintainer = \"ada-l\"\nruntime = \"{runtime}\"\nentry = \"demo.sh\"\n"
+    );
     let mut files = BTreeMap::from([
-        ("catalog.toml".to_owned(), manifest.as_bytes().to_vec()),
+        ("catalog.toml".to_owned(), manifest.into_bytes()),
         ("demo.sh".to_owned(), script.as_bytes().to_vec()),
     ]);
+    files.extend(added.map(|name| (name.to_owned(), Vec::new())));
     if script == "one" {
         files.insert(
             "locales/fr.json".to_owned(),
@@ -99,6 +106,44 @@ fn removing_deletes_the_version_kept_for_it_too() {
 }
 
 #[test]
+fn an_update_that_is_refused_changes_neither_version() {
+    for edited in [false, true] {
+        let (_home, root) = fixture();
+        install(&root, &release("one"), COMMIT).expect("installed");
+        install(&root, &release("two"), COMMIT).expect("updated");
+        if edited {
+            fs::write(root.join("demo/demo.sh"), "mine").expect("write");
+        }
+        let unusable = release_with("three", "strata-test-no-such-runtime", None);
+        assert!(install(&root, &unusable, COMMIT).is_err());
+        restore_previous(&root, "demo").expect("restored");
+        assert_eq!(
+            installed(&root)[0].entry,
+            release("one"),
+            "edited: {edited}"
+        );
+    }
+}
+
+#[test]
+fn an_update_that_fails_half_way_can_be_undone_even_after_it_failed_again() {
+    let (_home, root) = fixture();
+    install(&root, &release("one"), COMMIT).expect("installed");
+    let in_the_way = root.join("demo/later.sh");
+    fs::create_dir(&in_the_way).expect("directory");
+    let update = release_with("two", "sh", Some("later.sh"));
+    for _attempt in 0..2 {
+        assert!(install(&root, &update, COMMIT).is_err());
+        let half = installed(&root).remove(0);
+        assert!(half.modified && half.has_previous);
+    }
+    restore_previous(&root, "demo").expect("restored");
+    let restored = installed(&root).remove(0);
+    assert_eq!(restored.entry, release("one"));
+    assert!(!restored.modified);
+}
+
+#[test]
 fn a_file_replaced_by_a_link_is_not_read() {
     let (home, root) = fixture();
     install(&root, &release("one"), COMMIT).expect("installed");
@@ -113,4 +158,18 @@ fn a_file_replaced_by_a_link_is_not_read() {
         }
     );
     assert!(installed(&root).is_empty());
+}
+
+#[test]
+fn a_name_in_a_damaged_record_is_not_followed_out_of_the_kept_version() {
+    let (home, root) = fixture();
+    install(&root, &release("one"), COMMIT).expect("installed");
+    fs::write(root.join("outside"), "x").expect("write");
+    let path = root.join("demo").join(integration_catalog::RECORD_FILE);
+    let mut record: serde_json::Value =
+        serde_json::from_slice(&fs::read(&path).expect("record")).expect("json");
+    record["files"]["../outside"] = hex_digest(b"x").into();
+    fs::write(&path, record.to_string()).expect("write");
+    install(&root, &release("two"), COMMIT).expect("updated");
+    assert!(!home.path().join("providers-previous/outside").exists());
 }
