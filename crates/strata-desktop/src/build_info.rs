@@ -65,10 +65,10 @@ pub fn installed_version() -> Version {
         })
 }
 
-/// The release this build was stamped with; `None` for a source build, whose Cargo version is a
-/// placeholder.
+/// `None` for a build that was not given `STRATA_RELEASE_TAG`: its Cargo version is that of the
+/// last stable release, whatever the checkout has gained since.
 pub fn release_version() -> Option<Version> {
-    (RELEASE_TAG != concat!("v", env!("STRATA_APP_VERSION"))).then(installed_version)
+    cfg!(strata_release_stamped).then(installed_version)
 }
 
 pub fn displayed_version() -> String {

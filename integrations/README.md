@@ -90,8 +90,8 @@ and for catalogs outside this repository to compare.
 `version`, `min_strata` and the version Strata compares it with are
 `MAJOR.MINOR.PATCH`, optionally followed by `-alpha.N`, `-beta.N` or `-rc.N`.
 Name the prerelease in `min_strata` when the entry already works with it:
-`1.6.0-beta.1` is older than `1.6.0`. A build from source has no release version
-and satisfies any `min_strata`.
+`1.6.0-beta.1` is older than `1.6.0`. A build from source that was not given
+`STRATA_RELEASE_TAG` has no release version and satisfies any `min_strata`.
 
 Strata lists an entry that needs a newer `protocol` or `min_strata` but does not
 install it, and offers no update to it when an older copy is installed.

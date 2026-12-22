@@ -40,11 +40,17 @@ fn main() {
     println!("cargo::rerun-if-env-changed=STRATA_RELEASE_TAG");
     println!("cargo::rerun-if-env-changed=STRATA_BUILD_KIND");
 
-    let release_tag = env::var("STRATA_RELEASE_TAG")
+    println!("cargo::rustc-check-cfg=cfg(strata_release_stamped)");
+    let stamped_tag = env::var("STRATA_RELEASE_TAG")
         .ok()
         .and_then(|value| value.lines().next().map(str::trim).map(str::to_owned))
-        .filter(|value| !value.is_empty())
-        .unwrap_or_else(|| format!("v{version}"));
+        .filter(|value| !value.is_empty());
+    // A stable release and a later build of the same checkout share the Cargo version, so only
+    // the tag a release is built with tells them apart.
+    if stamped_tag.is_some() {
+        println!("cargo::rustc-cfg=strata_release_stamped");
+    }
+    let release_tag = stamped_tag.unwrap_or_else(|| format!("v{version}"));
     println!("cargo::rustc-env=STRATA_RELEASE_TAG={release_tag}");
 
     let build_kind = env::var("STRATA_BUILD_KIND")
