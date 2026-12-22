@@ -127,7 +127,7 @@ fn entry_row(ctx: PageCtx<'_>, entry: &Entry) -> El {
     let action = if added {
         installed_label(look, format!("extras-installed-{}", entry.id))
     } else {
-        install_button(look, state, entry)
+        install_button(ctx.app, entry)
     };
     let copy = entry_copy(ctx, entry, added);
     let heading = if ctx.layout.narrow_controls {
@@ -206,6 +206,13 @@ fn entry_copy(ctx: PageCtx<'_>, entry: &Entry, added: bool) -> El {
     if let Some(message) = state.messages.get(&entry.id) {
         notes.push((message.clone(), true));
     }
+    // Until it is installed it has no row on the page to say why it was not.
+    let page = &ctx.app.settings_dialog.integrations;
+    if let (Kind::Integration(_), false, Some(message)) =
+        (&entry.kind, added, page.row_messages.get(&entry.id))
+    {
+        notes.push((message.clone(), true));
+    }
     let description = match (entry.shown_description(), maintainer) {
         ("", maintainer) => maintainer.unwrap_or_default(),
         (description, None) => description.to_owned(),
@@ -236,21 +243,28 @@ fn awaits_switch(app: &App, entry: &Entry) -> bool {
             .any(|desc| desc.manifest.id == entry.id && !desc.enabled)
 }
 
-fn install_button(look: &Look, state: &ExtrasState, entry: &Entry) -> El {
+fn install_button(app: &App, entry: &Entry) -> El {
+    let state = &app.settings_dialog.extras;
     let id = entry.id.clone();
     let plugin = matches!(entry.kind, Kind::Plugin(_));
     let reviewing = state
         .review
         .as_ref()
         .is_some_and(|review| review.entry.id == entry.id);
+    let installing = !plugin
+        && app
+            .settings_dialog
+            .integrations
+            .busy
+            .contains_key(&entry.id);
     icon_label_button(
-        look,
+        &app.look,
         IconLabelButton {
             key: install_key(&entry.id),
             icon: IconName::Downloads,
             label: tr("Install"),
             accessible: rust_i18n::t!("Install %{name}", name = entry.shown_name()).into_owned(),
-            disabled: !entry.supported || reviewing || state.busy.contains(&entry.id),
+            disabled: !entry.supported || reviewing || installing || state.busy.contains(&entry.id),
             on_press: Rc::new(move |app, tx| {
                 if plugin {
                     install_plugin(app, &id, false, tx);

@@ -231,11 +231,13 @@ pub(super) fn review_integration(app: &mut App, id: &str, tx: &Tx) {
     let Some(download) = download_of(app, id) else {
         return;
     };
-    let check = Arc::clone(&app.settings_dialog.integrations.source.check);
+    let page = &mut app.settings_dialog.integrations;
+    let check = Arc::clone(&page.source.check);
     let state = &mut app.settings_dialog.extras;
     if !state.busy.insert(id.to_owned()) {
         return;
     }
+    page.row_messages.remove(id);
     state.messages.remove(id);
     state.review = None;
     let session = state.session;
