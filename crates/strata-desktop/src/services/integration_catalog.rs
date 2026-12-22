@@ -18,7 +18,7 @@ use strata_plugin_ir::{ExtraMessages, LOCALES_DIR, MAX_LOCALE_FILES, locale_of_f
 use super::{BuildKind, Version, file_providers, package_manager::PackageManager};
 use crate::build_info;
 
-/// One embedded file: its plain name and contents.
+/// One embedded file: its plain name or `locales/<language>.json`, and its contents.
 pub type BundledFile = (&'static str, &'static [u8]);
 /// One embedded integration directory: its id and files.
 pub type BundledEntry = (&'static str, &'static [BundledFile]);
