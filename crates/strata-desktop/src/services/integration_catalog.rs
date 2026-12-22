@@ -13,7 +13,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use super::{Version, file_providers, package_manager::PackageManager};
+use super::{BuildKind, Version, file_providers, package_manager::PackageManager};
 use crate::build_info;
 
 /// One embedded file: its plain name and contents.
@@ -224,7 +224,9 @@ fn parse_version(key: &str, value: Option<&str>) -> Result<Option<Version>, Stri
         return Ok(None);
     };
     Version::parse(value)
-        .filter(|version| version.to_string() == value)
+        .filter(|version| {
+            version.build_kind() != BuildKind::Nightly && version.to_string() == value
+        })
         .map(Some)
         .ok_or_else(|| {
             format!("{key} must be MAJOR.MINOR.PATCH, optionally with -alpha.N, -beta.N or -rc.N")

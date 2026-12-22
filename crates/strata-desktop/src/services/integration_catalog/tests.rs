@@ -353,6 +353,10 @@ fn entries_declare_their_version_and_what_they_need() {
         ("version = \"1.2\"", "version must be"),
         ("version = \"v1.2.0\"", "version must be"),
         ("min_strata = \"soon\"", "min_strata must be"),
+        (
+            "min_strata = \"1.6.0-nightly.20261201\"",
+            "min_strata must be",
+        ),
         ("protocol = 0", "protocol starts at 1"),
         ("sandbox = true", "unknown field `sandbox`"),
     ] {
