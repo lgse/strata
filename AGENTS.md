@@ -112,8 +112,11 @@ handoff.
 - **Always attach screenshots or a video of a user-visible change yourself.**
   Never leave Visual evidence `pending` or ask the owner to capture or upload it.
   - Capture the real app with `./scripts/qa-drive.sh screenshot`, before and
-    after where that helps; use a short video when the change is about motion.
-    Use made-up data, and look at each capture to check that it shows the change.
+    after where that helps. `start` empties `target/qa-drive/`, so copy a
+    capture out before starting another session. When the change is about
+    motion, record a short video with `./scripts/rune-tool.sh` (`--video`, see
+    `docs/testing.md`). Use made-up data, and look at each capture to check that
+    it shows the change.
   - Reference the files in the Visual evidence section, as in
     `![What it shows](./after.png)`, and upload them with
     `gh pr create`/`gh pr edit --body-file <file> --attach ./after.png`. `gh`
