@@ -316,4 +316,22 @@ fn read_directory_checks_an_entry_on_disk() {
         read_directory(&directory).map(|entry| entry.id),
         Err("provider.json is written by Strata at install time".to_owned())
     );
+    fs::remove_file(directory.join("provider.json")).expect("remove registration");
+
+    let big = directory.join("big.bin");
+    fs::write(&big, vec![0; FILE_SIZE_LIMIT + 1]).expect("write big file");
+    assert_eq!(
+        read_directory(&directory).map(|entry| entry.id),
+        Err(format!("big.bin exceeds {FILE_SIZE_LIMIT} bytes"))
+    );
+    fs::remove_file(big).expect("remove big file");
+
+    let outside = root.path().join("outside.toml");
+    fs::write(&outside, "secret =").expect("write outside file");
+    fs::remove_file(directory.join(CATALOG_FILE)).expect("remove catalog");
+    std::os::unix::fs::symlink(outside, directory.join(CATALOG_FILE)).expect("symlink");
+    assert_eq!(
+        read_directory(&directory).map(|entry| entry.id),
+        Err(format!("{CATALOG_FILE} is not a regular file"))
+    );
 }

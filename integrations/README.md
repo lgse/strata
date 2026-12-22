@@ -24,9 +24,9 @@ integrations/
 ```
 
 Every regular file in the directory except `README.md` is installed, so keep
-fixtures and tests under `tests/`. Directories starting with `.` or `_` are
-ignored. Strata writes `provider.json` and `catalog-install.json` itself; do not
-ship them.
+fixtures and tests under `tests/`. A symbolic link among them is refused.
+Directories starting with `.` or `_` are ignored. Strata writes `provider.json`
+and `catalog-install.json` itself; do not ship them.
 
 ## catalog.toml
 

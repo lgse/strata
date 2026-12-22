@@ -23,21 +23,29 @@ const DEFINITION_SUFFIX: &str = ".d.luau";
 /// invalid `manifest.toml`, an entry script that is missing or escapes the directory, and an
 /// entry script or Luau module that does not compile. Empty when there is none. No plugin code
 /// is run, so errors that only running it shows are not found.
+///
+/// The directory may come from an untrusted pull request, and a manifest error quotes the
+/// manifest. So a manifest linked from outside the directory is a problem here, although the
+/// plugin loader follows the link.
 #[must_use]
 pub fn check_plugin_dir(dir: &Path) -> Vec<String> {
     if !dir.is_dir() {
         return vec!["not a directory".to_owned()];
     }
-    if !dir.join(MANIFEST).is_file() {
-        return vec![format!("{MANIFEST} is missing")];
-    }
     let root = match std::fs::canonicalize(dir) {
         Ok(root) => root,
         Err(error) => return vec![error.to_string()],
     };
+    let manifest = match std::fs::canonicalize(root.join(MANIFEST)) {
+        Ok(path) if !path.starts_with(&root) => {
+            return vec![format!("{MANIFEST} escapes plugin directory")];
+        }
+        Ok(path) if path.is_file() => path,
+        _ => return vec![format!("{MANIFEST} is missing")],
+    };
     let mut problems = Vec::new();
     let mut scripts = modules(&root);
-    match load_manifest_file(&dir.join(MANIFEST)) {
+    match load_manifest_file(&manifest) {
         Ok(manifest) => match read_confined_entry(dir, &manifest.entry) {
             // The entry may have any name, so the search for modules can miss it.
             Ok(_) => scripts.extend(std::fs::canonicalize(root.join(&manifest.entry))),

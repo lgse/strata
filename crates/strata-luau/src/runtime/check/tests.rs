@@ -115,21 +115,27 @@ fn definition_files_and_hidden_directories_are_not_compiled() {
 }
 
 #[test]
-fn entry_symlinked_outside_the_directory_is_rejected() {
-    let outside = plugin(&[("init.luau", "return {}")]);
-    let dir = plugin(&[("manifest.toml", MANIFEST)]);
-    std::os::unix::fs::symlink(
-        outside.path().join("init.luau"),
-        dir.path().join("init.luau"),
-    )
-    .expect("symlink");
-    let problems = check_plugin_dir(dir.path());
-    assert!(
-        problems
-            .iter()
-            .any(|problem| problem.contains("escapes plugin directory")),
-        "{problems:?}"
-    );
+fn manifest_or_entry_symlinked_from_outside_the_directory_is_rejected() {
+    let cases = [
+        ("manifest.toml", "manifest.toml escapes plugin directory"),
+        (
+            "init.luau",
+            "manifest entry 'init.luau' escapes plugin directory",
+        ),
+    ];
+    let files: &[File] = &[("manifest.toml", MANIFEST), ("init.luau", "return {}")];
+    let outside = plugin(files);
+    for (linked, expected) in cases {
+        let dir = plugin(files);
+        fs::remove_file(dir.path().join(linked)).expect("remove file");
+        std::os::unix::fs::symlink(outside.path().join(linked), dir.path().join(linked))
+            .expect("symlink");
+        let problems = check_plugin_dir(dir.path());
+        assert!(
+            problems.iter().any(|problem| problem.contains(expected)),
+            "{linked}: {problems:?}"
+        );
+    }
 }
 
 #[test]
