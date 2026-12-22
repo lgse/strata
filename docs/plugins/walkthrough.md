@@ -963,7 +963,7 @@ end
 
 ## Step 8: Checklist before sharing your plugin
 
-- [ ] Starts every `.luau` file with `--!strict` and passes `luau-analyze --defs=types/strata.d.luau`.
+- [ ] Starts every `.luau` file with `--!strict` and passes `luau-lsp analyze --platform=standard --definitions=types/strata.d.luau`.
 - [ ] Requests only the minimum `capabilities` needed (`strata.file.*` and `copyable = true` info rows need none).
 - [ ] Returns `nil` cleanly from `M.preview` / `M.open` / `M.can_preview` when a file does not match your format.
 - [ ] Styles UI chrome with semantic color tokens (never hardcoded hex colors) and tests both light and dark Strata themes.
