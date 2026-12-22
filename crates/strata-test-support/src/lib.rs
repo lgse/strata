@@ -263,6 +263,95 @@ pub fn serve_http_once(response: Vec<u8>) -> String {
     format!("http://127.0.0.1:{port}")
 }
 
+/// An HTTP server on this computer whose files a test can change while it runs.
+pub struct FileServer {
+    pub url: String,
+    state: Arc<Mutex<Served>>,
+}
+
+#[derive(Default)]
+struct Served {
+    files: std::collections::BTreeMap<String, Vec<u8>>,
+    requests: Vec<String>,
+}
+
+impl FileServer {
+    pub fn start() -> Self {
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).expect("loopback listener");
+        let port = listener.local_addr().expect("listener address").port();
+        let state = Arc::new(Mutex::new(Served::default()));
+        let shared = Arc::clone(&state);
+        std::thread::spawn(move || {
+            for stream in listener.incoming().map_while(Result::ok) {
+                let _ = answer(stream, &shared);
+            }
+        });
+        Self {
+            url: format!("http://127.0.0.1:{port}"),
+            state,
+        }
+    }
+
+    fn state(&self) -> MutexGuard<'_, Served> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Serves `bytes` at `path`, which starts with a slash.
+    pub fn put(&self, path: impl Into<String>, bytes: impl Into<Vec<u8>>) {
+        self.state().files.insert(path.into(), bytes.into());
+    }
+
+    pub fn remove(&self, path: &str) {
+        self.state().files.remove(path);
+    }
+
+    /// The paths asked for so far.
+    pub fn requests(&self) -> Vec<String> {
+        self.state().requests.clone()
+    }
+}
+
+/// Answers one request. A file's `ETag` changes with its content.
+fn answer(mut stream: std::net::TcpStream, state: &Mutex<Served>) -> std::io::Result<()> {
+    use std::{
+        hash::{DefaultHasher, Hash as _, Hasher as _},
+        io::{BufRead as _, BufReader},
+    };
+    stream.set_read_timeout(Some(Duration::from_secs(5)))?;
+    let head: Vec<String> = BufReader::new(&stream)
+        .lines()
+        .map_while(Result::ok)
+        .take_while(|line| !line.is_empty())
+        .collect();
+    let path = head
+        .first()
+        .and_then(|line| line.split(' ').nth(1))
+        .unwrap_or_default()
+        .to_owned();
+    let mut state = state.lock().unwrap_or_else(PoisonError::into_inner);
+    let body = state.files.get(&path).cloned();
+    state.requests.push(path);
+    drop(state);
+    let mut hasher = DefaultHasher::new();
+    body.hash(&mut hasher);
+    let etag = format!("\"{:x}\"", hasher.finish());
+    let current = head
+        .iter()
+        .filter_map(|line| line.split_once(": "))
+        .any(|(name, value)| name.eq_ignore_ascii_case("if-none-match") && value == etag);
+    let (status, body) = match body {
+        Some(_) if current => ("304 Not Modified", Vec::new()),
+        Some(body) => ("200 OK", body),
+        None => ("404 Not Found", Vec::new()),
+    };
+    write!(
+        stream,
+        "HTTP/1.1 {status}\r\nETag: {etag}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        body.len()
+    )?;
+    stream.write_all(&body)
+}
+
 pub fn distinct_device_dirs(name: &str) -> Option<(tempfile::TempDir, tempfile::TempDir)> {
     use std::os::unix::fs::MetadataExt;
     let dirs = (|| {

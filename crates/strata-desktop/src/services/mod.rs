@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 
+pub mod extras;
 mod install_source;
 pub mod integration_catalog;
 pub mod package_manager;
