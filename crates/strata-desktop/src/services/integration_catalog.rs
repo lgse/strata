@@ -36,7 +36,7 @@ pub const RECORD_FILE: &str = "catalog-install.json";
 pub const CATALOG_OVERRIDE: &str = "STRATA_INTEGRATION_CATALOG";
 /// The newest provider protocol this build speaks; see `docs/file-providers.md`.
 pub const PROTOCOL: u32 = 1;
-const MANIFEST_FILE: &str = "provider.json";
+pub(super) const MANIFEST_FILE: &str = "provider.json";
 const FILE_LIMIT: usize = 32;
 const FILE_SIZE_LIMIT: usize = 1024 * 1024;
 const REQUIREMENT_LIMIT: usize = 8;
@@ -576,14 +576,38 @@ pub enum Status {
     Manual,
 }
 
-#[derive(Deserialize, Serialize)]
-struct Record {
+#[derive(Clone, Deserialize, Serialize)]
+pub(super) struct Record {
     version: u32,
     catalog: String,
-    files: BTreeMap<String, String>,
+    pub(super) files: BTreeMap<String, String>,
+    #[serde(flatten)]
+    pub(super) origin: Option<ExtraOrigin>,
 }
 
-fn read_record(directory: &Path) -> Option<Record> {
+/// Recorded for an entry from the extras repository; a bundled one has none.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub(super) struct ExtraOrigin {
+    /// The commit of the repository the files came from.
+    pub(super) commit: String,
+    /// The fingerprint of the files the user went back from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) skipped: Option<String>,
+}
+
+impl Record {
+    fn modified(&self, directory: &Path) -> bool {
+        self.files.iter().any(|(name, digest)| {
+            fs::read(directory.join(name))
+                .ok()
+                .map(|bytes| sha256(&bytes))
+                .as_ref()
+                != Some(digest)
+        })
+    }
+}
+
+pub(super) fn read_record(directory: &Path) -> Option<Record> {
     let path = directory.join(RECORD_FILE);
     if fs::symlink_metadata(&path).ok()?.file_type().is_symlink() {
         return None;
@@ -591,7 +615,7 @@ fn read_record(directory: &Path) -> Option<Record> {
     serde_json::from_slice(&fs::read(path).ok()?).ok()
 }
 
-fn is_directory(path: &Path) -> bool {
+pub(super) fn is_directory(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_dir())
 }
 
@@ -603,13 +627,7 @@ pub fn status(entry: &Entry, root: &Path) -> Status {
     match read_record(&directory) {
         Some(record) if record.version == 1 => Status::Installed {
             update: entry.supported && record.catalog != entry.hash,
-            modified: record.files.iter().any(|(name, digest)| {
-                fs::read(directory.join(name))
-                    .ok()
-                    .map(|bytes| sha256(&bytes))
-                    .as_ref()
-                    != Some(digest)
-            }),
+            modified: record.modified(&directory),
         },
         _ => Status::Manual,
     }
@@ -693,7 +711,7 @@ pub fn manual_installations(root: &Path, catalog: &[Entry]) -> Vec<Installation>
     installations
 }
 
-fn write_private(path: &Path, bytes: &[u8]) -> Result<(), String> {
+pub(super) fn write_private(path: &Path, bytes: &[u8]) -> Result<(), String> {
     let describe = |error: std::io::Error| format!("{}: {error}", path.display());
     if fs::symlink_metadata(path).is_ok_and(|metadata| metadata.file_type().is_symlink()) {
         return Err(format!("{} is a symbolic link", path.display()));
@@ -720,7 +738,7 @@ fn write_private(path: &Path, bytes: &[u8]) -> Result<(), String> {
         })
 }
 
-fn private_directory(path: &Path) -> Result<(), String> {
+pub(super) fn private_directory(path: &Path) -> Result<(), String> {
     match fs::symlink_metadata(path) {
         Ok(metadata) if metadata.file_type().is_symlink() => {
             Err(format!("{} is a symbolic link", path.display()))
@@ -739,7 +757,29 @@ fn private_directory(path: &Path) -> Result<(), String> {
     }
 }
 
+/// The entry installed as `root/<id>`, read back from the files `record` lists.
+pub(super) fn read_installed(root: &Path, id: &str, record: &Record) -> Result<Entry, String> {
+    let directory = root.join(id);
+    let mut files = BTreeMap::new();
+    for name in record.files.keys().filter(|name| *name != MANIFEST_FILE) {
+        if !single_basename(name) && locale_file(name).is_none() {
+            return Err(format!("invalid filename {name:?}"));
+        }
+        let bytes = fs::read(directory.join(name)).map_err(|error| format!("{name}: {error}"))?;
+        files.insert(name.clone(), bytes);
+    }
+    parse(id, files)
+}
+
 pub fn install(entry: &Entry, root: &Path) -> Result<PathBuf, String> {
+    install_from(entry, root, None)
+}
+
+pub(super) fn install_from(
+    entry: &Entry,
+    root: &Path,
+    origin: Option<ExtraOrigin>,
+) -> Result<PathBuf, String> {
     if !entry.supported {
         return Err(format!("{} needs a newer version of Strata", entry.id));
     }
@@ -776,6 +816,7 @@ pub fn install(entry: &Entry, root: &Path) -> Result<PathBuf, String> {
         version: 1,
         catalog: entry.hash.clone(),
         files: BTreeMap::new(),
+        origin,
     };
     let locales = directory.join(LOCALES_DIR);
     if files.iter().any(|(name, _)| locale_file(name).is_some()) {
