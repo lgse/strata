@@ -49,6 +49,8 @@ pub(super) enum IndexFetch {
     },
     /// The index still has the given `ETag`.
     Unchanged,
+    /// The newest release has no index, or there is no release.
+    Missing,
 }
 
 /// Where the index and the files come from.
@@ -72,13 +74,23 @@ impl ExtrasSource {
         }
     }
 
+    /// Refuses to be redirected from HTTPS to plain HTTP.
+    fn agent(&self) -> ureq::Agent {
+        ureq::Agent::config_builder()
+            .timeout_global(Some(REQUEST_TIMEOUT))
+            .https_only(self.index_url.starts_with("https://"))
+            .build()
+            .into()
+    }
+
     pub(super) fn read_index(json: &[u8]) -> Result<Index, ExtrasError> {
         Index::parse(json).map_err(ExtrasError::Index)
     }
 
-    /// Blocks on the network. Before the repository's first release the index is empty.
+    /// Blocks on the network.
     pub(super) fn fetch_index(&self, etag: Option<&str>) -> Result<IndexFetch, ExtrasError> {
-        let mut request = agent()
+        let mut request = self
+            .agent()
             .get(&self.index_url)
             .header("User-Agent", "strata-file-manager");
         if let Some(etag) = etag {
@@ -90,11 +102,7 @@ impl ExtrasSource {
             }
             Ok(response) => response,
             Err(ureq::Error::StatusCode(NOT_FOUND)) => {
-                return Ok(IndexFetch::Fetched {
-                    index: Index::default(),
-                    json: Vec::new(),
-                    etag: None,
-                });
+                return Ok(IndexFetch::Missing);
             }
             Err(error) => return Err(network(&error)),
         };
@@ -123,7 +131,7 @@ impl ExtrasSource {
             return Err(ExtrasError::Unsupported);
         }
         let root = format!("{}/{}/{}", self.files_url, index.commit, entry.directory());
-        let agent = agent();
+        let agent = self.agent();
         let mut files = BTreeMap::new();
         let mut total = 0;
         for (path, hash) in &entry.files {
@@ -165,13 +173,6 @@ impl ExtrasSource {
             Err(ExtrasError::Unsupported)
         }
     }
-}
-
-fn agent() -> ureq::Agent {
-    ureq::Agent::config_builder()
-        .timeout_global(Some(REQUEST_TIMEOUT))
-        .build()
-        .into()
 }
 
 fn network(error: &ureq::Error) -> ExtrasError {
