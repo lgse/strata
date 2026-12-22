@@ -14,27 +14,47 @@ use strata_plugin_ir::{
 
 /// A file that cannot be used is logged and left out: the plugin still loads, and shows its
 /// text in English.
+///
+/// A symbolic link is never followed, whether it is `locales` or a file in it: it could lead
+/// out of the plugin's directory, which the plugin's scripts may not leave either, and
+/// `strata.i18n.tr` would then read the file it names.
 pub(crate) fn read(plugin_dir: &Path) -> ExtraMessages {
     let mut messages = ExtraMessages::default();
-    let Ok(entries) = fs::read_dir(plugin_dir.join(LOCALES_DIR)) else {
+    let directory = plugin_dir.join(LOCALES_DIR);
+    match fs::symlink_metadata(&directory) {
+        Ok(metadata) if metadata.is_dir() => {}
+        Ok(_) => {
+            tracing::warn!(
+                path = %directory.display(),
+                "ignored plugin translations that are not a directory"
+            );
+            return messages;
+        }
+        Err(_) => return messages,
+    }
+    let Ok(entries) = fs::read_dir(&directory) else {
         return messages;
     };
-    for entry in entries.filter_map(Result::ok).take(MAX_LOCALE_FILES) {
-        let name = entry.file_name();
-        let Some(locale) = name.to_str().and_then(locale_of_file) else {
-            continue;
-        };
-        let path = entry.path();
-        let added = read_bounded(&path).and_then(|json| messages.insert(locale, &json));
+    let mut files = entries.filter_map(Result::ok).filter_map(|entry| {
+        let locale = locale_of_file(entry.file_name().to_str()?)?.to_owned();
+        Some((locale, entry))
+    });
+    for (locale, entry) in files.by_ref().take(MAX_LOCALE_FILES) {
+        let added = read_bounded(&entry).and_then(|json| messages.insert(&locale, &json));
         if let Err(error) = added {
-            tracing::warn!(path = %path.display(), %error, "ignored a plugin translation file");
+            tracing::warn!(path = %entry.path().display(), %error, "ignored a plugin translation file");
         }
+    }
+    if files.next().is_some() {
+        tracing::warn!(
+            path = %directory.display(),
+            "ignored the plugin translation files beyond the first {MAX_LOCALE_FILES}"
+        );
     }
     messages
 }
 
-/// Every file in `locales/` that [`read`] would leave out, for `strata --check-plugin`. A link is
-/// one here, since the directory may come from an untrusted pull request.
+/// Every file in `locales/` that [`read`] would leave out, for `strata --check-plugin`.
 pub(crate) fn problems(plugin_dir: &Path) -> Vec<String> {
     let locales = plugin_dir.join(LOCALES_DIR);
     match fs::symlink_metadata(&locales) {
@@ -68,19 +88,16 @@ fn check(file: &DirEntry) -> Result<(), String> {
         .to_str()
         .and_then(locale_of_file)
         .ok_or("not named <language>.json")?;
-    if !file.file_type().is_ok_and(|kind| kind.is_file()) {
-        return Err("not a regular file".to_owned());
-    }
-    ExtraMessages::default().insert(locale, &read_bounded(&file.path())?)
+    ExtraMessages::default().insert(locale, &read_bounded(file)?)
 }
 
-fn read_bounded(path: &Path) -> Result<Vec<u8>, String> {
-    // Opening a FIFO would block, so the kind is checked first.
-    if !path.is_file() {
+fn read_bounded(entry: &fs::DirEntry) -> Result<Vec<u8>, String> {
+    // Opening a FIFO would block, so the kind is checked first, without following a link.
+    if !entry.file_type().is_ok_and(|kind| kind.is_file()) {
         return Err("not a regular file".to_owned());
     }
     let mut json = Vec::new();
-    fs::File::open(path)
+    fs::File::open(entry.path())
         .and_then(|file| {
             file.take(MAX_LOCALE_FILE_BYTES as u64 + 1)
                 .read_to_end(&mut json)

@@ -67,7 +67,6 @@ pub struct PluginDescriptor {
     pub manifest: PluginManifest,
     pub source: PluginSource,
     pub dir: PathBuf,
-    /// The plugin's own translations.
     #[serde(skip)]
     pub messages: ExtraMessages,
     pub health: PluginHealth,

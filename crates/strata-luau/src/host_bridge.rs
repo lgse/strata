@@ -177,7 +177,8 @@ pub trait PluginHostBridge: Send + Sync {
         "en".to_owned()
     }
 
-    /// For bundled plugins only, which `api.rs` enforces: translates `key` using the host's active locale catalog, falling back to `key` verbatim.
+    /// Translates `key` using the host's active locale catalog, falling back to `key` verbatim.
+    /// For bundled plugins only, which `api.rs` enforces.
     fn i18n_tr(&self, key: &str) -> String {
         key.to_owned()
     }

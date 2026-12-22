@@ -464,7 +464,7 @@ fn push_annotation_chips(look: &Look, desc: &PluginDescriptor, chips: &mut Vec<E
         return;
     };
     for col in &annotations.columns {
-        let title = PluginText::of(desc).tr(&col.title);
+        let title = PluginText::of(desc).title(&col.title);
         if !title.is_empty() {
             chips.push(badge_pill(look, title, BadgeTone::Muted));
         }
@@ -476,7 +476,7 @@ fn push_sidebar_chips(look: &Look, desc: &PluginDescriptor, chips: &mut Vec<El>)
         return;
     };
     for section in &sidebar.sections {
-        let title = PluginText::of(desc).tr(&section.title);
+        let title = PluginText::of(desc).title(&section.title);
         if !title.is_empty() {
             chips.push(badge_pill(look, title, BadgeTone::Muted));
         }

@@ -80,8 +80,10 @@ translation:
 ```
 
 Name each file by language tag, as in `de.json` or `pt-BR.json`. A file is at
-most 64 KiB, and one that is not such a map is an error. A name that stays the
-same in every language can be left out. Bundled entries translate their
+most 64 KiB and an entry has at most 64 of them; one that is not such a map is
+an error. A translated name is plain text of at most 256 bytes and a translated
+description of at most 1600. A name that stays the same in every language can
+be left out. Bundled entries translate their
 description into every language Strata has (see
 [Internationalization](../docs/internationalization.md)); elsewhere a missing
 language shows the English. Messages the provider itself returns stay with the
