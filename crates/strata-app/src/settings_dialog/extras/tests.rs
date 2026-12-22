@@ -554,9 +554,20 @@ fn update_notices(mut host: Offscreen) {
     click(&mut host, "header-settings");
     wait(&mut host, "seen", |host| !mounted(host, EXTRAS_KEY));
     close(&mut host);
+    wait(&mut host, "recorded", |_| {
+        env.read("../cache/extras-seen-updates.json")
+            .contains(INTEGRATION)
+    });
+    updates::forget();
     check(&mut host);
-    host.wait(std::time::Duration::from_millis(200));
-    assert!(!mounted(&host, EXTRAS_KEY), "only announced once");
+    wait(&mut host, "found again", |_| {
+        updates::count(Page::Integrations) == 1
+    });
+    idle(&mut host);
+    assert!(
+        !mounted(&host, EXTRAS_KEY),
+        "announced once, not at every start"
+    );
 
     env.repository.publish(release("1.2.0"));
     open(&mut host, "plugins");

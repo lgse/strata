@@ -25,6 +25,12 @@ thread_local! {
     static FOUND: RefCell<Found> = RefCell::default();
 }
 
+/// What a new start of Strata knows: nothing but what is on the disk.
+#[cfg(test)]
+pub(super) fn forget() {
+    FOUND.take();
+}
+
 fn seen_key(update: &Update) -> String {
     let kind = if update.plugin {
         "plugin"
