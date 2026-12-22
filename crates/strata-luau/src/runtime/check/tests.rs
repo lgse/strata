@@ -2,7 +2,7 @@
 
 use std::{fs, path::Path};
 
-use super::check_plugin_dir;
+use super::{check_plugin_dir, check_plugin_load};
 
 const MANIFEST: &str = r#"id = "you.example"
 name = "Example"
@@ -34,7 +34,7 @@ fn every_bundled_plugin_passes() {
     for entry in fs::read_dir(&root).expect("bundled plugins") {
         let dir = entry.expect("entry").path();
         assert_eq!(
-            check_plugin_dir(&dir),
+            check_plugin_load(&dir),
             Vec::<String>::new(),
             "{}",
             dir.display()
@@ -145,4 +145,90 @@ fn code_is_compiled_but_never_run() {
         ("init.luau", "error(\"ran\")\nreturn {}"),
     ]);
     assert_eq!(check_plugin_dir(dir.path()), Vec::<String>::new());
+}
+
+#[test]
+fn loading_finds_what_only_running_the_code_shows() {
+    let cases = [
+        ("error(\"at load\")", "at load"),
+        ("require(\"./missing\")", "missing"),
+        ("require(\"../outside\")", "outside"),
+        ("while true do end", "budget"),
+    ];
+    for (statement, expected) in cases {
+        let script = format!("{statement}\nreturn {{ preview = function() end }}");
+        let dir = plugin(&[("manifest.toml", MANIFEST), ("init.luau", &script)]);
+        assert_eq!(
+            check_plugin_dir(dir.path()),
+            Vec::<String>::new(),
+            "{statement}"
+        );
+        let problems = check_plugin_load(dir.path());
+        assert_eq!(problems.len(), 1, "{statement}: {problems:?}");
+        assert!(problems[0].contains(expected), "{statement}: {problems:?}");
+    }
+}
+
+#[test]
+fn loading_has_no_host_to_do_what_the_manifest_asks_for() {
+    let manifest = MANIFEST.replacen("\n\n", "\ncapabilities = [\"fs\", \"process\"]\n\n", 1)
+        + "\n[process]\nallowed_programs = [\"true\"]\n";
+    let dir = plugin(&[("manifest.toml", &manifest), ("notes.txt", "")]);
+    let own_file = dir.path().join("notes.txt");
+    let cases = [
+        "strata.process.run({ program = \"true\" })".to_owned(),
+        format!("strata.fs.read_text({:?})", own_file.display().to_string()),
+    ];
+    for statement in cases {
+        fs::write(
+            dir.path().join("init.luau"),
+            format!("{statement}\nreturn {{}}"),
+        )
+        .expect("write entry");
+        let problems = check_plugin_load(dir.path());
+        assert_eq!(problems.len(), 1, "{statement}: {problems:?}");
+        assert!(
+            problems[0].contains("unsupported host operation"),
+            "{statement}: {problems:?}"
+        );
+    }
+}
+
+#[test]
+fn code_that_does_not_pass_the_check_is_not_loaded() {
+    let dir = plugin(&[
+        ("manifest.toml", MANIFEST),
+        ("init.luau", "error(\"ran\")"),
+        ("locales/de.json", "[]"),
+    ]);
+    let problems = check_plugin_load(dir.path());
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert!(problems[0].starts_with("locales/de.json: "), "{problems:?}");
+}
+
+#[test]
+fn a_translation_file_strata_would_ignore_is_a_problem() {
+    let outside = plugin(&[("fr.json", "{}")]);
+    let dir = plugin(&[
+        ("manifest.toml", MANIFEST),
+        ("init.luau", "return {}"),
+        ("locales/de.json", r#"{"Example": "Beispiel"}"#),
+        ("locales/es.json", r#"{"Example": 1}"#),
+        ("locales/notes.txt", ""),
+    ]);
+    std::os::unix::fs::symlink(
+        outside.path().join("fr.json"),
+        dir.path().join("locales/fr.json"),
+    )
+    .expect("symlink");
+    let problems = check_plugin_dir(dir.path());
+    let named: Vec<&str> = problems
+        .iter()
+        .filter_map(|problem| problem.split(':').next())
+        .collect();
+    assert_eq!(
+        named,
+        ["locales/es.json", "locales/fr.json", "locales/notes.txt"],
+        "{problems:?}"
+    );
 }

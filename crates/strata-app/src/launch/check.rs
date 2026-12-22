@@ -16,14 +16,18 @@ use strata_desktop::services::integration_catalog;
 const CHECK_PLUGIN: &str = "--check-plugin";
 const CHECK_INTEGRATION: &str = "--check-integration";
 const JSON: &str = "--json";
-pub(super) const USAGE: &str =
-    "usage: strata --check-plugin|--check-integration [--json] [--] DIRECTORY...";
+const LOAD: &str = "--load";
+pub(super) const USAGE: &str = "usage: strata --check-plugin [--load] [--json] [--] DIRECTORY...
+       strata --check-integration [--json] [--] DIRECTORY...";
 /// Exit status for a usage error, distinct from directories that fail the check.
 const USAGE_ERROR: u8 = 2;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Kind {
-    Plugin,
+    Plugin {
+        /// Also run the plugin's code, as far as Strata does to load it.
+        load: bool,
+    },
     Integration,
 }
 
@@ -61,8 +65,8 @@ pub(super) fn run(arguments: &[OsString]) -> Option<ExitCode> {
 }
 
 fn parse(arguments: &[OsString]) -> Option<Result<Invocation, String>> {
-    let kind = match arguments.get(1)?.to_str()? {
-        CHECK_PLUGIN => Kind::Plugin,
+    let mut kind = match arguments.get(1)?.to_str()? {
+        CHECK_PLUGIN => Kind::Plugin { load: false },
         CHECK_INTEGRATION => Kind::Integration,
         _ => return None,
     };
@@ -73,6 +77,9 @@ fn parse(arguments: &[OsString]) -> Option<Result<Invocation, String>> {
         match argument.to_str() {
             Some("--") if !options_ended => options_ended = true,
             Some(JSON) if !options_ended => json = true,
+            Some(LOAD) if !options_ended && matches!(kind, Kind::Plugin { .. }) => {
+                kind = Kind::Plugin { load: true };
+            }
             Some(option) if !options_ended && option.starts_with('-') && option != "-" => {
                 return Some(Err(format!("unknown option {option}")));
             }
@@ -91,7 +98,8 @@ fn parse(arguments: &[OsString]) -> Option<Result<Invocation, String>> {
 
 fn check(kind: Kind, directory: &Path) -> Vec<String> {
     match kind {
-        Kind::Plugin => strata_luau::check_plugin_dir(directory),
+        Kind::Plugin { load: false } => strata_luau::check_plugin_dir(directory),
+        Kind::Plugin { load: true } => strata_luau::check_plugin_load(directory),
         Kind::Integration => check_integration(directory),
     }
 }
@@ -134,18 +142,36 @@ fn report(results: &[(PathBuf, Vec<String>)], json: bool) -> String {
     results
         .iter()
         .flat_map(|(path, problems)| {
-            let path = path.display().to_string();
+            let path = printable(&path.display().to_string());
             if problems.is_empty() {
                 vec![format!("{path}: ok")]
             } else {
                 problems
                     .iter()
-                    .map(|problem| format!("{path}: {}", problem.replace('\n', "\n    ")))
+                    .map(|problem| {
+                        let lines: Vec<String> = problem.split('\n').map(printable).collect();
+                        format!("{path}: {}", lines.join("\n    "))
+                    })
                     .collect()
             }
         })
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+/// `text` with its control characters escaped. A problem quotes the entry, which may come from
+/// an untrusted pull request, and such a character could redraw the terminal or start a line of
+/// its own in the log the report is read in.
+fn printable(text: &str) -> String {
+    let mut printable = String::with_capacity(text.len());
+    for character in text.chars() {
+        if character.is_control() && character != '\t' {
+            printable.extend(character.escape_default());
+        } else {
+            printable.push(character);
+        }
+    }
+    printable
 }
 
 #[cfg(test)]

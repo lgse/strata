@@ -88,20 +88,22 @@ Select a plugin name to open its settings directly below the row. Select it agai
    You can also check files from the command line:
 
    ```bash
-   luau-analyze --defs=types/strata.d.luau ~/.config/strata/plugins/you.my-plugin/init.luau
+   luau-lsp analyze --platform=standard --definitions=types/strata.d.luau ~/.config/strata/plugins/you.my-plugin/init.luau
    ```
 
-2. **Live auto-reload:** Saving `manifest.toml` or any `*.luau` file under `~/.config/strata/plugins/` automatically reloads that plugin (40 ms debounce) and refreshes any open preview drawer displaying it.
+2. **Live auto-reload:** Saving `manifest.toml`, a `*.luau` file or a `locales/*.json` file under `~/.config/strata/plugins/` automatically reloads that plugin (40 ms debounce) and refreshes any open preview drawer displaying it.
 3. **Debug logging:** Run Strata with structured tracing to inspect `strata.log.*` calls, manifest warnings, blocked image paths, and reload events:
 
    ```bash
    RUST_LOG=strata_luau=debug,strata_app::plugins=debug strata
    ```
 
-4. **Check before sharing:** `strata --check-plugin` reports, without opening a window or running plugin code, what would stop a plugin from loading before its code runs: manifest errors, a missing entry script or one that escapes the plugin directory, and an entry script or `.luau` file that does not compile (`.d.luau` definition files and hidden directories are skipped). Errors that only appear when the code runs, such as a `require` of a missing module, are not found. It prints `DIRECTORY: ok` or `DIRECTORY: PROBLEM` for each problem, and exits non-zero when any directory has a problem; `--json` prints `[{"path", "ok", "problems"}]` for CI:
+4. **Check before sharing:** `strata --check-plugin` reports, without opening a window, what would stop a plugin from loading before its code runs: manifest errors, a missing entry script or one that escapes the plugin directory, and an entry script or `.luau` file that does not compile (`.d.luau` definition files and hidden directories are skipped). It also reports each file in `locales/` that Strata would ignore. Add `--load` to then run the plugin's code as far as Strata does to load it, in the same sandbox and with the same limits, which finds errors it raises and a top-level `require` of a missing module. Nothing outside the sandbox answers there, so a plugin that reads a file or runs a program while loading fails the check. Each directory prints as `DIRECTORY: ok`, or as `DIRECTORY: PROBLEM` for each problem, and the exit status is non-zero when any has a problem; `--json` prints `[{"path", "ok", "problems"}]` for CI:
 
    ```bash
-   strata --check-plugin ~/.config/strata/plugins/you.my-plugin
+   strata --check-plugin --load ~/.config/strata/plugins/you.my-plugin
    ```
+
+   A problem can quote the plugin: an error message it raises, or one of its file names. When CI checks a plugin it does not trust, it must not let that text act on the log it is printed in. In GitHub Actions, where a printed line can be a [workflow command](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-commands#stopping-and-starting-workflow-commands), stop workflow commands around the check and whatever prints its result.
 
 Ready to build your first plugin? Continue to the **[Plugin Walkthrough](walkthrough.md)**, or dive straight into the **[Luau Plugin Reference Guide](reference.md)**.

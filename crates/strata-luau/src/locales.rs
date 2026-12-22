@@ -2,7 +2,11 @@
 
 //! Reads the translations a plugin ships in its `locales/` directory.
 
-use std::{fs, io::Read as _, path::Path};
+use std::{
+    fs::{self, DirEntry},
+    io::{ErrorKind, Read as _},
+    path::Path,
+};
 
 use strata_plugin_ir::{
     ExtraMessages, LOCALES_DIR, MAX_LOCALE_FILE_BYTES, MAX_LOCALE_FILES, locale_of_file,
@@ -48,6 +52,43 @@ pub(crate) fn read(plugin_dir: &Path) -> ExtraMessages {
         );
     }
     messages
+}
+
+/// Every file in `locales/` that [`read`] would leave out, for `strata --check-plugin`.
+pub(crate) fn problems(plugin_dir: &Path) -> Vec<String> {
+    let locales = plugin_dir.join(LOCALES_DIR);
+    match fs::symlink_metadata(&locales) {
+        Ok(metadata) if metadata.is_dir() => {}
+        Ok(_) => return vec![format!("{LOCALES_DIR} is not a directory")],
+        Err(error) if error.kind() == ErrorKind::NotFound => return Vec::new(),
+        Err(error) => return vec![format!("{LOCALES_DIR}: {error}")],
+    }
+    let entries = match fs::read_dir(&locales) {
+        Ok(entries) => entries,
+        Err(error) => return vec![format!("{LOCALES_DIR}: {error}")],
+    };
+    let mut files: Vec<DirEntry> = entries.filter_map(Result::ok).collect();
+    files.sort_by_key(DirEntry::file_name);
+    let mut problems = Vec::new();
+    if files.len() > MAX_LOCALE_FILES {
+        problems.push(format!("{LOCALES_DIR}: more than {MAX_LOCALE_FILES} files"));
+    }
+    for file in files.iter().take(MAX_LOCALE_FILES) {
+        if let Err(problem) = check(file) {
+            let name = file.file_name();
+            problems.push(format!("{LOCALES_DIR}/{}: {problem}", name.display()));
+        }
+    }
+    problems
+}
+
+fn check(file: &DirEntry) -> Result<(), String> {
+    let name = file.file_name();
+    let locale = name
+        .to_str()
+        .and_then(locale_of_file)
+        .ok_or("not named <language>.json")?;
+    ExtraMessages::default().insert(locale, &read_bounded(file)?)
 }
 
 fn read_bounded(entry: &fs::DirEntry) -> Result<Vec<u8>, String> {

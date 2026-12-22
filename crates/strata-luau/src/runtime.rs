@@ -34,7 +34,7 @@ pub use budget::{
     ANNOTATE_INTERRUPT_BUDGET, ANNOTATE_WALL_CLOCK_BUDGET, HostPauseGuard, InterruptBudget,
     SIDEBAR_INTERRUPT_BUDGET, SIDEBAR_WALL_CLOCK_BUDGET,
 };
-pub use check::check_plugin_dir;
+pub use check::{check_plugin_dir, check_plugin_load};
 use sandbox::{VmFailure, spawn_plugin_vm};
 use session::{
     AnnotateInvocation, SidebarActionInvocation, SidebarItemsInvocation, invoke_annotate_directory,

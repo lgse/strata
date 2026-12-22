@@ -796,6 +796,7 @@ Missing capabilities raise a Luau runtime error:
 - **Capability:** None
 - Functions: `strata.log.debug(msg)`, `strata.log.info(msg)`, `strata.log.warn(msg)`, `strata.log.error(msg)` (all take `string`, return nothing).
 - Emits structured `tracing` events tagged with `plugin_id = <id>`.
+- Luau's `print(...)` logs the same way at `info`, up to 16 KiB a call. It does not write to standard output.
 
 ### `strata.config`
 
@@ -1023,14 +1024,14 @@ Strata ships Luau type definitions at [`types/strata.d.luau`](../../types/strata
 3. Run static type checks from the command line:
 
 ```bash
-luau-analyze --defs=types/strata.d.luau ~/.config/strata/plugins/acme.my-plugin/init.luau
+luau-lsp analyze --platform=standard --definitions=types/strata.d.luau ~/.config/strata/plugins/acme.my-plugin/init.luau
 ```
 
 ### Hot-reload development loop
 
 1. Create your plugin folder under `~/.config/strata/plugins/<plugin-id>/` (or click **Open plugins folder** in **Settings → Plugins**).
 2. Open a matching file in Strata's preview drawer (or navigate into a matching folder / inspect the sidebar).
-3. Save edits to `manifest.toml` or any `*.luau` file — Strata debounces saves (40 ms), reloads the VM, updates any changed `[[settings_schema]]` controls in Settings, and refreshes open views automatically.
+3. Save edits to `manifest.toml`, a `*.luau` file or a `locales/*.json` file — Strata debounces saves (40 ms), reloads the VM, updates any changed `[[settings_schema]]` controls in Settings, and refreshes open views automatically.
 
 ### Inspecting errors, tracebacks & logs
 
