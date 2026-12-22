@@ -626,3 +626,32 @@ fn a_replaced_video_state_still_places_its_hover_bubble() {
         frame[2]
     );
 }
+
+#[test]
+fn the_hover_bubble_stays_over_the_pointer_at_any_pane_width() {
+    // Narrow, the picture is as wide as the timeline; wide, the pane's height caps the picture.
+    for (viewport, picture) in [
+        ((480.0, 700.0), [640, 360]),
+        ((1000.0, 480.0), [640, 360]),
+        ((1000.0, 700.0), [360, 640]),
+    ] {
+        let mut p = Rig::new();
+        p.0.set_viewport((480.0, 700.0), 1.0);
+        p.clip(MediaKind::Video, "a.mp4");
+        p.m().set_frame(Some(picture));
+        p.f(10);
+        p.0.set_viewport(viewport, 1.0);
+        p.f(10);
+        for at in [0.3, 0.5, 0.75] {
+            let (x, y) = p.pt("media-timeline", at, 0.5);
+            p.0.pointer_move(x, y);
+            p.f(2);
+            let [left, _, width, _] = p.rect("media-bubble");
+            let center = left + width / 2.0;
+            assert!(
+                (center - x).abs() < 2.0,
+                "{viewport:?} {picture:?} at {at}: bubble at {center}, pointer at {x}"
+            );
+        }
+    }
+}

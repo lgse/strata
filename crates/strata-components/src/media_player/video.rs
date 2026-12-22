@@ -279,10 +279,8 @@ fn frame<S: 'static>(
                 ),
         );
     }
-    if let Some(bubble) = bubble(st, key, look) {
-        frame = frame.child(bubble);
-    }
-    wrap_with_ambient(st, key, frame, look)
+    // Beside the frame, not in it: the frame clips, and the bubble can reach past a narrow picture.
+    wrap_with_ambient(st, key, frame, look).children(bubble(st, key, look))
 }
 
 fn wrap_with_ambient(st: &MediaState, key: &str, frame: El, look: &Look) -> El {
@@ -361,6 +359,7 @@ fn bubble(st: &MediaState, key: &str, look: &Look) -> Option<El> {
             .fill(slot::bubble_fill(look))
             .border(1.0, slot::bubble_border(look))
             .live_offset(&st.live.bubble)
+            .inert()
             .child(picture.a11y_hidden())
             .child(
                 text(label)
