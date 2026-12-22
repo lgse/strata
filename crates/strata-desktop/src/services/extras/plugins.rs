@@ -8,7 +8,8 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fs, io,
+    fs,
+    io::{self, Read as _},
     os::unix::fs::PermissionsExt as _,
     path::{Path, PathBuf},
 };
@@ -23,8 +24,6 @@ const RECORD_VERSION: u32 = 1;
 const MANIFEST_FILE: &str = "manifest.toml";
 const PREVIOUS_DIRECTORY: &str = "plugins-previous";
 const STAGE_PREFIX: &str = ".plugins-install-";
-/// Deeper trees are not something Strata installed.
-const MAX_DEPTH: usize = 8;
 
 #[derive(Debug)]
 pub enum PluginInstallError {
@@ -81,13 +80,19 @@ impl Record {
 
     fn matches(&self, plugin: &Path) -> io::Result<bool> {
         let mut found = BTreeSet::new();
-        list_files(plugin, "", 0, &mut found)?;
+        if !list_files(plugin, "", 0, &mut found)? {
+            return Ok(false);
+        }
         found.remove(RECORD_FILE);
         if !found.iter().eq(self.files.keys()) {
             return Ok(false);
         }
         for (path, hash) in &self.files {
-            if hex_digest(&fs::read(plugin.join(path))?) != *hash {
+            let mut bytes = Vec::new();
+            fs::File::open(plugin.join(path))?
+                .take(super::download::MAX_FILE_BYTES + 1)
+                .read_to_end(&mut bytes)?;
+            if hex_digest(&bytes) != *hash {
                 return Ok(false);
             }
         }
@@ -137,6 +142,9 @@ pub fn install(
 ) -> Result<PluginManifest, PluginInstallError> {
     let manifest = check(entry, files).map_err(PluginInstallError::Entry)?;
     fs::create_dir_all(plugins)?;
+    if added_under_another_name(plugins, &entry.id) {
+        return Err(PluginInstallError::Manual);
+    }
     let target = plugins.join(&entry.id);
     let replaces = fs::symlink_metadata(&target).is_ok();
     if replaces && Record::read(&target).is_none() {
@@ -235,6 +243,20 @@ fn check(entry: &Entry, files: &BTreeMap<String, Vec<u8>>) -> Result<PluginManif
     Ok(manifest)
 }
 
+/// Whether a directory not named `id` holds a plugin with that id. Strata loads one plugin per
+/// id, so the copy from the extras would either never load, or hide that one and run with the
+/// consent given to it.
+fn added_under_another_name(plugins: &Path, id: &str) -> bool {
+    fs::read_dir(plugins)
+        .into_iter()
+        .flatten()
+        .filter_map(Result::ok)
+        .filter(|entry| entry.file_name() != id)
+        .filter_map(|entry| fs::read_to_string(entry.path().join(MANIFEST_FILE)).ok())
+        .filter_map(|text| PluginManifest::from_toml_str(&text).ok())
+        .any(|manifest| manifest.id == id)
+}
+
 /// Beside the real plugin directory, which may be a link: moves then stay in one file system,
 /// and out of the directory Strata watches for plugins.
 fn beside(plugins: &Path) -> io::Result<PathBuf> {
@@ -293,26 +315,33 @@ fn is_real(path: &Path, kind: impl Fn(&fs::Metadata) -> bool) -> bool {
     fs::symlink_metadata(path).is_ok_and(|metadata| kind(&metadata))
 }
 
-/// Adds the path of everything below `directory` that is not itself a directory.
+/// Adds the path of every file below `directory`. `false` if it holds what Strata never
+/// installs: a link or special file, which could lead out of the plugin or never end when read,
+/// or a tree deeper or larger than an entry may be.
 fn list_files(
     directory: &Path,
     prefix: &str,
     depth: usize,
     found: &mut BTreeSet<String>,
-) -> io::Result<()> {
-    if depth > MAX_DEPTH {
-        return Err(io::ErrorKind::InvalidInput.into());
+) -> io::Result<bool> {
+    if depth > super::index::MAX_DEPTH {
+        return Ok(false);
     }
     for entry in fs::read_dir(directory)? {
         let entry = entry?;
         let path = format!("{prefix}{}", entry.file_name().to_string_lossy());
-        if entry.file_type()?.is_dir() {
-            list_files(&entry.path(), &format!("{path}/"), depth + 1, found)?;
+        let kind = entry.file_type()?;
+        let installable = if kind.is_dir() {
+            list_files(&entry.path(), &format!("{path}/"), depth + 1, found)?
         } else {
-            found.insert(path);
+            kind.is_file() && found.insert(path)
+        };
+        // One more than an entry's files: the record.
+        if !installable || found.len() > super::index::MAX_FILES + 1 {
+            return Ok(false);
         }
     }
-    Ok(())
+    Ok(true)
 }
 
 #[cfg(test)]

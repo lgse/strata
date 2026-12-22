@@ -50,7 +50,8 @@ impl IndexCache {
     }
 
     /// Downloads the index unless the cached one is current. Blocks on the network. A cache
-    /// that cannot be written only costs another download.
+    /// that cannot be written only costs another download. Before the repository's first release
+    /// the index is empty; a later release without one leaves the cached index in use.
     pub fn refresh(&self, source: &ExtrasSource) -> Result<Index, ExtrasError> {
         let cached = self.stored();
         let etag = cached.as_ref().and_then(|(_, etag)| etag.as_deref());
@@ -61,7 +62,8 @@ impl IndexCache {
                 }
                 Ok(index)
             }
-            (IndexFetch::Unchanged, Some((index, _))) => Ok(index),
+            (IndexFetch::Unchanged | IndexFetch::Missing, Some((index, _))) => Ok(index),
+            (IndexFetch::Missing, None) => Ok(Index::default()),
             (IndexFetch::Unchanged, None) => {
                 Err(ExtrasError::Index("nothing to compare with".to_owned()))
             }

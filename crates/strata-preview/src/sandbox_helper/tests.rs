@@ -209,10 +209,11 @@ fn bounded_io_and_pdf_operations_enforce_limits_timeouts_and_passwords() {
     let surf = cairo::PdfSurface::new(612.0, 792.0, &multi).expect("pdf");
     {
         let ctx = cairo::Context::new(&surf).expect("ctx");
-        for text in [Some("First alpha"), None, Some("Third needle")] {
-            if let Some(t) = text {
+        let pages: [&[&str]; 3] = [&["First alpha"], &[], &["Third needle", "hyph-", "enated"]];
+        for lines in pages {
+            for (row, t) in lines.iter().enumerate() {
                 ctx.set_font_size(18.0);
-                ctx.move_to(72.0, 96.0);
+                ctx.move_to(72.0, 96.0 + 30.0 * row as f64);
                 ctx.show_text(t).expect("t");
             }
             ctx.show_page().expect("p");
@@ -234,6 +235,22 @@ fn bounded_io_and_pdf_operations_enforce_limits_timeouts_and_passwords() {
     assert!(cap.truncated && cap.pages == vec![idx.pages[0].clone(), None]);
     let timed = extract_text_with_duration_limit(&multi, &json, Duration::ZERO).expect("timed");
     assert!(timed.truncated && timed.pages == vec![idx.pages[0].clone()]);
+
+    run_helper("preview-pdf", &multi, &out, "9:640x800").expect("page");
+    let meta = std::fs::read_to_string(dir.path().join("result.meta")).expect("meta");
+    assert_eq!(meta.trim(), "2 3");
+    let png = png_size(&std::fs::read(&out).expect("png")).expect("size");
+    let layer: crate::services::PdfTextLayer =
+        serde_json::from_slice(&std::fs::read(dir.path().join("result.text")).expect("text"))
+            .expect("layer");
+    assert!(layer.text.contains("Third needle"));
+    // Selection and search must read the same text, or a find's hits land on the wrong glyphs.
+    assert_eq!(Some(layer.text.as_str()), idx.pages[2].as_deref());
+    assert_eq!(layer.glyphs.len(), layer.text.chars().count());
+    assert_eq!((layer.width as i32, layer.height as i32), png);
+    assert!(layer.glyphs.iter().all(|&[x0, y0, x1, y1]| {
+        0.0 <= x0 && x0 <= x1 && x1 <= layer.width && 0.0 <= y0 && y0 <= y1 && y1 <= layer.height
+    }));
 }
 
 #[test]

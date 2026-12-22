@@ -20,6 +20,8 @@ const SCHEMA_VERSION: u32 = 1;
 const COMMIT_LENGTH: usize = 40;
 const HASH_LENGTH: usize = 64;
 pub(super) const MAX_FILES: usize = 128;
+/// How many directories deep a file may be.
+pub(super) const MAX_DEPTH: usize = 8;
 const MAX_PATH_BYTES: usize = 200;
 const MAX_NAME_BYTES: usize = 256;
 const MAX_DESCRIPTION_BYTES: usize = 1600;
@@ -330,6 +332,7 @@ fn valid_id(id: &str, plugin: bool) -> bool {
 /// A relative path of plain names, none hidden, that also needs no escaping in a URL.
 fn valid_path(path: &str) -> bool {
     path.len() <= MAX_PATH_BYTES
+        && path.split('/').count() <= MAX_DEPTH + 1
         && path.split('/').all(|name| {
             !name.is_empty()
                 && !name.starts_with('.')
