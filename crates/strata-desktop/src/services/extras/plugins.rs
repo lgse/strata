@@ -142,6 +142,9 @@ pub fn install(
 ) -> Result<PluginManifest, PluginInstallError> {
     let manifest = check(entry, files).map_err(PluginInstallError::Entry)?;
     fs::create_dir_all(plugins)?;
+    if added_under_another_name(plugins, &entry.id) {
+        return Err(PluginInstallError::Manual);
+    }
     let target = plugins.join(&entry.id);
     let replaces = fs::symlink_metadata(&target).is_ok();
     if replaces && Record::read(&target).is_none() {
@@ -238,6 +241,20 @@ fn check(entry: &Entry, files: &BTreeMap<String, Vec<u8>>) -> Result<PluginManif
         return Err(invalid("the entry script is not among the files"));
     }
     Ok(manifest)
+}
+
+/// Whether a directory not named `id` holds a plugin with that id. Strata loads one plugin per
+/// id, so the copy from the extras would either never load, or hide that one and run with the
+/// consent given to it.
+fn added_under_another_name(plugins: &Path, id: &str) -> bool {
+    fs::read_dir(plugins)
+        .into_iter()
+        .flatten()
+        .filter_map(Result::ok)
+        .filter(|entry| entry.file_name() != id)
+        .filter_map(|entry| fs::read_to_string(entry.path().join(MANIFEST_FILE)).ok())
+        .filter_map(|text| PluginManifest::from_toml_str(&text).ok())
+        .any(|manifest| manifest.id == id)
 }
 
 /// Beside the real plugin directory, which may be a link: moves then stay in one file system,
