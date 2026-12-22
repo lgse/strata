@@ -76,6 +76,11 @@ fn bundled_entries_pass_and_kinds_are_not_mixed_up() {
         check(Kind::Integration, &repository("README.md")),
         vec!["not a directory".to_owned()]
     );
+    // A path that does not end in the entry's name, as `.` inside the entry does not.
+    assert_eq!(
+        check(Kind::Integration, &integration.join("tests/..")),
+        Vec::<String>::new()
+    );
 }
 
 #[test]
@@ -84,17 +89,20 @@ fn reports_text_and_json() {
         (PathBuf::from("good"), Vec::new()),
         (
             PathBuf::from("bad"),
-            vec!["one".to_owned(), "two".to_owned()],
+            vec!["one".to_owned(), "two\ndetail".to_owned()],
         ),
     ];
-    assert_eq!(report(&results, false), "good: ok\nbad: one\nbad: two");
+    assert_eq!(
+        report(&results, false),
+        "good: ok\nbad: one\nbad: two\n    detail"
+    );
     let json: serde_json::Value =
         serde_json::from_str(&report(&results, true)).expect("valid JSON");
     assert_eq!(
         json,
         serde_json::json!([
             {"path": "good", "ok": true, "problems": []},
-            {"path": "bad", "ok": false, "problems": ["one", "two"]},
+            {"path": "bad", "ok": false, "problems": ["one", "two\ndetail"]},
         ])
     );
 }

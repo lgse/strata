@@ -5,6 +5,7 @@
 //! window, so authors and the strata-extras CI see what Strata would reject.
 
 use std::{
+    borrow::Cow,
     ffi::OsString,
     path::{Path, PathBuf},
     process::ExitCode,
@@ -91,16 +92,30 @@ fn parse(arguments: &[OsString]) -> Option<Result<Invocation, String>> {
 fn check(kind: Kind, directory: &Path) -> Vec<String> {
     match kind {
         Kind::Plugin => strata_luau::check_plugin_dir(directory),
-        Kind::Integration if !directory.is_dir() => vec!["not a directory".to_owned()],
-        Kind::Integration => integration_catalog::read_directory(directory)
-            .err()
-            .into_iter()
-            .collect(),
+        Kind::Integration => check_integration(directory),
     }
 }
 
-/// One line per problem, or `DIRECTORY: ok`; with `json`, an array of
-/// `{"path", "ok", "problems"}` objects.
+fn check_integration(directory: &Path) -> Vec<String> {
+    if !directory.is_dir() {
+        return vec!["not a directory".to_owned()];
+    }
+    // An entry's id is its directory's name, which a path such as `.` does not spell out.
+    let named = match directory.file_name() {
+        Some(_) => Cow::Borrowed(directory),
+        None => match directory.canonicalize() {
+            Ok(resolved) => Cow::Owned(resolved),
+            Err(error) => return vec![error.to_string()],
+        },
+    };
+    integration_catalog::read_directory(&named)
+        .err()
+        .into_iter()
+        .collect()
+}
+
+/// `DIRECTORY: ok`, or `DIRECTORY: PROBLEM` for each problem, with any further lines of a
+/// problem indented; with `json`, an array of `{"path", "ok", "problems"}` objects.
 fn report(results: &[(PathBuf, Vec<String>)], json: bool) -> String {
     if json {
         let entries: Vec<serde_json::Value> = results
@@ -124,7 +139,7 @@ fn report(results: &[(PathBuf, Vec<String>)], json: bool) -> String {
             } else {
                 problems
                     .iter()
-                    .map(|problem| format!("{path}: {problem}"))
+                    .map(|problem| format!("{path}: {}", problem.replace('\n', "\n    ")))
                     .collect()
             }
         })

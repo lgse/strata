@@ -82,7 +82,36 @@ fn reports_each_kind_of_problem() {
             problems.iter().any(|problem| problem.contains(expected)),
             "{name}: expected {expected:?} in {problems:?}"
         );
+        assert!(
+            problems.iter().all(|problem| problem == problem.trim_end()),
+            "{name}: trailing whitespace in {problems:?}"
+        );
     }
+}
+
+#[test]
+fn entry_is_compiled_once_whatever_its_name() {
+    for entry in ["init.luau", "main.lua", ".src/main.luau"] {
+        let manifest = format!("entry = \"{entry}\"\n{MANIFEST}");
+        let dir = plugin(&[("manifest.toml", &manifest), (entry, "local x =")]);
+        let problems = check_plugin_dir(dir.path());
+        assert_eq!(problems.len(), 1, "{entry}: {problems:?}");
+        assert!(
+            problems[0].contains(&format!("{entry}:1:")),
+            "{entry}: {problems:?}"
+        );
+    }
+}
+
+#[test]
+fn definition_files_and_hidden_directories_are_not_compiled() {
+    let dir = plugin(&[
+        ("manifest.toml", MANIFEST),
+        ("init.luau", "return {}"),
+        ("types/strata.d.luau", "declare strata: any"),
+        (".cache/draft.luau", "local x ="),
+    ]);
+    assert_eq!(check_plugin_dir(dir.path()), Vec::<String>::new());
 }
 
 #[test]
