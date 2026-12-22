@@ -29,7 +29,7 @@ pub(in crate::settings_dialog) fn build(ctx: PageCtx<'_>) -> Vec<El> {
         items.extend(installed::section(app, state));
         items.extend(catalog::section(app, state, ctx.layout));
     }
-    items.extend(extras::section(ctx, extras::Page::Integrations));
+    items.extend(extras::section(ctx));
     items
 }
 

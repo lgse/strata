@@ -263,7 +263,7 @@ pub(super) fn group_card(look: &Look, rows: Vec<Option<El>>) -> Option<El> {
 }
 
 /// A card row below another: the line between them takes its own pixel, as GTK's border did.
-fn under_divider(border: Color, item: El) -> El {
+pub(super) fn under_divider(border: Color, item: El) -> El {
     col()
         .w_full()
         .min_w(0.0)

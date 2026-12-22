@@ -30,10 +30,10 @@ use strata_desktop::{
 };
 use strata_fs::services::UNEXPECTED_SYSTEM_ERROR;
 
-pub(in crate::settings_dialog) use coordinator::for_each_window;
 pub(crate) use coordinator::{
     AvailableUpdate, available_update, register_window, schedule_startup_check, shutdown,
 };
+pub(in crate::settings_dialog) use coordinator::{for_each_window, qa_mode_active};
 pub(in crate::settings_dialog) use release_picker::close_open_popover as close_release_picker;
 pub(crate) use restart::schedule_rollback_cleanup;
 pub(in crate::settings_dialog) use view::build;

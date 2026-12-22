@@ -27,7 +27,7 @@ hardware acceleration. None of them are required.
 | Setting | Location | Hardened value |
 |---|---|---|
 | **Release channel** | Settings → Updates | **Stable** |
-| **Check for updates automatically** | Settings → Updates | On, or off if startup requests to GitHub are unwanted |
+| **Check for updates automatically** | Settings → Updates | On, or off if requests to GitHub that you did not ask for are unwanted |
 | **Install plugin updates automatically** | Settings → Plugins | Off |
 
 Preview and Nightly builds receive less testing than Stable releases. Every
@@ -39,13 +39,16 @@ fallback.
 Automatic checks only read release metadata from `api.github.com`. Turning them
 off does not weaken update verification; it only means you check manually.
 
-**Browse** under **COMMUNITY** in Settings → Plugins and Settings → Integrations
-downloads a list from GitHub, and **Install** or an update downloads files from
-it. If you installed something from it, or have KDE Connect or LocalSend installed
-from Strata 1.5.0 or older, automatic checks download the list too;
-they send nothing about what is installed. Files are downloaded only when you
-press a button, unless **Install plugin updates automatically** is on. It covers
-plugin updates that ask for no new permissions, never integrations, which run
+Opening Settings → Plugins downloads the list of community plugins from GitHub,
+and so does **Browse** under **COMMUNITY** in Settings → Integrations. **Install**
+or an update downloads files from the list. With **Check for updates
+automatically** off, Settings → Plugins downloads the list only when you press
+**Load list**. If you installed something from the list, or have KDE Connect or
+LocalSend installed from Strata 1.5.0 or older, automatic checks download the
+list too; they send nothing about what is installed. Files are downloaded only
+when you press a button, unless **Install plugin updates automatically** is on.
+It covers plugin updates that ask for no new permissions, never integrations,
+which run
 outside the sandbox.
 
 ## Previews and thumbnails

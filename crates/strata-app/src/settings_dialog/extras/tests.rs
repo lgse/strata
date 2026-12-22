@@ -16,7 +16,7 @@ use strata_test_support::FileServer;
 use super::{
     BROWSE_KEY, Page, UPDATE_ALL_KEY,
     actions::{cancel_key, confirm_key, install_key, remove_key, restore_key, update_key},
-    community::dismiss_key,
+    plugin_list::dismiss_key,
     updates,
 };
 use crate::{
@@ -26,7 +26,7 @@ use crate::{
     plugins::{PluginService, TestServiceGuard, install_test_service},
     settings_dialog::{
         PageId, close_settings,
-        tests::{click, element_help, has_state, press as press_key},
+        tests::{click, element_help, has_state, press as press_key, type_text},
     },
     shell,
     sidebar::update_notice::EXTRAS_KEY,
@@ -88,9 +88,11 @@ impl Env {
     fn mount(host: &mut Offscreen) -> Self {
         let root = tempfile::tempdir().expect("temporary directory");
         let plugins = root.path().join("strata/plugins");
+        let bundled = root.path().join("strata/bundled");
         fs::create_dir_all(&plugins).expect("plugin directory");
+        fs::create_dir_all(&bundled).expect("bundled plugin directory");
         let config = root.path().join("strata/plugins.toml");
-        let service = PluginService::new_for_test(plugins, Vec::new(), config, false);
+        let service = PluginService::new_for_test(plugins, vec![bundled], config, false);
         let guard = install_test_service(Rc::clone(&service));
         let shown = Rc::clone(&service);
         host.runtime().update(move |app, _| {
@@ -103,6 +105,7 @@ impl Env {
             format!("{}/files", server.url),
         );
         dialog.extras.cache = IndexCache::new(root.path().join("cache"));
+        dialog.extras.loads_unasked = true;
         let providers = &mut dialog.integrations.source;
         providers.catalog = Arc::new(Vec::new);
         providers.root = Some(root.path().join("strata/providers"));
@@ -131,6 +134,7 @@ impl Env {
         let dialog = &mut other.app_mut().settings_dialog;
         dialog.extras.source = from.extras.source.clone();
         dialog.extras.cache = from.extras.cache.clone();
+        dialog.extras.loads_unasked = true;
         let providers = &mut dialog.integrations.source;
         providers.catalog = Arc::new(Vec::new);
         providers.root = from.integrations.source.root.clone();
@@ -271,28 +275,26 @@ fn plugin_lifecycle(mut host: Offscreen) {
     let script = format!("plugins/{PLUGIN}/init.luau");
     let row = format!("settings-plugin-row-{PLUGIN}");
     let select = format!("settings-plugin-select-{PLUGIN}");
+    let offered = format!("extras-entry-{PLUGIN}");
 
     open(&mut host, "plugins");
-    host.wait(std::time::Duration::from_millis(100));
-    assert_eq!(
-        env.repository.server.requests(),
-        [""; 0],
-        "only Browse asks"
-    );
-
-    activate(&mut host, BROWSE_KEY);
-    wait(&mut host, "listed", |host| {
+    wait(&mut host, "listed without being asked", |host| {
         mounted(host, &install_key(PLUGIN))
     });
-    wait_focus(&mut host, BROWSE_KEY);
+    assert_ne!(
+        focused(&host).as_deref(),
+        Some(BROWSE_KEY),
+        "nobody pressed the button, so the keyboard is not moved to it"
+    );
     activate(&mut host, &install_key(PLUGIN));
     wait(&mut host, "installed", |host| mounted(host, &row));
     wait_focus(&mut host, &select);
     assert!(env.read(&script).starts_with("-- 1.0.0"));
     assert!(!env.service.effective_descriptors()[0].enabled);
-    wait(&mut host, "says how to use it", |host| {
-        shows(host, &tr("Turn it on in the list above to use it."))
-    });
+    assert!(
+        !mounted(&host, &offered),
+        "the row that offered it is the row that turns it on"
+    );
     press(&mut host, &format!("settings-plugin-enabled-{PLUGIN}"));
 
     env.repository
@@ -331,7 +333,8 @@ fn plugin_lifecycle(mut host: Offscreen) {
     activate(&mut host, &remove_key(PLUGIN));
     activate(&mut host, &confirm_key(PLUGIN));
     wait(&mut host, "removed", |host| !mounted(host, &row));
-    wait_focus(&mut host, BROWSE_KEY);
+    wait_focus(&mut host, &format!("extras-entry-select-{PLUGIN}"));
+    assert!(mounted(&host, &install_key(PLUGIN)), "offered again");
     assert!(!env.file(&format!("plugins/{PLUGIN}")).exists());
     let config = env.service.plugins_config_snapshot();
     assert!(config.plugins[PLUGIN].granted.is_empty());
@@ -433,24 +436,37 @@ fn failures(mut host: Offscreen) {
     env.repository.publish(vec![(newer, files)]);
     env.repository.server.put("/index.json.bad", "{");
 
-    open(&mut host, "plugins");
     let source = host.app().settings_dialog.extras.source.clone();
-    let url = &env.repository.server.url;
-    host.app_mut().settings_dialog.extras.source =
-        ExtrasSource::new(format!("{url}/index.json.bad"), url.as_str());
-    press(&mut host, BROWSE_KEY);
+    let url = env.repository.server.url.clone();
+    let broken = ExtrasSource::new(format!("{url}/index.json.bad"), url.as_str());
+    host.app_mut().settings_dialog.extras.source = broken.clone();
+    open(&mut host, "plugins");
     let unreadable = "The community list could not be read. Try again later or update Strata.";
     wait(&mut host, "unreadable list", |host| {
-        shows(host, &tr(unreadable))
+        shows(host, &tr(unreadable)) && shows(host, &tr("Try again"))
     });
 
-    host.app_mut().settings_dialog.extras.source = source;
+    host.app_mut().settings_dialog.extras.source = source.clone();
     press(&mut host, BROWSE_KEY);
     wait(&mut host, "listed", |host| {
         mounted(host, &install_key(PLUGIN))
     });
     assert!(!enabled(&host, &install_key(PLUGIN)));
-    assert!(shows(&host, &tr("Update Strata to install this plugin.")));
+    assert!(
+        shows(&host, &tr("Update Strata to install this plugin.")),
+        "a closed row says why its button cannot be pressed"
+    );
+
+    host.app_mut().settings_dialog.extras.source = broken;
+    press(&mut host, BROWSE_KEY);
+    let kept = join_sentences(
+        &tr(unreadable),
+        &tr("The list below is from the last download."),
+    );
+    wait(&mut host, "the last list stays", |host| {
+        shows(host, &kept) && mounted(host, &install_key(PLUGIN))
+    });
+    host.app_mut().settings_dialog.extras.source = source;
 
     env.repository.publish(vec![plugin("1.0.0", &[])]);
     let served = format!("/files/{}/plugins/{PLUGIN}/init.luau", COMMITS[1]);
@@ -646,6 +662,7 @@ fn update_notices(mut host: Offscreen) {
 
     env.repository.publish(release("1.2.0"));
     open(&mut host, "plugins");
+    press(&mut host, "settings-plugins-options");
     press(&mut host, "settings-switch-plugins-auto-updates");
     wait(&mut host, "updated unasked", |_| {
         env.read(&script).starts_with("-- 1.2.0")
@@ -722,9 +739,9 @@ fn shared_list(mut host: Offscreen) {
     });
     let mut other = env.window(&host);
     open(&mut other, "plugins");
-    press(&mut other, BROWSE_KEY);
-    wait(&mut other, "listed", |other| {
-        mounted(other, &format!("extras-installed-{PLUGIN}"))
+    wait(&mut other, "listed as installed", |other| {
+        let installed = mounted(other, &format!("settings-plugin-row-{PLUGIN}"));
+        shows(other, &tr("Reload list")) && installed && !mounted(other, &install_key(PLUGIN))
     });
 
     env.repository.publish(vec![plugin("1.1.0", &[])]);
@@ -736,5 +753,171 @@ fn shared_list(mut host: Offscreen) {
     let script = format!("plugins/{PLUGIN}/init.luau");
     wait(&mut other, "updated from the other window", |_| {
         env.read(&script).starts_with("-- 1.1.0")
+    });
+}
+
+#[test]
+fn the_list_is_downloaded_only_when_asked_once_checking_for_updates_is_off() {
+    hosted(
+        MODULE,
+        "the_list_is_downloaded_only_when_asked_once_checking_for_updates_is_off",
+        asked_for_list,
+    );
+}
+
+fn asked_for_list(mut host: Offscreen) {
+    let mut env = Env::mount(&mut host);
+    env.repository.publish(vec![plugin("1.0.0", &[])]);
+    host.runtime()
+        .update(|app, _| shell::saved(app).change(|saved| saved.check_for_updates = false));
+    let why = tr(
+        "The community list is downloaded only when you ask, because checking for updates automatically is off.",
+    );
+
+    open(&mut host, "plugins");
+    wait(&mut host, "says why nothing is offered", |host| {
+        shows(host, &why) && shows(host, &tr("Load list"))
+    });
+    host.wait(std::time::Duration::from_millis(100));
+    assert_eq!(
+        env.repository.server.requests(),
+        [""; 0],
+        "only the button asks"
+    );
+
+    activate(&mut host, BROWSE_KEY);
+    wait(&mut host, "listed", |host| {
+        mounted(host, &install_key(PLUGIN))
+    });
+    wait_focus(&mut host, BROWSE_KEY);
+    assert!(!shows(&host, &why));
+    let asked = env.repository.server.requests().len();
+    close(&mut host);
+
+    open(&mut host, "plugins");
+    wait(&mut host, "the last download is listed", |host| {
+        shows(host, &why) && mounted(host, &install_key(PLUGIN))
+    });
+    host.wait(std::time::Duration::from_millis(100));
+    assert_eq!(env.repository.server.requests().len(), asked);
+}
+
+/// A plugin of the community list, filed under `category` and `topics`.
+fn filed(id: &str, name: &str, category: &str, topics: &[&str]) -> (Value, Files) {
+    let (mut entry, files) = plugin_named(id, "1.0.0", &[]);
+    entry["name"] = json!(name);
+    entry["category"] = json!(category);
+    entry["topics"] = json!(topics);
+    (entry, files)
+}
+
+/// Puts a plugin in `folder`, which the community list knows nothing about.
+fn put_plugin(env: &Env, folder: &str, (id, name): (&str, &str), filing: &str) {
+    let directory = env.file(&format!("{folder}/{id}"));
+    fs::create_dir_all(&directory).expect("plugin folder");
+    let manifest = format!(
+        "id = \"{id}\"\nname = \"{name}\"\nversion = \"1.0.0\"\napi_version = 1\n\
+         entry = \"init.luau\"\nkinds = [\"preview\"]\n{filing}\n\
+         [preview]\nextensions = [\"{id}\"]\n"
+    );
+    fs::write(directory.join("manifest.toml"), manifest).expect("manifest");
+    let script = "return { preview = function() return ui.simple_preview({}) end }\n";
+    fs::write(directory.join("init.luau"), script).expect("script");
+}
+
+/// The plugins the page lists, from the top.
+fn listed(host: &Offscreen) -> Vec<String> {
+    let mut rows: Vec<(f32, String)> = host
+        .elements()
+        .into_iter()
+        .filter(|element| !element.exiting)
+        .filter_map(|element| {
+            let key = element.key.as_deref()?;
+            let id = key
+                .strip_prefix("settings-plugin-select-")
+                .or_else(|| key.strip_prefix("extras-entry-select-"))?;
+            Some((element.rect[1], id.to_owned()))
+        })
+        .collect();
+    rows.sort_by(|a, b| a.0.total_cmp(&b.0));
+    rows.into_iter().map(|(_, id)| id).collect()
+}
+
+fn wait_listed(host: &mut Offscreen, what: &str, ids: &[&str]) {
+    let shown = host.run_until(PATIENCE, |host| listed(host) == ids);
+    assert!(shown, "{what}: the page lists {:?}", listed(host));
+}
+
+#[test]
+fn one_list_holds_every_plugin_and_search_category_topic_and_status_narrow_it() {
+    hosted(
+        MODULE,
+        "one_list_holds_every_plugin_and_search_category_topic_and_status_narrow_it",
+        narrowed_list,
+    );
+}
+
+fn narrowed_list(mut host: Offscreen) {
+    const BUNDLED: &str = "strata.branches";
+    const LOCAL: &str = "me.tables";
+    const SYNC: &str = "ada.sync";
+    const LFS: &str = "ada.lfs";
+    let mut env = Env::mount(&mut host);
+    env.repository.publish(vec![
+        filed(SYNC, "Sync state", "network", &["syncthing"]),
+        filed(LFS, "LFS sizes", "developer", &["git"]),
+    ]);
+    let developer = "category = \"developer\"\ntopics = [\"git\"]";
+    put_plugin(&env, "bundled", (BUNDLED, "Zones of a branch"), developer);
+    put_plugin(
+        &env,
+        "plugins",
+        (LOCAL, "Tables"),
+        "category = \"documents\"",
+    );
+    env.service.reload_all();
+    env.service.settle_workers();
+    env.service.set_enabled(BUNDLED, true);
+    env.service.settle_workers();
+    let every = [BUNDLED, LFS, SYNC, LOCAL];
+
+    open(&mut host, "plugins");
+    wait_listed(&mut host, "what is on leads, the rest is by name", &every);
+    wait(&mut host, "says where each came from", |host| {
+        shows(host, &tr("Bundled")) && shows(host, &tr("plugin_source.local"))
+    });
+
+    click(&mut host, "settings-plugins-search");
+    type_text(&mut host, "SYNCTHING");
+    wait_listed(&mut host, "a topic is searched too", &[SYNC]);
+    click(&mut host, "settings-plugins-search-clear");
+    wait_listed(&mut host, "cleared", &every);
+
+    click(&mut host, "settings-plugins-category-developer");
+    wait_listed(&mut host, "one category", &[BUNDLED, LFS]);
+    click(&mut host, "settings-plugins-category-all");
+
+    click(&mut host, &format!("settings-plugin-select-{BUNDLED}"));
+    let bundled =
+        tr("Comes with Strata. It is updated with Strata and cannot be removed, only turned off.");
+    wait(&mut host, "says why it cannot be removed", |host| {
+        shows(host, &bundled)
+    });
+    assert!(!mounted(&host, &remove_key(BUNDLED)));
+    click(&mut host, &format!("settings-plugin-topic-{BUNDLED}-git"));
+    wait_listed(&mut host, "one topic", &[BUNDLED, LFS]);
+    click(&mut host, "settings-plugins-topic");
+    wait_listed(&mut host, "every topic again", &every);
+
+    click(&mut host, "settings-plugins-status-1");
+    wait_listed(&mut host, "what is on the disk", &[BUNDLED, LOCAL]);
+    click(&mut host, &format!("settings-plugin-select-{LOCAL}"));
+    let local = tr("From your plugins folder. Strata never updates or removes it.");
+    wait(&mut host, "says whose it is", |host| shows(host, &local));
+    assert!(!mounted(&host, &remove_key(LOCAL)));
+
+    click(&mut host, "settings-plugins-status-2");
+    wait(&mut host, "nothing to update", |host| {
+        listed(host).is_empty() && mounted(host, "settings-plugins-no-match")
     });
 }
