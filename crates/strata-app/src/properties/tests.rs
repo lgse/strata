@@ -670,12 +670,11 @@ fn size_chord_opens_the_current_folder_with_free_space_when_nothing_is_filled() 
             assert_eq!(single.location, Location::local(root.path()));
             assert!(single.entry.is_none());
             assert_eq!(single.size, file_size(1250));
-            let Some(DriveSpace::Known { total, available }) = single.drive_space else {
+            let Some(DriveSpace::Known { available }) = single.drive_space else {
                 panic!("the folder's drive should report its space");
             };
-            assert!(total > 0);
             assert_eq!(row_val(&h, "FREE SPACE").text, Some(file_size(available)));
-            assert!(h.elements().iter().any(|e| {
+            assert!(!h.elements().iter().any(|e| {
                 e.key
                     .as_deref()
                     .is_some_and(|k| k.ends_with("-capacity-bar"))

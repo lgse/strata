@@ -12,7 +12,7 @@ use strata_kit::{icons::IconName, look::Look};
 use super::{
     Dialog, Notice, Selection, Single,
     actions::{self, PinAction},
-    close_notice, dismiss, drive_space, items, media,
+    close_notice, dismiss, items, media,
     permissions::{self, BitSpec, GROUPS, GroupSpec},
     rows::{self, DetailRow, PAD_X, SECTION_GAP},
 };
@@ -62,11 +62,7 @@ fn build_single(app: &App, single: &Single, open: bool, frame: &mut Frame<'_, Ap
         .flush_body(true)
         .tool_actions(true)
         .child(general_section(look, &key, single, pin_state));
-    let drive = drive_space::meter_section(look, &key, single.drive_space);
-    for section in drive
-        .into_iter()
-        .chain(media_section(look, &key, &single.media))
-    {
+    if let Some(section) = media_section(look, &key, &single.media) {
         dialog = dialog.child(section);
     }
     let labels = action_labels(single, interactive, pin_state);
