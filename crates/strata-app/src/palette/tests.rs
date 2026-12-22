@@ -552,17 +552,9 @@ fn search_palette_thumbnails_preferences_scroll_cancellation_and_worn_race() {
     );
 }
 
-/// Installs the key backend behind `mode`'s hints.
-fn install_key_backend() {
-    let _ = strata_desktop::keys::install(
-        &strata_desktop::keys::Xkb,
-        strata_desktop::keys::conflicts::never_fires,
-    );
-}
-
 #[test]
 fn mode_redacts_remote_credentials_and_names_the_remote_scope() {
-    install_key_backend();
+    crate::startup::install_key_library().expect("key library");
     let roots = [std::path::PathBuf::from("smb://alice:secret@nas/Shared")];
     let mode = super::search::mode(&roots, false);
     let description = mode.description.expect("description");
@@ -575,7 +567,7 @@ fn mode_redacts_remote_credentials_and_names_the_remote_scope() {
 
 #[test]
 fn mode_lists_local_roots_with_the_gvfs_note() {
-    install_key_backend();
+    crate::startup::install_key_library().expect("key library");
     let roots = [std::path::PathBuf::from("/home/alice")];
     let mode = super::search::mode(&roots, false);
     let description = mode.description.expect("description");
