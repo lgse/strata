@@ -20,7 +20,7 @@ use crate::{
     services::Responsiveness,
 };
 
-const REMOTE_POLL_INTERVAL: Duration = Duration::from_millis(50);
+pub(super) const REMOTE_POLL_INTERVAL: Duration = Duration::from_millis(50);
 /// Slight margin past `STALLED_AFTER` so `mount_lanes::responsiveness` is already `Stalled`.
 const REMOTE_STALL_TIMEOUT: Duration =
     mount_lanes::STALLED_AFTER.saturating_add(Duration::from_millis(50));
@@ -208,13 +208,13 @@ struct WorkerJob {
 }
 
 #[derive(Clone)]
-struct ProgressTracker {
+pub(super) struct ProgressTracker {
     started: Instant,
     last_progress_ms: Arc<AtomicU64>,
 }
 
 impl ProgressTracker {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         Self {
             started: Instant::now(),
             last_progress_ms: Arc::new(AtomicU64::new(0)),
@@ -225,12 +225,12 @@ impl ProgressTracker {
         u64::try_from(self.started.elapsed().as_millis()).unwrap_or(u64::MAX)
     }
 
-    fn quiet_ms(&self) -> u64 {
+    pub(super) fn quiet_ms(&self) -> u64 {
         self.elapsed_ms()
             .saturating_sub(self.last_progress_ms.load(Ordering::Acquire))
     }
 
-    fn beat(&self, progress: &mount_lanes::Progress) {
+    pub(super) fn beat(&self, progress: &mount_lanes::Progress) {
         self.last_progress_ms
             .store(self.elapsed_ms(), Ordering::Release);
         progress.beat();

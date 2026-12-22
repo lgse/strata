@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: MIT
 
+mod local_block;
 #[cfg(test)]
 mod tests;
 
+pub use local_block::LocalBlockMount;
 use std::{
     ffi::OsString,
     os::unix::ffi::OsStringExt,

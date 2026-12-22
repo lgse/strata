@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: MIT
 
-use std::collections::{HashMap, HashSet};
+use std::{
+    collections::{HashMap, HashSet},
+    path::PathBuf,
+};
 
 use gio::prelude::*;
 use strata_components::sidebar::LockState;
 use strata_core::model::Location;
-use strata_fs::adapters::location_for_file;
+use strata_fs::adapters::{location_for_file, mount_watch};
 
 use super::super::places::location_description;
 use super::{
@@ -18,14 +21,19 @@ use super::{
     probes::{is_exclusively_held, is_system_mount},
     release::{DeviceIds, ids_for_drive, ids_for_mount, ids_for_volume},
     release_action,
+    system_mounts::{self, SystemMountEntry},
 };
 
-/// The GIO object a row stands for.
+/// The GIO object (or mount-table entry) a row stands for.
 #[derive(Clone, Debug)]
 pub(super) enum Source {
     Volume(gio::Volume),
     PasswordDrive(gio::Drive),
     Mount(gio::Mount),
+    SystemMount {
+        source: PathBuf,
+        hide_key: String,
+    },
     #[cfg(test)]
     Synthetic,
     #[cfg(test)]
@@ -59,7 +67,11 @@ pub(super) struct Seen {
     pub(super) source: Source,
 }
 
-pub(super) fn read(local_only: bool) -> Vec<Vec<Seen>> {
+pub(super) fn read(
+    local_only: bool,
+    show_system_mounts: bool,
+    hidden_system_mounts: &[String],
+) -> (Vec<Vec<Seen>>, Vec<SystemMountEntry>) {
     let monitor = gio::VolumeMonitor::get();
     let volumes = monitor.volumes();
     let password_drives = orphaned_password_drives(&volumes, &monitor.connected_drives());
@@ -87,7 +99,14 @@ pub(super) fn read(local_only: bool) -> Vec<Vec<Seen>> {
                 )
             }),
     );
-    finalize_rows(rows)
+    let mut available_system_mounts = Vec::new();
+    if show_system_mounts {
+        let table = mount_watch::latest();
+        let (system_rows, entries) = system_mounts::rows(&table, &rows, hidden_system_mounts);
+        rows.extend(system_rows);
+        available_system_mounts = entries;
+    }
+    (finalize_rows(rows), available_system_mounts)
 }
 
 pub(super) fn finalize_rows(rows: Vec<(DevicePlacement, Seen)>) -> Vec<Vec<Seen>> {
@@ -367,6 +386,7 @@ fn drive_home(drive: Option<gio::Drive>) -> DeviceHome {
 fn volume_placement(volume: &gio::Volume, id: &str) -> DevicePlacement {
     DevicePlacement {
         home: drive_home(volume.drive()),
+        rank: 1,
         name: volume.name().to_string(),
         identity: Some(id.to_owned()),
     }
@@ -375,6 +395,7 @@ fn volume_placement(volume: &gio::Volume, id: &str) -> DevicePlacement {
 fn password_drive_placement(drive: &gio::Drive) -> DevicePlacement {
     DevicePlacement {
         home: drive_home(Some(drive.clone())),
+        rank: 1,
         name: drive.name().to_string(),
         identity: drive_identity(drive),
     }
@@ -387,6 +408,7 @@ fn mount_placement(mount: &gio::Mount, network_share: bool) -> DevicePlacement {
         } else {
             drive_home(mount.drive())
         },
+        rank: 1,
         name: mount.name().to_string(),
         identity: Some(mount.root().uri().to_string()),
     }

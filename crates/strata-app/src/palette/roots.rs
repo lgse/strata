@@ -3,7 +3,8 @@
 use std::path::{Path, PathBuf};
 
 use gio::prelude::*;
-use strata_fs::adapters::mount_watch;
+use strata_core::model::Location;
+use strata_fs::{adapters::mount_watch, services::is_network_share};
 
 #[cfg(test)]
 mod tests;
@@ -90,6 +91,13 @@ pub(super) fn global_search_roots() -> Vec<PathBuf> {
         &crate::launch::home_directory(),
         mounted_drives().into_iter().chain(network_share_mounts()),
     )
+}
+
+/// The active network share's URI, unchanged. Every other URI view (Recent, Trash,
+/// Administrator, a phone or camera) keeps the global roots.
+pub(super) fn remote_root(active: Option<&Location>) -> Option<PathBuf> {
+    let active = active.filter(|location| is_network_share(location))?;
+    active.uri_value().map(PathBuf::from)
 }
 
 fn network_share_mounts() -> Vec<PathBuf> {

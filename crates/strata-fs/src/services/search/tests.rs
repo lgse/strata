@@ -4,6 +4,7 @@ mod mount_lanes;
 mod multi_root_and_scope;
 mod performance;
 mod refresh;
+mod remote;
 
 use std::{
     collections::HashSet,

@@ -1955,5 +1955,13 @@
   "pt": "pt",
   "Disconnected": "Getrennt",
   "%{location} — Disconnected": "%{location} — Getrennt",
-  "Disconnected. This location is no longer mounted.": "Getrennt. Dieser Speicherort ist nicht mehr eingehängt."
+  "Disconnected. This location is no longer mounted.": "Getrennt. Dieser Speicherort ist nicht mehr eingehängt.",
+  "Type to search this remote location": "Tippen, um diesen entfernten Speicherort zu durchsuchen",
+  "the remote location could not be searched — check the connection and your sign-in, then reopen the search": "der entfernte Speicherort konnte nicht durchsucht werden — prüfen Sie die Verbindung und Ihre Anmeldung und öffnen Sie die Suche dann erneut",
+  "Root": "Systemwurzel",
+  "Show system drives": "Systemlaufwerke anzeigen",
+  "Show internal drives such as Root under Devices.": "Interne Laufwerke wie Systemwurzel unter Geräte anzeigen.",
+  "settings_keywords.sidebar-system-mounts": "seitenleiste geräte systemwurzel root system interne laufwerke einhängepunkte festplatten partitionen speicherplatz",
+  "Hide from sidebar": "Aus Seitenleiste ausblenden",
+  "Choose which system drives appear under Devices.": "Legen Sie fest, welche Systemlaufwerke unter Geräte angezeigt werden."
 }

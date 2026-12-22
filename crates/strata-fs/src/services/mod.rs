@@ -87,7 +87,7 @@ pub use search::{
 pub use search::{
     RefusedFolders, SearchCoverage, SearchEvent, SearchExclusions, SearchHandle, SearchItem,
     SearchLimits, filter_name_matches, filter_query_allows_typos, fold_for_search, index_filter,
-    index_folder_paths, index_paths, index_trees_with_exclusions,
+    index_folder_paths, index_paths, index_trees_with_exclusions, is_uri_path,
 };
 pub use transfer_action::{
     CrossVolumeDropStrategy, DropActionInput, DropCommit, DropOverride, TransferKind,

@@ -23,6 +23,7 @@ impl DriveRank {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum DeviceHome {
+    System,
     Drive(DriveRank),
     NoDrive,
     Network,
@@ -38,9 +39,10 @@ impl DeviceHome {
 
     fn position(&self) -> u8 {
         match self {
-            Self::Drive(_) => 0,
-            Self::NoDrive => 1,
-            Self::Network => 2,
+            Self::System => 0,
+            Self::Drive(_) => 1,
+            Self::NoDrive => 2,
+            Self::Network => 3,
         }
     }
 }
@@ -48,6 +50,7 @@ impl DeviceHome {
 #[derive(Clone, Debug)]
 pub(super) struct DevicePlacement {
     pub(super) home: DeviceHome,
+    pub(super) rank: u8,
     pub(super) name: String,
     pub(super) identity: Option<String>,
 }
@@ -56,6 +59,7 @@ impl DevicePlacement {
     fn compare(&self, other: &Self) -> Ordering {
         self.home
             .compare(&other.home)
+            .then_with(|| self.rank.cmp(&other.rank))
             .then_with(|| compare_names(&self.name, &other.name))
             .then_with(|| compare_identities(self.identity.as_deref(), other.identity.as_deref()))
     }

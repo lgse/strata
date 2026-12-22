@@ -1140,3 +1140,82 @@ fn visible_custom_section_prevents_empty_pins_from_filling_viewport() {
         "empty pin band {band:?} must not fill past custom heading y={hy}"
     );
 }
+
+#[test]
+fn mounted_devices_render_usage_bars_with_semantic_thresholds_and_preserve_actions() {
+    let look = Look::default();
+    let mut h = Host::new(look.clone());
+    h.pins.clear();
+    h.devices = vec![
+        Device::new("root", "Root", IconName::Drive, "/")
+            .mounted(true)
+            .usage(85, 100),
+        Device::new("data", "Data", IconName::Drive, "/mnt/data")
+            .mounted(true)
+            .release(Release::Eject)
+            .usage(40, 100),
+        Device::new("full", "Full", IconName::Drive, "/mnt/full")
+            .mounted(true)
+            .usage(96, 100),
+        Device::new("unmounted", "Phone", IconName::Drive, "/dev/bus/usb")
+            .usage(50, 100)
+            .mounted(false),
+        Device::new("busy", "Busy", IconName::Drive, "/mnt/busy")
+            .mounted(true)
+            .usage(50, 100)
+            .pending(true),
+    ];
+    let mut r = Rig::new(h, (360.0, 500.0));
+
+    let fill_of = |r: &Rig, key: &str| r.el(&format!("{key}-usage-fill")).map(|n| n.fill);
+    assert_eq!(
+        fill_of(&r, "places-device-data"),
+        Some(look.kit.c.border_active)
+    );
+    assert_eq!(
+        fill_of(&r, "places-device-root"),
+        Some(look.kit.c.warning.fg)
+    );
+    assert_eq!(
+        fill_of(&r, "places-device-full"),
+        Some(look.kit.c.danger.fg)
+    );
+    assert_eq!(fill_of(&r, "places-device-unmounted"), None);
+    assert_eq!(fill_of(&r, "places-device-busy"), None);
+
+    r.click("places-device-data-eject");
+    r.click("places-device-root");
+    assert_eq!(
+        r.0.state.intents,
+        [
+            SidebarIntent::Eject("data".into()),
+            SidebarIntent::Open {
+                item: ItemId::Device("root".into()),
+                via: Via::Pointer,
+            },
+        ]
+    );
+
+    r.0.update(|h, _| h.sb.width.choose(Step::Rail));
+    r.settle(40);
+    assert_eq!(fill_of(&r, "places-device-root"), None);
+    assert_eq!(fill_of(&r, "places-device-data"), None);
+
+    // Transitioning usage None -> Some keeps keyboard focus on inline device action buttons.
+    r.0.update(|h, _| {
+        h.sb.width.choose(Step::Full);
+        h.devices[1].usage = None;
+    });
+    r.settle(40);
+    r.focus("places-device-data-eject");
+    assert_eq!(r.foc().as_deref(), Some("places-device-data-eject"));
+    r.0.update(|h, _| {
+        h.devices[1].usage = DeviceUsage::new(40, 100);
+    });
+    r.settle(2);
+    assert_eq!(r.foc().as_deref(), Some("places-device-data-eject"));
+    assert_eq!(
+        fill_of(&r, "places-device-data"),
+        Some(look.kit.c.border_active)
+    );
+}

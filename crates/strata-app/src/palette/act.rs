@@ -13,7 +13,7 @@ pub(super) fn open(app: &mut App, id: &str, tx: &mut Tx) {
         chooser_result(app, &found, true, tx);
         return;
     }
-    let location = Location::local(found.path.clone());
+    let location = found.location();
     shell::publish(app);
     if found.is_directory {
         preview::clear_search_target(app, tx);
@@ -23,7 +23,7 @@ pub(super) fn open(app: &mut App, id: &str, tx: &mut Tx) {
         if shell::preferences(app).search_open_files_directly {
             app.browser.open_location(location.clone());
         } else {
-            preview::show_search_file(app, &found.path, found.name, tx);
+            preview::show_search_file(app, location.clone(), found.name, tx);
         }
         reveal_location(app, location, tx);
     }
@@ -40,7 +40,7 @@ pub(super) fn reveal(app: &mut App, id: &str, tx: &mut Tx) {
     }
     shell::publish(app);
     preview::clear_search_target(app, tx);
-    reveal_location(app, Location::local(found.path), tx);
+    reveal_location(app, found.location(), tx);
     shell::settle(app, tx);
 }
 
@@ -50,10 +50,11 @@ fn chooser_result(
     enter_folders: bool,
     tx: &mut Tx,
 ) {
-    if !app.browser.allows_entry(&filter::entry_of(found)) {
+    let entry = filter::entry_of(found);
+    if !app.browser.allows_entry(&entry) {
         return;
     }
-    let location = Location::local(found.path.clone());
+    let location = entry.location;
     shell::publish(app);
     preview::clear_search_target(app, tx);
     if enter_folders && found.is_directory {

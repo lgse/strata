@@ -1955,5 +1955,13 @@
   "pt": "pt",
   "Disconnected": "Desconectado",
   "%{location} — Disconnected": "%{location} — Desconectado",
-  "Disconnected. This location is no longer mounted.": "Desconectado. Este local não está mais montado."
+  "Disconnected. This location is no longer mounted.": "Desconectado. Este local não está mais montado.",
+  "Type to search this remote location": "Digite para buscar nesta localização remota",
+  "the remote location could not be searched — check the connection and your sign-in, then reopen the search": "não foi possível pesquisar na localização remota — verifique a conexão e o seu acesso e abra a pesquisa novamente",
+  "Root": "Raiz",
+  "Show system drives": "Mostrar unidades do sistema",
+  "Show internal drives such as Root under Devices.": "Mostrar unidades internas como Raiz em Dispositivos.",
+  "settings_keywords.sidebar-system-mounts": "barra lateral dispositivos raiz root sistema unidades internas montagens discos partições armazenamento espaço",
+  "Hide from sidebar": "Ocultar da barra lateral",
+  "Choose which system drives appear under Devices.": "Escolha quais unidades do sistema aparecem em Dispositivos."
 }

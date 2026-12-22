@@ -1700,7 +1700,7 @@
   "Override built-in previews": "Beépített előnézetek felülírása",
   "Use this plugin before Strata’s built-in previewer for matching files.": "A bővítmény használata a Strata beépített előnézete előtt az egyező fájlokhoz.",
   "Reset to defaults": "Alapértelmezések visszaállítása",
-  "Restore this plugin’s settings to their default values.": "Bővítmény beállításainak visszaállítása alapértelmezett értékekre.",
+  "Restore this plugin’s settings to their default values.": "Bővítmény beállításainak helyreállítása alapértelmezett értékekre.",
   "This plugin has no configurable settings.": "Ez a bővítmény nem rendelkezik módosítható beállításokkal.",
   "Show secret": "Titok megjelenítése",
   "Hide secret": "Titok elrejtése",
@@ -1955,5 +1955,13 @@
   "pt": "pt",
   "Disconnected": "Leválasztva",
   "%{location} — Disconnected": "%{location} — Leválasztva",
-  "Disconnected. This location is no longer mounted.": "Leválasztva. Ez a hely már nincs csatolva."
+  "Disconnected. This location is no longer mounted.": "Leválasztva. Ez a hely már nincs csatolva.",
+  "Type to search this remote location": "Kezdjen el gépelni a kereséshez ezen a távoli helyen",
+  "the remote location could not be searched — check the connection and your sign-in, then reopen the search": "Nem sikerült lekérdezni a távoli helyről; ellenőrizze a kapcsolatot és a bejelentkezési adatait, majd indítsa el újra a keresést",
+  "Root": "Gyökér",
+  "Show system drives": "Rendszermeghajtók megjelenítése",
+  "Show internal drives such as Root under Devices.": "Belső meghajtók, például a Gyökér megjelenítése az Eszközök szakaszban.",
+  "settings_keywords.sidebar-system-mounts": "oldalsáv eszközök gyökér root rendszer belső meghajtók csatolások lemezek partíciók tárhely",
+  "Hide from sidebar": "Elrejtés az oldalsávról",
+  "Choose which system drives appear under Devices.": "Válassza ki, mely rendszermeghajtók jelenjenek meg az Eszközök szakaszban."
 }

@@ -24,9 +24,9 @@ integrations/
 ```
 
 Every regular file in the directory except `README.md` is installed, so keep
-fixtures and tests under `tests/`. Directories starting with `.` or `_` are
-ignored. Strata writes `provider.json` and `catalog-install.json` itself; do not
-ship them.
+fixtures and tests under `tests/`. A symbolic link among them is refused.
+Directories starting with `.` or `_` are ignored. Strata writes `provider.json`
+and `catalog-install.json` itself; do not ship them.
 
 ## catalog.toml
 
@@ -112,3 +112,11 @@ STRATA_INTEGRATION_CATALOG=integrations cargo run
 Settings → Integrations then lists the directory's entries. Install from there
 and exercise the provider through the context menu; **Refresh** reloads the
 running providers after you edit the installed copy.
+
+`strata --check-integration` validates entries with the same rules, without
+opening a window, and prints `DIRECTORY: ok` or the problem. It exits non-zero
+when any entry fails; `--json` prints `[{"path", "ok", "problems"}]` for CI:
+
+```bash
+strata --check-integration integrations/*/
+```

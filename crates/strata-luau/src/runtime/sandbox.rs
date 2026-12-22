@@ -173,7 +173,7 @@ pub(crate) fn spawn_plugin_vm(
 
 /// Plugin code loads as source only. Left to detect the mode, mlua hands a chunk that starts with
 /// a control byte to the VM as bytecode, which Luau runs without verifying.
-fn text_chunk<'a>(lua: &Lua, source: &'a str, name: &str) -> mlua::Chunk<'a> {
+pub(super) fn text_chunk<'a>(lua: &Lua, source: &'a str, name: &str) -> mlua::Chunk<'a> {
     lua.load(source).set_name(name).set_mode(ChunkMode::Text)
 }
 
@@ -234,7 +234,7 @@ fn wrap_protected_calls(
     Ok(())
 }
 
-fn read_confined_entry(dir: &Path, entry: &str) -> Result<String, VmFailure> {
+pub(super) fn read_confined_entry(dir: &Path, entry: &str) -> Result<String, VmFailure> {
     let canonical_root = std::fs::canonicalize(dir).map_err(|e| VmFailure::Runtime {
         message: format!("failed to canonicalize plugin dir {}: {e}", dir.display()),
         traceback: String::new(),

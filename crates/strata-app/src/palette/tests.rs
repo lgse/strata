@@ -551,3 +551,43 @@ fn search_palette_thumbnails_preferences_scroll_cancellation_and_worn_race() {
         },
     );
 }
+
+#[test]
+fn mode_redacts_remote_credentials_and_names_the_remote_scope() {
+    crate::startup::install_key_library().expect("key library");
+    let roots = [std::path::PathBuf::from("smb://alice:secret@nas/Shared")];
+    let mode = super::search::mode(&roots, false);
+    let description = mode.description.expect("description");
+    assert!(description.contains("smb://nas/Shared"), "{description}");
+    assert!(!description.contains("secret"), "{description}");
+    assert!(!description.contains("GVfs remote shares"), "{description}");
+    let idle = mode.idle.expect("idle");
+    assert_eq!(idle.first, tr("Type to search this remote location"));
+}
+
+#[test]
+fn mode_lists_local_roots_with_the_gvfs_note() {
+    crate::startup::install_key_library().expect("key library");
+    let roots = [std::path::PathBuf::from("/home/alice")];
+    let mode = super::search::mode(&roots, false);
+    let description = mode.description.expect("description");
+    assert!(description.contains("/home/alice"), "{description}");
+    assert!(
+        description.contains("GVfs remote shares are not included."),
+        "{description}"
+    );
+    let idle = mode.idle.expect("idle");
+    assert_eq!(idle.first, tr("Type to search Home and mounted drives"));
+}
+
+#[test]
+fn remote_result_row_shows_the_path_as_the_location_bar_does_and_keeps_its_uri_as_id() {
+    let uri = "smb://alice:secret@nas/Shared/caf%C3%A9/men%C3%BC.txt";
+    let found = strata_fs::services::SearchItem::for_test(uri.into(), false);
+    let row = super::search::item(&found, &strata_desktop::settings::Preferences::default());
+    assert_eq!(row.detail, "smb://nas/Shared/café/menü.txt");
+    assert_eq!(
+        row.id, uri,
+        "activation looks the hit up by its encoded URI"
+    );
+}

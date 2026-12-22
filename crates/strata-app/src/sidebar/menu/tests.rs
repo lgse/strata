@@ -50,6 +50,7 @@ fn seed_devices(host: &mut Offscreen) {
         can_mount: false,
         can_format: false,
         can_label: false,
+        can_hide: false,
         has_properties,
         network: false,
         can_disconnect: false,

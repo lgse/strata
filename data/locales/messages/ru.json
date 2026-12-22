@@ -1233,5 +1233,8 @@
   "%{count} table(s)": "Таблиц: %{count}",
   "%{name} (view)": "%{name} (представление)",
   "Rows %{first}–%{last}": "Строки %{first}–%{last}",
-  "%{size} B page": "Страница %{size} B"
+  "%{size} B page": "Страница %{size} B",
+  "Search locations:\n%{locations}": "Места поиска:\n%{locations}",
+  "%{path} — %{free} free of %{total}": "%{path} — свободно %{free} из %{total}",
+  "%{free} free of %{total}": "Свободно %{free} из %{total}"
 }

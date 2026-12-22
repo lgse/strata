@@ -1233,5 +1233,8 @@
   "%{count} table(s)": "%{count} bảng",
   "%{name} (view)": "%{name} (khung nhìn)",
   "Rows %{first}–%{last}": "Hàng %{first}–%{last}",
-  "%{size} B page": "Cỡ trang %{size} B"
+  "%{size} B page": "Cỡ trang %{size} B",
+  "Search locations:\n%{locations}": "Vị trí tìm kiếm:\n%{locations}",
+  "%{path} — %{free} free of %{total}": "%{path} — còn trống %{free} / %{total}",
+  "%{free} free of %{total}": "Còn trống %{free} / %{total}"
 }

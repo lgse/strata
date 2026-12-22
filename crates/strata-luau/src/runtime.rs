@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 
 pub(crate) mod budget;
+mod check;
 mod sandbox;
 mod session;
 
@@ -31,6 +32,7 @@ pub use budget::{
     ANNOTATE_INTERRUPT_BUDGET, ANNOTATE_WALL_CLOCK_BUDGET, HostPauseGuard, InterruptBudget,
     SIDEBAR_INTERRUPT_BUDGET, SIDEBAR_WALL_CLOCK_BUDGET,
 };
+pub use check::check_plugin_dir;
 use sandbox::{VmFailure, spawn_plugin_vm};
 use session::{
     AnnotateInvocation, SidebarActionInvocation, SidebarItemsInvocation, invoke_annotate_directory,
