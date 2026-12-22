@@ -154,7 +154,6 @@ fn loading_finds_what_only_running_the_code_shows() {
         ("require(\"./missing\")", "missing"),
         ("require(\"../outside\")", "outside"),
         ("while true do end", "budget"),
-        ("strata.fs.read_text(\"/etc/hostname\")", "denied"),
     ];
     for (statement, expected) in cases {
         let script = format!("{statement}\nreturn {{ preview = function() end }}");
@@ -167,6 +166,31 @@ fn loading_finds_what_only_running_the_code_shows() {
         let problems = check_plugin_load(dir.path());
         assert_eq!(problems.len(), 1, "{statement}: {problems:?}");
         assert!(problems[0].contains(expected), "{statement}: {problems:?}");
+    }
+}
+
+#[test]
+fn loading_has_no_host_to_do_what_the_manifest_asks_for() {
+    let manifest = MANIFEST.replacen("\n\n", "\ncapabilities = [\"fs\", \"process\"]\n\n", 1)
+        + "\n[process]\nallowed_programs = [\"true\"]\n";
+    let dir = plugin(&[("manifest.toml", &manifest), ("notes.txt", "")]);
+    let own_file = dir.path().join("notes.txt");
+    let cases = [
+        "strata.process.run({ program = \"true\" })".to_owned(),
+        format!("strata.fs.read_text({:?})", own_file.display().to_string()),
+    ];
+    for statement in cases {
+        fs::write(
+            dir.path().join("init.luau"),
+            format!("{statement}\nreturn {{}}"),
+        )
+        .expect("write entry");
+        let problems = check_plugin_load(dir.path());
+        assert_eq!(problems.len(), 1, "{statement}: {problems:?}");
+        assert!(
+            problems[0].contains("unsupported host operation"),
+            "{statement}: {problems:?}"
+        );
     }
 }
 
