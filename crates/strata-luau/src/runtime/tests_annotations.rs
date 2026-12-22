@@ -413,3 +413,52 @@ fn wall_clock_budget_aborts_repeated_paused_host_io_even_inside_pcall() {
         "expected InterruptTimeout, got: {err:?}"
     );
 }
+
+#[test]
+fn a_plugins_own_translations_come_before_the_host_catalog() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let manifest = |id: &str| {
+        format!(
+            "id = \"{id}\"\nname = \"Own\"\nversion = \"1.0.0\"\napi_version = 2\nkinds = [\"annotations\"]\n[annotations]\nancestor_markers = [\".git\"]\n"
+        )
+    };
+    let script = r#"
+        local M = {}
+        function M.annotate_directory(ctx)
+            return { active = true, header_badges = {
+                { id = "own", text = strata.i18n.tr("Modified") },
+                { id = "other", text = strata.i18n.tr("Branch") },
+            } }
+        end
+        return M
+    "#;
+    let host = Arc::new(AnnotateMockHost::default());
+    let mut mgr = PluginManager::new(host.clone());
+    for (id, source, fallback) in [
+        ("strata.own", PluginSource::Bundled, "tr:Branch"),
+        ("user.own", PluginSource::User, "Branch"),
+    ] {
+        let dir = tmp.path().join(id);
+        write_plugin(&dir, &manifest(id), script);
+        fs::create_dir(dir.join("locales")).expect("create locales");
+        fs::write(dir.join("locales/en.json"), r#"{"Modified": "Changed"}"#).expect("write locale");
+        mgr.load_plugin_dir(&dir, source, true, Default::default())
+            .expect("load plugin");
+        let annotation = mgr
+            .annotate_directory(
+                id,
+                &DirectoryAnnotateCtx::default(),
+                Arc::new(AtomicBool::new(false)),
+            )
+            .expect("annotate")
+            .expect("some annotation");
+        let texts: Vec<&str> = annotation
+            .header_badges
+            .iter()
+            .map(|badge| badge.text.as_str())
+            .collect();
+        assert_eq!(texts, ["Changed", fallback]);
+        let descriptor = mgr.descriptor(id).expect("descriptor");
+        assert_eq!(descriptor.messages.get("en", "Modified"), Some("Changed"));
+    }
+}

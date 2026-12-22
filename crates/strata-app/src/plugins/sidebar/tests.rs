@@ -64,6 +64,7 @@ fn make_sidebar_descriptor(
         },
         source,
         dir: Path::new("/tmp/plugin").to_path_buf(),
+        messages: Default::default(),
         health: PluginHealth::Active,
         metrics: PluginMetrics::default(),
         settings: serde_json::Map::new(),

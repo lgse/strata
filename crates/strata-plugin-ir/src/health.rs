@@ -4,7 +4,10 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use crate::manifest::{PluginManifest, PluginSource};
+use crate::{
+    manifest::{PluginManifest, PluginSource},
+    messages::ExtraMessages,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "status", rename_all = "kebab-case")]
@@ -64,6 +67,9 @@ pub struct PluginDescriptor {
     pub manifest: PluginManifest,
     pub source: PluginSource,
     pub dir: PathBuf,
+    /// The plugin's own translations.
+    #[serde(skip)]
+    pub messages: ExtraMessages,
     pub health: PluginHealth,
     pub metrics: PluginMetrics,
     /// Active merged settings (`manifest.defaults` overlaid with saved user overrides).

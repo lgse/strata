@@ -22,6 +22,21 @@ use super::git_scope::{build_scope_watch_spec, resolve_git_scope, resolve_watch_
 use super::probe::{
     collect_present_watch_paths, find_ancestor_scope_root, matches_excluded_prefix,
 };
+use crate::plugins::PluginText;
+
+fn user_text() -> PluginText {
+    PluginText::of(&PluginDescriptor {
+        manifest: manifest_with_annotations("test.text", "Text", 0, Vec::new()),
+        source: PluginSource::User,
+        dir: PathBuf::new(),
+        messages: Default::default(),
+        health: PluginHealth::Active,
+        metrics: PluginMetrics::default(),
+        settings: serde_json::Map::new(),
+        enabled: true,
+        override_builtin: false,
+    })
+}
 
 fn create_full_git_dir(dir: &Path) {
     fs::create_dir_all(dir.join("objects")).expect("mkdir objects");
@@ -288,6 +303,7 @@ fn git_scope_rejects_malicious_symlinks_denied_roots_partial_commondir_and_bad_s
         manifest: git_manifest,
         source: PluginSource::User,
         dir: sym_repo_canon.clone(),
+        messages: Default::default(),
         health: PluginHealth::Active,
         metrics: PluginMetrics::default(),
         settings: serde_json::Map::new(),
@@ -619,22 +635,22 @@ fn compose_enforces_priority_precedence_dimming_or_caps_and_a11y_limits() {
     let composed = compose_directory_annotations(&[
         PluginAnnotationInput {
             manifest: &neg,
-            source: PluginSource::User,
+            text: user_text(),
             annotation: &neg_ann,
         },
         PluginAnnotationInput {
             manifest: &mid,
-            source: PluginSource::User,
+            text: user_text(),
             annotation: &mid_ann,
         },
         PluginAnnotationInput {
             manifest: &inactive,
-            source: PluginSource::User,
+            text: user_text(),
             annotation: &inactive_ann,
         },
         PluginAnnotationInput {
             manifest: &high,
-            source: PluginSource::User,
+            text: user_text(),
             annotation: &high_ann,
         },
     ]);
@@ -814,7 +830,7 @@ fn cache_and_ui_store_respect_lru_epochs_ttl_and_scope_hint() {
     let loc = Location::local(PathBuf::from("/nonexistent/raw/location"));
     let composed = Arc::new(compose_directory_annotations(&[PluginAnnotationInput {
         manifest: &manifest_with_annotations("p1", "P1", 10, vec![col_decl("s", "Status")]),
-        source: PluginSource::User,
+        text: user_text(),
         annotation: &DirectoryAnnotation {
             active: true,
             ..DirectoryAnnotation::default()

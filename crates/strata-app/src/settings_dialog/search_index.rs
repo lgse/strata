@@ -14,9 +14,9 @@ use strata_desktop::{
     },
 };
 use strata_fs::services::ActionCatalog;
-use strata_plugin_ir::{
-    PluginDescriptor, PluginKind, PluginSource, SettingFieldKind, SettingFieldSchema,
-};
+use strata_plugin_ir::{PluginDescriptor, PluginKind, SettingFieldKind, SettingFieldSchema};
+
+use crate::plugins::PluginText;
 
 #[cfg(test)]
 mod tests;
@@ -784,7 +784,7 @@ fn build_index_in(
             push_localized_keyword(
                 &mut entry.keywords,
                 locale,
-                PluginSource::Bundled,
+                &PluginText::strata(),
                 PLUGINS_ENABLE_DESCRIPTION,
             );
         }
@@ -852,37 +852,29 @@ fn append_custom_actions(rows: &mut Vec<IndexRow>, locale: &str, catalog: &Actio
     }
 }
 
-fn localize_manifest_text(locale: &str, source: PluginSource, raw: &str) -> String {
-    if raw.is_empty() {
-        return String::new();
-    }
-    match source {
-        PluginSource::Bundled => translate_plain(locale, raw),
-        PluginSource::User => raw.to_owned(),
-    }
-}
-
-fn push_localized_keyword(buf: &mut String, locale: &str, source: PluginSource, raw: &str) {
+fn push_localized_keyword(buf: &mut String, locale: &str, text: &PluginText, raw: &str) {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return;
     }
-    let localized = localize_manifest_text(locale, source, trimmed);
+    let localized = text.tr_in(locale, trimmed);
     push_keyword(buf, &localized);
-    if source == PluginSource::Bundled && localized != trimmed {
+    if localized != trimmed {
         push_keyword(buf, trimmed);
     }
 }
 
 fn append_plugins(rows: &mut Vec<IndexRow>, locale: &str, plugins: &[PluginDescriptor]) {
     for desc in plugins {
-        let shown_name = localize_manifest_text(locale, desc.source, &desc.manifest.name);
+        let text = PluginText::of(desc);
+        let shown_name = text.tr_in(locale, &desc.manifest.name);
         rows.push(build_plugin_row(locale, desc, &shown_name));
         append_plugin_setting_rows(rows, locale, desc, &shown_name);
     }
 }
 
 fn build_plugin_row(locale: &str, desc: &PluginDescriptor, shown_name: &str) -> IndexRow {
+    let text = &PluginText::of(desc);
     let mut plugin_row = IndexRow::new(
         super::plugins::plugin_target_id(&desc.manifest.id),
         "plugins",
@@ -890,13 +882,13 @@ fn build_plugin_row(locale: &str, desc: &PluginDescriptor, shown_name: &str) -> 
     )
     .section("plugins-installed")
     .keywords(&desc.manifest.id);
-    if desc.source == PluginSource::Bundled && shown_name != desc.manifest.name {
+    if shown_name != desc.manifest.name {
         plugin_row = plugin_row.source_title(&desc.manifest.name);
     }
     push_localized_keyword(
         &mut plugin_row.keywords,
         locale,
-        desc.source,
+        text,
         &desc.manifest.description,
     );
     append_plugin_kind_keywords(&mut plugin_row, locale, desc);
@@ -909,18 +901,18 @@ fn build_plugin_row(locale: &str, desc: &PluginDescriptor, shown_name: &str) -> 
 
 fn append_plugin_kind_keywords(row: &mut IndexRow, locale: &str, desc: &PluginDescriptor) {
     if desc.manifest.has_kind(PluginKind::Preview) {
-        push_localized_keyword(&mut row.keywords, locale, PluginSource::Bundled, "Preview");
+        push_localized_keyword(&mut row.keywords, locale, &PluginText::strata(), "Preview");
     }
     if desc.manifest.has_kind(PluginKind::Annotations) {
         push_localized_keyword(
             &mut row.keywords,
             locale,
-            PluginSource::Bundled,
+            &PluginText::strata(),
             "Annotations",
         );
     }
     if desc.manifest.has_kind(PluginKind::Sidebar) {
-        push_localized_keyword(&mut row.keywords, locale, PluginSource::Bundled, "Sidebar");
+        push_localized_keyword(&mut row.keywords, locale, &PluginText::strata(), "Sidebar");
     }
 }
 
@@ -947,8 +939,9 @@ fn append_plugin_annotation_keywords(row: &mut IndexRow, locale: &str, desc: &Pl
     let Some(annotations) = &desc.manifest.annotations else {
         return;
     };
+    let text = &PluginText::of(desc);
     for col in &annotations.columns {
-        push_localized_keyword(&mut row.keywords, locale, desc.source, &col.title);
+        push_localized_keyword(&mut row.keywords, locale, text, &col.title);
         push_keyword(&mut row.keywords, &col.id);
     }
 }
@@ -957,8 +950,9 @@ fn append_plugin_sidebar_keywords(row: &mut IndexRow, locale: &str, desc: &Plugi
     let Some(sidebar) = &desc.manifest.sidebar else {
         return;
     };
+    let text = &PluginText::of(desc);
     for sec in &sidebar.sections {
-        push_localized_keyword(&mut row.keywords, locale, desc.source, &sec.title);
+        push_localized_keyword(&mut row.keywords, locale, text, &sec.title);
         push_keyword(&mut row.keywords, &sec.id);
     }
 }
@@ -970,7 +964,7 @@ fn append_plugin_capability_keywords(row: &mut IndexRow, locale: &str, desc: &Pl
             push_localized_keyword(
                 &mut row.keywords,
                 locale,
-                PluginSource::Bundled,
+                &PluginText::strata(),
                 "plugin_capability.unix_http",
             );
             push_keyword(&mut row.keywords, "socket");
@@ -1004,8 +998,9 @@ fn append_plugin_setting_rows(
     desc: &PluginDescriptor,
     shown_name: &str,
 ) {
+    let text = &PluginText::of(desc);
     for field in &desc.manifest.settings_schema {
-        let shown_label = localize_manifest_text(locale, desc.source, &field.label);
+        let shown_label = text.tr_in(locale, &field.label);
         let mut field_row = IndexRow::new(
             super::plugins::setting_target_id(&desc.manifest.id, &field.key),
             "plugins",
@@ -1015,19 +1010,19 @@ fn append_plugin_setting_rows(
         .keywords(shown_name)
         .keywords(&desc.manifest.id)
         .keywords(&field.key);
-        if desc.source == PluginSource::Bundled && shown_label != field.label {
+        if shown_label != field.label {
             field_row = field_row.source_title(&field.label);
         }
-        if desc.source == PluginSource::Bundled && shown_name != desc.manifest.name {
+        if shown_name != desc.manifest.name {
             push_keyword(&mut field_row.keywords, &desc.manifest.name);
         }
         if let Some(desc_text) = field.description.as_deref() {
-            push_localized_keyword(&mut field_row.keywords, locale, desc.source, desc_text);
+            push_localized_keyword(&mut field_row.keywords, locale, text, desc_text);
         }
         if let Some(sec) = field.section.as_deref() {
-            push_localized_keyword(&mut field_row.keywords, locale, desc.source, sec);
+            push_localized_keyword(&mut field_row.keywords, locale, text, sec);
         }
-        append_schema_field_keywords(&mut field_row, locale, desc.source, field);
+        append_schema_field_keywords(&mut field_row, locale, text, field);
         rows.push(field_row);
     }
 }
@@ -1045,27 +1040,27 @@ fn push_keyword(buf: &mut String, word: &str) {
 fn append_schema_field_keywords(
     row: &mut IndexRow,
     locale: &str,
-    source: PluginSource,
+    text: &PluginText,
     field: &SettingFieldSchema,
 ) {
     match &field.kind {
         SettingFieldKind::Enum { options } => {
             for opt in options {
-                push_localized_keyword(&mut row.keywords, locale, source, &opt.label);
+                push_localized_keyword(&mut row.keywords, locale, text, &opt.label);
                 push_keyword(&mut row.keywords, &opt.value);
                 if let Some(desc) = opt.description.as_deref() {
-                    push_localized_keyword(&mut row.keywords, locale, source, desc);
+                    push_localized_keyword(&mut row.keywords, locale, text, desc);
                 }
             }
         }
         SettingFieldKind::ObjectList { item_fields } => {
             for sub in item_fields {
-                push_localized_keyword(&mut row.keywords, locale, source, &sub.label);
+                push_localized_keyword(&mut row.keywords, locale, text, &sub.label);
                 push_keyword(&mut row.keywords, &sub.key);
                 if let Some(desc) = sub.description.as_deref() {
-                    push_localized_keyword(&mut row.keywords, locale, source, desc);
+                    push_localized_keyword(&mut row.keywords, locale, text, desc);
                 }
-                append_schema_field_keywords(row, locale, source, sub);
+                append_schema_field_keywords(row, locale, text, sub);
             }
         }
         _ => {}

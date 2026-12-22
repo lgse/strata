@@ -280,15 +280,10 @@ fn manifest_install_security_requirements_and_bundled_i18n() {
     );
 
     assert_eq!(bundled().len(), bundle::BUNDLED.len());
-    let locales_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/locales");
     for locale in rust_i18n::available_locales!() {
-        let cat: serde_json::Value = serde_json::from_str(
-            &fs::read_to_string(locales_dir.join(format!("{locale}.json"))).expect("ok"),
-        )
-        .expect("ok");
-        for e in bundled() {
+        for e in bundled().iter().filter(|_| locale != "en") {
             assert!(
-                cat.get(&e.name).is_some() && cat.get(&e.description).is_some(),
+                e.messages.get(&locale, &e.description).is_some(),
                 "{} in {locale}",
                 e.id
             );
@@ -402,5 +397,76 @@ fn an_entry_for_a_newer_protocol_is_listed_but_never_installed() {
             update: false,
             modified: false
         }
+    );
+}
+
+fn translated(locales: &[(&str, &str)]) -> Result<Entry, String> {
+    let mut files = files(MANIFEST);
+    for (name, json) in locales {
+        files.insert(format!("locales/{name}"), json.as_bytes().to_vec());
+    }
+    parse("example", files)
+}
+
+#[test]
+fn an_entry_translates_its_own_name_and_description() {
+    let entry = translated(&[
+        ("en.json", r#"{"Example Cloud": "Example"}"#),
+        ("de.json", r#"{"Example Cloud": "Beispiel-Cloud"}"#),
+    ])
+    .expect("ok");
+    assert_eq!(
+        entry.messages.get("de", &entry.name),
+        Some("Beispiel-Cloud")
+    );
+    assert_eq!(entry.shown_name(), "Example");
+    assert_eq!(entry.shown_description(), entry.description);
+    assert_ne!(entry.hash, example().hash);
+
+    let too_long = format!(r#"{{"Example Cloud": "{}"}}"#, "x".repeat(300));
+    for (name, json, want) in [
+        ("de.json", "{", "locales/de.json"),
+        ("de.json", r#"{"Example Cloud": ""}"#, "the name must be"),
+        ("de.json", &too_long, "the name must be"),
+        ("de.txt", "{}", "invalid filename"),
+        ("../de.json", "{}", "invalid filename"),
+    ] {
+        let error = translated(&[(name, json)]).expect_err("err");
+        assert!(error.contains(want), "{name}: {error}");
+    }
+}
+
+#[test]
+fn translations_are_read_installed_and_removed_with_their_entry() {
+    let temporary = tempfile::tempdir().expect("temporary directory");
+    let source = temporary.path().join("example");
+    fs::create_dir_all(source.join("locales")).expect("create entry");
+    let entry = translated(&[("de.json", "{}"), ("fr.json", "{}")]).expect("ok");
+    for (name, bytes) in &entry.files {
+        fs::write(source.join(name), bytes).expect("write file");
+    }
+    assert_eq!(read_directory(&source), Ok(entry.clone()));
+
+    let root = temporary.path().join("strata/providers");
+    let directory = install(&entry, &root).expect("install");
+    assert_eq!(
+        status(&entry, &root),
+        Status::Installed {
+            update: false,
+            modified: false
+        }
+    );
+    install(&translated(&[("de.json", "{}")]).expect("ok"), &root).expect("update");
+    assert!(directory.join("locales/de.json").exists());
+    assert!(!directory.join("locales/fr.json").exists());
+    install(&example(), &root).expect("update");
+    assert!(!directory.join("locales").exists());
+
+    fs::remove_dir_all(source.join("locales")).expect("remove locales");
+    std::os::unix::fs::symlink(temporary.path(), source.join("locales")).expect("link");
+    assert!(
+        read_directory(&source)
+            .expect_err("err")
+            .contains("locales is not a regular file")
     );
 }

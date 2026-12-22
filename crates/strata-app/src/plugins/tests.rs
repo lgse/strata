@@ -756,6 +756,7 @@ fn sample_descriptor(
         },
         source: PluginSource::User,
         dir: Path::new("/tmp/plugin").to_path_buf(),
+        messages: Default::default(),
         health,
         metrics,
         settings: serde_json::Map::new(),

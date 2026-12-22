@@ -3551,6 +3551,7 @@ dependencies = [
  "sha2",
  "strata-core",
  "strata-fs",
+ "strata-plugin-ir",
  "strata-preview",
  "strata-test-support",
  "tar",

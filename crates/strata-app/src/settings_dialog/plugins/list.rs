@@ -20,10 +20,10 @@ use super::super::{
 };
 use super::fields::{BadgeTone, IconActionSpec, badge_pill, icon_action_button};
 use super::{
-    GLOBAL_ENABLE_KEY, PLUGINS_FOLDER_KEY, collapse_plugin, manifest_text, open_plugins_folder,
-    plugin_target_id, reveal_plugin, schema_form,
+    GLOBAL_ENABLE_KEY, PLUGINS_FOLDER_KEY, collapse_plugin, open_plugins_folder, plugin_target_id,
+    reveal_plugin, schema_form,
 };
-use crate::{App, buttons, shell};
+use crate::{App, buttons, plugins::PluginText, shell};
 
 pub(super) const SUMMARY_KEY: &str = "settings-plugin-summary";
 
@@ -197,7 +197,7 @@ fn plugin_list_row(
 ) -> El {
     let look = &ctx.app.look;
     let id = &desc.manifest.id;
-    let name = manifest_text(desc.source, &desc.manifest.name);
+    let name = PluginText::of(desc).tr(&desc.manifest.name);
     let row_key = format!("settings-plugin-row-{id}");
     let toggle_id = id.clone();
     let (trigger, drawer) = Disclosure::new(&row_key, expanded)
@@ -315,7 +315,7 @@ fn plugin_drawer(ctx: PageCtx<'_>, desc: &PluginDescriptor, menu_layer: &mut Vec
     let description = if desc.manifest.description.is_empty() {
         desc.manifest.id.clone()
     } else {
-        manifest_text(desc.source, &desc.manifest.description)
+        PluginText::of(desc).tr(&desc.manifest.description)
     };
     let summary = col()
         .key(SUMMARY_KEY)
@@ -464,7 +464,7 @@ fn push_annotation_chips(look: &Look, desc: &PluginDescriptor, chips: &mut Vec<E
         return;
     };
     for col in &annotations.columns {
-        let title = manifest_text(desc.source, &col.title);
+        let title = PluginText::of(desc).tr(&col.title);
         if !title.is_empty() {
             chips.push(badge_pill(look, title, BadgeTone::Muted));
         }
@@ -476,7 +476,7 @@ fn push_sidebar_chips(look: &Look, desc: &PluginDescriptor, chips: &mut Vec<El>)
         return;
     };
     for section in &sidebar.sections {
-        let title = manifest_text(desc.source, &section.title);
+        let title = PluginText::of(desc).tr(&section.title);
         if !title.is_empty() {
             chips.push(badge_pill(look, title, BadgeTone::Muted));
         }

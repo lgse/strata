@@ -7,6 +7,8 @@ use std::time::Duration;
 
 use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 
+use strata_plugin_ir::{LOCALES_DIR, locale_of_file};
+
 use crate::error::LuauError;
 use crate::runtime::{PluginManager, load_manifest_file};
 
@@ -153,6 +155,13 @@ fn is_plugin_source_file(path: &Path) -> bool {
         return false;
     };
     if name == "manifest.toml" {
+        return true;
+    }
+    let in_locales = path
+        .parent()
+        .and_then(Path::file_name)
+        .is_some_and(|parent| parent == LOCALES_DIR);
+    if in_locales && locale_of_file(name).is_some() {
         return true;
     }
     path.extension()

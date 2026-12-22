@@ -779,7 +779,7 @@ Strata enforces its icon-only tooltip policy in `LuauView`:
 Synchronous host bridge I/O calls **pause** the Luau VM's CPU interrupt budget while host work is in flight so I/O latency does not consume Luau's CPU time:
 
 - **Pauses CPU budget:** `strata.file.{read_text, read_bytes, lines}`, `strata.fs.*`, `strata.process.run`, `strata.unix_http.get`, `strata.theme.*`, `strata.i18n.tr` (bundled plugins only), `strata.clipboard.copy`, and `strata.timer.*`.
-- **Does NOT pause CPU budget:** `strata.log.*`, `strata.config.get`, `strata.file.info`, `strata.i18n.tr` (user plugins), and `strata.json.decode`.
+- **Does NOT pause CPU budget:** `strata.log.*`, `strata.config.get`, `strata.file.info`, `strata.i18n.tr` (user plugins, and keys in the plugin's own `locales/`), and `strata.json.decode`.
 - Hard wall-clock caps (`ANNOTATE_WALL_CLOCK_BUDGET`, `SIDEBAR_WALL_CLOCK_BUDGET`) always continue counting during paused I/O.
 
 Missing capabilities raise a Luau runtime error:
@@ -814,8 +814,26 @@ Missing capabilities raise a Luau runtime error:
 
 - **Capability:** None
 - `strata.i18n.tr(key: string) -> string`:
-  - For **Bundled** first-party plugins (`PluginSource::Bundled`), resolves `key` against Strata's active locale catalog (falling back to `key` verbatim if not found).
-  - For **User** plugins (`PluginSource::User`), returns `key` unchanged without calling the host catalog, preventing accidental key collisions with Strata's internal translations.
+  - Looks `key` up in the plugin's own `locales/<language>.json` for the language Strata is shown in, then in its `locales/en.json`.
+  - For **Bundled** first-party plugins (`PluginSource::Bundled`), a key found in neither resolves against Strata's active locale catalog (falling back to `key` verbatim if not found).
+  - For **User** plugins (`PluginSource::User`), a key found in neither is returned unchanged without calling the host catalog, preventing accidental key collisions with Strata's internal translations.
+
+#### Translation files
+
+`locales/<language>.json` is a flat JSON map from the English text (or a key of your choice) to its translation:
+
+```json
+{
+  "Git status": "Git-Status",
+  "Page %{page}/%{pages}": "Seite %{page}/%{pages}"
+}
+```
+
+- Name each file by language tag, as in `de.json` or `pt-BR.json`. Strata's languages are listed in [Internationalization](../internationalization.md#catalogs); files for others are not used.
+- `locales/en.json` is optional. It is needed only for keys that are not themselves the English text.
+- The same files translate what Strata shows from `manifest.toml`: `name`, `description`, column and sidebar section titles, and the labels, descriptions, sections, options, units and placeholders of `[[settings_schema]]`.
+- `tr` does not fill placeholders. Replace them in the returned text.
+- A file is at most 64 KiB, and a plugin has at most 64 of them. A file that is too large or not such a map is logged and ignored, and the plugin still loads.
 
 ### `strata.file` (active-file scoped)
 

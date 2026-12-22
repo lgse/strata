@@ -6,12 +6,13 @@ use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use strata_core::i18n::tr;
 use strata_desktop::settings::plugins::PluginsConfig;
 use strata_plugin_ir::{
     Capability, MAX_SIDEBAR_SECTIONS_GLOBAL, PluginDescriptor, PluginHealth, PluginKind,
-    PluginSource, SidebarItem, SidebarSectionUpdate, SidebarSnapshot,
+    SidebarItem, SidebarSectionUpdate, SidebarSnapshot,
 };
+
+use crate::plugins::PluginText;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ComposedSidebarSection {
@@ -89,14 +90,12 @@ impl SidebarPluginStore {
                 continue;
             };
             let snapshot = self.snapshots.get(&desc.manifest.id);
+            let text = PluginText::of(desc);
             let has_clipboard_cap = desc.manifest.has_capability(Capability::Clipboard);
 
             for section in &sidebar_manifest.sections {
                 let update = snapshot.and_then(|snap| find_section_update(snap, &section.id));
-                let title = match desc.source {
-                    PluginSource::Bundled => tr(&section.title),
-                    PluginSource::User => section.title.clone(),
-                };
+                let title = text.tr(&section.title);
                 let collapsed = config.sidebar_section_collapsed(
                     &desc.manifest.id,
                     &section.id,

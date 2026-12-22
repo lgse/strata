@@ -9,6 +9,7 @@
 pub mod annotations;
 pub mod health;
 pub mod manifest;
+pub mod messages;
 pub mod preview;
 pub mod sidebar;
 pub mod view_node;
@@ -33,6 +34,9 @@ pub use manifest::{
     PreviewMatcher, ProcessPolicy, ProcessScope, SettingFieldKind, SettingFieldSchema,
     SidebarManifest, SidebarSectionDeclaration, UnixHttpPolicy, validate_unix_http_host,
     validate_unix_http_path, validate_unix_http_socket_path,
+};
+pub use messages::{
+    ExtraMessages, LOCALES_DIR, MAX_LOCALE_FILE_BYTES, MAX_LOCALE_FILES, locale_of_file,
 };
 pub use preview::{
     InfoEntry, PanelCtx, PanelPreview, PluginFindStatus, PluginKeyEvent, PluginPreviewOutput,

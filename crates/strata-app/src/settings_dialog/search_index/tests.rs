@@ -311,6 +311,7 @@ fn descriptor_from_toml(source: PluginSource, toml_src: &str) -> PluginDescripto
         manifest,
         source,
         dir: PathBuf::from("/tmp/test-plugin"),
+        messages: Default::default(),
         enabled: true,
         override_builtin: false,
         settings,
@@ -455,5 +456,28 @@ allowed_paths = ["/localapi/v0/status"]
             assert_eq!(page.as_deref(), Some("plugins"), "{loc}:{q}");
         }
         assert!(s.shows_row(&h, &target), "{loc}:{q} -> {target}");
+    }
+}
+
+#[test]
+fn a_user_plugin_is_found_by_its_own_translation_and_by_its_english_text() {
+    crate::startup::install_key_library().unwrap();
+    let mut user = descriptor_from_toml(PluginSource::User, GIT_STATUS_MANIFEST);
+    user.messages
+        .insert("fr", br#"{"Git Status": "Mon arbre", "Dots": "Pastilles"}"#)
+        .expect("valid catalog");
+    let descriptors = [user];
+    let keymap = Keymap::defaults();
+    let index = build_index_in("fr", 1, all_avail(), &keymap, None, Some(&descriptors));
+    let plugin_row = plugins::plugin_target_id("strata.git-status");
+    let chip_row = plugins::setting_target_id("strata.git-status", "chip_style");
+    for (text, expected) in [
+        ("Mon arbre", &plugin_row),
+        ("Git Status", &plugin_row),
+        ("Pastilles", &chip_row),
+        ("Dots", &chip_row),
+    ] {
+        let (_, hits) = query(&index, text);
+        assert!(control().shows_row(&hits, expected), "{text}");
     }
 }

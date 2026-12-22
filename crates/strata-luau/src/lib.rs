@@ -8,6 +8,7 @@ pub mod error;
 mod fs_scope;
 pub mod host_bridge;
 pub mod json_decode;
+mod locales;
 pub mod runtime;
 pub mod scope_watcher;
 pub mod sidebar_parse;
