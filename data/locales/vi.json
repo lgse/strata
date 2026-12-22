@@ -1763,8 +1763,6 @@
   "Sidebar": "Thanh bên",
   "plugin_capability.unix_http": "socket cục bộ (chỉ đọc)",
   "Tailscale SFTP": "Tailscale SFTP",
-  "Online": "Trực tuyến",
-  "Offline": "Ngoại tuyến",
   "Expired": "Đã hết hạn",
   "Certificate Preview": "Xem trước chứng chỉ",
   "Inspects X.509 certificates in PEM and DER formats with validity badges, subject/issuer metadata, and copyable fingerprints.": "Kiểm tra chứng chỉ X.509 ở định dạng PEM và DER, kèm huy hiệu hiệu lực, siêu dữ liệu về chủ thể và bên cấp, cùng dấu vân tay có thể sao chép.",

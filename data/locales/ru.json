@@ -1763,8 +1763,6 @@
   "Sidebar": "Боковая панель",
   "plugin_capability.unix_http": "локальный сокет (только чтение)",
   "Tailscale SFTP": "Tailscale SFTP",
-  "Online": "В сети",
-  "Offline": "Не в сети",
   "Expired": "Срок истёк",
   "Certificate Preview": "Предпросмотр сертификатов",
   "Inspects X.509 certificates in PEM and DER formats with validity badges, subject/issuer metadata, and copyable fingerprints.": "Показывает сертификаты X.509 в форматах PEM и DER: значки действительности, метаданные субъекта и издателя и отпечатки, которые можно скопировать.",

@@ -1763,8 +1763,6 @@
   "Sidebar": "Sidebar",
   "plugin_capability.unix_http": "Local socket (read-only)",
   "Tailscale SFTP": "Tailscale SFTP",
-  "Online": "Online",
-  "Offline": "Offline",
   "Expired": "Expired",
   "Certificate Preview": "Certificate Preview",
   "Inspects X.509 certificates in PEM and DER formats with validity badges, subject/issuer metadata, and copyable fingerprints.": "Inspects X.509 certificates in PEM and DER formats with validity badges, subject/issuer metadata, and copyable fingerprints.",

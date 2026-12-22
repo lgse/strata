@@ -36,7 +36,6 @@ struct CardLayout {
     stacked: bool,
 }
 
-/// Nothing when Strata bundles no integrations.
 pub(super) fn section(app: &App, state: &IntegrationsState, layout: ResponsiveLayout) -> Vec<El> {
     let look = &app.look;
     let bundled = || state.rows.iter().filter(|row| row.extra.is_none());

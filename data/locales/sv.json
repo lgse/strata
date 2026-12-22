@@ -1763,8 +1763,6 @@
   "Sidebar": "Sidopanel",
   "plugin_capability.unix_http": "Lokal socket (skrivskyddad)",
   "Tailscale SFTP": "Tailscale SFTP",
-  "Online": "Online",
-  "Offline": "Offline",
   "Expired": "Utgången",
   "Certificate Preview": "Förhandsgranskning av certifikat",
   "Inspects X.509 certificates in PEM and DER formats with validity badges, subject/issuer metadata, and copyable fingerprints.": "Inspekterar X.509-certifikat i PEM- och DER-format med giltighetsmärken, metadata för innehavare och utfärdare samt kopierbara fingeravtryck.",

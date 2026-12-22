@@ -1763,8 +1763,6 @@
   "Sidebar": "사이드바",
   "plugin_capability.unix_http": "로컬 소켓 (읽기 전용)",
   "Tailscale SFTP": "Tailscale SFTP",
-  "Online": "온라인",
-  "Offline": "오프라인",
   "Expired": "만료됨",
   "Certificate Preview": "인증서 미리 보기",
   "Inspects X.509 certificates in PEM and DER formats with validity badges, subject/issuer metadata, and copyable fingerprints.": "PEM 및 DER 형식의 X.509 인증서를 검사하고 유효성 배지, 주체 및 발급자 메타데이터, 복사할 수 있는 지문을 표시합니다.",

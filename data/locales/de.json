@@ -1763,8 +1763,6 @@
   "Sidebar": "Seitenleiste",
   "plugin_capability.unix_http": "Lokaler Socket (schreibgeschützt)",
   "Tailscale SFTP": "Tailscale SFTP",
-  "Online": "Online",
-  "Offline": "Offline",
   "Expired": "Abgelaufen",
   "Certificate Preview": "Zertifikatvorschau",
   "Inspects X.509 certificates in PEM and DER formats with validity badges, subject/issuer metadata, and copyable fingerprints.": "Untersucht X.509-Zertifikate im PEM- und DER-Format und zeigt Gültigkeitsabzeichen, Metadaten zu Inhaber und Aussteller sowie kopierbare Fingerabdrücke.",

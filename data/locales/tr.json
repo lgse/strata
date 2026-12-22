@@ -1763,8 +1763,6 @@
   "Sidebar": "Kenar çubuğu",
   "plugin_capability.unix_http": "Yerel soket (salt okunur)",
   "Tailscale SFTP": "Tailscale SFTP",
-  "Online": "Çevrimiçi",
-  "Offline": "Çevrimdışı",
   "Expired": "Süresi doldu",
   "Certificate Preview": "Sertifika Önizlemesi",
   "Inspects X.509 certificates in PEM and DER formats with validity badges, subject/issuer metadata, and copyable fingerprints.": "PEM ve DER biçimindeki X.509 sertifikalarını inceler; geçerlilik rozetlerini, konu ve veren üst verilerini ve kopyalanabilir parmak izlerini gösterir.",

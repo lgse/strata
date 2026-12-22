@@ -1763,8 +1763,6 @@
   "Sidebar": "Pasek boczny",
   "plugin_capability.unix_http": "Gniazdo lokalne (tylko do odczytu)",
   "Tailscale SFTP": "Tailscale SFTP",
-  "Online": "Połączono",
-  "Offline": "Rozłączono",
   "Expired": "Wygasło",
   "Certificate Preview": "Podgląd certyfikatów",
   "Inspects X.509 certificates in PEM and DER formats with validity badges, subject/issuer metadata, and copyable fingerprints.": "Analizuje certyfikaty X.509 w formatach PEM i DER: pokazuje plakietki ważności, metadane podmiotu i wystawcy oraz odciski, które można skopiować.",

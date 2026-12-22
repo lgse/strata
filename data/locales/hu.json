@@ -1763,8 +1763,6 @@
   "Sidebar": "Oldalsáv",
   "plugin_capability.unix_http": "helyi socket (csak olvasható)",
   "Tailscale SFTP": "Tailscale SFTP",
-  "Online": "Online",
-  "Offline": "Offline",
   "Expired": "Lejárt",
   "Certificate Preview": "Tanúsítvány-előnézet",
   "Inspects X.509 certificates in PEM and DER formats with validity badges, subject/issuer metadata, and copyable fingerprints.": "X.509 tanúsítványok vizsgálata PEM és DER formátumban: érvényességi jelvények, az alany és a kibocsátó metaadatai, valamint másolható ujjlenyomatok.",

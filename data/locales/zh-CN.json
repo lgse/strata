@@ -1763,8 +1763,6 @@
   "Sidebar": "侧边栏",
   "plugin_capability.unix_http": "本地套接字（只读）",
   "Tailscale SFTP": "Tailscale SFTP",
-  "Online": "在线",
-  "Offline": "离线",
   "Expired": "已过期",
   "Certificate Preview": "证书预览",
   "Inspects X.509 certificates in PEM and DER formats with validity badges, subject/issuer metadata, and copyable fingerprints.": "检查 PEM 和 DER 格式的 X.509 证书，显示有效性徽标、主体和颁发者元数据以及可复制的指纹。",
