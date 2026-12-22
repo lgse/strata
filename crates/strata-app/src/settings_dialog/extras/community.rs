@@ -65,7 +65,8 @@ pub(in crate::settings_dialog) fn section(ctx: PageCtx<'_>, page: Page) -> Vec<E
     if page == Page::Plugins {
         rows.push(automatic_row(ctx));
         if browsing {
-            rows.extend(moved_rows(ctx));
+            let moved = missed(ctx.app).into_iter();
+            rows.extend(moved.map(|(id, name)| Some(moved_row(ctx, id, &tr(name)))));
         }
     }
     if rows.iter().all(Option::is_none) {
@@ -104,9 +105,14 @@ fn automatic_row(ctx: PageCtx<'_>) -> Option<El> {
     )
 }
 
-/// The plugins the user had turned on while Strata still bundled them.
-fn moved_rows(ctx: PageCtx<'_>) -> Vec<Option<El>> {
-    let service = crate::plugins::service(ctx.app);
+/// The plugins, each with its English name, that the user had turned on while Strata still
+/// bundled them and has not installed since. None until every worker has looked: a plugin that
+/// is not found yet is not a missing one.
+pub(super) fn missed(app: &App) -> Vec<(&'static str, &'static str)> {
+    let service = crate::plugins::service(app);
+    if !service.discovered() {
+        return Vec::new();
+    }
     let config = service.plugins_config_snapshot();
     let known = service.descriptors();
     moved::PLUGINS
@@ -115,7 +121,6 @@ fn moved_rows(ctx: PageCtx<'_>) -> Vec<Option<El>> {
             let turned_on = config.plugins.get(*id).and_then(|stored| stored.enabled);
             turned_on == Some(true) && !known.iter().any(|desc| desc.manifest.id == *id)
         })
-        .map(|(id, name)| Some(moved_row(ctx, id, &tr(name))))
         .collect()
 }
 
