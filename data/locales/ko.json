@@ -1978,6 +1978,7 @@
   "Update Strata to get the latest version.": "최신 버전을 받으려면 Strata를 업데이트하세요.",
   "Go back to the previous version": "이전 버전으로 되돌리기",
   "The installed copy has local changes. Updating replaces them.": "설치된 사본에 로컬 변경 사항이 있습니다. 업데이트하면 바뀝니다.",
+  "The installed copy has local changes. Going back to the previous version replaces them.": "설치된 사본에 로컬 변경 사항이 있습니다. 이전 버전으로 되돌리면 바뀝니다.",
   "This was removed from the community list. Your copy keeps working but gets no updates.": "커뮤니티 목록에서 제거되었습니다. 사본은 계속 작동하지만 업데이트를 받지 않습니다.",
   "Nobody maintains this integration any more.": "이 통합은 더 이상 관리되지 않습니다.",
   "The community list could not be read. Try again later or update Strata.": "커뮤니티 목록을 읽을 수 없습니다. 나중에 다시 시도하거나 Strata를 업데이트하세요.",

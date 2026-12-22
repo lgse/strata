@@ -1978,6 +1978,7 @@
   "Update Strata to get the latest version.": "Zaktualizuj program Strata, aby otrzymać najnowszą wersję.",
   "Go back to the previous version": "Wróć do poprzedniej wersji",
   "The installed copy has local changes. Updating replaces them.": "Zainstalowana kopia zawiera lokalne zmiany. Aktualizacja je zastąpi.",
+  "The installed copy has local changes. Going back to the previous version replaces them.": "Zainstalowana kopia zawiera lokalne zmiany. Powrót do poprzedniej wersji je zastąpi.",
   "This was removed from the community list. Your copy keeps working but gets no updates.": "Usunięto z listy społeczności. Twoja kopia nadal działa, ale nie otrzymuje aktualizacji.",
   "Nobody maintains this integration any more.": "Nikt już nie opiekuje się tą integracją.",
   "The community list could not be read. Try again later or update Strata.": "Nie udało się odczytać listy społeczności. Spróbuj ponownie później lub zaktualizuj program Strata.",

@@ -5,7 +5,10 @@ use std::{collections::BTreeMap, fs, path::PathBuf, rc::Rc, sync::Arc};
 use rune::{Key, Mods};
 use serde_json::{Value, json};
 use strata_core::i18n::tr;
-use strata_desktop::services::extras::{ExtrasSource, IndexCache};
+use strata_desktop::services::{
+    extras::{ExtrasSource, IndexCache},
+    integration_catalog::Status,
+};
 use strata_test_support::FileServer;
 
 use super::{
@@ -346,7 +349,18 @@ fn integration_lifecycle(mut host: Offscreen) {
     assert_eq!(env.read("providers/demo/demo.sh"), "two");
     assert!(element_help(&host, "integration-demo-restore").is_some());
 
+    fs::write(env.file("providers/demo/demo.sh"), "mine").expect("edit");
+    press(&mut host, "integrations-refresh");
+    wait(&mut host, "the edit is seen", |host| {
+        let rows = &host.app().settings_dialog.integrations.rows;
+        let edited = |status: &Status| matches!(status, Status::Installed { modified: true, .. });
+        rows.iter().any(|row| edited(&row.status))
+    });
     press(&mut host, "integration-demo-restore");
+    press(&mut host, "integration-demo-cancel");
+    assert_eq!(env.read("providers/demo/demo.sh"), "mine");
+    press(&mut host, "integration-demo-restore");
+    press(&mut host, "integration-demo-confirm");
     wait(&mut host, "restored", |host| {
         mounted(host, "integration-demo-update")
     });

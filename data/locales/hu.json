@@ -1978,6 +1978,7 @@
   "Update Strata to get the latest version.": "A legújabb verzióhoz frissítse a Strata fájlkezelőt.",
   "Go back to the previous version": "Visszatérés az előző verzióra",
   "The installed copy has local changes. Updating replaces them.": "A telepített példánynak helyi módosításai vannak. A frissítés felülírja őket.",
+  "The installed copy has local changes. Going back to the previous version replaces them.": "A telepített példánynak helyi módosításai vannak. Az előző verzióra való visszatérés felülírja őket.",
   "This was removed from the community list. Your copy keeps working but gets no updates.": "Ez lekerült a közösségi listáról. Az Ön példánya továbbra is működik, de nem kap frissítéseket.",
   "Nobody maintains this integration any more.": "Ezt az integrációt már senki sem tartja karban.",
   "The community list could not be read. Try again later or update Strata.": "A közösségi lista nem olvasható. Próbálja újra később, vagy frissítse a Strata fájlkezelőt.",

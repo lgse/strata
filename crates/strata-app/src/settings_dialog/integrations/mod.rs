@@ -123,6 +123,7 @@ fn focus_ring(tx: &Tx) -> bool {
 #[derive(Clone)]
 pub(super) enum ConfirmAction {
     Replace(UpdateFrom),
+    Restore,
     Remove,
 }
 
@@ -189,6 +190,12 @@ pub(super) struct PendingFocus {
 
 pub(super) struct UpdateRequest {
     pub(super) from: UpdateFrom,
+    pub(super) name: String,
+    pub(super) modified: bool,
+}
+
+pub(super) struct RestoreRequest {
+    pub(super) id: String,
     pub(super) name: String,
     pub(super) modified: bool,
 }
@@ -469,6 +476,26 @@ pub(super) fn request_update(app: &mut App, req: UpdateRequest, tx: &mut Tx) {
     tx.focus_when_shown(cancel_key(&id), focus_ring(tx));
 }
 
+/// Going back writes the kept files over the installed ones, so edits are asked about first.
+pub(super) fn request_restore(app: &mut App, req: RestoreRequest, tx: &mut Tx) {
+    if !req.modified {
+        restore_entry(app, &req.id, tx);
+        return;
+    }
+    let state = &mut app.settings_dialog.integrations;
+    state.pending_focus = None;
+    state.confirmations.insert(
+        req.id.clone(),
+        PendingConfirm {
+            action: ConfirmAction::Restore,
+            question: "The installed copy has local changes. Going back to the previous version replaces them.",
+            accept_label: "Replace",
+            accessible: rust_i18n::t!("Confirm replacing %{name}", name = req.name).into_owned(),
+        },
+    );
+    tx.focus_when_shown(cancel_key(&req.id), focus_ring(tx));
+}
+
 pub(super) fn request_remove(app: &mut App, req: RemoveRequest, tx: &mut Tx) {
     let Some(question) = req.question else {
         remove_entry(app, req.id, tx);
@@ -495,6 +522,7 @@ pub(super) fn cancel_confirm(app: &mut App, id: &str, tx: &mut Tx) {
     };
     let return_key = match confirm.action {
         ConfirmAction::Replace(_) => update_key(id),
+        ConfirmAction::Restore => restore_key(id),
         ConfirmAction::Remove => remove_key(id),
     };
     tx.focus_when_shown(return_key, focus_ring(tx));
@@ -506,6 +534,7 @@ pub(super) fn accept_confirm(app: &mut App, id: String, tx: &Tx) {
     };
     match confirm.action {
         ConfirmAction::Replace(from) => update_entry(app, from, tx),
+        ConfirmAction::Restore => restore_entry(app, &id, tx),
         ConfirmAction::Remove => remove_entry(app, id, tx),
     }
 }
@@ -529,7 +558,7 @@ fn remove_entry(app: &mut App, id: String, tx: &Tx) {
 }
 
 /// Goes back to the version the last update replaced.
-pub(super) fn restore_entry(app: &mut App, id: &str, tx: &Tx) {
+fn restore_entry(app: &mut App, id: &str, tx: &Tx) {
     let target = id.to_owned();
     change(app, (id.to_owned(), restore_key(id)), tx, move |root| {
         extras::restore_previous(root, &target)

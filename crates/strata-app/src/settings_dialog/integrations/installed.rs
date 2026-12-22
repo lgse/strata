@@ -10,10 +10,10 @@ use strata_desktop::services::integration_catalog::{Category, Status};
 use strata_kit::{icons::IconName, look::Look};
 
 use super::{
-    CatalogRow, IntegrationsState, ManualRow, PendingConfirm, RemoveRequest, UpdateFrom,
-    UpdateRequest, accept_confirm, cancel_confirm, cancel_key, confirm_key, enabled_key,
-    remove_key, request_remove, request_update, restore_entry, restore_key, set_enabled,
-    update_key,
+    CatalogRow, IntegrationsState, ManualRow, PendingConfirm, RemoveRequest, RestoreRequest,
+    UpdateFrom, UpdateRequest, accept_confirm, cancel_confirm, cancel_key, confirm_key,
+    enabled_key, remove_key, request_remove, request_restore, request_update, restore_key,
+    set_enabled, update_key,
     view::{counted_heading, logo_tile, note_text},
 };
 use crate::{
@@ -33,7 +33,8 @@ struct InstalledRowData<'a> {
     logo: Option<&'a Pixels>,
     enabled: bool,
     update: Option<(UpdateFrom, bool)>,
-    has_previous: bool,
+    /// With whether the installed copy was edited, when there is a version to go back to.
+    previous: Option<bool>,
     notes: Vec<String>,
     remove_question: Option<&'static str>,
 }
@@ -133,7 +134,11 @@ fn catalog_installed_data<'a>(app: &App, row: &'a CatalogRow) -> (String, Instal
             logo: row.logo.as_ref(),
             enabled: row.enabled,
             update: from.map(|from| (from, modified)),
-            has_previous: row.extra.as_ref().is_some_and(|extra| extra.has_previous),
+            previous: row
+                .extra
+                .as_ref()
+                .is_some_and(|extra| extra.has_previous)
+                .then_some(modified),
             notes: offer.map_or_else(Vec::new, |offer| offer.notes),
             remove_question,
         },
@@ -152,7 +157,7 @@ fn manual_installed_data(row: &ManualRow) -> (String, InstalledRowData<'_>) {
             logo: row.logo.as_ref(),
             enabled: row.installation.enabled,
             update: None,
-            has_previous: false,
+            previous: None,
             notes: Vec::new(),
             remove_question: Some(
                 "This copy was not installed from the catalog. Its folder is deleted.",
@@ -275,8 +280,9 @@ fn row_actions(look: &Look, data: &InstalledRowData<'_>, locked: bool) -> El {
             },
         ));
     }
-    if data.has_previous {
+    if let Some(modified) = data.previous {
         let id = data.id.to_owned();
+        let name = data.name.clone();
         bar = bar.child(borderless_icon_button(
             look,
             IconActionSpec {
@@ -290,7 +296,17 @@ fn row_actions(look: &Look, data: &InstalledRowData<'_>, locked: bool) -> El {
                 .into_owned(),
                 danger: false,
                 disabled: locked,
-                on_press: Rc::new(move |app, tx| restore_entry(app, &id, tx)),
+                on_press: Rc::new(move |app, tx| {
+                    request_restore(
+                        app,
+                        RestoreRequest {
+                            id: id.clone(),
+                            name: name.clone(),
+                            modified,
+                        },
+                        tx,
+                    );
+                }),
             },
         ));
     }
