@@ -431,8 +431,8 @@ fn primary(
     let selected = s.selection().is_selected_at(s.source(), index);
     let len = s.selection().len();
     g.sole_before = selected && len == 1;
-    let on_entry =
-        press.spot != Spot::Gutter || (settings.drag_selected_rows && settings.drags && selected);
+    // Blank space on a selected entry drags the selection; where entries are not dragged it stays band space.
+    let on_entry = press.spot != Spot::Gutter || (settings.drags && selected);
     if !settings.multiple {
         return primary_single(g, (index, on_entry), settings, s);
     }
