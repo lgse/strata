@@ -138,6 +138,27 @@ fn stall_escalation_progress_recovery_background_and_mount_scoping() {
         b.state("/mnt/nas", 10.2) == Responsiveness::Answering && b.answers("/mnt/nas/b", 10.3)
     );
 
+    // One background request at a time finds out whether a stalled mount answers again.
+    let slow = b
+        .ask("/mnt/nas", Class::Background, 10.4)
+        .expect("idle mount");
+    b.fail(slow, 13.4);
+    let check = b
+        .ask("/mnt/nas/a", Class::Background, 13.5)
+        .expect("first check");
+    assert_eq!(
+        b.ask("/mnt/nas/b", Class::Background, 13.6),
+        Err(Unanswered::Skipped)
+    );
+    b.fail(check, 13.7);
+    assert_eq!(b.state("/mnt/nas", 13.7), Responsiveness::Stalled);
+    let check = b
+        .ask("/mnt/nas/a", Class::Background, 13.8)
+        .expect("next check");
+    b.answer(check, 13.9);
+    assert_eq!(b.state("/mnt/nas", 13.9), Responsiveness::Answering);
+
+    let mut b = Bench::new();
     let listing = b.call("/mnt/nas/big", 11.0);
     b.lanes.beat(listing, b.at(12.0));
     assert!(
@@ -249,13 +270,13 @@ fn gvfs_authority_isolation_and_dropped_vs_unanswered_remote_calls() {
             "sftp://@strata-dropped-call.invalid:-1",
             quiet + Duration::from_secs(5),
             quiet,
-            (Responsiveness::Answering, true),
+            Responsiveness::Answering,
         ),
         (
             "sftp://@strata-unanswered-call.invalid:-1",
             quiet,
             quiet + Duration::from_secs(5),
-            (Responsiveness::Stalled, false),
+            Responsiveness::Stalled,
         ),
     ] {
         PrivateContext::new().block_on(async {
@@ -269,11 +290,8 @@ fn gvfs_authority_isolation_and_dropped_vs_unanswered_remote_calls() {
             )
             .await;
         });
-        assert_eq!(super::remote_responsiveness(auth.into()), expected.0);
-        assert_eq!(
-            super::admit_remote(auth.into(), Class::Background).is_ok(),
-            expected.1
-        );
+        assert_eq!(super::remote_responsiveness(auth.into()), expected);
+        assert!(super::admit_remote(auth.into(), Class::Background).is_ok());
     }
 
     // Confirmed NotMounted counts as progress and clears a stalled remote lane;

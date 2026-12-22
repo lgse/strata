@@ -1971,9 +1971,9 @@ started.
 - **Stalled.** A lane stalls once any request on it has gone 2 s without its own progress. New
   interactive requests there (folder loads, probes, monitors, releases) then fail at once as timed
   out, and background requests are skipped, never queued. Once the stuck request has ended without
-  an answer, one request at a time is let in to find out whether the mount answers again. The stall
-  clears when a request there makes progress, or when a mount-table change removes the mount.
-  After 10 s the mount counts as not responding.
+  an answer, one request at a time, background ones included, is let in to find out whether the
+  mount answers again. The stall clears when a request there makes progress, or when a mount-table
+  change removes the mount. After 10 s the mount counts as not responding.
 - **Joins.** Folder loads, folder probes and stamp reads run at most one call per path and kind. A
   repeated request joins the running one until it starts reading, and after that waits for one
   follow-up call, so F5 never gets a listing that began before it was pressed. A mount-table change
@@ -1991,15 +1991,17 @@ thumbnails, the folder size in Properties, search walks and file operations do n
 lanes, so each of those that reaches a dead mount waits there, on its own thread or helper
 process, until the server answers.
 
-Once a lane stalls, F5 and Retry on its folders keep their rows rather than blanking them, on GVfs
-locations too, and checks and background re-lists there are skipped. After 10 s without progress, a
-folder on that mount also shows "Not responding. This list may be out of date." above its listing,
-in Columns, List and Icons, also over a first load stuck there but not over an error page. The
-notice follows the lane, whichever request stalled it (a load, a check, a paste or drag probe, a
-search, a monitor, another window), and clears as soon as a request there answers. A mount that
-ended its stuck request with an error, as SMB does with `EHOSTDOWN` after a few minutes, or a
-failing FUSE daemon does, leaves no request to answer, so the notice stays until F5, Retry or
-navigating sends one. A GVfs request abandoned while it waits never marks its backend.
+Once a lane stalls, F5 and Retry on its folders keep their rows rather than blanking them, on
+GVfs locations too, and checks and background re-lists there are skipped while a request waits.
+After 10 s without progress, a folder on that mount also shows "Not responding. This list may be
+out of date." above its listing, in Columns, List and Icons, also over a first load stuck there
+but not over an error page. The notice follows the lane, whichever request stalled it (a load, a
+check, a paste or drag probe, a search, a monitor, another window), and clears as soon as a
+request there answers. A mount that ended its stuck request with an error, as SMB does with
+`EHOSTDOWN` after a few minutes, or a failing FUSE daemon does, leaves no request to answer, so
+the folder's next check, F5, Retry or navigating sends one. A folder that is not checked, such
+as with **Watch network folders** off, keeps the notice until one of the others does. A GVfs
+request abandoned while it waits never marks its backend.
 
 A folder whose load was turned away or failed while its mount was not answering loads again by
 itself once the mount answers, on GVfs locations too: a default folder or restored tab whose check
