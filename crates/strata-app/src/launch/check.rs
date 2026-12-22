@@ -142,18 +142,36 @@ fn report(results: &[(PathBuf, Vec<String>)], json: bool) -> String {
     results
         .iter()
         .flat_map(|(path, problems)| {
-            let path = path.display().to_string();
+            let path = printable(&path.display().to_string());
             if problems.is_empty() {
                 vec![format!("{path}: ok")]
             } else {
                 problems
                     .iter()
-                    .map(|problem| format!("{path}: {}", problem.replace('\n', "\n    ")))
+                    .map(|problem| {
+                        let lines: Vec<String> = problem.split('\n').map(printable).collect();
+                        format!("{path}: {}", lines.join("\n    "))
+                    })
                     .collect()
             }
         })
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+/// `text` with its control characters escaped. A problem quotes the entry, which may come from
+/// an untrusted pull request, and such a character could redraw the terminal or start a line of
+/// its own in the log the report is read in.
+fn printable(text: &str) -> String {
+    let mut printable = String::with_capacity(text.len());
+    for character in text.chars() {
+        if character.is_control() && character != '\t' {
+            printable.extend(character.escape_default());
+        } else {
+            printable.push(character);
+        }
+    }
+    printable
 }
 
 #[cfg(test)]

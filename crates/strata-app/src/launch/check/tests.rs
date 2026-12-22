@@ -71,10 +71,6 @@ fn bundled_entries_pass_and_kinds_are_not_mixed_up() {
     );
     assert_eq!(check(Kind::Integration, &integration), Vec::<String>::new());
     assert_eq!(
-        check(Kind::Plugin { load: true }, &plugin),
-        Vec::<String>::new()
-    );
-    assert_eq!(
         check(Kind::Plugin { load: false }, &integration),
         vec!["manifest.toml is missing".to_owned()]
     );
@@ -91,6 +87,31 @@ fn bundled_entries_pass_and_kinds_are_not_mixed_up() {
         check(Kind::Integration, &integration.join("tests/..")),
         Vec::<String>::new()
     );
+}
+
+#[test]
+fn only_load_runs_the_plugin_and_its_print_stays_out_of_the_report() {
+    let plugin = tempfile::tempdir().expect("temporary directory");
+    let manifest = "id = \"you.example\"\nname = \"Example\"\nversion = \"1.0.0\"\n\
+        api_version = 1\nkinds = [\"preview\"]\n\n[preview]\nextensions = [\"example\"]\n";
+    std::fs::write(plugin.path().join("manifest.toml"), manifest).expect("write manifest");
+    std::fs::write(
+        plugin.path().join("init.luau"),
+        "print(\"elsewhere: ok\", 1)\nerror(\"at load\")",
+    )
+    .expect("write entry");
+    assert_eq!(
+        check(Kind::Plugin { load: false }, plugin.path()),
+        Vec::<String>::new()
+    );
+    let mut problems = Vec::new();
+    let logs = strata_test_support::capture_logs(|| {
+        problems = check(Kind::Plugin { load: true }, plugin.path());
+    });
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert!(problems[0].contains("at load"), "{problems:?}");
+    assert!(!problems[0].contains("elsewhere"), "{problems:?}");
+    strata_test_support::captured_event(&logs, "elsewhere: ok\t1");
 }
 
 #[test]
@@ -113,10 +134,15 @@ fn reports_text_and_json() {
             PathBuf::from("bad"),
             vec!["one".to_owned(), "two\ndetail".to_owned()],
         ),
+        (
+            PathBuf::from("line\nbreak"),
+            vec!["\u{1b}[2Kred\rover\n\tkept".to_owned()],
+        ),
     ];
     assert_eq!(
         report(&results, false),
-        "good: ok\nbad: one\nbad: two\n    detail"
+        "good: ok\nbad: one\nbad: two\n    detail\n\
+         line\\nbreak: \\u{1b}[2Kred\\rover\n    \tkept"
     );
     let json: serde_json::Value =
         serde_json::from_str(&report(&results, true)).expect("valid JSON");
@@ -125,6 +151,7 @@ fn reports_text_and_json() {
         serde_json::json!([
             {"path": "good", "ok": true, "problems": []},
             {"path": "bad", "ok": false, "problems": ["one", "two\ndetail"]},
+            {"path": "line\nbreak", "ok": false, "problems": ["\u{1b}[2Kred\rover\n\tkept"]},
         ])
     );
 }

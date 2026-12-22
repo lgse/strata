@@ -104,4 +104,6 @@ Select a plugin name to open its settings directly below the row. Select it agai
    strata --check-plugin --load ~/.config/strata/plugins/you.my-plugin
    ```
 
+   A problem can quote the plugin: an error message it raises, or one of its file names. When CI checks a plugin it does not trust, it must not let that text act on the log it is printed in. In GitHub Actions, where a printed line can be a [workflow command](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-commands#stopping-and-starting-workflow-commands), stop workflow commands around the check and whatever prints its result.
+
 Ready to build your first plugin? Continue to the **[Plugin Walkthrough](walkthrough.md)**, or dive straight into the **[Luau Plugin Reference Guide](reference.md)**.
