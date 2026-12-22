@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 
-//! What the Plugins page shows around its list: the button that downloads the community
-//! list, why it is not there, the updates switch, and the plugins that moved out of Strata.
+//! What the Plugins and Integrations pages show around their lists: the button that downloads
+//! the community list and why it is not there, and for plugins the updates switch and the
+//! plugins that moved out of Strata.
 
 use std::rc::Rc;
 
@@ -40,13 +41,13 @@ pub(in crate::settings_dialog) fn automatic_row(ctx: PageCtx<'_>) -> Option<El> 
     )
 }
 
-/// Downloads the list. `closed` and `open` name the button before and after the first download.
-pub(in crate::settings_dialog) fn load_button(app: &App, (closed, open): (&str, &str)) -> El {
+/// Downloads the list.
+pub(in crate::settings_dialog) fn load_button(app: &App) -> El {
     let state = &app.settings_dialog.extras;
     let (icon, label) = match state.browse {
-        Browse::Closed => (IconName::Globe, closed),
+        Browse::Closed => (IconName::Globe, "Load list"),
         Browse::Loading => (IconName::Globe, "Loading…"),
-        Browse::Open => (IconName::Refresh, open),
+        Browse::Open => (IconName::Refresh, "Reload list"),
         Browse::Failed(_) => (IconName::Refresh, "Try again"),
     };
     icon_label_button(

@@ -17,7 +17,7 @@ use crate::{
     settings_dialog::{integrations as page, plugins as plugins_page},
 };
 
-pub(super) fn install_key(id: &str) -> String {
+pub(in crate::settings_dialog) fn install_key(id: &str) -> String {
     format!("extras-install-{id}")
 }
 

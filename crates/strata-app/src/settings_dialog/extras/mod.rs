@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 
-//! Community plugins and integrations on the Plugins and Integrations pages. The Plugins page
-//! downloads the list when it opens, unless the user turned checking for updates off; the
-//! Integrations page when the user asks. Until then both show what the last download says.
+//! Community plugins and integrations on the Plugins and Integrations pages. Either page
+//! downloads the list when it opens, unless the user turned checking for updates off. Until
+//! then both show what the last download says.
 
 mod actions;
 mod community;
@@ -22,11 +22,13 @@ use rune::Tx;
 use strata_core::i18n::tr;
 use strata_desktop::services::{
     extras::{Entry, ExtrasError, ExtrasSource, Index, IndexCache, Kind, PluginInfo, plugins},
-    integration_catalog::{self, RequirementResult},
+    integration_catalog::{self, Category, RequirementResult},
 };
 
-pub(super) use actions::update_integration;
-pub(super) use community::section;
+pub(super) use actions::{install_key as integration_install_key, update_integration};
+pub(super) use community::{
+    install_button as integration_install_button, review as integration_review,
+};
 pub(super) use installed::{has_update, integration_offer, plugin_badges, plugin_controls};
 pub(super) use offered::{
     alerts as offered_alerts, install_button, maintained_by, maintainer_note,
@@ -50,10 +52,6 @@ pub(super) enum Page {
 }
 
 impl Page {
-    fn lists(self, entry: &Entry) -> bool {
-        matches!(entry.kind, Kind::Plugin(_)) == (self == Self::Plugins)
-    }
-
     fn id(self) -> PageId {
         match self {
             Self::Plugins => PageId::Plugins,
@@ -68,7 +66,7 @@ impl Page {
     }
 }
 
-/// The community list, which stays closed until the user opens it.
+/// The community list, which stays closed until a page that shows it downloads it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Browse {
     Closed,
@@ -106,8 +104,8 @@ pub(super) struct ExtrasState {
     review: Option<Review>,
     /// Told apart so that a download the user walked away from does not open anything.
     session: u64,
-    /// Whether opening the Plugins page may download the list. Off in tests, which must not
-    /// reach GitHub; one about the download turns it on for its own repository.
+    /// Whether opening a page that shows the list may download it. Off in tests, which must
+    /// not reach GitHub; one about the download turns it on for its own repository.
     pub(super) loads_unasked: bool,
     /// Whether the plugins on the disk were looked at, so that one not found among those from
     /// the list is the user's own.
@@ -249,24 +247,54 @@ pub(super) fn plugin_listing<'a>(app: &'a App, id: &str) -> Option<&'a PluginLis
     }
 }
 
-/// Whether the Plugins page downloads the list when it opens: the user left checking for
-/// updates on, which is what tells Strata it may ask GitHub unasked.
+/// The integrations of the community list, with the category it files each under.
+pub(super) fn offered_integrations(app: &App) -> impl Iterator<Item = (&Entry, Category)> {
+    let index = app.settings_dialog.extras.index.as_ref();
+    let entries = index.into_iter().flat_map(|index| &index.entries);
+    entries.filter_map(|entry| match &entry.kind {
+        Kind::Integration(info) => Some((entry, info.category)),
+        Kind::Plugin(_) => None,
+    })
+}
+
+/// Whether a list was downloaded, now or before.
+pub(super) fn list_loaded(app: &App) -> bool {
+    app.settings_dialog.extras.index.is_some()
+}
+
+pub(super) fn integration_unmaintained(app: &App, id: &str) -> bool {
+    let entry = app.settings_dialog.extras.integration_entry(id);
+    entry.is_some_and(|entry| entry.unmaintained)
+}
+
+/// Who answers for a community integration, when the list says.
+pub(super) fn integration_maintainer(app: &App, id: &str) -> Option<String> {
+    maintained_by(app.settings_dialog.extras.integration_entry(id)?)
+}
+
+/// Why downloading a community integration failed.
+pub(super) fn integration_message<'a>(app: &'a App, id: &str) -> Option<&'a String> {
+    app.settings_dialog.extras.messages.get(id)
+}
+
+/// Whether a page downloads the list when it opens: the user left checking for updates on,
+/// which is what tells Strata it may ask GitHub unasked.
 fn loads_unasked(app: &App) -> bool {
     app.settings_dialog.extras.loads_unasked
         && shell::preferences(app).check_for_updates
         && !super::updates::qa_mode_active()
 }
 
-/// Settings shows a page that lists the community's work: its updates are seen, and the
-/// Plugins page downloads the list, once for as long as Settings stays open. A download that
-/// failed waits for the user to try again.
+/// Settings shows a page that lists the community's work: its updates are seen, and the list
+/// is downloaded, once for as long as Settings stays open. A download that failed waits for
+/// the user to try again.
 pub(super) fn page_shown(app: &mut App) {
     let Some(page) = Page::shown(app) else {
         return;
     };
     updates::page_shown(app, page);
     let closed = app.settings_dialog.extras.browse == Browse::Closed;
-    if page == Page::Plugins && closed && loads_unasked(app) {
+    if closed && loads_unasked(app) {
         load(app, None);
     }
 }

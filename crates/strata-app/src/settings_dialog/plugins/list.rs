@@ -5,7 +5,7 @@
 
 use std::rc::Rc;
 
-use rune::{Color, Cursor, El, LiveRegion, Tx, col, row, text};
+use rune::{Cursor, El, Tx, col, row, text};
 use rune_kit::headless::Disclosure;
 use strata_components::controls::switch::Switch;
 use strata_core::i18n::tr;
@@ -20,6 +20,7 @@ use super::super::{
     },
     extras, fonts, general_more,
     integrations::note_text,
+    library::{self as shared, Face, row_header},
 };
 use super::chips::{plugin_chips_row, switch_grants};
 use super::fields::{BadgeTone, IconActionSpec, badge_pill, icon_action_button};
@@ -49,7 +50,7 @@ pub(super) fn build_list(
         let empty = if shown.total == 0 {
             none_installed(ctx)
         } else {
-            no_match(look)
+            shared::no_match(look, NO_MATCH_KEY, tr("No matching plugins"))
         };
         return list_card(look, vec![Some(empty)]).into_iter().collect();
     }
@@ -110,26 +111,6 @@ fn none_installed(ctx: PageCtx<'_>) -> El {
             EMPTY_OPEN_FOLDER_KEY,
             action_surface(look, open_btn),
         )))
-}
-
-fn no_match(look: &Look) -> El {
-    let message = tr("No matching plugins");
-    col()
-        .key(NO_MATCH_KEY)
-        .role("status")
-        .live_region(LiveRegion::Polite)
-        .label(message.clone())
-        .w_full()
-        .min_w(0.0)
-        .px(look.space.lg)
-        .py(look.space.xl)
-        .items_center()
-        .child(
-            text(message)
-                .font(look.kit.ty.ui)
-                .color(look.kit.c.text_muted)
-                .a11y_hidden(),
-        )
 }
 
 pub(super) fn trigger_key(id: &str) -> String {
@@ -252,114 +233,30 @@ fn offered_row(ctx: PageCtx<'_>, (listed, entry): (&Listed<'_>, &Entry), expande
 fn offered_alerts(ctx: PageCtx<'_>, entry: &Entry, expanded: bool) -> Option<El> {
     let look = &ctx.app.look;
     let alerts = extras::offered_alerts(ctx.app, entry);
-    if alerts.is_empty() {
-        return None;
-    }
-    let pad = row_pad(ctx.app);
     let notes = alerts
         .into_iter()
         .enumerate()
         .map(|(at, (message, error))| {
             note_text(look, message, error).key(format!("extras-entry-{}-note-{at}", entry.id))
         });
-    Some(
-        col()
-            .w_full()
-            .min_w(0.0)
-            // Under the name, past the chevron.
-            .pl(pad + 16.0 + look.space.sm)
-            .pr(pad)
-            .pb(pad)
-            .gap(look.space.sm)
-            .fill(header_fill(&look.kit, expanded).0)
-            .children(notes),
-    )
+    shared::under_header(ctx, (expanded, false), notes.collect())
 }
 
-/// How a row's header is filled at rest, and how strongly under the pointer.
-fn header_fill(kit: &rune_kit::Kit, expanded: bool) -> (Color, f32) {
-    if expanded {
-        (kit.alpha(kit.c.bg_accent, 0.08), 0.15)
-    } else {
-        (Color::TRANSPARENT, 0.08)
-    }
-}
-
-fn row_header(ctx: PageCtx<'_>, trigger: El, controls: El, expanded: bool) -> El {
-    let kit = &ctx.app.look.kit;
-    let pad = row_pad(ctx.app);
-    let trigger = trigger.padding(pad);
-    let header = if ctx.layout.narrow_controls {
-        col()
-            .child(trigger.w_full())
-            .child(row().w_full().pr(pad).pb(pad).justify_end().child(controls))
-    } else {
-        row()
-            .pr(pad)
-            .items_center()
-            .child(trigger.grow(1.0))
-            .child(controls)
-    };
-    // The header owns the hover so it reaches the row's edges, under the controls too.
-    let (rest, hovered) = header_fill(kit, expanded);
-    header
-        .w_full()
-        .min_w(0.0)
-        .fill(rest)
-        .hover_fill(kit.alpha(kit.c.bg_accent, hovered))
-}
-
-/// What a row's disclosure shows: the name with its version, category and badges, and under
-/// them, while the row is closed, one line of what the plugin does.
 fn row_face(
     ctx: PageCtx<'_>,
     listed: &Listed<'_>,
     (title, badges): (El, Vec<El>),
     expanded: bool,
 ) -> El {
-    let look = &ctx.app.look;
-    let c = &look.kit.c;
-    let chevron = if expanded {
-        IconName::ChevronDown
-    } else {
-        IconName::ChevronRight
+    let face = Face {
+        title,
+        logo: None,
+        version: listed.version.clone(),
+        category: category_label(listed.category),
+        badges,
+        description: listed.description.clone(),
     };
-    let muted = |label: String| {
-        text(label)
-            .font(fonts::description(look))
-            .color(c.text_muted)
-    };
-    let heading = row()
-        .min_w(0.0)
-        .gap(6.0)
-        .items_center()
-        .flex_wrap()
-        .child(title)
-        .children(
-            listed
-                .version
-                .as_ref()
-                .map(|version| muted(format!("v{version}"))),
-        )
-        .child(muted(category_label(listed.category)))
-        .children(badges);
-    let summary = (!expanded && !listed.description.is_empty())
-        .then(|| muted(listed.description.clone()).truncate().a11y_hidden());
-    row()
-        .min_w(0.0)
-        .gap(look.space.sm)
-        .items_center()
-        .cursor(Cursor::Pointer)
-        .focus_ring(2.0, -2.0, c.border_focus)
-        .child(fonts::glyph(look, chevron, 16.0).color(c.icon_accent))
-        .child(
-            col()
-                .grow(1.0)
-                .min_w(0.0)
-                .gap(2.0)
-                .child(heading)
-                .children(summary),
-        )
+    shared::row_face(&ctx.app.look, face, expanded)
 }
 
 fn installed_badges(app: &App, desc: &PluginDescriptor, expanded: bool) -> Vec<El> {

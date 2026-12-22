@@ -423,7 +423,7 @@ pub(super) fn focus_after_change(app: &App, id: &str, removed: bool) -> String {
         return list::trigger_key(id);
     }
     let offered = super::extras::plugin_listing(app, id).is_some();
-    if offered && app.settings_dialog.plugins.library.status == library::Status::All {
+    if offered && app.settings_dialog.plugins.library.status == super::library::Status::All {
         list::offered_trigger_key(id)
     } else {
         super::extras::BROWSE_KEY.to_owned()
