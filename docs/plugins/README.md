@@ -73,6 +73,19 @@ Select a plugin name to open its settings directly below the row. Select it agai
 - **Per-plugin details:** Inspect version, `API vN`, source (`Bundled` / `User`), health (`Active` / `Disabled` / `Error`), declared kinds, matchers, columns/sections, and capabilities. Toggle individual plugins, toggle **Override built-in previews** for preview plugins, configure schema-generated settings, click **Reset to defaults**, or **Reload** a single plugin.
 - **Error isolation:** If a plugin has an invalid manifest, throws a runtime error, exceeds its 32 MiB memory cap, or exceeds a CPU/wall-clock budget, only that plugin enters `Error` health. Select it in **Settings → Plugins** (or check the preview error card) to read and copy the full stack traceback.
 
+## Community plugins
+
+[lgse/strata-extras](https://github.com/lgse/strata-extras) collects plugins and integrations made by other people. To share yours, see its contribution guide.
+
+Under **COMMUNITY** in **Settings → Plugins**, **Browse** downloads the list from GitHub and shows what each plugin asks for. Strata never contacts the repository before you press it.
+
+- **Install** downloads the plugin's files at the commit the list names, refuses them unless every file has the listed SHA-256 hash, and writes them to `~/.config/strata/plugins/<id>/`. The plugin stays off until you turn it on, like any other user plugin.
+- An installed plugin's drawer offers **Update to …**, **Go back to …** (the version the last update replaced, kept in `~/.config/strata/plugins-previous/`) and **Remove**. Strata asks first if you edited the installed files. An update that asks for new permissions leaves the plugin off until you turn it on again.
+- `.strata-install.json` in the plugin's directory records what was installed. A plugin without that file, or one that is a symbolic link, is yours: Strata never replaces or removes it.
+- A plugin that needs a newer Strata is listed but cannot be installed.
+
+Community integrations work the same way in **Settings → Integrations**. They run outside any sandbox, so **Install** first shows the command the integration runs and what it requires. The previous version is kept in `~/.config/strata/providers-previous/`.
+
 ## Editor setup & live reload
 
 1. **Type checking:** Strata ships full Luau type definitions at [`types/strata.d.luau`](../../types/strata.d.luau). Start every `.luau` file with `--!strict` and configure `luau-lsp`:

@@ -8,14 +8,15 @@ use std::sync::{
 use rune::{Pixels, Tx};
 use strata_core::i18n::tr;
 use strata_desktop::services::{
+    extras::integrations as extras,
     integration_catalog::{self, Entry, Installation, RequirementResult, Status},
     package_manager::PackageManager,
 };
 
 use super::{
-    CatalogRow, IntegrationsState, ManualRow, MutationFocus, MutationOutcomeFocus, PendingFocus,
-    REFRESH_KEY, confirm_key, enabled_key, install_key, installed, reload_providers, remove_key,
-    update_key,
+    CatalogRow, ExtraRow, IntegrationsState, ManualRow, MutationFocus, MutationOutcomeFocus,
+    PendingFocus, REFRESH_KEY, confirm_key, enabled_key, install_key, installed, reload_providers,
+    remove_key, update_key,
 };
 use crate::{App, settings_dialog::PageId, slots::WeakLater};
 
@@ -50,6 +51,7 @@ struct ScannedCatalogRow {
     status: Status,
     enabled: bool,
     icon: Option<DecodedIcon>,
+    extra: Option<ExtraRow>,
 }
 
 struct ScannedManualRow {
@@ -97,7 +99,7 @@ fn scan_blocking(
     root: Option<&std::path::Path>,
 ) -> ScanPayload {
     let entries = catalog_loader();
-    let rows: Vec<ScannedCatalogRow> = entries
+    let mut rows: Vec<ScannedCatalogRow> = entries
         .into_iter()
         .map(|entry| {
             let status = root.map_or(Status::NotInstalled, |dir| {
@@ -110,9 +112,11 @@ fn scan_blocking(
                 status,
                 enabled,
                 icon,
+                extra: None,
             }
         })
         .collect();
+    rows.extend(root.map_or_else(Vec::new, |dir| scan_extras(dir, &rows)));
     let manual: Vec<ScannedManualRow> = root
         .map(|dir| {
             let catalog: Vec<Entry> = rows.iter().map(|row| row.entry.clone()).collect();
@@ -133,6 +137,28 @@ fn scan_blocking(
     }
 }
 
+/// The integrations installed from the community list. One that Strata now bundles is updated
+/// from the bundled copy instead.
+fn scan_extras(root: &std::path::Path, bundled: &[ScannedCatalogRow]) -> Vec<ScannedCatalogRow> {
+    extras::installed(root)
+        .into_iter()
+        .filter(|found| !bundled.iter().any(|row| row.entry.id == found.entry.id))
+        .map(|found| ScannedCatalogRow {
+            status: Status::Installed {
+                update: false,
+                modified: found.modified,
+            },
+            enabled: integration_catalog::enabled(root, &found.entry.id),
+            icon: found.entry.icon_bytes().and_then(DecodedIcon::decode),
+            entry: found.entry,
+            extra: Some(ExtraRow {
+                fingerprint: found.fingerprint,
+                has_previous: found.has_previous,
+            }),
+        })
+        .collect()
+}
+
 fn apply_scan(app: &mut App, generation: u64, payload: ScanPayload, tx: &mut Tx) -> bool {
     if !app.settings_dialog.is_open() {
         return false;
@@ -150,6 +176,7 @@ fn apply_scan(app: &mut App, generation: u64, payload: ScanPayload, tx: &mut Tx)
             status: row.status,
             enabled: row.enabled,
             logo: row.icon.map(DecodedIcon::into_pixels),
+            extra: row.extra,
         })
         .collect();
     state.manual = payload
@@ -161,10 +188,10 @@ fn apply_scan(app: &mut App, generation: u64, payload: ScanPayload, tx: &mut Tx)
         })
         .collect();
     state.loaded = true;
-    if state
-        .category
-        .is_some_and(|selected| state.rows.iter().all(|row| row.entry.category != selected))
-    {
+    if state.category.is_some_and(|selected| {
+        let mut bundled = state.rows.iter().filter(|row| row.extra.is_none());
+        bundled.all(|row| row.entry.category != selected)
+    }) {
         state.category = None;
     }
     let unchecked: Vec<Entry> = state

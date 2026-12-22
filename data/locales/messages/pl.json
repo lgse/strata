@@ -1236,5 +1236,12 @@
   "%{size} B page": "Strona %{size} B",
   "Search locations:\n%{locations}": "Przeszukiwane lokalizacje:\n%{locations}",
   "%{path} — %{free} free of %{total}": "%{path} — wolne %{free} z %{total}",
-  "%{free} free of %{total}": "Wolne %{free} z %{total}"
+  "%{free} free of %{total}": "Wolne %{free} z %{total}",
+  "Maintained by %{name} on GitHub.": "Opiekun na GitHubie: %{name}.",
+  "Missing on this computer: %{items}": "Brakuje na tym komputerze: %{items}",
+  "Update Strata to get version %{version}.": "Zaktualizuj program Strata, aby otrzymać wersję %{version}.",
+  "Update to %{version}": "Zaktualizuj do %{version}",
+  "Go back to %{version}": "Wróć do %{version}",
+  "Go back to the previous version of %{name}": "Wróć do poprzedniej wersji „%{name}”",
+  "The update asks for new permissions: %{items}. The plugin stays off until you turn it on again.": "Aktualizacja wymaga nowych uprawnień: %{items}. Wtyczka pozostanie wyłączona, dopóki nie włączysz jej ponownie."
 }

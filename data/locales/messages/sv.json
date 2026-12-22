@@ -1236,5 +1236,12 @@
   "%{size} B page": "Sidstorlek %{size} B",
   "Search locations:\n%{locations}": "Sökplatser:\n%{locations}",
   "%{path} — %{free} free of %{total}": "%{path} — %{free} ledigt av %{total}",
-  "%{free} free of %{total}": "%{free} ledigt av %{total}"
+  "%{free} free of %{total}": "%{free} ledigt av %{total}",
+  "Maintained by %{name} on GitHub.": "Underhålls av %{name} på GitHub.",
+  "Missing on this computer: %{items}": "Saknas på den här datorn: %{items}",
+  "Update Strata to get version %{version}.": "Uppdatera Strata för att få version %{version}.",
+  "Update to %{version}": "Uppdatera till %{version}",
+  "Go back to %{version}": "Gå tillbaka till %{version}",
+  "Go back to the previous version of %{name}": "Gå tillbaka till föregående version av ”%{name}”",
+  "The update asks for new permissions: %{items}. The plugin stays off until you turn it on again.": "Uppdateringen begär nya behörigheter: %{items}. Tillägget är avstängt tills du slår på det igen."
 }

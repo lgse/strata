@@ -8,6 +8,8 @@ mod schema_form;
 #[cfg(test)]
 mod tests;
 
+pub(super) use fields::{BadgeTone, badge_pill};
+
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::time::Duration;
@@ -191,6 +193,7 @@ pub(super) fn ensure_observing(app: &mut App) {
         }
         let guard = service.observe(Rc::new(move |_| refresh_page(&weak)));
         app.settings_dialog.plugins.observer = Some(guard);
+        super::extras::refresh_installed(app);
     }
     sync_selected_plugin_state(app);
 }
@@ -391,5 +394,15 @@ pub(super) fn build(ctx: PageCtx<'_>, menu_layer: &mut Vec<El>) -> Vec<El> {
         selected_id,
         menu_layer,
     ));
+    items.extend(super::extras::section(ctx, super::extras::Page::Plugins));
     items
+}
+
+/// Where the keyboard goes after the community list changed a plugin.
+pub(super) fn focus_after_change(id: &str, removed: bool) -> String {
+    if removed {
+        super::extras::BROWSE_KEY.to_owned()
+    } else {
+        list::trigger_key(id)
+    }
 }

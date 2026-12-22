@@ -38,6 +38,10 @@ fallback.
 Automatic checks only read release metadata from `api.github.com`. Turning them
 off does not weaken update verification; it only means you check manually.
 
+**Browse** under **COMMUNITY** in Settings → Plugins and Settings → Integrations
+downloads a list from GitHub, and **Install** or an update downloads files from
+it. Neither happens unless you press the button.
+
 ## Previews and thumbnails
 
 The preview sandbox cannot be turned off from Settings. If bubblewrap is missing

@@ -41,6 +41,7 @@ mod controls;
 mod desktop_integration;
 mod diagnostics;
 mod exclusions;
+mod extras;
 mod folder_picker;
 mod font_picker;
 mod fonts;
@@ -264,6 +265,7 @@ pub(crate) struct SettingsDialog {
     plugins: plugins::PluginsPageState,
     keyboard: keyboard::KeyboardState,
     integrations: integrations::IntegrationsState,
+    extras: extras::ExtrasState,
     diagnostics: diagnostics::DiagnosticsState,
     desktop_integration: desktop_integration::DesktopIntegrationState,
     stacked_shield: ClosingShield,
@@ -367,6 +369,7 @@ impl SettingsDialog {
             plugins: plugins::PluginsPageState::new(later.clone()),
             keyboard: keyboard::KeyboardState::default(),
             integrations: integrations::IntegrationsState::new(later.clone()),
+            extras: extras::ExtrasState::new(later.clone()),
             diagnostics: diagnostics::DiagnosticsState::new(later.clone()),
             desktop_integration: desktop_integration::DesktopIntegrationState::new(later),
             stacked_shield: ClosingShield::new(STACKED_CLOSING_SHIELD_KEY),
@@ -622,6 +625,7 @@ pub(super) fn close_settings(app: &mut App) {
     state.plugins.closed();
     state.keyboard.closed();
     state.integrations.closed();
+    state.extras.closed();
     state.diagnostics.closed();
     state.desktop_integration.closed();
 }

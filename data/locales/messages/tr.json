@@ -1236,5 +1236,12 @@
   "%{size} B page": "%{size} B sayfa",
   "Search locations:\n%{locations}": "Arama konumları:\n%{locations}",
   "%{path} — %{free} free of %{total}": "%{path} — %{total} toplamdan %{free} boş",
-  "%{free} free of %{total}": "%{total} toplamdan %{free} boş"
+  "%{free} free of %{total}": "%{total} toplamdan %{free} boş",
+  "Maintained by %{name} on GitHub.": "GitHub'daki bakımcısı: %{name}.",
+  "Missing on this computer: %{items}": "Bu bilgisayarda eksik: %{items}",
+  "Update Strata to get version %{version}.": "%{version} sürümünü almak için Strata'yı güncelleyin.",
+  "Update to %{version}": "%{version} sürümüne güncelle",
+  "Go back to %{version}": "%{version} sürümüne dön",
+  "Go back to the previous version of %{name}": "“%{name}” için önceki sürüme dön",
+  "The update asks for new permissions: %{items}. The plugin stays off until you turn it on again.": "Güncelleme yeni izinler istiyor: %{items}. Siz yeniden açana kadar eklenti kapalı kalır."
 }

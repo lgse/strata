@@ -1236,5 +1236,12 @@
   "%{size} B page": "Страница %{size} B",
   "Search locations:\n%{locations}": "Места поиска:\n%{locations}",
   "%{path} — %{free} free of %{total}": "%{path} — свободно %{free} из %{total}",
-  "%{free} free of %{total}": "Свободно %{free} из %{total}"
+  "%{free} free of %{total}": "Свободно %{free} из %{total}",
+  "Maintained by %{name} on GitHub.": "Сопровождает на GitHub: %{name}.",
+  "Missing on this computer: %{items}": "Отсутствует на этом компьютере: %{items}",
+  "Update Strata to get version %{version}.": "Обновите Strata, чтобы получить версию %{version}.",
+  "Update to %{version}": "Обновить до %{version}",
+  "Go back to %{version}": "Вернуться к %{version}",
+  "Go back to the previous version of %{name}": "Вернуться к предыдущей версии «%{name}»",
+  "The update asks for new permissions: %{items}. The plugin stays off until you turn it on again.": "Обновление запрашивает новые разрешения: %{items}. Плагин останется выключенным, пока вы не включите его снова."
 }

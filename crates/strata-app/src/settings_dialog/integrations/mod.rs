@@ -9,7 +9,7 @@ mod view;
 
 use std::{
     collections::{HashMap, HashSet},
-    path::PathBuf,
+    path::{Path, PathBuf},
     rc::Rc,
     sync::{
         Arc,
@@ -21,12 +21,15 @@ use std::{
 use rune::{Pixels, Tx};
 use strata_core::{i18n::tr, model::Location};
 use strata_desktop::services::{
+    extras::integrations as extras,
     integration_catalog::{self, Category, Entry, Installation, RequirementResult, Status},
     package_manager::PackageManager,
 };
 use strata_fs::services::file_providers;
 
-pub(in crate::settings_dialog) use view::build;
+pub(in crate::settings_dialog) use catalog::installed_label;
+pub(in crate::settings_dialog) use installed::{ConfirmButtonSpec, confirm_button};
+pub(in crate::settings_dialog) use view::{IconLabelButton, build, icon_label_button, note_text};
 
 use crate::{
     App,
@@ -68,6 +71,14 @@ pub(super) struct CatalogRow {
     pub(super) status: Status,
     pub(super) enabled: bool,
     pub(super) logo: Option<Pixels>,
+    /// Set for one installed from the community list, which the bundled catalog lacks.
+    pub(super) extra: Option<ExtraRow>,
+}
+
+pub(super) struct ExtraRow {
+    /// Which version of the files is installed.
+    pub(super) fingerprint: String,
+    pub(super) has_previous: bool,
 }
 
 pub(super) struct ManualRow {
@@ -85,12 +96,16 @@ pub(super) fn install_key(id: &str) -> String {
     format!("integration-{id}-install")
 }
 
-pub(super) fn update_key(id: &str) -> String {
+pub(in crate::settings_dialog) fn update_key(id: &str) -> String {
     format!("integration-{id}-update")
 }
 
 pub(super) fn remove_key(id: &str) -> String {
     format!("integration-{id}-remove")
+}
+
+pub(super) fn restore_key(id: &str) -> String {
+    format!("integration-{id}-restore")
 }
 
 pub(super) fn cancel_key(id: &str) -> String {
@@ -107,8 +122,26 @@ fn focus_ring(tx: &Tx) -> bool {
 
 #[derive(Clone)]
 pub(super) enum ConfirmAction {
-    Replace(Box<Entry>),
+    Replace(UpdateFrom),
     Remove,
+}
+
+#[derive(Clone)]
+pub(super) enum UpdateFrom {
+    Bundled(Box<Entry>),
+    /// The community list, whose files are downloaded first.
+    Extras {
+        id: String,
+    },
+}
+
+impl UpdateFrom {
+    fn id(&self) -> &str {
+        match self {
+            Self::Bundled(entry) => &entry.id,
+            Self::Extras { id } => id,
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -155,7 +188,7 @@ pub(super) struct PendingFocus {
 }
 
 pub(super) struct UpdateRequest {
-    pub(super) entry: Entry,
+    pub(super) from: UpdateFrom,
     pub(super) name: String,
     pub(super) modified: bool,
 }
@@ -238,6 +271,12 @@ impl IntegrationsState {
         self.pending_focus = None;
     }
 
+    /// Whether an integration with this id is installed or bundled.
+    pub(in crate::settings_dialog) fn has(&self, id: &str) -> bool {
+        self.rows.iter().any(|row| row.entry.id == id)
+            || self.manual.iter().any(|row| row.installation.id == id)
+    }
+
     pub(super) fn next_scan_generation(&mut self) -> u64 {
         self.scan_generation = self.scan_generation.saturating_add(1);
         self.active_scan
@@ -257,6 +296,7 @@ pub(in crate::settings_dialog) fn ensure_scanned(app: &mut App) {
     }
     app.settings_dialog.integrations.needs_scan = false;
     probe::start_scan(app);
+    super::extras::refresh_installed(app);
 }
 
 pub(in crate::settings_dialog) fn poll(app: &mut App, clock: f64, tx: &mut Tx) -> bool {
@@ -342,13 +382,31 @@ pub(super) fn install_entry(app: &mut App, entry: Entry, tx: &Tx) {
     install_or_update(app, entry, on_error, tx);
 }
 
-fn update_entry(app: &mut App, entry: Entry, tx: &Tx) {
-    let on_error = update_key(&entry.id);
-    install_or_update(app, entry, on_error, tx);
+fn update_entry(app: &mut App, from: UpdateFrom, tx: &Tx) {
+    match from {
+        UpdateFrom::Bundled(entry) => {
+            let on_error = update_key(&entry.id);
+            install_or_update(app, *entry, on_error, tx);
+        }
+        UpdateFrom::Extras { id } => super::extras::update_integration(app, &id, tx),
+    }
 }
 
 fn install_or_update(app: &mut App, entry: Entry, on_error: String, tx: &Tx) {
     let id = entry.id.clone();
+    change(app, (id, on_error), tx, move |root| {
+        integration_catalog::install(&entry, root).map(|_| ())
+    });
+}
+
+/// Runs `work` on the provider folder off the UI thread, then loads the providers again.
+/// `on_error` is the control that gets the keyboard back if it fails.
+pub(in crate::settings_dialog) fn change(
+    app: &mut App,
+    (id, on_error): (String, String),
+    tx: &Tx,
+    work: impl FnOnce(&Path) -> Result<(), String> + Send + 'static,
+) {
     let Some(root) = app.settings_dialog.integrations.source.root.clone() else {
         app.settings_dialog
             .integrations
@@ -363,9 +421,7 @@ fn install_or_update(app: &mut App, entry: Entry, on_error: String, tx: &Tx) {
         },
         ring: focus_ring(tx),
     };
-    probe::run_mutation(app, id, Some(focus), move || {
-        integration_catalog::install(&entry, &root).map(|_| ())
-    });
+    probe::run_mutation(app, id, Some(focus), move || work(&root));
 }
 
 pub(super) fn set_enabled(app: &mut App, id: String, enabled: bool, tx: &Tx) {
@@ -387,17 +443,25 @@ pub(super) fn set_enabled(app: &mut App, id: String, enabled: bool, tx: &Tx) {
 
 pub(super) fn request_update(app: &mut App, req: UpdateRequest, tx: &mut Tx) {
     if !req.modified {
-        update_entry(app, req.entry, tx);
+        update_entry(app, req.from, tx);
         return;
     }
-    let id = req.entry.id.clone();
+    let id = req.from.id().to_owned();
+    let question = match req.from {
+        UpdateFrom::Bundled(_) => {
+            "The installed copy has local changes. Updating replaces them with the bundled files."
+        }
+        UpdateFrom::Extras { .. } => {
+            "The installed copy has local changes. Updating replaces them."
+        }
+    };
     let state = &mut app.settings_dialog.integrations;
     state.pending_focus = None;
     state.confirmations.insert(
         id.clone(),
         PendingConfirm {
-            action: ConfirmAction::Replace(Box::new(req.entry)),
-            question: "The installed copy has local changes. Updating replaces them with the bundled files.",
+            action: ConfirmAction::Replace(req.from),
+            question,
             accept_label: "Replace",
             accessible: rust_i18n::t!("Confirm replacing %{name}", name = req.name).into_owned(),
         },
@@ -441,7 +505,7 @@ pub(super) fn accept_confirm(app: &mut App, id: String, tx: &Tx) {
         return;
     };
     match confirm.action {
-        ConfirmAction::Replace(entry) => update_entry(app, *entry, tx),
+        ConfirmAction::Replace(from) => update_entry(app, from, tx),
         ConfirmAction::Remove => remove_entry(app, id, tx),
     }
 }
@@ -461,8 +525,14 @@ fn remove_entry(app: &mut App, id: String, tx: &Tx) {
         },
         ring: focus_ring(tx),
     };
-    probe::run_mutation(app, id, Some(focus), move || {
-        integration_catalog::remove(&root, &target)
+    probe::run_mutation(app, id, Some(focus), move || extras::remove(&root, &target));
+}
+
+/// Goes back to the version the last update replaced.
+pub(super) fn restore_entry(app: &mut App, id: &str, tx: &Tx) {
+    let target = id.to_owned();
+    change(app, (id.to_owned(), restore_key(id)), tx, move |root| {
+        extras::restore_previous(root, &target)
     });
 }
 

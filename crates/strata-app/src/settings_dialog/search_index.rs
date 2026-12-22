@@ -500,6 +500,13 @@ const TARGETS: &[TargetDef] = &[
         "plugins folder directory reload luau manifest",
     ),
     row!(
+        "plugins-community",
+        "plugins",
+        "plugins-community",
+        "Community plugins",
+        "browse download install extras add-ons addons extensions third-party store",
+    ),
+    row!(
         KEYBOARD_SHORTCUTS,
         "keyboard",
         "keyboard-group",
@@ -512,6 +519,13 @@ const TARGETS: &[TargetDef] = &[
         "integrations-group",
         "Integrations",
         "add-ons addons plugins extensions providers catalog install kde connect localsend nextcloud dropbox cloud devices phone",
+    ),
+    row!(
+        "integrations-community",
+        "integrations",
+        "integrations-community",
+        "Community integrations",
+        "browse download install extras add-ons addons extensions third-party store",
     ),
     row!(
         "check",
@@ -618,6 +632,7 @@ pub(super) fn section_heading(section: &str) -> Option<&'static str> {
         "plugins-general" => Some("PLUGINS"),
         "plugins-installed" => Some("INSTALLED"),
         "plugins-settings" => Some("SETTINGS"),
+        "plugins-community" | "integrations-community" => Some("COMMUNITY"),
         "updates-status" => Some("STATUS"),
         "updates-preferences" => Some("PREFERENCES"),
         "updates-notes" => Some("RELEASE NOTES"),

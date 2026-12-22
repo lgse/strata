@@ -1236,5 +1236,12 @@
   "%{size} B page": "페이지 %{size} B",
   "Search locations:\n%{locations}": "검색 위치:\n%{locations}",
   "%{path} — %{free} free of %{total}": "%{path} — %{total} 중 %{free} 사용 가능",
-  "%{free} free of %{total}": "%{total} 중 %{free} 사용 가능"
+  "%{free} free of %{total}": "%{total} 중 %{free} 사용 가능",
+  "Maintained by %{name} on GitHub.": "GitHub의 %{name} 님이 관리합니다.",
+  "Missing on this computer: %{items}": "이 컴퓨터에 없음: %{items}",
+  "Update Strata to get version %{version}.": "%{version} 버전을 받으려면 Strata를 업데이트하세요.",
+  "Update to %{version}": "%{version} 버전으로 업데이트",
+  "Go back to %{version}": "%{version} 버전으로 되돌리기",
+  "Go back to the previous version of %{name}": "“%{name}” 항목을 이전 버전으로 되돌리기",
+  "The update asks for new permissions: %{items}. The plugin stays off until you turn it on again.": "업데이트가 새 권한을 요청합니다: %{items}. 다시 켤 때까지 플러그인은 꺼져 있습니다."
 }
