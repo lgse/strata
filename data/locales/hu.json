@@ -1910,7 +1910,7 @@
   "There are no community plugins yet.": "Még nincsenek közösségi bővítmények.",
   "There are no community integrations yet.": "Még nincsenek közösségi integrációk.",
   "Installed from the community list": "A közösségi listáról lett telepítve",
-  "Turn it on in the list above to use it.": "A használathoz be kell kapcsolni be a fenti listában.",
+  "Turn it on in the list above to use it.": "A használathoz be kell kapcsolni a fenti listában.",
   "%{name} no longer comes with Strata. To keep using it, install it from the community list.": "A(z) %{name} már nem része a Stratának. Ha továbbra is használni szeretné, telepítse a közösségi listából.",
   "This integration is not sandboxed. It can read and change everything you can, and it runs this command:": "Ez az integráció nincs elszigetelve. Mindent olvashat és módosíthat, amit Ön is, és ezt a parancsot futtatja:",
   "Update Strata to install this plugin.": "A bővítmény telepítéséhez frissítse a Strata fájlkezelőt.",
