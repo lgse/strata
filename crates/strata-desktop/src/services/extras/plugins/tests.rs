@@ -151,6 +151,16 @@ fn a_plugin_added_by_hand_is_neither_replaced_nor_removed() {
 }
 
 #[test]
+fn the_deepest_file_an_index_may_list_is_not_taken_for_an_edit() {
+    let (_, mut files) = release("1.0.0");
+    files.insert("a/b/c/d/e/f/g/h/deep.luau".to_owned(), Vec::new());
+    let fixture = Fixture::new();
+    let entry = indexed("1.0.0", &["clipboard", "run"], &files);
+    install(&fixture.plugins, &entry, COMMIT, &files).expect("installed");
+    assert!(!installed(&fixture.plugins, ID).expect("installed").modified);
+}
+
+#[test]
 fn a_link_to_an_installed_copy_counts_as_added_by_hand() {
     let fixture = Fixture::new();
     fixture.install("1.0.0");

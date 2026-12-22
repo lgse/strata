@@ -23,8 +23,6 @@ const RECORD_VERSION: u32 = 1;
 const MANIFEST_FILE: &str = "manifest.toml";
 const PREVIOUS_DIRECTORY: &str = "plugins-previous";
 const STAGE_PREFIX: &str = ".plugins-install-";
-/// Deeper trees are not something Strata installed.
-const MAX_DEPTH: usize = 8;
 
 #[derive(Debug)]
 pub enum PluginInstallError {
@@ -300,7 +298,7 @@ fn list_files(
     depth: usize,
     found: &mut BTreeSet<String>,
 ) -> io::Result<()> {
-    if depth > MAX_DEPTH {
+    if depth > super::index::MAX_DEPTH {
         return Err(io::ErrorKind::InvalidInput.into());
     }
     for entry in fs::read_dir(directory)? {
