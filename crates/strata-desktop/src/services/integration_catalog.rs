@@ -330,7 +330,10 @@ fn sha256(bytes: &[u8]) -> String {
     hex(&Sha256::digest(bytes))
 }
 
-fn read_directory(directory: &Path) -> Result<Entry, String> {
+/// Reads and validates the catalog entry in `directory`, named by its id, as Settings does for
+/// the bundled catalog: the first problem is the error. `README.md`, hidden files and
+/// subdirectories such as `tests/` are left out, since they are never installed.
+pub fn read_directory(directory: &Path) -> Result<Entry, String> {
     let id = directory
         .file_name()
         .and_then(|name| name.to_str())

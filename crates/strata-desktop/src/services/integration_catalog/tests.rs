@@ -295,3 +295,25 @@ fn manifest_install_security_requirements_and_bundled_i18n() {
         }
     }
 }
+
+#[test]
+fn read_directory_checks_an_entry_on_disk() {
+    let root = tempfile::tempdir().expect("temporary directory");
+    let directory = root.path().join("example");
+    fs::create_dir_all(directory.join("tests")).expect("create entry");
+    for (name, bytes) in files(MANIFEST) {
+        fs::write(directory.join(name), bytes).expect("write file");
+    }
+    fs::write(directory.join("README.md"), "# Example").expect("write readme");
+    fs::write(directory.join("tests/test_provider.py"), "").expect("write test");
+    assert_eq!(
+        read_directory(&directory).map(|entry| entry.id),
+        Ok("example".to_owned())
+    );
+
+    fs::write(directory.join("provider.json"), "{}").expect("write registration");
+    assert_eq!(
+        read_directory(&directory).map(|entry| entry.id),
+        Err("provider.json is written by Strata at install time".to_owned())
+    );
+}

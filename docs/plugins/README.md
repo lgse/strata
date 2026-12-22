@@ -97,4 +97,10 @@ Select a plugin name to open its settings directly below the row. Select it agai
    RUST_LOG=strata_luau=debug,strata_app::plugins=debug strata
    ```
 
+4. **Check before sharing:** `strata --check-plugin` reports, without opening a window or running plugin code, everything that would stop a plugin from loading: manifest errors, a missing entry script or one that escapes the plugin directory, and `.luau` files that do not compile. It prints `DIRECTORY: ok` or one line per problem, and exits non-zero when any directory has a problem; `--json` prints `[{"path", "ok", "problems"}]` for CI:
+
+   ```bash
+   strata --check-plugin ~/.config/strata/plugins/you.my-plugin
+   ```
+
 Ready to build your first plugin? Continue to the **[Plugin Walkthrough](walkthrough.md)**, or dive straight into the **[Luau Plugin Reference Guide](reference.md)**.
