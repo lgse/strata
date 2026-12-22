@@ -58,9 +58,10 @@ Tab names follow the active directory, not a child column shown only as a keyboa
 preview. A pending single-click folder activation keeps the previous tab name until
 navigation resolves; cancelled clicks and drags restore normal focus-based naming.
 
-The Material-style strip appears when there is more than one tab. The plus and
-window-close controls move into it and return to the normal header when only
-one tab remains. Scroll the strip horizontally (or use the wheel) when it
+The tab strip appears when there is more than one tab. New tab and all enabled
+window controls move into it and return to the header when only one tab remains.
+Drag empty space on the strip or header to move the window.
+Scroll the strip horizontally (or use the wheel) when it
 outgrows the window; selecting a tab brings it into view without a scrollbar.
 Drag a tab label to reorder tabs; an accent-colored insertion line shows where
 it will land. The folder background menu offers **Open in New Tab** for the

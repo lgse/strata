@@ -67,14 +67,16 @@ pub(super) fn dialog(host: &Offscreen) -> Option<String> {
         .first()
         .map(|d| text(d, "name"))
 }
-pub(super) fn click_key(host: &mut Offscreen, key: &str) {
-    let [x, y, w, h] = host
-        .runtime()
+fn bounds(host: &mut Offscreen, key: &str) -> [f32; 4] {
+    host.runtime()
         .elements()
         .iter()
         .find(|e| !e.exiting && e.key.as_deref() == Some(key))
         .expect("mounted")
-        .visible;
+        .visible
+}
+pub(super) fn click_key(host: &mut Offscreen, key: &str) {
+    let [x, y, w, h] = bounds(host, key);
     let (cx, cy) = (x + w / 2.0, y + h / 2.0);
     let rt = host.runtime();
     rt.pointer_move(cx, cy);
@@ -104,6 +106,37 @@ fn drawn_in_shown_tab(host: &mut Offscreen, key: &str) -> bool {
                 .find(|&i| els[i].key.as_deref() == Some(tab.as_str()))
                 .is_some_and(|i| !els[i].exiting)
         })
+}
+
+#[test]
+fn empty_strip_drags_the_window_but_tabs_and_buttons_keep_their_presses() {
+    hosted(
+        MODULE,
+        "empty_strip_drags_the_window_but_tabs_and_buttons_keep_their_presses",
+        |mut host| {
+            let folder = fixture();
+            opened(&mut host, folder.path());
+            let first = shown_tab(host.app());
+            press(&mut host, Key::Text("t".into()), ctrl());
+            located(&mut host, 2);
+            let key = strata_components::tabs::tab_key("tabs", super::id(first));
+            click_key(&mut host, &key);
+            assert_eq!(shown_tab(host.app()), first);
+            assert_eq!(host.runtime().take_titlebar_action(), None);
+            click_key(&mut host, "tabs-new");
+            located(&mut host, 3);
+            assert_eq!(host.runtime().take_titlebar_action(), None);
+
+            let [x, y, w, h] = bounds(&mut host, "tabs");
+            let (x, y) = (x + w - 10.0, y + h / 2.0);
+            let rt = host.runtime();
+            rt.pointer_move(x, y);
+            rt.pointer_down(x, y);
+            rt.pointer_move(x - 16.0, y);
+            assert_eq!(rt.take_titlebar_action(), Some(rune::TitlebarAction::Drag));
+            rt.pointer_up(x - 16.0, y);
+        },
+    );
 }
 
 #[test]
