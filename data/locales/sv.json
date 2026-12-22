@@ -1957,5 +1957,11 @@
   "%{location} — Disconnected": "%{location} — Frånkopplad",
   "Disconnected. This location is no longer mounted.": "Frånkopplad. Den här platsen är inte längre monterad.",
   "Type to search this remote location": "Skriv för att söka på den här fjärrplatsen",
-  "the remote location could not be searched — check the connection and your sign-in, then reopen the search": "det gick inte att söka på fjärrplatsen — kontrollera anslutningen och din inloggning och öppna sedan sökningen igen"
+  "the remote location could not be searched — check the connection and your sign-in, then reopen the search": "det gick inte att söka på fjärrplatsen — kontrollera anslutningen och din inloggning och öppna sedan sökningen igen",
+  "Root": "Rot",
+  "Show system drives": "Visa systemenheter",
+  "Show internal drives such as Root under Devices.": "Visa interna enheter som Rot under Enheter.",
+  "settings_keywords.sidebar-system-mounts": "sidopanel enheter rot root system interna enheter monteringar diskar partitioner lagring utrymme",
+  "Hide from sidebar": "Dölj från sidopanelen",
+  "Choose which system drives appear under Devices.": "Välj vilka systemenheter som visas under Enheter."
 }

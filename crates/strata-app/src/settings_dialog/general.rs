@@ -25,7 +25,10 @@ use super::{
     },
     general_more,
 };
-use crate::{App, buttons, folder_views, shell, sidebar};
+use crate::{
+    App, buttons, folder_views, shell,
+    sidebar::{self, SystemMountEntry},
+};
 
 pub(super) fn video_start_field() -> NumberField<App> {
     number_field(
@@ -675,51 +678,188 @@ const SIDEBAR_PLACES: [PlaceToggle; 10] = [
 
 fn sidebar_section(ctx: PageCtx<'_>) -> Option<El> {
     let app = ctx.app;
-    if !ctx.search.shows_row(app, "sidebar-places") {
-        return None;
-    }
-    let chips: Vec<El> = SIDEBAR_PLACES
-        .into_iter()
-        .enumerate()
-        .map(|(idx, place)| sidebar_place_chip(app, idx, place))
-        .collect();
-    let kit = &app.look.kit;
-    let content = col()
-        .w_full()
-        .min_w(0.0)
-        .padding(row_pad(ctx.app))
-        .gap(18.0)
-        .child(
-            col()
-                .gap(2.0)
-                .child(ctx.search.title(
-                    app,
-                    &app.look,
-                    &tr("Items shown in sidebar"),
-                    fonts::title(&app.look),
-                ))
-                .child(
-                    text(tr("Toggle which locations appear in the sidebar."))
-                        .font(fonts::description(&app.look))
-                        .color(kit.c.text_muted)
-                        .wrap(),
-                ),
-        )
-        .child(
-            row()
+    let places_row = ctx
+        .search
+        .shows_row(app, "sidebar-places")
+        .then(|| {
+            let chips: Vec<El> = SIDEBAR_PLACES
+                .into_iter()
+                .enumerate()
+                .map(|(idx, place)| sidebar_place_chip(app, idx, place))
+                .collect();
+            let kit = &app.look.kit;
+            let content = col()
                 .w_full()
                 .min_w(0.0)
-                .flex_wrap()
-                .gap(8.0)
-                .children(chips),
-        );
-    let wrapped = ctx.search.row(app, &app.look, "sidebar-places", content);
-    group_card(&app.look, vec![wrapped])
+                .padding(row_pad(ctx.app))
+                .gap(18.0)
+                .child(
+                    col()
+                        .gap(2.0)
+                        .child(ctx.search.title(
+                            app,
+                            &app.look,
+                            &tr("Items shown in sidebar"),
+                            fonts::title(&app.look),
+                        ))
+                        .child(
+                            text(tr("Toggle which locations appear in the sidebar."))
+                                .font(fonts::description(&app.look))
+                                .color(kit.c.text_muted)
+                                .wrap(),
+                        ),
+                )
+                .child(
+                    row()
+                        .w_full()
+                        .min_w(0.0)
+                        .flex_wrap()
+                        .gap(8.0)
+                        .children(chips),
+                );
+            ctx.search.row(app, &app.look, "sidebar-places", content)
+        })
+        .flatten();
+    let prefs = shell::preferences(app);
+    let show_system = prefs.sidebar_show_system_mounts;
+    let system_mounts_row = switch_row(
+        ctx,
+        RowSpec::new(
+            "sidebar-system-mounts",
+            "Show system drives",
+            "Show internal drives such as Root under Devices.",
+        ),
+        show_system,
+        |app, on, tx| {
+            shell::saved(app).change(|s| s.sidebar_show_system_mounts = on);
+            sidebar::refresh_devices(app, Some(tx));
+        },
+    );
+    let system_chips_row = (show_system && ctx.search.shows_row(app, "sidebar-system-mounts"))
+        .then(|| sidebar_system_mount_chips_row(ctx))
+        .flatten();
+    group_card(
+        &app.look,
+        vec![places_row, system_mounts_row, system_chips_row],
+    )
+}
+
+fn sidebar_system_mount_chips_row(ctx: PageCtx<'_>) -> Option<El> {
+    let app = ctx.app;
+    let choices = system_mount_choices(app);
+    if choices.is_empty() {
+        return None;
+    }
+    let chips: Vec<El> = choices
+        .into_iter()
+        .enumerate()
+        .map(|(idx, choice)| sidebar_system_mount_chip(app, idx, choice))
+        .collect();
+    let kit = &app.look.kit;
+    Some(
+        col()
+            .w_full()
+            .min_w(0.0)
+            .padding(row_pad(app))
+            .gap(12.0)
+            .child(
+                text(tr("Choose which system drives appear under Devices."))
+                    .font(fonts::description(&app.look))
+                    .color(kit.c.text_muted)
+                    .wrap(),
+            )
+            .child(
+                row()
+                    .w_full()
+                    .min_w(0.0)
+                    .flex_wrap()
+                    .gap(8.0)
+                    .children(chips),
+            ),
+    )
+}
+
+/// The detected system drives, then the hidden ones that are not mounted now.
+fn system_mount_choices(app: &App) -> Vec<SystemMountEntry> {
+    let mut choices = sidebar::available_system_mounts(app).to_vec();
+    for key in &shell::preferences(app).sidebar_hidden_system_mounts {
+        if choices.iter().any(|choice| &choice.key == key) {
+            continue;
+        }
+        let label = std::path::Path::new(key)
+            .file_name()
+            .map_or_else(|| key.clone(), |name| name.to_string_lossy().into_owned());
+        choices.push(SystemMountEntry {
+            key: key.clone(),
+            label,
+            path: key.clone(),
+        });
+    }
+    choices
+}
+
+fn sidebar_system_mount_chip(app: &App, idx: usize, choice: SystemMountEntry) -> El {
+    let hidden = &shell::preferences(app).sidebar_hidden_system_mounts;
+    let shown = !hidden.contains(&choice.key);
+    let key = choice.key;
+    sidebar_toggle_chip(
+        app,
+        SidebarChipSpec {
+            key: format!("settings-sidebar-system-chip-{idx}"),
+            short: choice.label.clone(),
+            full: choice.label,
+            description: choice.path,
+            glyph: IconName::Drive,
+            on: shown,
+        },
+        move |app, tx| {
+            let key = key.clone();
+            shell::saved(app).change(move |s| {
+                s.sidebar_hidden_system_mounts.retain(|item| item != &key);
+                if shown {
+                    s.sidebar_hidden_system_mounts.push(key);
+                }
+            });
+            sidebar::refresh_devices(app, Some(tx));
+        },
+    )
+}
+
+struct SidebarChipSpec {
+    key: String,
+    short: String,
+    full: String,
+    description: String,
+    glyph: IconName,
+    on: bool,
 }
 
 fn sidebar_place_chip(app: &App, idx: usize, place: PlaceToggle) -> El {
-    let (short, full, desc, glyph_name, read, write) = place;
+    let (short, full, desc, glyph, read, write) = place;
     let on = read(shell::preferences(app));
+    sidebar_toggle_chip(
+        app,
+        SidebarChipSpec {
+            key: format!("settings-sidebar-chip-{idx}"),
+            short: tr(short),
+            full: tr(full),
+            description: tr(desc),
+            glyph,
+            on,
+        },
+        move |app, _| {
+            shell::saved(app).change(|s| write(s, !on));
+            sidebar::relist_if_started(app);
+        },
+    )
+}
+
+fn sidebar_toggle_chip(
+    app: &App,
+    spec: SidebarChipSpec,
+    on_press: impl Fn(&mut App, &mut Tx) + 'static,
+) -> El {
+    let on = spec.on;
     let look = &app.look;
     let kit = &look.kit;
     let c = &kit.c;
@@ -742,8 +882,8 @@ fn sidebar_place_chip(app: &App, idx: usize, place: PlaceToggle) -> El {
     let pill_radius = look.round(999.0).min(14.0);
     let mut chip = row()
         .role("button")
-        .label(tr(full))
-        .description(tr(desc))
+        .label(spec.full)
+        .description(spec.description)
         .checked(on)
         .px(12.0)
         .py(6.0)
@@ -758,26 +898,23 @@ fn sidebar_place_chip(app: &App, idx: usize, place: PlaceToggle) -> El {
         .focus_ring(2.0, 2.0, c.border_focus)
         .cursor(Cursor::Pointer)
         .child(
-            icon(look.icon(glyph_name), fonts::icon_size(look, 16.0))
+            icon(look.icon(spec.glyph), fonts::icon_size(look, 16.0))
                 .color(icon_color)
                 .a11y_hidden(),
         )
         .child(
-            text(tr(short))
+            text(spec.short)
                 .font(fonts::text(look))
                 .color(ink)
                 .group_color(c.text_base)
                 .a11y_hidden(),
         )
-        .on_press(move |app: &mut App, _: &mut Tx| {
-            shell::saved(app).change(|s| write(s, !on));
-            sidebar::relist_if_started(app);
-        });
+        .on_press(on_press);
     // GTK lights only a chip that is off; one that is on keeps its look.
     if !on {
         chip = chip.hover_fill(look.fill.highlight);
     }
-    buttons::on_return(format!("settings-sidebar-chip-{idx}"), chip)
+    buttons::on_return(spec.key, chip)
 }
 
 type ClickSlot = (u8, fn(&mut Preferences, u8));

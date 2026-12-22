@@ -249,6 +249,11 @@ pub struct Preferences {
     pub sidebar_show_pictures: bool,
     #[serde(default = "default_enabled")]
     pub sidebar_show_videos: bool,
+    #[serde(default)]
+    pub sidebar_show_system_mounts: bool,
+    /// Mount keys (mount path, or URI for non-UTF-8 paths) hidden from system drives under Devices.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sidebar_hidden_system_mounts: Vec<String>,
     #[serde(default = "default_enabled")]
     pub sidebar_expanded: bool,
     #[serde(default)]

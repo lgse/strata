@@ -150,10 +150,47 @@ impl Drop for DisconnectGuard {
     }
 }
 
+const USAGE_REFRESH_SECONDS: u32 = 30;
+
+struct GlobalWatch {
+    _mount_watch: strata_fs::adapters::mount_watch::Subscription,
+    usage_timer: Option<glib::SourceId>,
+}
+
+impl GlobalWatch {
+    fn start() -> Self {
+        let _mount_watch = strata_fs::adapters::mount_watch::subscribe(|| {
+            glib::MainContext::default().invoke(|| {
+                refresh_all_sidebars_with_usage_recheck();
+            });
+        });
+        let usage_timer = Some(glib::timeout_add_seconds_local(
+            USAGE_REFRESH_SECONDS,
+            || {
+                super::usage::recheck_all();
+                glib::ControlFlow::Continue
+            },
+        ));
+        Self {
+            _mount_watch,
+            usage_timer,
+        }
+    }
+}
+
+impl Drop for GlobalWatch {
+    fn drop(&mut self) {
+        if let Some(timer) = self.usage_timer.take() {
+            timer.remove();
+        }
+    }
+}
+
 thread_local! {
     static RELEASES: RefCell<Vec<PendingRelease>> = const { RefCell::new(Vec::new()) };
     static DISCONNECTING: RefCell<HashSet<String>> = RefCell::new(HashSet::new());
     static WATCHES: RefCell<Vec<(u64, Weak<WatchEntry>)>> = const { RefCell::new(Vec::new()) };
+    static GLOBAL_WATCH: RefCell<Option<GlobalWatch>> = const { RefCell::new(None) };
     static NEXT_WATCH: Cell<u64> = const { Cell::new(1) };
 }
 
@@ -163,9 +200,23 @@ pub(super) struct SidebarWatch {
     _entry: Rc<WatchEntry>,
 }
 
+impl SidebarWatch {
+    pub(super) fn id(&self) -> u64 {
+        self.id
+    }
+}
+
 impl Drop for SidebarWatch {
     fn drop(&mut self) {
-        WATCHES.with(|watches| watches.borrow_mut().retain(|(id, _)| *id != self.id));
+        super::usage::forget_owner(self.id);
+        let empty = WATCHES.with(|watches| {
+            let mut watches = watches.borrow_mut();
+            watches.retain(|(id, _)| *id != self.id);
+            watches.is_empty()
+        });
+        if empty {
+            GLOBAL_WATCH.with(|global| *global.borrow_mut() = None);
+        }
     }
 }
 
@@ -180,11 +231,27 @@ pub(super) fn register_sidebar(app: &App) -> SidebarWatch {
         window_later: shell::window_later(app).downgrade(),
     });
     WATCHES.with(|watches| watches.borrow_mut().push((id, Rc::downgrade(&entry))));
+    if !cfg!(test) {
+        GLOBAL_WATCH.with(|global| {
+            let mut global = global.borrow_mut();
+            if global.is_none() {
+                *global = Some(GlobalWatch::start());
+            }
+        });
+    }
     SidebarWatch { id, _entry: entry }
 }
 
 /// Queues a device sidebar refresh on every live window in the process.
 pub(super) fn refresh_all_sidebars() {
+    refresh_all_sidebars_inner(false);
+}
+
+pub(super) fn refresh_all_sidebars_with_usage_recheck() {
+    refresh_all_sidebars_inner(true);
+}
+
+fn refresh_all_sidebars_inner(recheck_usage: bool) {
     super::bump_generation();
     let mut seen_windows = HashSet::new();
     let laters: Vec<Later<App>> = WATCHES.with(|watches| {
@@ -196,12 +263,18 @@ pub(super) fn refresh_all_sidebars() {
             .filter_map(|entry| entry.window_later.upgrade())
             .collect()
     });
+    let recheck = Rc::new(Cell::new(recheck_usage));
     for later in laters {
-        later.then(|app: &mut App, tx: &mut Tx| {
+        let recheck = Rc::clone(&recheck);
+        later.then(move |app: &mut App, tx: &mut Tx| {
             if !app.sidebar.started {
                 return false;
             }
-            super::refresh_if_stale(app, Some(tx))
+            let refreshed = super::refresh_if_stale(app, Some(tx));
+            if recheck.replace(false) {
+                super::usage::recheck_all();
+            }
+            refreshed
         });
     }
 }

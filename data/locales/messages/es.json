@@ -1234,5 +1234,7 @@
   "%{name} (view)": "%{name} (vista)",
   "Rows %{first}–%{last}": "Filas %{first}–%{last}",
   "%{size} B page": "Página de %{size} B",
-  "Search locations:\n%{locations}": "Ubicaciones de búsqueda:\n%{locations}"
+  "Search locations:\n%{locations}": "Ubicaciones de búsqueda:\n%{locations}",
+  "%{path} — %{free} free of %{total}": "%{path} — %{free} libres de %{total}",
+  "%{free} free of %{total}": "%{free} libres de %{total}"
 }

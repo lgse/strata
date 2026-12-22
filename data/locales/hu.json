@@ -1957,5 +1957,11 @@
   "%{location} — Disconnected": "%{location} — Leválasztva",
   "Disconnected. This location is no longer mounted.": "Leválasztva. Ez a hely már nincs csatolva.",
   "Type to search this remote location": "Kezdjen el gépelni a kereséshez ezen a távoli helyen",
-  "the remote location could not be searched — check the connection and your sign-in, then reopen the search": "Nem sikerült lekérdezni a távoli helyről; ellenőrizze a kapcsolatot és a bejelentkezési adatait, majd indítsa el újra a keresést"
+  "the remote location could not be searched — check the connection and your sign-in, then reopen the search": "Nem sikerült lekérdezni a távoli helyről; ellenőrizze a kapcsolatot és a bejelentkezési adatait, majd indítsa el újra a keresést",
+  "Root": "Gyökér",
+  "Show system drives": "Rendszermeghajtók megjelenítése",
+  "Show internal drives such as Root under Devices.": "Belső meghajtók, például a Gyökér megjelenítése az Eszközök szakaszban.",
+  "settings_keywords.sidebar-system-mounts": "oldalsáv eszközök gyökér root rendszer belső meghajtók csatolások lemezek partíciók tárhely",
+  "Hide from sidebar": "Elrejtés az oldalsávról",
+  "Choose which system drives appear under Devices.": "Válassza ki, mely rendszermeghajtók jelenjenek meg az Eszközök szakaszban."
 }

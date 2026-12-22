@@ -1957,5 +1957,11 @@
   "%{location} — Disconnected": "%{location} — Rozłączono",
   "Disconnected. This location is no longer mounted.": "Rozłączono. Ta lokalizacja nie jest już zamontowana.",
   "Type to search this remote location": "Wpisz, aby przeszukać tę zdalną lokalizację",
-  "the remote location could not be searched — check the connection and your sign-in, then reopen the search": "nie udało się przeszukać zdalnej lokalizacji — sprawdź połączenie i logowanie, a następnie otwórz wyszukiwanie ponownie"
+  "the remote location could not be searched — check the connection and your sign-in, then reopen the search": "nie udało się przeszukać zdalnej lokalizacji — sprawdź połączenie i logowanie, a następnie otwórz wyszukiwanie ponownie",
+  "Root": "Główny",
+  "Show system drives": "Pokaż dyski systemowe",
+  "Show internal drives such as Root under Devices.": "Wyświetlaj dyski wewnętrzne, takie jak Główny, w sekcji Urządzenia.",
+  "settings_keywords.sidebar-system-mounts": "pasek boczny urządzenia główny root systemowe dyski wewnętrzne montowania partycje pamięć miejsce",
+  "Hide from sidebar": "Ukryj na pasku bocznym",
+  "Choose which system drives appear under Devices.": "Wybierz, które dyski systemowe mają być widoczne w sekcji Urządzenia."
 }
