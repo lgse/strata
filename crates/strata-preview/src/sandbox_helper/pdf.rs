@@ -11,7 +11,7 @@ use reader_core::{CancelToken, Document, ErrorKind, PixelRect, RenderRequest, Te
 
 use crate::sandbox::PdfRenderSize;
 
-/// reader-core refuses a render scale of 64 or more (pixels per point).
+/// reader-core refuses a render scale above 64 pixels per point; this stays clear of rounding.
 const MAX_RENDER_SCALE: f64 = 63.0;
 
 pub(super) fn render_pdf_thumbnail(path: &Path, size: i32) -> Result<Vec<u8>, String> {

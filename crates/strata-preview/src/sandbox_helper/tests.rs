@@ -236,7 +236,6 @@ fn bounded_io_and_pdf_operations_enforce_limits_timeouts_and_passwords() {
     let timed = extract_text_with_duration_limit(&multi, &json, Duration::ZERO).expect("timed");
     assert!(timed.truncated && timed.pages == vec![idx.pages[0].clone()]);
 
-    // A page past the end shows the last one, with one glyph box per character inside the image.
     run_helper("preview-pdf", &multi, &out, "9:640x800").expect("page");
     let meta = std::fs::read_to_string(dir.path().join("result.meta")).expect("meta");
     assert_eq!(meta.trim(), "2 3");

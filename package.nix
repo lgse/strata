@@ -95,7 +95,7 @@ rustPlatform.buildRustPackage (finalAttrs: {
   };
   cargoLock = {
     lockFile = ./Cargo.lock;
-    # Rune and the forks it patches in are git dependencies, each pinned by rev in the lock.
+    # Rune, Darkline and their patched forks are git dependencies, pinned by rev in the lock.
     allowBuiltinFetchGit = true;
   };
   buildNoDefaultFeatures = !rarSupport;

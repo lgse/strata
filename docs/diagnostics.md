@@ -41,7 +41,7 @@ binary:
   actions run on the UI thread; everything else runs on worker threads and
   streams results to the page as they finish.
 
-Libraries Strata links against, such as GLib/GIO, Pango, and Fontconfig,
+Libraries Strata links against, such as GLib/GIO, GDK Pixbuf, and libxkbcommon,
 cannot be diagnosed in-app: the dynamic loader fails before Strata starts.
 
 Each result is passed, warning, or problem. A failed check names the package
