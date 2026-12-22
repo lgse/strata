@@ -240,10 +240,6 @@ fn detail_row(look: &Look, label_w: f32, heading: &str, value: &str) -> El {
 }
 
 fn capacity_summary(look: &Look, key: &str, total: u64, available: u64) -> El {
-    capacity_meter(look, key, total, available).pt(look.space.sm)
-}
-
-pub(crate) fn capacity_meter(look: &Look, key: &str, total: u64, available: u64) -> El {
     let kit = &look.kit;
     let used = total.saturating_sub(available);
     let fraction = (used as f64 / total.max(1) as f64).clamp(0.0, 1.0) as f32;
@@ -285,6 +281,7 @@ pub(crate) fn capacity_meter(look: &Look, key: &str, total: u64, available: u64)
     col()
         .key(format!("{key}-capacity"))
         .w_full()
+        .pt(look.space.sm)
         .gap(look.space.xs)
         .child(header)
         .child(bar)
