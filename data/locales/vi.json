@@ -61,6 +61,7 @@
   "Install missing dependencies with:": "Cài đặt các phụ thuộc còn thiếu bằng:",
   "Installed": "Đã cài đặt",
   "Installed via catalog": "Đã cài đặt qua danh mục",
+  "Update Strata to install this integration.": "Cập nhật Strata để cài đặt tích hợp này.",
   "Integrations": "Tích hợp",
   "Interface font": "Phông chữ giao diện",
   "Font weight": "Độ đậm phông chữ",

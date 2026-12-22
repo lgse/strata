@@ -57,6 +57,7 @@
   "INSTALLED": "已安裝",
   "Install missing dependencies with:": "安裝缺少相依項目的命令：",
   "Installed via catalog": "透過目錄安裝",
+  "Update Strata to install this integration.": "更新 Strata 後才能安裝此整合。",
   "Interface font": "介面字型",
   "Font weight": "字型粗細",
   "How heavy interface text looks. Headings and emphasis stay heavier than body text.": "介面文字的粗細。標題和強調文字一律比內文更粗。",

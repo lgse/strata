@@ -335,3 +335,72 @@ fn read_directory_checks_an_entry_on_disk() {
         Err(format!("{CATALOG_FILE} is not a regular file"))
     );
 }
+
+fn with_keys(keys: &str) -> Result<Entry, String> {
+    parse("example", files(&format!("{keys}\n{MANIFEST}")))
+}
+
+#[test]
+fn entries_declare_their_version_and_what_they_need() {
+    let plain = example();
+    assert!(plain.version.is_none() && plain.supported);
+
+    let entry = with_keys("version = \"1.2.0\"\nprotocol = 1").expect("ok");
+    assert_eq!(entry.version.as_deref(), Some("1.2.0"));
+    assert!(entry.supported);
+
+    for (keys, want) in [
+        ("version = \"1.2\"", "version must be"),
+        ("version = \"v1.2.0\"", "version must be"),
+        ("min_strata = \"soon\"", "min_strata must be"),
+        (
+            "min_strata = \"1.6.0-nightly.20261201\"",
+            "min_strata must be",
+        ),
+        ("protocol = 0", "protocol starts at 1"),
+        ("sandbox = true", "unknown field `sandbox`"),
+    ] {
+        assert!(with_keys(keys).expect_err("err").contains(want), "{keys}");
+    }
+}
+
+#[test]
+fn support_needs_the_protocol_and_the_release() {
+    let version = |text: &str| Version::parse(text).expect("ok");
+    let (old, new) = (version("1.5.0"), version("1.6.0"));
+    assert!(supports(PROTOCOL, None, Some(&old)));
+    assert!(supports(PROTOCOL, Some(&new), Some(&new)));
+    assert!(!supports(PROTOCOL, Some(&new), Some(&old)));
+    assert!(!supports(
+        PROTOCOL,
+        Some(&new),
+        Some(&version("1.6.0-beta.1"))
+    ));
+    assert!(!supports(PROTOCOL + 1, None, Some(&new)));
+    assert!(supports(PROTOCOL, Some(&new), None));
+    assert!(!supports(PROTOCOL + 1, None, None));
+}
+
+#[test]
+fn an_entry_for_a_newer_protocol_is_listed_but_never_installed() {
+    let newer = with_keys("protocol = 2\nsandbox = true").expect("ok");
+    assert!(!newer.supported);
+
+    let config = tempfile::tempdir().expect("ok");
+    let root = config.path().join("strata/providers");
+    assert!(
+        install(&newer, &root)
+            .expect_err("err")
+            .contains("newer version of Strata")
+    );
+    assert_eq!(status(&newer, &root), Status::NotInstalled);
+
+    install(&example(), &root).expect("ok");
+    assert_eq!(
+        status(&newer, &root),
+        Status::Installed {
+            update: false,
+            modified: false
+        }
+    );
+}

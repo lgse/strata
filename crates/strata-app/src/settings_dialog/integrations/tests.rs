@@ -29,7 +29,7 @@ use crate::{
     host::offscreen::Offscreen,
     settings_dialog::{
         PageId,
-        tests::{click, press},
+        tests::{click, has_state, press},
     },
     test_support::{
         PATIENCE, hosted,
@@ -499,4 +499,39 @@ fn run_focus_menu_and_security(mut host: Offscreen) {
             .is_symlink()
             && !target_dir.join("provider.sh").exists()
     );
+}
+
+#[test]
+fn an_entry_for_a_newer_strata_cannot_be_installed() {
+    hosted(
+        MODULE,
+        "an_entry_for_a_newer_strata_cannot_be_installed",
+        run_unsupported,
+    );
+}
+fn run_unsupported(mut host: Offscreen) {
+    let config = tempfile::tempdir().unwrap();
+    let root = config.path().join("strata/providers");
+    let newer = Entry {
+        supported: false,
+        ..example(b"#!/bin/sh\ncat\n")
+    };
+    host.app_mut().settings_dialog.integrations.source = make_source(
+        Arc::new(move || vec![newer.clone()]),
+        Some(root),
+        Arc::new(|_| Vec::new()),
+        None,
+        None,
+    );
+
+    open_integrations(&mut host);
+    wait(&mut host, |h| has(h, "integration-example-install"));
+    assert_eq!(
+        label(&host, "integration-example-unsupported"),
+        tr("Update Strata to install this integration.")
+    );
+    assert!(has_state(
+        find(&host.tree(), "integration-example-install").unwrap(),
+        "disabled"
+    ));
 }

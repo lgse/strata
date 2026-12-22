@@ -274,6 +274,13 @@ duplicate tree ids, unknown icons and malformed outcomes are protocol errors.
 `feedback` belongs only to activation replies.
 Providers must not send nonempty fields belonging to another method.
 
+A catalog entry names the protocol it speaks with `protocol` in its `catalog.toml`,
+and Strata does not install an entry that needs a later one than it knows. The number
+changes only for something an older host or adapter cannot ignore: a removed or
+redefined field, or a new message one side must understand. Additive fields keep it
+at 1; an integration that relies on one sets `min_strata` to the release that
+introduced it.
+
 For an unsupported method or request, reply with the request id, a bounded slug
 `error` such as `unsupported-method`, and an optional human-readable `message`;
 omit `actions`, `decorations` and `outcome`. A method error withdraws that requested

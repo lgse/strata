@@ -61,6 +61,7 @@
   "Install missing dependencies with:": "Установить недостающие зависимости командой:",
   "Installed": "Установлено",
   "Installed via catalog": "Установлено из каталога",
+  "Update Strata to install this integration.": "Обновите Strata, чтобы установить эту интеграцию.",
   "Integrations": "Интеграции",
   "Interface font": "Шрифт интерфейса",
   "Font weight": "Насыщенность шрифта",

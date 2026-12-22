@@ -205,6 +205,16 @@ COPR API tokens expire after 180 days. Renew the token on the same page and repl
 
 Debian/Ubuntu, Flatpak, and AppImage each have their own dependency, sandboxing, update, and review requirements and are tracked as separate issues. The AUR marker must not be reused for them until those provider-specific semantics are designed; the Nix marker above and the COPR package rely on the updater being compiled out, not on such a design.
 
+### Building a release from source
+
+A package that compiles a release sets its tag, as the release archives and the COPR package do:
+
+```bash
+STRATA_RELEASE_TAG=v1.6.0 cargo build --locked --release
+```
+
+Without the tag the build reports the same version but counts as a build from source, which may hold changes no release has yet, so it installs an integration whatever [`min_strata`](../integrations/README.md#compatibility) its catalog entry names. The Nix package is built that way, since a flake input can be any commit.
+
 ### Building without the in-app updater
 
 A distribution whose own packages deliver Strata updates builds with the updater compiled out:

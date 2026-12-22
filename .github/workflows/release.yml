@@ -181,6 +181,11 @@ jobs:
             exit 0
           fi
 
+          # The tag changes nothing a stable build reports, but without it the
+          # build counts as one from source, which meets every integration's
+          # min_strata.
+          echo "STRATA_RELEASE_TAG=v${VERSION}" >> "$GITHUB_ENV"
+
           python3 - <<'PY'
           import os
           import pathlib

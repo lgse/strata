@@ -61,6 +61,7 @@
   "Install missing dependencies with:": "不足している依存関係のインストールコマンド:",
   "Installed": "インストール済み",
   "Installed via catalog": "カタログからインストール",
+  "Update Strata to install this integration.": "この連携をインストールするには Strata を更新してください。",
   "Integrations": "連携",
   "Interface font": "インターフェイスのフォント",
   "Font weight": "フォントの太さ",

@@ -61,6 +61,7 @@
   "Install missing dependencies with:": "Installera saknade beroenden med:",
   "Installed": "Installerad",
   "Installed via catalog": "Installerad via katalogen",
+  "Update Strata to install this integration.": "Uppdatera Strata för att installera den här integrationen.",
   "Integrations": "Integrationer",
   "Interface font": "Gränssnittstypsnitt",
   "Font weight": "Teckenvikt",

@@ -61,6 +61,7 @@
   "Install missing dependencies with:": "Installez les dépendances manquantes avec :",
   "Installed": "Installé",
   "Installed via catalog": "Installé depuis le catalogue",
+  "Update Strata to install this integration.": "Mettez à jour Strata pour installer cette intégration.",
   "Integrations": "Intégrations",
   "Interface font": "Police de l’interface",
   "Font weight": "Graisse de la police",
