@@ -33,7 +33,7 @@ fn parses_only_check_launches() {
         (&["--portal"], None),
         (
             &["--check-plugin", "a", "b"],
-            invocation(Kind::Plugin, false, &["a", "b"]),
+            invocation(Kind::Plugin { load: false }, false, &["a", "b"]),
         ),
         (
             &["--check-integration", "--json", "a"],
@@ -41,7 +41,7 @@ fn parses_only_check_launches() {
         ),
         (
             &["--check-plugin", "--", "--json"],
-            invocation(Kind::Plugin, false, &["--json"]),
+            invocation(Kind::Plugin { load: false }, false, &["--json"]),
         ),
         (
             &["--check-plugin"],
@@ -49,6 +49,10 @@ fn parses_only_check_launches() {
         ),
         (
             &["--check-plugin", "--load", "a"],
+            invocation(Kind::Plugin { load: true }, false, &["a"]),
+        ),
+        (
+            &["--check-integration", "--load", "a"],
             Some(Err("unknown option --load".to_owned())),
         ),
     ];
@@ -61,10 +65,17 @@ fn parses_only_check_launches() {
 fn bundled_entries_pass_and_kinds_are_not_mixed_up() {
     let plugin = repository("data/plugins/strata.git-status");
     let integration = repository("integrations/localsend");
-    assert_eq!(check(Kind::Plugin, &plugin), Vec::<String>::new());
+    assert_eq!(
+        check(Kind::Plugin { load: false }, &plugin),
+        Vec::<String>::new()
+    );
     assert_eq!(check(Kind::Integration, &integration), Vec::<String>::new());
     assert_eq!(
-        check(Kind::Plugin, &integration),
+        check(Kind::Plugin { load: true }, &plugin),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        check(Kind::Plugin { load: false }, &integration),
         vec!["manifest.toml is missing".to_owned()]
     );
     assert_eq!(

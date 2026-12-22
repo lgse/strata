@@ -1,18 +1,21 @@
 // SPDX-License-Identifier: MIT
 
-//! Checks a plugin directory without running it: what `strata --check-plugin` reports.
+//! Checks a plugin directory: what `strata --check-plugin` reports.
 
 use std::{
     collections::BTreeSet,
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
 use mlua::{Lua, LuaOptions, StdLib};
+use strata_plugin_ir::PluginSource;
 
 use super::{
-    load_manifest_file,
+    PluginManager, load_manifest_file,
     sandbox::{read_confined_entry, text_chunk},
 };
+use crate::{host_bridge::NoopHostBridge, locales};
 
 const MANIFEST: &str = "manifest.toml";
 const MODULE_SUFFIX: &str = ".luau";
@@ -21,8 +24,9 @@ const DEFINITION_SUFFIX: &str = ".d.luau";
 
 /// Every problem that would stop the plugin in `dir` from loading before its code runs: an
 /// invalid `manifest.toml`, an entry script that is missing or escapes the directory, and an
-/// entry script or Luau module that does not compile. Empty when there is none. No plugin code
-/// is run, so errors that only running it shows are not found.
+/// entry script or Luau module that does not compile; and every translation file it would ignore.
+/// Empty when there is none. No plugin code is run, so errors that only running it shows are left
+/// to [`check_plugin_load`].
 ///
 /// The directory may come from an untrusted pull request, and a manifest error quotes the
 /// manifest. So a manifest linked from outside the directory is a problem here, although the
@@ -54,7 +58,28 @@ pub fn check_plugin_dir(dir: &Path) -> Vec<String> {
         Err(error) => problems.push(error.to_string().trim_end().to_owned()),
     }
     problems.extend(compile(&root, &scripts));
+    problems.extend(locales::problems(&root));
     problems
+}
+
+/// [`check_plugin_dir`], and when it finds nothing, the problem that stops the plugin's code from
+/// loading, if there is one: an error it raises, a module it requires that is missing or outside
+/// the directory, or a script that takes too long or too much memory.
+///
+/// The code runs in the sandbox and limits Strata loads it with, but with no host behind it, so
+/// it cannot read files, start programs or reach anything else; such a call fails.
+#[must_use]
+pub fn check_plugin_load(dir: &Path) -> Vec<String> {
+    let problems = check_plugin_dir(dir);
+    if !problems.is_empty() {
+        return problems;
+    }
+    PluginManager::new(Arc::new(NoopHostBridge))
+        .load_plugin_dir(dir, PluginSource::User, true, serde_json::Map::new())
+        .err()
+        .map(|error| error.to_string().trim_end().to_owned())
+        .into_iter()
+        .collect()
 }
 
 /// Compiles `scripts` without running them, as the plugin VM loads them: as source text, never
