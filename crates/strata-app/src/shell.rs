@@ -89,6 +89,8 @@ pub(crate) struct Window {
     rendered_tab: Cell<Option<(TabKey, u64)>>,
     /// The table that names an entry for the components: every part holds the same one.
     ids: Ids,
+    /// A navigation or tab close may leave stale IDs until queued updates settle.
+    ids_prune_pending: bool,
     /// The saved item colours and icons, indexed by [`EntryId`].
     worn: Rc<Worn>,
     /// Customizations of trashed items kept in memory for Put back or undo during this session.
@@ -159,9 +161,8 @@ pub(crate) struct Window {
     size: (f32, f32),
 }
 
-/// Tail chunk size for Rune's staged publication: first paint still lands 128 rows
-/// immediately, and larger tails avoid repeated O(k) virtual-list key scans (Rune #203).
-const RUNE_TAIL_PUBLISH_CHUNK: usize = 131_072;
+/// Bound work between paints without paying Rune's O(k) key scan for every small batch (#203).
+const RUNE_TAIL_PUBLISH_CHUNK: usize = 16_384;
 
 fn browser_with_source(
     source: Rc<dyn strata_fs::services::FileSource>,
@@ -571,7 +572,7 @@ impl App {
         }
         tx.set_title(self.window.title.clone());
         self.window.location = location;
-        ids_prune::prune_if_needed(self);
+        self.window.ids_prune_pending = true;
         true
     }
 
@@ -917,6 +918,7 @@ impl Window {
             rendered_view: Cell::new(None),
             rendered_tab: Cell::new(None),
             ids: first.ids,
+            ids_prune_pending: false,
             worn: first.worn,
             trashed_customizations: TrashedValues::default(),
             customizations_dirty: false,
@@ -1199,6 +1201,7 @@ pub(crate) fn poll(app: &mut App, clock: f64, tx: &mut Tx) -> bool {
     ran |= sync_listing_focus(app, tx);
     ran |= grab::follow(app, tx);
     sync_freshness_hold(app);
+    ids_prune::prune_if_needed(app);
     ran
 }
 

@@ -217,6 +217,30 @@ fn chunks_boundaries_large_tail_and_slow_observer_shrinking() {
 }
 
 #[test]
+fn queued_observers_get_a_dispatch_break_before_the_next_full_tail() {
+    let _g = lock_async();
+    let total = FIRST_PUBLISH_COUNT + 3 * INITIAL_PUBLISH_CHUNK;
+    let f = Fixture::new(total);
+    f.browser
+        .set_publication_chunks(INITIAL_PUBLISH_CHUNK, INITIAL_PUBLISH_CHUNK);
+    f.publish();
+    pump_until(|| !chunks(&f.events.borrow()).is_empty());
+    assert_eq!(
+        chunks(&f.events.borrow()),
+        [(FIRST_PUBLISH_COUNT, INITIAL_PUBLISH_CHUNK)]
+    );
+    f.wait_done();
+    assert_eq!(
+        chunks(&f.events.borrow())
+            .iter()
+            .map(|(_, n)| n)
+            .sum::<usize>(),
+        total - FIRST_PUBLISH_COUNT
+    );
+    assert_sel_then_sort(&f.events.borrow(), total - 1);
+}
+
+#[test]
 fn drain_stale_cancel_observer_metadata_retry_leaving_sorts_and_background_flag() {
     let _g = lock_async();
 

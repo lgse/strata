@@ -198,7 +198,8 @@ pub(crate) fn known<T: Copy>(value: &MetadataValue<T>) -> Option<T> {
 pub(crate) struct Row {
     id: EntryId,
     name: String,
-    pub(crate) native_name: Box<str>,
+    /// The native name as text only when it differs from the shown name.
+    native_name: Option<Box<str>>,
     kind: EntryKind,
     icon: &'static str,
     described: Described,
@@ -235,14 +236,13 @@ impl Row {
         let (kind, described) = kinds(entry);
         let (thumbnail, rendered_model) = crate::thumbnails::classify(entry);
         let facts = Facts::of(entry);
-        let native_name = entry
-            .native_name
-            .to_string_lossy()
-            .into_owned()
-            .into_boxed_str();
+        let name = entry.display_name.clone();
+        let native = entry.native_name.to_string_lossy();
+        let native_name =
+            (native.as_ref() != name.as_str()).then(|| native.into_owned().into_boxed_str());
         Self {
             id,
-            name: entry.display_name.clone(),
+            name,
             native_name,
             kind,
             icon: crate::entry_icon::entry_icon(entry),
@@ -275,7 +275,7 @@ impl Row {
     }
 
     pub(crate) fn native_name(&self) -> &str {
-        &self.native_name
+        self.native_name.as_deref().unwrap_or(&self.name)
     }
 
     /// The browser's kind of entry, which with the name says its file type.
@@ -742,7 +742,7 @@ impl Column {
             return;
         };
         // A row that changed its name or its kind may have changed its type, filter, or sort order.
-        let name_changed = current.name != row.name || current.native_name != row.native_name;
+        let name_changed = current.name != row.name || current.native_name() != row.native_name();
         let retyped = name_changed || current.entry_kind != row.entry_kind;
         let regroup = is_grouped && retyped;
         let refilter = has_filter && name_changed;

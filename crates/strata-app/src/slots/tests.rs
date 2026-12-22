@@ -252,6 +252,7 @@ fn test_yield_paint() {
     };
     let (small, large) = (make(5), make(600));
     let browser = Browser::with_preferences(Rc::new(LocalFileSource), ViewPreferences::default());
+    browser.set_publication_chunks(256, 256);
     let inbox = Inbox::<Log>::new();
     inbox.observe(&browser, Vec::new());
     let (loaded, replaced) = (Rc::new(Cell::new(false)), Rc::new(Cell::new(None::<usize>)));
@@ -266,18 +267,23 @@ fn test_yield_paint() {
         loaded.set(false);
         replaced.set(None);
         browser.navigate_location(Location::local(path), false);
-        let mut yielded = false;
+        let mut yields = 0;
         let deadline = std::time::Instant::now() + crate::test_support::PATIENCE;
         while !loaded.get() {
             assert!(std::time::Instant::now() < deadline);
             let _ = ctx.iteration(true);
             if !staged || (replaced.get().is_some() && !loaded.get()) {
-                yielded |= inbox.take_yield_paint();
+                yields += usize::from(inbox.take_yield_paint());
             }
         }
-        (replaced.get(), yielded)
+        (replaced.get(), yields)
     };
-    assert_eq!(load(small.path(), false), (Some(5), false));
-    let (count, yielded) = load(large.path(), true);
-    assert!(count.is_some_and(|c| c < 600) && yielded && !inbox.take_yield_paint());
+    assert_eq!(load(small.path(), false), (Some(5), 0));
+    let (count, yields) = load(large.path(), true);
+    assert!(count.is_some_and(|c| c < 600));
+    assert!(
+        yields >= 2,
+        "yield after the first paint and the first tail"
+    );
+    assert!(!inbox.take_yield_paint());
 }

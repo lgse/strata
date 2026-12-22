@@ -257,6 +257,7 @@ impl<S: 'static> Inbox<S> {
             {
                 queue.yield_paint = true;
             }
+            BrowserEvent::EntriesPublished { .. } => queue.yield_paint = true,
             BrowserEvent::LoadFinished { .. } | BrowserEvent::SortingFinished { .. } => {
                 queue.yield_paint = false;
             }
