@@ -5,7 +5,7 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
     fs,
-    io::Write,
+    io::{Read, Write},
     os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
     process::{Command, Stdio},
@@ -330,21 +330,44 @@ fn sha256(bytes: &[u8]) -> String {
     hex(&Sha256::digest(bytes))
 }
 
-fn read_directory(directory: &Path) -> Result<Entry, String> {
+/// Reads and validates the catalog entry in `directory`, named by its id, as Settings does for
+/// the bundled catalog: the first problem is the error. `README.md`, hidden files and
+/// subdirectories such as `tests/` are left out, since they are never installed.
+///
+/// The directory may come from an untrusted pull request, and a problem can quote the file it
+/// is about. So a symbolic link is a problem instead of being followed out of the directory,
+/// and no more of a file is read than shows it to be over the size limit.
+pub fn read_directory(directory: &Path) -> Result<Entry, String> {
     let id = directory
         .file_name()
         .and_then(|name| name.to_str())
         .ok_or("directory name is not UTF-8")?;
     let mut files = BTreeMap::new();
     for entry in fs::read_dir(directory).map_err(|error| error.to_string())? {
-        let path = entry.map_err(|error| error.to_string())?.path();
+        let entry = entry.map_err(|error| error.to_string())?;
+        let path = entry.path();
         let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
             continue;
         };
-        if name.starts_with('.') || name == "README.md" || !path.is_file() {
+        if name.starts_with('.') || name == "README.md" {
             continue;
         }
-        let bytes = fs::read(&path).map_err(|error| format!("{name}: {error}"))?;
+        let kind = entry
+            .file_type()
+            .map_err(|error| format!("{name}: {error}"))?;
+        if kind.is_dir() {
+            continue;
+        }
+        if !kind.is_file() {
+            return Err(format!("{name} is not a regular file"));
+        }
+        let mut bytes = Vec::new();
+        fs::File::open(&path)
+            .and_then(|file| {
+                file.take(FILE_SIZE_LIMIT as u64 + 1)
+                    .read_to_end(&mut bytes)
+            })
+            .map_err(|error| format!("{name}: {error}"))?;
         files.insert(name.to_owned(), bytes);
     }
     parse(id, files)

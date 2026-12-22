@@ -2,6 +2,7 @@
 
 //! The command line, and the windows a launch opens.
 
+mod check;
 mod gvfs;
 mod setup;
 
@@ -371,6 +372,9 @@ pub fn run(arguments: impl IntoIterator<Item = OsString>) -> ExitCode {
     if let Some(code) = setup::run(&arguments) {
         return code;
     }
+    if let Some(code) = check::run(&arguments) {
+        return code;
+    }
     #[cfg(feature = "qa")]
     if let Some(code) = crate::qa::launch(&arguments) {
         return code;
@@ -381,7 +385,10 @@ pub fn run(arguments: impl IntoIterator<Item = OsString>) -> ExitCode {
     }
     match parse(arguments.iter().skip(1).cloned()) {
         Ok(Command::Help) => {
-            println!("{USAGE}");
+            println!(
+                "{USAGE}\n       {}",
+                check::USAGE.trim_start_matches("usage: ")
+            );
             ExitCode::SUCCESS
         }
         Ok(Command::Version) => {
