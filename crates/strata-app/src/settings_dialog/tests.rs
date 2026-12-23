@@ -111,6 +111,14 @@ fn click_chrome(host: &mut Offscreen, key: &str) {
     let r = node_bounds(&host.tree(), key).expect("chrome");
     click_at(host, r[0] + r[2] / 2.0, r[1] + r[3] / 2.0);
 }
+/// A control that turned itself off leaves the keyboard on the page's entry in the rail.
+pub(super) fn assert_keyboard_stepped_aside(host: &Offscreen) {
+    let entry = host.app().settings_dialog.page.nav_key();
+    let mut elements = host.elements().into_iter();
+    let focused = elements.find(|element| !element.exiting && element.focused);
+    assert_eq!(focused.and_then(|element| element.key), Some(entry));
+}
+
 pub(super) fn has_state(node: &Value, state: &str) -> bool {
     node["states"]
         .as_array()

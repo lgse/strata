@@ -23,7 +23,7 @@ use super::{
         section_description, section_heading, segmented_toggles, segmented_toggles_named,
         switch_row,
     },
-    general_more,
+    general_more, step_aside,
 };
 use crate::{
     App, buttons, folder_views, shell,
@@ -340,7 +340,10 @@ fn folder_view_rows(ctx: PageCtx<'_>, menu_layer: &mut Vec<El>) -> Vec<Option<El
     };
     let clear = form_button(tr("Clear"))
         .disabled(!folder_views::has_saved(app))
-        .on_press(folder_views::forget_all)
+        .on_press(|app: &mut App, tx: &mut Tx| {
+            step_aside(app, tx);
+            folder_views::forget_all(app, tx);
+        })
         .build(&app.look.kit)
         .label(tr("Forget all folder settings"));
     let clear = form_surface(&app.look, clear);

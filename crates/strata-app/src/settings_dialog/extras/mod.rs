@@ -27,7 +27,7 @@ pub(super) use actions::update_integration;
 pub(super) use community::section;
 pub(super) use installed::{integration_offer, plugin_badges, plugin_controls};
 
-use super::PageId;
+use super::{PageId, step_aside};
 use crate::{App, slots::Later};
 
 pub(super) const BROWSE_KEY: &str = "extras-browse";
@@ -208,14 +208,14 @@ pub(super) fn refresh_installed(app: &mut App) {
     });
 }
 
-fn browse(app: &mut App, tx: &Tx) {
-    let state = &mut app.settings_dialog.extras;
-    if state.browse == Browse::Loading {
+fn browse(app: &mut App, tx: &mut Tx) {
+    if app.settings_dialog.extras.browse == Browse::Loading {
         return;
     }
+    let ring = step_aside(app, tx);
+    let state = &mut app.settings_dialog.extras;
     state.browse = Browse::Loading;
     let session = state.session;
-    let ring = tx.focus_visible() || tx.by_keys();
     let (source, cache) = (state.source.clone(), state.cache.clone());
     run(
         app,

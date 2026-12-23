@@ -11,7 +11,9 @@ use crate::{
     error_dialog,
     host::offscreen::Offscreen,
     launch,
-    settings_dialog::tests::{click, element_help, has_state, press},
+    settings_dialog::tests::{
+        assert_keyboard_stepped_aside, click, element_help, has_state, press,
+    },
     shell,
     test_support::{PATIENCE, hosted, view},
     thumbnails::{self, pool_counts, tests::RenderGate},
@@ -99,6 +101,7 @@ fn default_directory_chooser_and_thumbnail_workers_live_wake() {
 
             click(&mut host, RESET_KEY);
             assert!(shell::preferences(host.app()).default_directory.is_none());
+            assert_keyboard_stepped_aside(&host);
             assert!(has_state(
                 find_by_key(&host.tree(), RESET_KEY).unwrap(),
                 "disabled"

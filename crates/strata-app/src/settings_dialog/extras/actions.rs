@@ -14,7 +14,7 @@ use super::{
 };
 use crate::{
     App,
-    settings_dialog::{integrations as page, plugins as plugins_page},
+    settings_dialog::{integrations as page, plugins as plugins_page, step_aside},
 };
 
 pub(super) fn install_key(id: &str) -> String {
@@ -97,7 +97,7 @@ fn download_of(app: &App, id: &str) -> Option<Download> {
 
 /// Installs or updates a plugin. A newly installed one stays off: switching it on is what
 /// allows it its permissions.
-pub(super) fn install_plugin(app: &mut App, id: &str, discard_edits: bool, tx: &Tx) {
+pub(super) fn install_plugin(app: &mut App, id: &str, discard_edits: bool, tx: &mut Tx) {
     let Some(download) = download_of(app, id) else {
         return;
     };
@@ -136,7 +136,7 @@ pub(super) fn install_plugin(app: &mut App, id: &str, discard_edits: bool, tx: &
     change_plugin(app, id, change, tx);
 }
 
-pub(super) fn remove_plugin(app: &mut App, id: &str, discard_edits: bool, tx: &Tx) {
+pub(super) fn remove_plugin(app: &mut App, id: &str, discard_edits: bool, tx: &mut Tx) {
     let directory = crate::plugins::service(app).plugins_dir();
     let target = id.to_owned();
     let work = Box::new(move || {
@@ -150,7 +150,7 @@ pub(super) fn remove_plugin(app: &mut App, id: &str, discard_edits: bool, tx: &T
     change_plugin(app, id, Change::of(PluginChange::Remove, work), tx);
 }
 
-pub(super) fn restore_plugin(app: &mut App, id: &str, tx: &Tx) {
+pub(super) fn restore_plugin(app: &mut App, id: &str, tx: &mut Tx) {
     let directory = crate::plugins::service(app).plugins_dir();
     let target = id.to_owned();
     let work = Box::new(move || {
@@ -165,7 +165,7 @@ fn edited(directory: &std::path::Path, id: &str) -> bool {
     plugins::installed(directory, id).is_some_and(|installed| installed.modified)
 }
 
-fn change_plugin(app: &mut App, id: &str, change: Change, tx: &Tx) {
+fn change_plugin(app: &mut App, id: &str, change: Change, tx: &mut Tx) {
     let Change {
         kind: change,
         work,
@@ -178,7 +178,7 @@ fn change_plugin(app: &mut App, id: &str, change: Change, tx: &Tx) {
     state.messages.remove(id);
     state.confirm = None;
     let session = state.session;
-    let ring = tx.focus_visible() || tx.by_keys();
+    let ring = step_aside(app, tx);
     let id = id.to_owned();
     run(app, work, move |app, result, tx| {
         let state = &mut app.settings_dialog.extras;
@@ -234,7 +234,7 @@ fn error_focus(app: &App, id: &str, change: PluginChange) -> String {
     }
 }
 
-pub(super) fn accept_change(app: &mut App, tx: &Tx) {
+pub(super) fn accept_change(app: &mut App, tx: &mut Tx) {
     let Some((id, change)) = app.settings_dialog.extras.confirm.take() else {
         return;
     };
@@ -267,7 +267,7 @@ fn install_error_text(error: &PluginInstallError) -> String {
 }
 
 /// Downloads an integration and shows what it would run. Nothing is installed yet.
-pub(super) fn review_integration(app: &mut App, id: &str, tx: &Tx) {
+pub(super) fn review_integration(app: &mut App, id: &str, tx: &mut Tx) {
     let Some(download) = download_of(app, id) else {
         return;
     };
@@ -281,7 +281,7 @@ pub(super) fn review_integration(app: &mut App, id: &str, tx: &Tx) {
     state.messages.remove(id);
     state.review = None;
     let session = state.session;
-    let ring = tx.focus_visible() || tx.by_keys();
+    let ring = step_aside(app, tx);
     let id = id.to_owned();
     let work = move || {
         let entry = download
@@ -325,7 +325,7 @@ pub(super) fn cancel_review(app: &mut App, tx: &mut Tx) {
 }
 
 /// Installs the reviewed integration.
-pub(in crate::settings_dialog) fn install_integration(app: &mut App, tx: &Tx) {
+pub(in crate::settings_dialog) fn install_integration(app: &mut App, tx: &mut Tx) {
     let Some(review) = app.settings_dialog.extras.review.take() else {
         return;
     };
@@ -335,7 +335,7 @@ pub(in crate::settings_dialog) fn install_integration(app: &mut App, tx: &Tx) {
     });
 }
 
-pub(in crate::settings_dialog) fn update_integration(app: &mut App, id: &str, tx: &Tx) {
+pub(in crate::settings_dialog) fn update_integration(app: &mut App, id: &str, tx: &mut Tx) {
     let Some(download) = download_of(app, id) else {
         return;
     };

@@ -22,7 +22,7 @@ use super::{
         group_card, number_field, option_row, option_row_narrow, pref_switch, section_heading,
         switch_row,
     },
-    folder_picker,
+    folder_picker, step_aside,
 };
 use crate::{
     App, buttons,
@@ -350,7 +350,8 @@ fn startup_section(ctx: PageCtx<'_>) -> Option<El> {
         .description(default_dir_label);
     let reset = form_button(tr("Reset"))
         .disabled(prefs.default_directory.is_none())
-        .on_press(|app: &mut App, _: &mut Tx| {
+        .on_press(|app: &mut App, tx: &mut Tx| {
+            step_aside(app, tx);
             shell::saved(app).change(|s| s.default_directory = None);
         })
         .build(&look.kit)

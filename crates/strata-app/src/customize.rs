@@ -173,10 +173,14 @@ fn choose_icon(app: &mut App, name: &'static str) {
 }
 
 /// Clear: the item's colour and icon are forgotten.
-fn clear(app: &mut App) {
-    let Some(path) = app.customize.item.as_ref().map(|item| item.path.clone()) else {
+fn clear(app: &mut App, tx: &mut Tx) {
+    let Some(item) = app.customize.item.as_ref() else {
         return;
     };
+    let path = item.path.clone();
+    // Clear disables itself, which would drop focus on the dialog's first control.
+    let done = format!("customize-{}-primary", item.generation);
+    tx.focus(done, tx.focus_visible() || tx.by_keys());
     shell::change_customization(app, |settings| settings.clear_item_customization(&path));
     app.customize.emoji.sync(None);
 }
@@ -205,7 +209,7 @@ fn build(app: &App, frame: &mut Frame<'_, App>) -> Option<El> {
         .flush_body(true)
         .width(body::dialog_width())
         .children(children)
-        .secondary(tr("Clear"), clear)
+        .secondary_tx(tr("Clear"), clear)
         .secondary_enabled(color.is_some() || icon.is_some())
         .primary(tr("Done"), close)
         .initial_focus(Focus::Primary)
