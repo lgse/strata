@@ -48,6 +48,7 @@ fn dialog(node: &Value) -> Option<(String, Vec<String>)> {
     node["children"].as_array()?.iter().find_map(dialog)
 }
 
+#[track_caller]
 fn shown(host: &mut Offscreen) -> (String, Vec<String>) {
     assert!(
         host.run_until(PATIENCE, |h| dialog(&h.tree()).is_some()),
@@ -56,6 +57,7 @@ fn shown(host: &mut Offscreen) -> (String, Vec<String>) {
     dialog(&host.tree()).expect("dialog")
 }
 
+#[track_caller]
 fn close_dialog(host: &mut Offscreen) {
     send_key(host, KeyEvent::from(Key::Enter));
     assert!(
@@ -319,6 +321,86 @@ fn run_mount_flows(mut host: Offscreen, test_source: RemoteFileSource) {
             && !h.app().mount_prompts.prompt.is_open()
             && h.app().browser().active_location().as_ref() == Some(&start)
     }));
+}
+
+#[test]
+fn a_share_mirrored_while_it_mounts_is_opened_again_once_mounted() {
+    let source = RemoteFileSource::new();
+    let ts = source.clone();
+    hosted_with_source(
+        MODULE,
+        "a_share_mirrored_while_it_mounts_is_opened_again_once_mounted",
+        move || Rc::new(source),
+        move |host| run_mirrored_mounts(host, ts),
+    );
+}
+
+fn run_mirrored_mounts(mut host: Offscreen, source: RemoteFileSource) {
+    let shares = ["network://smb-late", "network://smb-stuck"];
+    source.mark_mounted("network:///");
+    source.set_listing(
+        "network:///",
+        shares.map(|uri| remote_directory_entry(uri, uri)).to_vec(),
+    );
+    source.set_listing(
+        shares[0],
+        vec![remote_file_entry(
+            Location::uri("network://smb-late/notes.txt"),
+            "notes.txt",
+        )],
+    );
+    for uri in shares {
+        source.mark_mountable(uri);
+    }
+    let release = Rc::new(Cell::new(false));
+    let (released, mounted) = (Rc::clone(&release), source.clone());
+    let runner: MountRunner = Rc::new(move |location, _, _| {
+        let (released, mounted) = (Rc::clone(&released), mounted.clone());
+        Box::pin(async move {
+            while !released.get() {
+                glib::timeout_future(std::time::Duration::from_millis(1)).await;
+            }
+            if location.uri_value() == Some("network://smb-late") {
+                mounted.mark_mounted("network://smb-late");
+            }
+            Ok(None)
+        })
+    });
+    host.runtime()
+        .update(move |app, _| set_mount_runner(app, Some(runner)));
+    navigate(&mut host, Location::uri("network:///"));
+    assert!(host.run_until(PATIENCE, |h| {
+        h.app().browser().with_column_entries(0, <[_]>::len) == Some(shares.len())
+    }));
+
+    for (position, uri) in shares.into_iter().enumerate() {
+        release.set(false);
+        host.runtime()
+            .update(move |app, _| app.browser.activate(0, position));
+        let share = Location::uri(uri);
+        assert!(
+            host.run_until(PATIENCE, |h| {
+                let browser = h.app().browser();
+                browser.is_open_child(0, &share)
+                    && browser
+                        .column_snapshot(1)
+                        .is_some_and(|column| column.error.is_some())
+            }),
+            "{uri} was not mirrored while it mounted"
+        );
+        release.set(true);
+        if position == 0 {
+            assert!(
+                host.run_until(PATIENCE, |h| {
+                    h.app().browser().with_column_entries(1, <[_]>::len) == Some(1)
+                }),
+                "the mounted share still shows its failed column"
+            );
+        } else {
+            let (_, labels) = shown(&mut host);
+            assert!(labels.iter().any(|label| label.contains("mounted first")));
+        }
+    }
 }
 
 #[test]
