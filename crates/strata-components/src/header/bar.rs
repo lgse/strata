@@ -20,7 +20,7 @@ pub struct Header<'a> {
     leading: Vec<El>,
     center: Option<El>,
     actions: Vec<El>,
-    window: Vec<El>,
+    window: Option<El>,
 }
 
 impl<'a> Header<'a> {
@@ -31,7 +31,7 @@ impl<'a> Header<'a> {
             leading: Vec::new(),
             center: None,
             actions: Vec::new(),
-            window: Vec::new(),
+            window: None,
         }
     }
 
@@ -58,21 +58,49 @@ impl<'a> Header<'a> {
         labels: &HeaderLabels,
         on_action: impl Fn(&mut S, WindowAction, &mut Tx) + 'static,
     ) -> Self {
+        self.window = WindowControls {
+            buttons,
+            chrome,
+            labels,
+        }
+        .build(&self.key, self.look, on_action);
+        self
+    }
+}
+
+/// The same window actions can live in the header or at the end of a tab strip.
+pub struct WindowControls<'a> {
+    pub buttons: WindowButtons,
+    pub chrome: &'a WindowChrome,
+    pub labels: &'a HeaderLabels,
+}
+
+impl WindowControls<'_> {
+    pub fn build<S: 'static>(
+        self,
+        key: &str,
+        look: &Look,
+        on_action: impl Fn(&mut S, WindowAction, &mut Tx) + 'static,
+    ) -> Option<El> {
+        let Self {
+            buttons,
+            chrome,
+            labels,
+        } = self;
         let shown = Shown::new(buttons, chrome);
         let on_action = Rc::new(on_action);
-        self.window.clear();
-        let look = self.look;
+        let mut controls = Vec::new();
         let accent_kit = look.accent_icon_kit();
         let mut button = |shown: bool, suffix: &str, icon: IconName, label: &str, act| {
             if !shown {
                 return;
             }
             let on_action = on_action.clone();
-            self.window.push(
+            controls.push(
                 action(look, icon, label)
                     .on_press(move |s: &mut S, tx: &mut Tx| on_action(s, act, tx))
                     .build(&accent_kit)
-                    .key(format!("{}-{suffix}", self.key))
+                    .key(format!("{key}-{suffix}"))
                     .press_on_return(),
             );
         };
@@ -98,9 +126,16 @@ impl<'a> Header<'a> {
             &labels.close,
             WindowAction::Close,
         );
-        self
+        (!controls.is_empty()).then(|| {
+            row()
+                .gap(look.frame.inset)
+                .items_center()
+                .children(controls)
+        })
     }
+}
 
+impl Header<'_> {
     pub fn build(self) -> El {
         let look = self.look;
         let k = &look.kit;
