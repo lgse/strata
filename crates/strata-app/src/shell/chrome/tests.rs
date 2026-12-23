@@ -190,6 +190,19 @@ fn assert_body_files_fill(host: &Offscreen, transparent: bool, ctx: &str) {
     assert_surface_backing(host, "body-files", transparent, ctx);
 }
 
+/// Where the files area and each entry in it are drawn.
+fn files_and_entries(host: &Offscreen) -> ([f32; 4], Vec<(String, [f32; 4])>) {
+    let elements = host.runtime_ref().elements();
+    let files = elements[element_index(host, FILES_KEY)].rect;
+    let entries = elements
+        .into_iter()
+        .filter(|e| !e.exiting)
+        .filter_map(|e| Some((e.key?, e.rect)))
+        .filter(|(key, _)| key.starts_with("row-") || key.starts_with("line-"))
+        .collect();
+    (files, entries)
+}
+
 fn assert_view_switch_frames(
     host: &mut Offscreen,
     root_key: &str,
@@ -198,29 +211,17 @@ fn assert_view_switch_frames(
     ctx: &str,
 ) {
     let mut landed = None;
-    let mut landed_lines = None;
     for frame in 0..8 {
         host.step_virtual(if frame == 0 { 0.0 } else { FRAME_DT });
         assert_body_files_fill(host, transparent, ctx);
-        let files = &host.runtime_ref().elements()[element_index(host, FILES_KEY)];
+        let drawn = files_and_entries(host);
+        assert!(!drawn.1.is_empty(), "{ctx} frame {frame}: entries shown");
         assert_eq!(
-            *landed.get_or_insert(files.rect),
-            files.rect,
-            "{ctx} frame {frame}: the files area must not slide to its new width"
+            *landed.get_or_insert_with(|| drawn.clone()),
+            drawn,
+            "{ctx} frame {frame}: the files area must not slide, nor its entries lay out again"
         );
         let elements = host.runtime_ref().elements();
-        let lines: Vec<_> = elements
-            .iter()
-            .filter(|e| !e.exiting)
-            .filter_map(|e| Some((e.key.clone()?, e.rect)))
-            .filter(|(key, _)| key.starts_with("row-") || key.starts_with("line-"))
-            .collect();
-        assert!(!lines.is_empty(), "{ctx} frame {frame}: entries shown");
-        assert_eq!(
-            *landed_lines.get_or_insert_with(|| lines.clone()),
-            lines,
-            "{ctx} frame {frame}: entries must not lay out again after the first frame"
-        );
         for key in VIEW_ROOTS {
             let exiting = elements
                 .iter()
