@@ -41,6 +41,8 @@ pub mod skeleton;
 /// A text field's suggestion list and its model.
 pub mod suggestions;
 pub mod tabs;
+#[cfg(test)]
+mod test_paint;
 /// Thumbnail loading and rendering store.
 pub mod thumbnails;
 /// Soft-wrapping helpers for hover tooltips with long unbroken tokens.

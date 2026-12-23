@@ -86,15 +86,20 @@ fn row_rect(h: &mut Offscreen, scope: &str, name: &str) -> [f32; 4] {
         .rect
 }
 fn paints_outline(h: &mut Offscreen, [rx, ry, rw, rh]: [f32; 4], min_w: f32) -> bool {
-    h.runtime().instances.iter().any(|i| {
-        i.params[1] == rune::render::KIND_RECT
+    let rt = h.runtime();
+    rt.instances().iter().any(|i| {
+        // Rune keeps a scroll view's instances relative to its content.
+        let node = rt.spatial_nodes().get(usize::from(i.spatial_id()));
+        let [dx, dy] = node.map_or([0.0; 2], |n| n.offset);
+        let (x, y) = (i.rect[0] + dx, i.rect[1] + dy);
+        i.kind() == Some(rune::render::Kind::Rect)
             && i.params[0] >= min_w
             && i.fill[3] == 0.0
             && i.border[3] > 0.5
-            && i.rect[0] >= rx - 1.0
-            && i.rect[1] >= ry - 1.0
-            && i.rect[0] + i.rect[2] <= rx + rw + 1.0
-            && i.rect[1] + i.rect[3] <= ry + rh + 1.0
+            && x >= rx - 1.0
+            && y >= ry - 1.0
+            && x + i.rect[2] <= rx + rw + 1.0
+            && y + i.rect[3] <= ry + rh + 1.0
     })
 }
 fn archive_coll(a: &App) -> &CollectionState {

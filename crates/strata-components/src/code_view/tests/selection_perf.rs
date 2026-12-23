@@ -58,7 +58,7 @@ fn runtime(text: String, poll: bool, outside: bool) -> (Runtime<Host>, Rc<Cell<u
 
 fn settle(rt: &mut Runtime<Host>, max: usize) {
     for _ in 0..max {
-        if !rt.frame(DT) {
+        if !rt.frame(DT) && rt.next_wake() != Some(std::time::Duration::ZERO) {
             break;
         }
     }

@@ -523,7 +523,7 @@ fn columns_subtle_badge_name_color_dimming_and_truncation_tooltip_math() {
     };
     let glyph_colors_in = |rt: &Runtime<AnnHost>, row_id: u64| -> Vec<[f32; 4]> {
         let [x, y, w, h] = find_in(rt, row_id, LABEL).expect("label").rect;
-        rt.instances
+        crate::test_paint::drawn(rt)
             .iter()
             .filter(|i| {
                 i.params[1] == rune::render::KIND_GLYPH
