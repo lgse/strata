@@ -1126,7 +1126,7 @@ impl MediaState {
             let bw = self.bubble_w.get();
             let along = (f * w - bw / 2.0).clamp(0.0, (w - bw).max(0.0));
             // The bubble is laid out from the frame, which is centred over the timeline and
-            // narrower than it when the pane's height caps the picture.
+            // can be narrower than it.
             let x = along + (self.frame_box.get()[0] - w) / 2.0;
             self.live.bubble.set([x, 0.0]);
         }

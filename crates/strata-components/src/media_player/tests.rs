@@ -629,7 +629,7 @@ fn a_replaced_video_state_still_places_its_hover_bubble() {
 
 #[test]
 fn the_hover_bubble_stays_over_the_pointer_at_any_pane_width() {
-    // Narrow, the picture is as wide as the timeline; wide, the pane's height caps the picture.
+    // Narrow, the pane's width limits the picture; wide, its height does.
     for (viewport, picture) in [
         ((480.0, 700.0), [640, 360]),
         ((1000.0, 480.0), [640, 360]),
