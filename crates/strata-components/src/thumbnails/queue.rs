@@ -308,7 +308,7 @@ impl ThumbnailStore {
                 }
                 Job::Failed { .. } | Job::Idle => {}
             }
-            if e.held.is_some_and(|h| h.step == step) {
+            if e.held.is_some_and(|h| h.settles(step)) {
                 continue;
             }
             let room = step.max_bytes();
@@ -372,7 +372,7 @@ impl Inner {
                         }
                         let ranked = match e.held {
                             None => !restep,
-                            Some(h) => restep && h.step != step,
+                            Some(h) => restep && !h.settles(step),
                         };
                         if ranked {
                             self.queue.push(Queued { tier, key, entry });

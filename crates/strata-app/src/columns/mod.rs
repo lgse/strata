@@ -660,7 +660,12 @@ impl Columns {
             return;
         };
         let before = column.key_version();
-        column.apply(edit);
+        let outdated = column.apply(edit);
+        // Results draw these files by the keys they were found with.
+        if !self.listings.hits_at(depth) {
+            self.moving.changed(outdated);
+        }
+        let column = &self.listings.columns[depth];
         if marks.is_none() && before == column.key_version() {
             return;
         }

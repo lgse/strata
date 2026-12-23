@@ -12,7 +12,7 @@ use super::{
 };
 use crate::{
     App,
-    chooser::source::ChooserFileSource,
+    chooser::{geometry::SizeHints, source::ChooserFileSource},
     commands::{self, On},
     host::{offscreen::Offscreen, queues},
     portal::{ChooserKind, ChooserRequest},
@@ -318,8 +318,51 @@ fn portal_host_sizes_chooser_from_compositor_hint_and_display_geometry() {
         (None, vec![d((1920, 1080), 0.0, true)], None, (920.0, 580.0)),
     ] {
         assert_eq!(
-            resolved_chooser_size(hint, || displays.clone(), parent),
+            resolved_chooser_size(
+                hint,
+                || displays.clone(),
+                SizeHints {
+                    saved: None,
+                    parent,
+                }
+            ),
             expected
         );
     }
+}
+
+#[test]
+fn chooser_keeps_the_size_the_user_gave_it_and_no_other() {
+    in_own_process(
+        "host::portal::tests::chooser_keeps_the_size_the_user_gave_it_and_no_other",
+        &[],
+        || {
+            let (ui, folder) = (UiThread::claim().unwrap(), fixture());
+            let mut daemon = configure_daemon_settings(startup::load_settings());
+            for (resized, maximized, kept) in [
+                (None, false, None),
+                (Some((1600.0, 900.0)), true, None),
+                (Some((1600.0, 900.0)), false, Some((1600, 900))),
+                (None, false, Some((1600, 900))),
+            ] {
+                let mut host = open_chooser(ui, &mut daemon, folder.path(), "req");
+                host.turn();
+                if let Some(size) = resized {
+                    host.runtime().set_viewport(size, 1.0);
+                    host.runtime().set_maximized(maximized);
+                }
+                settle_hosts(&mut [&mut host]);
+                host.runtime()
+                    .update(|app: &mut App, tx: &mut Tx| close_chooser(app, tx));
+                settle_hosts(&mut [&mut host]);
+                daemon.refresh_from_disk();
+                assert_eq!(
+                    daemon.preferences().chooser_size,
+                    kept,
+                    "resized={resized:?} maximized={maximized}"
+                );
+            }
+            assert_eq!(read_saved().chooser_size, Some((1600, 900)));
+        },
+    );
 }

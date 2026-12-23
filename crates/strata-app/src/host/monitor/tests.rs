@@ -8,7 +8,7 @@ use super::{
     logical_size_from_physical, placement_monitor_dimensions, resolve_floating_monitor,
     resolve_portal_monitor, select_display_dimensions,
 };
-use crate::chooser::geometry::chooser_initial_dimensions;
+use crate::chooser::geometry::{SizeHints, chooser_initial_dimensions};
 
 fn d(size: (u32, u32), scale: f64, primary: bool) -> Display {
     Display {
@@ -27,6 +27,13 @@ fn p(work: Option<(u32, u32)>, disp: Option<(u32, u32)>, scale: f64) -> WindowPl
         work_area: work.map(|s| ((0, 0), s)),
         display: disp.map(|s| ((0, 0), s)),
         ..WindowPlacement::default()
+    }
+}
+
+fn parent(size: (i32, i32)) -> SizeHints {
+    SizeHints {
+        saved: None,
+        parent: Some(size),
     }
 }
 
@@ -82,7 +89,7 @@ fn display_scaling_placement_and_monitor_resolution() {
         (
             mon,
             queried.get(),
-            chooser_initial_dimensions(mon, Some((2000, 1400)))
+            chooser_initial_dimensions(mon, parent((2000, 1400)))
         ),
         (Some((800, 600)), false, (640, 468))
     );
@@ -93,7 +100,11 @@ fn display_scaling_placement_and_monitor_resolution() {
         vec![d((800, 600), 1.0, false), d((3840, 2160), 1.5, false)]
     });
     assert_eq!(
-        (mon, queried.get(), chooser_initial_dimensions(mon, None)),
+        (
+            mon,
+            queried.get(),
+            chooser_initial_dimensions(mon, SizeHints::default())
+        ),
         (Some((2560, 1440)), false, (1000, 680))
     );
 
@@ -118,7 +129,7 @@ fn display_scaling_placement_and_monitor_resolution() {
         (
             mon,
             queried.get(),
-            chooser_initial_dimensions(mon, Some((1800, 1200)))
+            chooser_initial_dimensions(mon, parent((1800, 1200)))
         ),
         (Some((800, 600)), false, (640, 468))
     );

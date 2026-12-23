@@ -814,6 +814,9 @@ fn mouse_history(app: &mut App, button: PointerButton, tx: &mut Tx) -> bool {
 }
 
 fn record_window_size(app: &mut App, [_, _, width, height]: [f32; 4]) {
+    if app.window.size == (0.0, 0.0) {
+        app.window.opened_size = (width, height);
+    }
     app.window.size = (width, height);
 }
 

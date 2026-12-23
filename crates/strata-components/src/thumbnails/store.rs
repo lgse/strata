@@ -231,9 +231,16 @@ pub(super) struct Held {
     pub step: Step,
     pub width: u32,
     pub height: u32,
+    /// The file changed since: drawn until its new image arrives.
+    pub outdated: bool,
 }
 
 impl Held {
+    /// Whether nothing better is to be asked for at `step`.
+    pub fn settles(self, step: Step) -> bool {
+        !self.outdated && self.step == step
+    }
+
     pub fn bytes(self) -> usize {
         self.width as usize * self.height as usize * 4
     }
@@ -484,8 +491,7 @@ impl ThumbnailStore {
         let entry = inner.entries.get_mut(&ticket.key).expect("checked above");
         let (width, height, rgba) = match outcome {
             Outcome::Failed => {
-                entry.job = Job::Failed { until: retry };
-                inner.next_expiry = inner.next_expiry.min(retry);
+                inner.fail(ticket.key, retry);
                 return Landed::Failed;
             }
             Outcome::Stopped => {
@@ -506,8 +512,7 @@ impl ThumbnailStore {
                 .and_then(|n| n.checked_mul(4))
                 == Some(rgba.len());
         if !fits {
-            entry.job = Job::Failed { until: retry };
-            inner.next_expiry = inner.next_expiry.min(retry);
+            inner.fail(ticket.key, retry);
             return Landed::Dropped(Why::Invalid);
         }
         entry.job = Job::Idle;
@@ -516,6 +521,7 @@ impl ThumbnailStore {
             step: ticket.step,
             width,
             height,
+            outdated: false,
         };
         let old = inner.entries[&ticket.key].held.map_or(0, Held::bytes);
         let pinned = inner.is_pinned(ticket.key);
@@ -599,6 +605,23 @@ impl ThumbnailStore {
         inner.enforce();
         // `to`'s old image (if any) went: margins the budget dropped may fit now.
         inner.deferred.clear();
+        true
+    }
+
+    /// [`Self::relocate`] for a file whose content changed: `to` shows `from`'s image until its own
+    /// is rendered, or fails to.
+    pub fn supersede(&mut self, from: ThumbKey, to: ThumbKey) -> bool {
+        if matches!(self.state(to), State::Ready { .. }) || !self.relocate(from, to) {
+            return false;
+        }
+        let inner = self.inner.get_mut();
+        if let Some(entry) = inner.entries.get_mut(&to) {
+            entry.job = Job::Idle;
+            if let Some(held) = entry.held.as_mut() {
+                held.outdated = true;
+            }
+            inner.dirty = true;
+        }
         true
     }
 
@@ -711,6 +734,18 @@ impl Inner {
         if wanted {
             // Wanted and empty again: the queue asks for it.
             self.dirty = true;
+        }
+    }
+
+    fn fail(&mut self, key: ThumbKey, until: f64) {
+        let Some(entry) = self.entries.get_mut(&key) else {
+            return;
+        };
+        entry.job = Job::Failed { until };
+        let outdated = entry.held.is_some_and(|held| held.outdated);
+        self.next_expiry = self.next_expiry.min(until);
+        if outdated {
+            self.evict(key);
         }
     }
 

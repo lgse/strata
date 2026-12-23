@@ -217,9 +217,19 @@ struct PendingMove {
 pub(crate) struct Moving {
     pending: Vec<PendingMove>,
     thumbnails: Vec<(ThumbKey, ThumbKey)>,
+    outdated: Vec<(ThumbKey, ThumbKey)>,
 }
 
 impl Moving {
+    /// Notes the thumbnail keys of files whose content changed ([`Column::apply`]).
+    pub(crate) fn changed(&mut self, outdated: Vec<(ThumbKey, ThumbKey)>) {
+        self.outdated.extend(outdated);
+    }
+
+    pub(crate) fn take_outdated(&mut self) -> Vec<(ThumbKey, ThumbKey)> {
+        std::mem::take(&mut self.outdated)
+    }
+
     #[cfg(test)]
     pub(crate) fn moved(&mut self, from: EntryId, to: EntryId, lists: impl Fn(EntryId) -> bool) {
         if lists(from) && !lists(to) {
