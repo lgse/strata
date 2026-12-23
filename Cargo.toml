@@ -127,7 +127,7 @@ zbus = { version = "6", default-features = false }
 
 [package]
 name = "strata"
-version = "1.5.0"
+version = "1.5.1"
 edition.workspace = true
 rust-version.workspace = true
 description = "A fast, keyboard-first file manager for Linux"
