@@ -62,22 +62,27 @@ The five bundled plugins in [`data/plugins/`](../../data/plugins/) are also the 
 
 ## Managing plugins in Settings
 
-Open **Settings → Plugins** (<kbd>Ctrl</kbd>+<kbd>,</kbd>) to manage installed plugins:
+Open **Settings → Plugins** (<kbd>Ctrl</kbd>+<kbd>,</kbd>). One list holds every plugin: the ones on your computer, each with a switch, and the ones the [community list](#community-plugins) offers, each with **Install**. The plugins that are on when the page opens come first, then the rest by name.
 
-Select a plugin name to open its settings directly below the row. Select it again to close the drawer, or select another plugin to switch drawers. With the name focused, press **Enter** or **Space** to toggle the drawer.
+Select a plugin name to open its details directly below the row. Select it again to close the drawer, or select another plugin to switch drawers. With the name focused, press **Enter** or **Space** to toggle the drawer.
 
 - **Enable plugins:** Global master switch (`plugins_enabled` in `settings.toml`, default `true`) that enables or disables preview, annotation, and sidebar plugins live across all windows.
-- **Open plugins folder / Reload plugins:** Quickly jump to `~/.config/strata/plugins/` (creating it if missing) or force a full rediscovery across all roots.
-- **Per-plugin details:** Inspect version, `API vN`, source (`Bundled` / `User`), health (`Active` / `Disabled` / `Error`), declared kinds, matchers, columns/sections, and capabilities. Toggle individual plugins, toggle **Override built-in previews** for preview plugins, configure schema-generated settings, click **Reset to defaults**, or **Reload** a single plugin.
+- **Folder and updates:** Opens the rows for the plugins folder and automatic updates. **Open plugins folder** jumps to `~/.config/strata/plugins/` (creating it if missing), and **Reload plugins** forces a full rediscovery across all roots.
+- **Search plugins:** Narrows the list to the plugins whose name, description, ID, category, topics, or maintainer contain every word you type.
+- **All / Installed / Updates:** Shows every plugin, only the ones on your computer, or only the ones with an update.
+- **Categories:** Each plugin is filed under one of **Developer**, **Network**, **Media**, **Documents**, **Security**, **System**, or **Other**. A category's button shows how many of the listed plugins it holds, and narrows the list to them.
+- **Topics:** A plugin's drawer lists up to five topics. Select one to see only the plugins that share it; select it again, or the topic above the list, to see all of them.
+- **Where a plugin comes from:** **Bundled** plugins ship with Strata, are updated with it, and can only be turned off. **Local** plugins are the ones you put in the plugins folder yourself; Strata never updates or removes them. A plugin with neither badge was installed from the community list, and its drawer offers **Update**, **Go back**, and **Remove**.
+- **Per-plugin details:** Inspect version, category, `API vN`, health (`Active` / `Disabled` / `Error`), declared kinds, matchers, columns/sections, and capabilities. Toggle individual plugins, toggle **Override built-in previews** for preview plugins, configure schema-generated settings, click **Reset to defaults**, or **Reload** a single plugin.
 - **Error isolation:** If a plugin has an invalid manifest, throws a runtime error, exceeds its 32 MiB memory cap, or exceeds a CPU/wall-clock budget, only that plugin enters `Error` health. Select it in **Settings → Plugins** (or check the preview error card) to read and copy the full stack traceback.
 
 ## Community plugins
 
 [lgse/strata-extras](https://github.com/lgse/strata-extras) collects plugins and integrations made by other people. To share yours, see its contribution guide.
 
-Up to 1.5.0, Strata came with four entries that are now there: the plugins `strata.tailscale-sftp` and `strata.farbfeld-preview`, and the integrations KDE Connect and LocalSend. The plugins keep their settings when you install them from the list. An integration that is already installed keeps working and is updated from the list.
+Up to 1.5.0, Strata came with three entries that are now there: the plugin `strata.tailscale-sftp`, and the integrations KDE Connect and LocalSend. The plugin keeps its settings when you install it from the list. An integration that is already installed keeps working and is updated from the list. The plugin `strata.farbfeld-preview` is gone: with ImageMagick installed, Strata previews `.ff` images itself.
 
-Under **COMMUNITY** in **Settings → Plugins**, **Browse** downloads the list from GitHub and shows what each plugin asks for. Strata never contacts the repository before you press it, or later if you install nothing.
+**Settings → Plugins** downloads the list from GitHub when you open the page, and shows its plugins among your own. A plugin's drawer says what it asks for and who maintains it. With **Check for updates automatically** off in **Settings → Updates**, the page downloads nothing by itself: it shows the last list it downloaded, if any, and **Load list** downloads it. **Reload list** downloads it again. If a download fails, the page says why and keeps showing the last list.
 
 - **Install** downloads the plugin's files at the commit the list names, refuses them unless every file has the listed SHA-256 hash, and writes them to `~/.config/strata/plugins/<id>/`. The plugin stays off until you turn it on, like any other user plugin.
 - An installed plugin's drawer offers **Update to …**, **Go back to …** (the version the last update replaced, kept in `~/.config/strata/plugins-previous/`) and **Remove**. Strata asks first if you edited the installed files. An update that asks for new permissions leaves the plugin off until you turn it on again.
@@ -86,8 +91,9 @@ Under **COMMUNITY** in **Settings → Plugins**, **Browse** downloads the list f
 - **Install plugin updates automatically**, off by default, lets a check install those same plugin updates. It never installs a version you went back from. Integrations always wait for you.
 - `.strata-install.json` in the plugin's directory records what was installed. A plugin without that file, or one that is a symbolic link, is yours: Strata never replaces or removes it.
 - A plugin that needs a newer Strata is listed but cannot be installed.
+- The list names each plugin's category and topics. A plugin's own `manifest.toml` cannot, as long as Strata 1.5 and older, which refuse a manifest with a key they do not know, may install it.
 
-Community integrations work the same way in **Settings → Integrations**. They run outside any sandbox, so **Install** first shows the command the integration runs and what it requires. The previous version is kept in `~/.config/strata/providers-previous/`.
+Community integrations are in **Settings → Integrations**, in one list with the installed ones. The page downloads the list as the Plugins page does, and has the same search field, filters, **Load list** and **Reload list**. Integrations run outside any sandbox, so **Install** first shows the command the integration runs and what it requires. The previous version is kept in `~/.config/strata/providers-previous/`.
 
 ## Editor setup & live reload
 

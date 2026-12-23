@@ -4,10 +4,7 @@
 //! the ids they had.
 
 /// The id and English name of each plugin.
-pub const PLUGINS: [(&str, &str); 2] = [
-    ("strata.farbfeld-preview", "Farbfeld Image Preview"),
-    ("strata.tailscale-sftp", "Tailscale SFTP"),
-];
+pub const PLUGINS: [(&str, &str); 1] = [("strata.tailscale-sftp", "Tailscale SFTP")];
 
 const INTEGRATIONS: [&str; 2] = ["kdeconnect", "localsend"];
 
