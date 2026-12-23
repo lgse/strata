@@ -151,7 +151,7 @@ pub(crate) struct Sidebar<S: 'static> {
 pub(crate) struct Strip<S: 'static> {
     pub(crate) build: fn(&S, Option<El>, &mut Frame<'_, S>) -> Option<El>,
     pub(crate) new_tab: Option<fn(&S, &'static str) -> El>,
-    /// Whether the strip shows. The header then leaves out New tab and the window's Close.
+    /// Whether the strip shows. The header then leaves out New tab and the window controls.
     pub(crate) shows: fn(&S) -> bool,
 }
 
