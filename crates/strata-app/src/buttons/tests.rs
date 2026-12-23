@@ -26,7 +26,7 @@ use crate::{
 };
 
 const MODULE: &str = "buttons::tests";
-const IN_THEIR_COMPONENT: [&str; 9] = [
+const IN_THEIR_COMPONENT: [&str; 12] = [
     "footer-shortcuts",
     "header-close",
     "header-maximize",
@@ -36,6 +36,9 @@ const IN_THEIR_COMPONENT: [&str; 9] = [
     "location-copy",
     "preview-",
     "tabs-new",
+    "window-close",
+    "window-maximize",
+    "window-minimize",
 ];
 
 static TAKING_RETURN: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());

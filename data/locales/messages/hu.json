@@ -1234,11 +1234,11 @@
   "Search locations:\n%{locations}": "Keresési helyek:\n%{locations}",
   "%{path} — %{free} free of %{total}": "%{path} — %{free} szabad / %{total}",
   "%{free} free of %{total}": "%{free} szabad / %{total}",
-  "Maintained by %{name} on GitHub.": "Karbantartó a GitHubon: %{name}.",
+  "Maintained by %{name} on GitHub.": "Karbantartja a GitHubon: %{name}.",
   "Missing on this computer: %{items}": "Hiányzik erről a számítógépről: %{items}",
-  "Update Strata to get version %{version}.": "A(z) %{version} verzióhoz frissítse a Strata fájlkezelőt.",
+  "Update Strata to get version %{version}.": "A(z) %{version} verzió használatához frissítse a Strata fájlkezelőt.",
   "Update to %{version}": "Frissítés erre: %{version}",
-  "Go back to %{version}": "Visszatérés erre: %{version}",
-  "Go back to the previous version of %{name}": "Visszatérés a(z) „%{name}” előző verziójára",
+  "Go back to %{version}": "Visszafejlesztés erre: %{version}",
+  "Go back to the previous version of %{name}": "„%{name}” visszafejlesztése az előző verziójára",
   "The update asks for new permissions: %{items}. The plugin stays off until you turn it on again.": "A frissítés új engedélyeket kér: %{items}. A bővítmény kikapcsolva marad, amíg újra be nem kapcsolja."
 }

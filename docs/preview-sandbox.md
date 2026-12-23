@@ -758,7 +758,8 @@ probe has not reached yet are checked by reading their first 8 KiB off the UI
 thread, outward from the shown file in growing chunks, as background work through
 their mount's [request lane](filesystem-compatibility.md#request-lanes): while
 other requests keep the mount busy the reads wait their turn, for up to 10 s
-across all their folders, and once it stalls they give up at once. Until a file
+across all their folders, and once it stalls they give up at once, except the
+one read let in to find out whether the mount answers again. Until a file
 answers it stays out, and the position and previous/next buttons update after each
 chunk. When the shown file changes, reading starts again outward from it, and
 files not read before the wait ran out, that could not be read, or whose mount
