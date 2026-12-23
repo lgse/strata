@@ -88,9 +88,6 @@ impl WindowControls<'_> {
             labels,
         } = self;
         let shown = Shown::new(buttons, chrome);
-        if !(shown.minimize || shown.maximize || shown.close) {
-            return None;
-        }
         let on_action = Rc::new(on_action);
         let mut controls = Vec::new();
         let accent_kit = look.accent_icon_kit();
@@ -129,12 +126,12 @@ impl WindowControls<'_> {
             &labels.close,
             WindowAction::Close,
         );
-        Some(
+        (!controls.is_empty()).then(|| {
             row()
                 .gap(look.frame.inset)
                 .items_center()
-                .children(controls),
-        )
+                .children(controls)
+        })
     }
 }
 
