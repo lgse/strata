@@ -59,18 +59,20 @@ Integrations maintained in this repository live under [`integrations/`](../integ
 one directory per integration with a `catalog.toml` beside the program. There are
 none at the moment; KDE Connect and LocalSend are in the
 [community list](plugins/README.md#community-plugins). Strata embeds that
-directory at build time and shows it in **Settings → Integrations** as a catalog
-grid that can be filtered by category and searched. Each card
-summarizes its requirement checks and expands to list them with, for anything
+directory at build time and lists its entries in **Settings → Integrations**,
+marked **Bundled**, in the same list as the installed integrations and those
+of the community list. The list can be searched and narrowed to **Installed**,
+to **Updates**, or to one category. A row says when something the integration
+needs is missing, and opens to list its requirements with, for anything
 missing, an install command that can be copied or run in a terminal.
 **Install** copies the files into the registration directory above, writes
 `provider.json` with the interpreter and script paths resolved on this machine,
 and records a content hash in `catalog-install.json`. Installed registrations
-are listed above the catalog with a switch that disables them without removing
-them and **Remove**, which deletes the directory. When a release changes a
+lead the list, each with a switch that disables it without removing it and
+**Remove**, which deletes the directory. When a release changes a
 bundled provider, its row offers **Update**; nothing updates on its own, and
 local edits are detected and confirmed before they are replaced. Registrations
-without an install record are marked **Manual** and can only be removed.
+without an install record are marked **Local** and can only be removed.
 **Open folder** shows the registration directory in the browser. Each change stops
 the running providers and discovers the registrations again, so it takes
 effect at once; **Refresh** does the same after edits made by hand.

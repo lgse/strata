@@ -14,9 +14,9 @@ use strata_desktop::services::{
 };
 
 use super::{
-    CatalogRow, ExtraRow, IntegrationsState, ManualRow, MutationFocus, MutationOutcomeFocus,
-    PendingFocus, REFRESH_KEY, confirm_key, enabled_key, install_key, installed, reload_providers,
-    remove_key, update_key,
+    CatalogRow, ExtraRow, ManualRow, MutationFocus, MutationOutcomeFocus, PendingFocus,
+    REFRESH_KEY, confirm_key, enabled_key, install_key, library, list, reload_providers,
+    remove_key, restore_key, update_key,
 };
 use crate::{
     App,
@@ -193,12 +193,13 @@ fn apply_scan(app: &mut App, generation: u64, payload: ScanPayload, tx: &mut Tx)
         })
         .collect();
     state.loaded = true;
-    if state.category.is_some_and(|selected| {
-        let mut bundled = state.rows.iter().filter(|row| row.extra.is_none());
-        bundled.all(|row| row.entry.category != selected)
-    }) {
-        state.category = None;
-    }
+    let installed = state
+        .rows
+        .iter()
+        .filter(|row| row.status != Status::NotInstalled)
+        .map(|row| row.entry.id.as_str());
+    let by_hand = state.manual.iter().map(|row| row.installation.id.as_str());
+    state.library.lead_with(installed.chain(by_hand));
     let unchecked: Vec<Entry> = state
         .rows
         .iter()
@@ -362,12 +363,16 @@ fn should_restore_focus(app: &App, id: &str, tx: &Tx) -> bool {
     let Some(focused) = tx.focused() else {
         return true;
     };
-    focused == PageId::Integrations.nav_key()
-        || focused == enabled_key(id)
-        || focused == install_key(id)
-        || focused == update_key(id)
-        || focused == remove_key(id)
-        || focused == confirm_key(id)
+    let own = [
+        list::trigger_key(id),
+        enabled_key(id),
+        install_key(id),
+        update_key(id),
+        restore_key(id),
+        remove_key(id),
+        confirm_key(id),
+    ];
+    focused == PageId::Integrations.nav_key() || own.iter().any(|key| key == focused)
 }
 
 fn restore_focus_after_error(app: &mut App, token: u64, tx: &mut Tx) {
@@ -400,59 +405,16 @@ fn restore_focus_after_scan(app: &mut App, generation: u64, tx: &mut Tx) {
     if !should_restore_focus(app, pending.target.id(), tx) {
         return;
     }
-    let key = resolve_post_scan_focus(&app.settings_dialog.integrations, &pending.target);
+    let key = resolve_post_scan_focus(app, &pending.target);
     tx.focus_when_shown(key, pending.ring);
 }
 
-fn resolve_post_scan_focus(state: &IntegrationsState, target: &MutationOutcomeFocus) -> String {
-    match target {
-        MutationOutcomeFocus::RowEnabled { id, .. } => {
-            if is_installed_unlocked(state, id) {
-                enabled_key(id)
-            } else {
-                visible_install_key(state, id).unwrap_or_else(|| REFRESH_KEY.to_owned())
-            }
-        }
-        MutationOutcomeFocus::AfterRemove { id, index } => {
-            nearest_unlocked_installed(state, index.unwrap_or(0))
-                .or_else(|| visible_install_key(state, id))
-                .unwrap_or_else(|| REFRESH_KEY.to_owned())
-        }
-    }
-}
-
-fn is_installed_unlocked(state: &IntegrationsState, id: &str) -> bool {
-    if state.busy.contains_key(id) || state.confirmations.contains_key(id) {
-        return false;
-    }
-    state
-        .rows
-        .iter()
-        .any(|row| row.entry.id == id && row.status != Status::NotInstalled)
-        || state.manual.iter().any(|row| row.installation.id == id)
-}
-
-fn nearest_unlocked_installed(state: &IntegrationsState, preferred: usize) -> Option<String> {
-    let ordered = installed::ordered_ids(state);
-    let unlocked =
-        |id: &String| !state.busy.contains_key(id) && !state.confirmations.contains_key(id);
-    let start = preferred.min(ordered.len());
-    ordered[start..]
-        .iter()
-        .find(|id| unlocked(id))
-        .or_else(|| ordered[..start].iter().rev().find(|id| unlocked(id)))
-        .map(|id| enabled_key(id))
-}
-
-fn visible_install_key(state: &IntegrationsState, id: &str) -> Option<String> {
-    if state.busy.contains_key(id) {
-        return None;
-    }
-    let visible = state.rows.iter().any(|row| {
-        row.entry.id == id
-            && row.status == Status::NotInstalled
-            && row.entry.supported
-            && state.category.is_none_or(|cat| row.entry.category == cat)
-    });
-    visible.then(|| install_key(id))
+/// The row the change was to, or after a removal that took the row away, the one that stands
+/// in its place.
+fn resolve_post_scan_focus(app: &App, target: &MutationOutcomeFocus) -> String {
+    let (id, index) = match target {
+        MutationOutcomeFocus::RowEnabled { id, .. } => (id, None),
+        MutationOutcomeFocus::AfterRemove { id, index } => (id, Some(index.unwrap_or(0))),
+    };
+    library::focus_after_change(app, id, index).unwrap_or_else(|| REFRESH_KEY.to_owned())
 }

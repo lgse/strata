@@ -518,14 +518,7 @@ const TARGETS: &[TargetDef] = &[
         "integrations",
         "integrations-group",
         "Integrations",
-        "add-ons addons plugins extensions providers catalog install kde connect localsend nextcloud dropbox cloud devices phone",
-    ),
-    row!(
-        "integrations-community",
-        "integrations",
-        "integrations-community",
-        "Community integrations",
-        "browse download install extras add-ons addons extensions third-party store",
+        "add-ons addons plugins extensions providers catalog community browse download install extras third-party store kde connect localsend nextcloud dropbox cloud devices phone",
     ),
     row!(
         "check",
@@ -632,7 +625,6 @@ pub(super) fn section_heading(section: &str) -> Option<&'static str> {
         "plugins-general" => Some("PLUGINS"),
         "plugins-installed" => Some("INSTALLED"),
         "plugins-settings" => Some("SETTINGS"),
-        "integrations-community" => Some("COMMUNITY"),
         "updates-status" => Some("STATUS"),
         "updates-preferences" => Some("PREFERENCES"),
         "updates-notes" => Some("RELEASE NOTES"),

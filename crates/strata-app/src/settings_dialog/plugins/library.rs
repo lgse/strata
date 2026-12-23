@@ -11,17 +11,8 @@ use strata_desktop::services::extras::Entry;
 use strata_kit::search::search_fold;
 use strata_plugin_ir::{PluginCategory, PluginDescriptor, shown_topics};
 
-use super::super::extras;
+use super::super::{extras, library::Status};
 use crate::{App, plugins::PluginText};
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(super) enum Status {
-    #[default]
-    All,
-    /// On the disk: bundled, from the community list, or put in the folder by hand.
-    Installed,
-    Updates,
-}
 
 #[derive(Default)]
 pub(in crate::settings_dialog) struct LibraryState {

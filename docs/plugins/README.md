@@ -93,7 +93,7 @@ Up to 1.5.0, Strata came with three entries that are now there: the plugin `stra
 - A plugin that needs a newer Strata is listed but cannot be installed.
 - The list names each plugin's category and topics. A plugin's own `manifest.toml` cannot, as long as Strata 1.5 and older, which refuse a manifest with a key they do not know, may install it.
 
-Community integrations are under **COMMUNITY** in **Settings → Integrations**, where **Browse** downloads the list. They run outside any sandbox, so **Install** first shows the command the integration runs and what it requires. The previous version is kept in `~/.config/strata/providers-previous/`.
+Community integrations are in **Settings → Integrations**, in one list with the installed ones. The page downloads the list as the Plugins page does, and has the same search field, filters, **Load list** and **Reload list**. Integrations run outside any sandbox, so **Install** first shows the command the integration runs and what it requires. The previous version is kept in `~/.config/strata/providers-previous/`.
 
 ## Editor setup & live reload
 

@@ -39,11 +39,11 @@ fallback.
 Automatic checks only read release metadata from `api.github.com`. Turning them
 off does not weaken update verification; it only means you check manually.
 
-Opening Settings → Plugins downloads the list of community plugins from GitHub,
-and so does **Browse** under **COMMUNITY** in Settings → Integrations. **Install**
-or an update downloads files from the list. With **Check for updates
-automatically** off, Settings → Plugins downloads the list only when you press
-**Load list**. If you installed something from the list, or have KDE Connect or
+Opening Settings → Plugins or Settings → Integrations downloads the list of
+community plugins and integrations from GitHub. **Install** or an update
+downloads files from the list. With **Check for updates automatically** off,
+either page downloads the list only when you press **Load list**. If you
+installed something from the list, or have KDE Connect or
 LocalSend installed from Strata 1.5.0 or older, automatic checks download the
 list too; they send nothing about what is installed. Files are downloaded only
 when you press a button, unless **Install plugin updates automatically** is on.
