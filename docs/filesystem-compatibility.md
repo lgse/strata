@@ -1779,8 +1779,8 @@ later checks.
   re-listed until it ends, so a check never lists a half-done operation and never holds a handle
   in an SMB folder an operation is renaming.
 - **One background job per mount.** The due folders on one mount are checked in one job, one after
-  another. While the mount's lane is busy or stalled, checks are skipped, never queued, and the
-  re-lists a window owes on one mount run one at a time.
+  another. While another request is on the mount's lane, a stuck one included, checks are skipped,
+  never queued, and the re-lists a window owes on one mount run one at a time.
 
 ### Cadence
 
@@ -2061,7 +2061,7 @@ meanwhile.
 Inotify watches a folder, not its path: when another program renames or moves one of the folder's
 ancestors, the monitor sees nothing and goes on to report later changes under the old path. So after
 each batch of changes the folder is looked up at its path again, as background work on the lane,
-skipped while the lane is busy or stalled. One look runs at a time; batches that arrive meanwhile
+skipped while another request is there. One look runs at a time; batches that arrive meanwhile
 ask for one more when it ends. When the path holds no folder, or a folder that the mount's [identity
 rule](#identity) proves to be another than the one the folder's load found, the monitor reports its
 folder's removal, and the browser checks where the folder went, as [Browser directory-event
