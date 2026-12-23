@@ -20,7 +20,10 @@ use super::{
 };
 use crate::{
     App,
-    chooser::{geometry::chooser_initial_dimensions, source::ChooserFileSource},
+    chooser::{
+        geometry::{SizeHints, chooser_initial_dimensions},
+        source::ChooserFileSource,
+    },
     portal::{
         ChooserRequest, Completion, PortalError,
         dbus::PortalService,
@@ -149,16 +152,21 @@ impl PortalStaged {
     fn present(&self, request: ChooserRequest, completion: Completion) {
         let id = self.opened.get() + 1;
         self.opened.set(id);
+        let settings = startup::load_settings();
+        let hints = SizeHints {
+            saved: settings.preferences().chooser_size,
+            parent: request.parent_size_hint,
+        };
         let keymap = self.keymap.borrow();
         let placement = Placement {
             ui: self.ui,
             log: &self.log,
             keymap: keymap.as_ref(),
             root: format!("window-{id}"),
-            size: chooser_initial_dimensions(Some(SCREEN), request.parent_size_hint),
+            size: chooser_initial_dimensions(Some(SCREEN), hints),
         };
         let parts = ChooserParts {
-            settings: startup::load_settings(),
+            settings,
             request,
             source: ChooserFileSource::new(None),
             destination: None,

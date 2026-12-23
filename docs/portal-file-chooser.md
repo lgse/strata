@@ -48,7 +48,20 @@ Resizing a Miller column or a List heading in the chooser saves that width as th
 
 Wayland applications can provide an exported parent handle. X11 parent handles are not attached; these requests appear as standalone windows.
 
+### Remembered size
+
+Resizing a chooser saves its size when it closes, and the next one opens at that size, whether
+an application, **Copy to**, **Move to** or **Extract to** asks for it. The size is capped to the
+monitor when Strata knows it, and a maximized, fullscreen or tiled chooser saves nothing. To go
+back to the automatic size, remove `chooser_size` from `settings.toml`.
+
+A chooser opens with its size fixed, so that tiling compositors float it, and can be resized once
+it is shown. A compositor rule that sets the opening size therefore has no effect; resize the
+chooser once instead.
+
 ### Initial size in split-window layouts
+
+This applies until a chooser has been resized.
 
 On Hyprland, requests with a Wayland parent and an application ID can use the
 requesting application's window size as an initial sizing hint. Strata queries

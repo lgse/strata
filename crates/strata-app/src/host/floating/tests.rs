@@ -26,7 +26,10 @@ use super::{
     resolved_chooser_size, schedule_open_into, schedule_open_with,
 };
 use crate::{
-    chooser::{floating::FloatingRequest, source::ChooserFileSource, state::DestinationHost},
+    chooser::{
+        floating::FloatingRequest, geometry::SizeHints, source::ChooserFileSource,
+        state::DestinationHost,
+    },
     host::queues,
     portal::{
         CHOOSER_APPLICATION_ID, ChooserKind, ChooserRequest, PortalError, SelectedResult,
@@ -199,7 +202,15 @@ fn floating_host_sizes_chooser_from_parent_placement_display_and_fallback() {
         ),
     ] {
         assert_eq!(
-            resolved_chooser_size(placement, handle_disp, || displays.clone(), hint),
+            resolved_chooser_size(
+                placement,
+                handle_disp,
+                || displays.clone(),
+                SizeHints {
+                    saved: None,
+                    parent: hint,
+                }
+            ),
             expected
         );
     }

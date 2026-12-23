@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
 
+use crate::{App, shell};
+
 pub(crate) const MIN_CHOOSER_WIDTH: i32 = 640;
 pub(crate) const MIN_CHOOSER_HEIGHT: i32 = 460;
 pub(crate) const MAX_CHOOSER_WIDTH: i32 = 1000;
@@ -23,12 +25,29 @@ pub(crate) fn chooser_default_dimensions_for_monitor(
     (target_width, target_height)
 }
 
+/// What a chooser's opening size follows besides its monitor.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct SizeHints {
+    /// The size the user last gave a chooser, which outranks the parent's.
+    pub(crate) saved: Option<(i32, i32)>,
+    pub(crate) parent: Option<(i32, i32)>,
+}
+
 pub(crate) fn chooser_initial_dimensions(
     monitor: Option<(i32, i32)>,
-    parent_size_hint: Option<(i32, i32)>,
+    hints: SizeHints,
 ) -> (i32, i32) {
     let monitor = monitor.filter(|(width, height)| *width > 0 && *height > 0);
-    let parent = parent_size_hint.filter(|(width, height)| *width > 0 && *height > 0);
+    if let Some((width, height)) = hints.saved {
+        let (most_width, most_height) = monitor.unwrap_or((i32::MAX, i32::MAX));
+        return (
+            width.clamp(MIN_CHOOSER_WIDTH.min(most_width), most_width),
+            height.clamp(MIN_CHOOSER_HEIGHT.min(most_height), most_height),
+        );
+    }
+    let parent = hints
+        .parent
+        .filter(|(width, height)| *width > 0 && *height > 0);
     let bounds = match (monitor, parent) {
         (Some((mw, mh)), Some((pw, ph))) => Some((mw.min(pw), mh.min(ph))),
         (monitor, parent) => parent.or(monitor),
@@ -37,6 +56,13 @@ pub(crate) fn chooser_initial_dimensions(
         (FALLBACK_CHOOSER_WIDTH, FALLBACK_CHOOSER_HEIGHT),
         |(width, height)| chooser_default_dimensions_for_monitor(width, height),
     )
+}
+
+/// Keeps the size the user gave this chooser, for the next one to open at.
+pub(crate) fn remember_size(app: &mut App) {
+    if let Some(size) = shell::resized_to(app) {
+        shell::saved(app).change(|settings| settings.chooser_size = Some(size));
+    }
 }
 
 #[cfg(test)]
