@@ -1,9 +1,13 @@
 // SPDX-License-Identifier: MIT
 
+mod chips;
 mod color_field;
 mod fields;
+mod general;
+mod library;
 mod list;
 mod schema_form;
+mod toolbar;
 
 #[cfg(test)]
 mod tests;
@@ -63,6 +67,8 @@ pub(super) fn plugin_id_from_target(target: &str) -> Option<&str> {
 pub(super) struct PluginsPageState {
     later: Later<App>,
     observer: Option<ListenerGuard<PluginChangeCallback>>,
+    library: library::LibraryState,
+    /// The row that is open: a plugin on the disk or one the community list offers.
     pub(super) selected_id: Option<String>,
     collapsed_query: Option<String>,
     synced_plugin_id: Option<String>,
@@ -90,6 +96,7 @@ impl PluginsPageState {
         Self {
             later,
             observer: None,
+            library: library::LibraryState::default(),
             selected_id: None,
             collapsed_query: None,
             synced_plugin_id: None,
@@ -121,7 +128,8 @@ impl PluginsPageState {
     }
 
     pub(super) fn has_focused_field(&self) -> bool {
-        self.text_edits.values().any(|edit| edit.focused)
+        self.library.query.focused
+            || self.text_edits.values().any(|edit| edit.focused)
             || self.string_list_drafts.values().any(|edit| edit.focused)
             || self.slider_fields.values().any(SliderFieldState::focused)
             || self.number_fields.values().any(|nf| nf.edit().focused)
@@ -176,6 +184,7 @@ impl PluginsPageState {
 
     pub(super) fn closed(&mut self) {
         self.observer = None;
+        self.library.closed();
         self.selected_id = None;
         self.collapsed_query = None;
         self.synced_plugin_id = None;
@@ -232,10 +241,15 @@ pub(super) fn select_plugin(app: &mut App, plugin_id: &str) {
 }
 
 pub(super) fn reveal_plugin(app: &mut App, plugin_id: &str, tx: &mut Tx) {
+    reveal_row(app, plugin_id, list::trigger_key(plugin_id), tx);
+}
+
+/// Opens the row of `plugin_id`, whose disclosure is `trigger`, and brings it into view.
+fn reveal_row(app: &mut App, plugin_id: &str, trigger: String, tx: &mut Tx) {
     select_plugin(app, plugin_id);
     // Collapsing a long drawer above this one can move the trigger offscreen.
     tx.scroll_into_view_in(super::controls::PAGE_SCROLL, list::SUMMARY_KEY);
-    tx.scroll_into_view_in(super::controls::PAGE_SCROLL, list::trigger_key(plugin_id));
+    tx.scroll_into_view_in(super::controls::PAGE_SCROLL, trigger);
 }
 
 fn collapse_plugin(app: &mut App) {
@@ -320,8 +334,14 @@ pub(super) fn sync_selected_plugin_state(app: &mut App) -> bool {
     let service = crate::plugins::service(app);
     let rev = service.ui_revision();
     let descriptors = service.effective_descriptors();
-    let (_, active) = resolve_visible_and_active(app, &descriptors);
-    let active_id = active.map(|d| d.manifest.id.clone());
+    if service.discovered() {
+        app.settings_dialog.plugins.library.lead_with(&descriptors);
+    }
+    let active_id = resolve_rows(app, &descriptors).open.map(str::to_owned);
+    let active = active_id
+        .as_deref()
+        .and_then(|id| descriptors.iter().find(|desc| desc.manifest.id == id));
+    let active_id = active.map(|desc| desc.manifest.id.clone());
     let active_changed = app.settings_dialog.plugins.synced_plugin_id != active_id;
     let rev_changed = app.settings_dialog.plugins.synced_revision != rev;
     if !active_changed && !rev_changed {
@@ -339,15 +359,11 @@ pub(super) fn sync_selected_plugin_state(app: &mut App) -> bool {
     true
 }
 
-fn plugin_matches_search_state(
+fn plugin_matches_search(
     app: &App,
     search: &strata_components::controls::settings_search::SettingsSearch<App>,
-    searching: bool,
     desc: &PluginDescriptor,
 ) -> bool {
-    if !searching {
-        return true;
-    }
     if search.shows_row(app, &plugin_target_id(&desc.manifest.id)) {
         return true;
     }
@@ -357,52 +373,59 @@ fn plugin_matches_search_state(
         .any(|field| search.shows_row(app, &setting_target_id(&desc.manifest.id, &field.key)))
 }
 
-fn resolve_visible_and_active<'a>(
-    app: &App,
-    descriptors: &'a [PluginDescriptor],
-) -> (Vec<&'a PluginDescriptor>, Option<&'a PluginDescriptor>) {
-    let search = super::controls::search_handle();
-    let searching = app.settings_dialog.search.searching();
-    let visible: Vec<&PluginDescriptor> = descriptors
-        .iter()
-        .filter(|desc| plugin_matches_search_state(app, &search, searching, desc))
-        .collect();
+/// The rows the page lists and the one that is open.
+struct Rows<'a> {
+    shown: library::Shown<'a>,
+    open: Option<&'a str>,
+}
+
+/// A search of all of Settings lists the plugins on the disk that it matches and opens the
+/// first. Without one, the page's own search field and filters decide.
+fn resolve_rows<'a>(app: &'a App, descriptors: &'a [PluginDescriptor]) -> Rows<'a> {
     let plugins = &app.settings_dialog.plugins;
-    let active = plugins
-        .selected_id
-        .as_deref()
-        .and_then(|sel| visible.iter().copied().find(|d| d.manifest.id == sel))
-        .or_else(|| {
-            visible
-                .first()
-                .copied()
-                .filter(|_| searching && plugins.collapsed_query.is_none())
+    let searching = app.settings_dialog.search.searching();
+    let mut shown = library::shown(app, descriptors, searching);
+    if searching {
+        let search = super::controls::search_handle();
+        shown.rows.retain(|row| match row.item {
+            library::Item::Installed(desc) => plugin_matches_search(app, &search, desc),
+            library::Item::Offered(_) => false,
         });
-    (visible, active)
+    }
+    let selected = plugins.selected_id.as_deref();
+    let open = selected
+        .and_then(|selected| shown.rows.iter().find(|row| row.id == selected))
+        .or_else(|| {
+            let first = shown.rows.first();
+            first.filter(|_| searching && plugins.collapsed_query.is_none())
+        })
+        .map(|row| row.id);
+    Rows { shown, open }
 }
 
 pub(super) fn build(ctx: PageCtx<'_>, menu_layer: &mut Vec<El>) -> Vec<El> {
     let service = crate::plugins::service(ctx.app);
     let descriptors = service.effective_descriptors();
-    let (visible, active) = resolve_visible_and_active(ctx.app, &descriptors);
-    let selected_id = active.map(|d| d.manifest.id.as_str());
+    let Rows { shown, open } = resolve_rows(ctx.app, &descriptors);
 
-    let mut items = list::build_global_section(ctx);
-    items.extend(list::build_installed_section(
-        ctx,
-        &visible,
-        selected_id,
-        menu_layer,
-    ));
-    items.extend(super::extras::section(ctx, super::extras::Page::Plugins));
+    let mut items = general::build(ctx);
+    if !ctx.app.settings_dialog.search.searching() {
+        items.push(toolbar::build(ctx, &shown));
+    }
+    items.extend(list::build_list(ctx, &shown, open, menu_layer));
     items
 }
 
-/// Where the keyboard goes after the community list changed a plugin.
-pub(super) fn focus_after_change(id: &str, removed: bool) -> String {
-    if removed {
-        super::extras::BROWSE_KEY.to_owned()
+/// Where the keyboard goes after the community list changed a plugin: to its row, which is
+/// one the list offers again after a removal, when the page still shows those.
+pub(super) fn focus_after_change(app: &App, id: &str, removed: bool) -> String {
+    if !removed {
+        return list::trigger_key(id);
+    }
+    let offered = super::extras::plugin_listing(app, id).is_some();
+    if offered && app.settings_dialog.plugins.library.status == super::library::Status::All {
+        list::offered_trigger_key(id)
     } else {
-        list::trigger_key(id)
+        super::extras::BROWSE_KEY.to_owned()
     }
 }

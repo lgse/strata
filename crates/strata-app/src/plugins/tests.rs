@@ -743,6 +743,8 @@ fn sample_descriptor(
             api_version: 2,
             default_enabled: false,
             description: String::new(),
+            category: None,
+            topics: Vec::new(),
             entry: "init.luau".to_owned(),
             kinds,
             capabilities: Vec::new(),

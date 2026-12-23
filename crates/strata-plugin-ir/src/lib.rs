@@ -8,6 +8,7 @@
 
 pub mod annotations;
 pub mod health;
+pub mod listing;
 pub mod manifest;
 pub mod messages;
 pub mod preview;
@@ -27,6 +28,7 @@ pub use annotations::{
     MIN_ANNOTATION_TTL_MS, MIN_COLUMN_WIDTH, is_valid_hex_color, normalize_hex_color,
 };
 pub use health::{PluginDescriptor, PluginHealth, PluginMetrics};
+pub use listing::{MAX_TOPIC_BYTES, MAX_TOPICS, PluginCategory, is_valid_topic, shown_topics};
 pub use manifest::{
     AnnotationMatcher, AnnotationsManifest, CURRENT_PLUGIN_API_VERSION, Capability, ColumnAlign,
     ColumnDeclaration, ColumnSortDir, EnumOption, MAX_SCHEMA_DEPTH,
