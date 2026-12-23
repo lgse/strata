@@ -138,27 +138,6 @@ fn stall_escalation_progress_recovery_background_and_mount_scoping() {
         b.state("/mnt/nas", 10.2) == Responsiveness::Answering && b.answers("/mnt/nas/b", 10.3)
     );
 
-    // One background request at a time finds out whether a stalled mount answers again.
-    let slow = b
-        .ask("/mnt/nas", Class::Background, 10.4)
-        .expect("idle mount");
-    b.fail(slow, 13.4);
-    let check = b
-        .ask("/mnt/nas/a", Class::Background, 13.5)
-        .expect("first check");
-    assert_eq!(
-        b.ask("/mnt/nas/b", Class::Background, 13.6),
-        Err(Unanswered::Skipped)
-    );
-    b.fail(check, 13.7);
-    assert_eq!(b.state("/mnt/nas", 13.7), Responsiveness::Stalled);
-    let check = b
-        .ask("/mnt/nas/a", Class::Background, 13.8)
-        .expect("next check");
-    b.answer(check, 13.9);
-    assert_eq!(b.state("/mnt/nas", 13.9), Responsiveness::Answering);
-
-    let mut b = Bench::new();
     let listing = b.call("/mnt/nas/big", 11.0);
     b.lanes.beat(listing, b.at(12.0));
     assert!(
@@ -222,6 +201,30 @@ fn stall_escalation_progress_recovery_background_and_mount_scoping() {
     b.fail(stuck, 3.2);
     assert!(b.answers("/mnt/usb/a", 3.1) && b.state("/mnt/nas", 6.0) == Responsiveness::Stalled);
     b.answer(after, 6.0);
+}
+
+#[test]
+fn a_stalled_mount_lets_in_one_background_request_at_a_time() {
+    let mut b = Bench::new();
+    let slow = b
+        .ask("/mnt/nas", Class::Background, 0.0)
+        .expect("idle mount");
+    b.learn(slow, "/mnt/nas", 42, 0.0);
+    b.fail(slow, 3.0);
+    let check = b
+        .ask("/mnt/nas/a", Class::Background, 3.1)
+        .expect("first check");
+    assert_eq!(
+        b.ask("/mnt/nas/b", Class::Background, 3.2),
+        Err(Unanswered::Skipped)
+    );
+    b.fail(check, 3.3);
+    assert_eq!(b.state("/mnt/nas", 3.3), Responsiveness::Stalled);
+    let check = b
+        .ask("/mnt/nas/a", Class::Background, 3.4)
+        .expect("next check");
+    b.answer(check, 3.5);
+    assert_eq!(b.state("/mnt/nas", 3.5), Responsiveness::Answering);
 }
 
 #[test]
