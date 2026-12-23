@@ -98,10 +98,10 @@ strata-test-support = { version = "0.0.0", path = "crates/strata-test-support" }
 # Strata supplies its own fonts and window chrome. Tests enable Rune's embedded fonts.
 # Font hinting and AAT shaping are named because no other feature implies them.
 # Noto Color Emoji stores its glyphs as embedded PNGs; Rune skips them without `png`.
-rune = { version = "0.0.1", git = "https://github.com/anomalyco/rune", rev = "13c3fb5fa7fa2832750038710c40b3d07cf7cb9c", default-features = false, features = ["aat", "accessibility", "autohint", "cpu-boot", "dbus", "desktop-shell", "layer-effects", "media", "partial-damage", "png", "retained-paint", "svg", "svg-raster", "text-edit", "tt-hinting", "virtual-list", "wgsl-compiler", "x11"] }
-rune-kit = { version = "0.0.1", git = "https://github.com/anomalyco/rune", rev = "13c3fb5fa7fa2832750038710c40b3d07cf7cb9c" }
-rune-fx = { version = "0.0.1", git = "https://github.com/anomalyco/rune", rev = "13c3fb5fa7fa2832750038710c40b3d07cf7cb9c" }
-rune-highlights = { version = "0.0.1", git = "https://github.com/anomalyco/rune", rev = "13c3fb5fa7fa2832750038710c40b3d07cf7cb9c" }
+rune = { version = "0.0.1", git = "https://github.com/anomalyco/rune", rev = "0edfd6a9febd696281aa652f12e9025f325a66c9", default-features = false, features = ["aat", "accessibility", "autohint", "cpu-boot", "dbus", "desktop-shell", "layer-effects", "media", "partial-damage", "png", "retained-paint", "svg", "svg-raster", "text-edit", "tt-hinting", "virtual-list", "wgsl-compiler", "x11"] }
+rune-kit = { version = "0.0.1", git = "https://github.com/anomalyco/rune", rev = "0edfd6a9febd696281aa652f12e9025f325a66c9" }
+rune-fx = { version = "0.0.1", git = "https://github.com/anomalyco/rune", rev = "0edfd6a9febd696281aa652f12e9025f325a66c9" }
+rune-highlights = { version = "0.0.1", git = "https://github.com/anomalyco/rune", rev = "0edfd6a9febd696281aa652f12e9025f325a66c9" }
 
 strata-app = { version = "0.0.1", path = "crates/strata-app", default-features = false }
 strata-components = { version = "0.0.1", path = "crates/strata-components" }

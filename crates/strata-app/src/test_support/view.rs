@@ -226,11 +226,20 @@ fn shown_in(folder: &Path) -> usize {
 }
 
 pub(crate) fn open(host: &mut Offscreen, shape: Shape, folder: &Path) -> Seen {
-    host.app().open(Location::local(folder));
+    let location = Location::local(folder);
+    host.app().open(location.clone());
     let count = shown_in(folder);
-    wait(host, shape, "the folder's whole listing", |seen| {
-        seen.entries.len() == count
+    // Rows far outside the viewport are not in the tree, so count what the browser loaded.
+    let loaded = host.run_until(PATIENCE, |host| {
+        let browser = host.app().browser();
+        browser.active_location().as_ref() == Some(&location)
+            && browser.active_depth().is_some_and(|depth| {
+                browser.with_column_entries(depth, |entries| {
+                    entries.iter().filter(|entry| !entry.is_hidden).count()
+                }) == Some(count)
+            })
     });
+    assert!(loaded, "waited for the folder's whole listing");
     idle(host);
     seen(host, shape)
 }
