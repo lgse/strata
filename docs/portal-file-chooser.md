@@ -55,6 +55,10 @@ an application, **Copy to**, **Move to** or **Extract to** asks for it. The size
 monitor when Strata knows it, and a maximized, fullscreen or tiled chooser saves nothing. To go
 back to the automatic size, remove `chooser_size` from `settings.toml`.
 
+An application's chooser reads the saved size each time it opens. A Strata window that is already
+open reads it at startup, so its **Copy to**, **Move to** and **Extract to** choosers follow a size
+saved by an application's chooser only after Strata is started again.
+
 A chooser opens with its size fixed, so that tiling compositors float it, and can be resized once
 it is shown. A compositor rule that sets the opening size therefore has no effect; resize the
 chooser once instead.
