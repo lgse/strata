@@ -13,9 +13,10 @@ use std::{
 };
 
 use super::{
-    SetupContext, disable_config, enable_config, group_is_private, install_at,
-    install_file_manager_at, output_within, refresh_configured_portal_at, refresh_stale_portal_at,
-    secure_executable_for_user, uninstall_at, uninstall_file_manager_at,
+    PORTAL_BACKEND_UNIT, PORTAL_RESTART_WARNING, SetupContext, disable_config, enable_config,
+    group_is_private, install_at, install_file_manager_at, output_within,
+    refresh_configured_portal_at, refresh_portal_backend_with, refresh_portals_with,
+    refresh_stale_portal_at, secure_executable_for_user, uninstall_at, uninstall_file_manager_at,
 };
 
 const FILE_CHOOSER: &str = "org.freedesktop.impl.portal.FileChooser";
@@ -360,4 +361,48 @@ fn prompt_offer_concurrency_and_file_manager_lifecycle() {
         .expect("ok");
         assert_eq!((res.as_deref(), applied.as_deref()), (want, want));
     }
+}
+
+#[test]
+fn portal_refresh_only_stops_backend_for_binary_updates() {
+    let stop_backend = format!("systemctl --user stop {PORTAL_BACKEND_UNIT}");
+    let restart_frontend = "systemctl --user restart xdg-desktop-portal.service".to_owned();
+    let format_call = |program: &str, args: &[&str]| format!("{program} {}", args.join(" "));
+
+    let events = std::cell::RefCell::new(Vec::new());
+    let backend = refresh_portal_backend_with(|program, args| {
+        events.borrow_mut().push(format_call(program, args));
+        true
+    });
+    assert_eq!(backend, "");
+    assert_eq!(*events.borrow(), vec![stop_backend.clone()]);
+    assert_eq!(
+        refresh_portal_backend_with(|_, _| false),
+        PORTAL_RESTART_WARNING
+    );
+
+    events.borrow_mut().clear();
+    let full = refresh_portals_with(
+        |program, args| {
+            events.borrow_mut().push(format_call(program, args));
+            true
+        },
+        || {
+            events.borrow_mut().push("reload-dbus".to_owned());
+            true
+        },
+    );
+    assert_eq!(full, "");
+    assert_eq!(
+        *events.borrow(),
+        vec![stop_backend, "reload-dbus".to_owned(), restart_frontend]
+    );
+    assert_eq!(
+        refresh_portals_with(|_, _| true, || false),
+        PORTAL_RESTART_WARNING
+    );
+    assert_eq!(
+        refresh_portals_with(|_, _| false, || true),
+        PORTAL_RESTART_WARNING
+    );
 }

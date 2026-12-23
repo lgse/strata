@@ -563,7 +563,7 @@ pub fn refresh_after_in_place_update() -> Result<(), String> {
         return Ok(());
     }
     let context = SetupContext::from_environment()?;
-    refresh_configured_portal_at(&context, refresh_portals)
+    refresh_configured_portal_at(&context, refresh_portal_backend)
 }
 
 pub fn refresh_stale_portal() -> Result<(), String> {
@@ -578,9 +578,12 @@ pub fn refresh_stale_portal() -> Result<(), String> {
         )
         .into_owned()
     })?;
-    refresh_stale_portal_at(&context, &executable, Path::new("/proc"), || {
-        refresh_portals()
-    })
+    refresh_stale_portal_at(
+        &context,
+        &executable,
+        Path::new("/proc"),
+        refresh_portal_backend,
+    )
 }
 
 fn refresh_stale_portal_at(
@@ -1309,11 +1312,34 @@ fn path_error(action: &str, path: &Path, error: io::Error) -> String {
     .into_owned()
 }
 
+// Binary-only updates leave `.portal` and D-Bus service files unchanged, so
+// stopping only Strata's backend lets D-Bus activate the new binary on demand
+// without restarting `xdg-desktop-portal.service` (which can orphan active
+// portal sessions such as sleep inhibitors held by other backends).
+fn refresh_portal_backend() -> &'static str {
+    refresh_portal_backend_with(run_trusted)
+}
+
+fn refresh_portal_backend_with(mut run: impl FnMut(&str, &[&str]) -> bool) -> &'static str {
+    if run("systemctl", &["--user", "stop", PORTAL_BACKEND_UNIT]) {
+        ""
+    } else {
+        PORTAL_RESTART_WARNING
+    }
+}
+
 fn refresh_portals() -> &'static str {
+    refresh_portals_with(run_trusted, reload_dbus_config)
+}
+
+fn refresh_portals_with(
+    mut run: impl FnMut(&str, &[&str]) -> bool,
+    reload_dbus: impl FnOnce() -> bool,
+) -> &'static str {
     let steps = [
-        run_trusted("systemctl", &["--user", "stop", PORTAL_BACKEND_UNIT]),
-        reload_dbus_config(),
-        run_trusted(
+        run("systemctl", &["--user", "stop", PORTAL_BACKEND_UNIT]),
+        reload_dbus(),
+        run(
             "systemctl",
             &["--user", "restart", "xdg-desktop-portal.service"],
         ),
@@ -1321,7 +1347,7 @@ fn refresh_portals() -> &'static str {
     if steps.into_iter().all(|ok| ok) {
         ""
     } else {
-        "\nCould not reload every portal service. Ensure xdg-desktop-portal is installed, then log out and back in before testing."
+        PORTAL_RESTART_WARNING
     }
 }
 
