@@ -48,6 +48,7 @@ fn dialog(node: &Value) -> Option<(String, Vec<String>)> {
     node["children"].as_array()?.iter().find_map(dialog)
 }
 
+#[track_caller]
 fn shown(host: &mut Offscreen) -> (String, Vec<String>) {
     assert!(
         host.run_until(PATIENCE, |h| dialog(&h.tree()).is_some()),
@@ -56,6 +57,7 @@ fn shown(host: &mut Offscreen) -> (String, Vec<String>) {
     dialog(&host.tree()).expect("dialog")
 }
 
+#[track_caller]
 fn close_dialog(host: &mut Offscreen) {
     send_key(host, KeyEvent::from(Key::Enter));
     assert!(
@@ -319,6 +321,114 @@ fn run_mount_flows(mut host: Offscreen, test_source: RemoteFileSource) {
             && !h.app().mount_prompts.prompt.is_open()
             && h.app().browser().active_location().as_ref() == Some(&start)
     }));
+}
+
+#[test]
+fn a_share_mirrored_while_it_mounts_is_opened_again_once_mounted() {
+    let source = RemoteFileSource::new();
+    let ts = source.clone();
+    hosted_with_source(
+        MODULE,
+        "a_share_mirrored_while_it_mounts_is_opened_again_once_mounted",
+        move || Rc::new(source),
+        move |host| run_mirrored_mounts(host, ts),
+    );
+}
+
+/// Still being listed when it mounts.
+const ASKED: &str = "network://smb-asked";
+const LATE: &str = "network://smb-late";
+/// Never mounts.
+const STUCK: &str = "network://smb-stuck";
+
+fn run_mirrored_mounts(mut host: Offscreen, source: RemoteFileSource) {
+    // In listed order.
+    let shares = [ASKED, LATE, STUCK];
+    source.mark_mounted("network:///");
+    source.set_listing(
+        "network:///",
+        shares.map(|uri| remote_directory_entry(uri, uri)).to_vec(),
+    );
+    for uri in shares {
+        let notes = Location::uri(format!("{uri}/notes.txt"));
+        source.set_listing(uri, vec![remote_file_entry(notes, "notes.txt")]);
+        source.mark_mountable(uri);
+    }
+    let release = Rc::new(Cell::new(false));
+    let (released, mounted) = (Rc::clone(&release), source.clone());
+    let runner: MountRunner = Rc::new(move |location, _, _| {
+        let (released, mounted) = (Rc::clone(&released), mounted.clone());
+        Box::pin(async move {
+            while !released.get() {
+                glib::timeout_future(std::time::Duration::from_millis(1)).await;
+            }
+            let uri = location.uri_value().unwrap_or_default();
+            if uri != STUCK {
+                mounted.mark_mounted(uri);
+            }
+            Ok(None)
+        })
+    });
+    host.runtime()
+        .update(move |app, _| set_mount_runner(app, Some(runner)));
+    navigate(&mut host, Location::uri("network:///"));
+    assert!(host.run_until(PATIENCE, |h| {
+        h.app().browser().with_column_entries(0, <[_]>::len) == Some(shares.len())
+    }));
+
+    for (position, uri) in shares.into_iter().enumerate() {
+        mount_mirrored(&mut host, &source, &release, (position, uri));
+        if uri == STUCK {
+            let (_, labels) = shown(&mut host);
+            assert!(labels.iter().any(|label| label.contains("mounted first")));
+            continue;
+        }
+        assert!(
+            host.run_until(PATIENCE, |h| {
+                h.app().browser().with_column_entries(1, <[_]>::len) == Some(1)
+            }),
+            "{uri} is mounted and still shows its failed column"
+        );
+    }
+}
+
+/// Activates the share, and lets its mount finish once Columns view shows it beside its folder.
+fn mount_mirrored(
+    host: &mut Offscreen,
+    source: &RemoteFileSource,
+    release: &Cell<bool>,
+    (position, uri): (usize, &str),
+) {
+    let asked = uri == ASKED;
+    release.set(false);
+    source.hold_listings(asked);
+    host.runtime()
+        .update(move |app, _| app.browser.activate(0, position));
+    let share = Location::uri(uri);
+    assert!(
+        host.run_until(PATIENCE, |h| {
+            let browser = h.app().browser();
+            let column = browser
+                .column_snapshot(1)
+                .filter(|_| browser.is_open_child(0, &share));
+            column.is_some_and(|column| {
+                if asked {
+                    column.loading
+                } else {
+                    column.error.is_some()
+                }
+            })
+        }),
+        "{uri} was not mirrored while it mounted"
+    );
+    release.set(true);
+    if asked {
+        assert!(host.run_until(PATIENCE, |h| {
+            let attempt = h.app().open_failed.mounted_attempt.as_ref();
+            attempt.is_some_and(|attempt| attempt.locations.contains(&share))
+        }));
+        source.hold_listings(false);
+    }
 }
 
 #[test]

@@ -28,9 +28,9 @@ fn apply(app: &mut App, change: Change, tx: &mut Tx) -> bool {
         focus_on_enter: !app.chooser.name_focused(),
     };
     app.columns.apply(change, hands);
-    for (from, to) in app.columns.take_relocated_thumbnails() {
-        app.window.thumbnails_mut().relocate(from, to);
-    }
+    let relocated = app.columns.take_relocated_thumbnails();
+    let outdated = app.columns.take_outdated_thumbnails();
+    crate::thumbnails::rekey(app, relocated, outdated);
     true
 }
 

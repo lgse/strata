@@ -215,11 +215,17 @@ pub(crate) struct Row {
 }
 
 impl Row {
-    pub(crate) fn keep_key_of(&mut self, previous: &Row) {
+    /// Returns `previous`'s key and this row's when they are one file whose content changed.
+    pub(crate) fn keep_key_of(&mut self, previous: &Row) -> Option<(ThumbKey, ThumbKey)> {
         if self.same_file_as(previous) {
             self.thumbnail = previous.thumbnail;
             self.keyed = previous.keyed.learning(&self.facts);
+            return None;
         }
+        if self.id != previous.id || self.entry_kind != previous.entry_kind {
+            return None;
+        }
+        Some((previous.thumbnail?, self.thumbnail?))
     }
 
     fn same_file_as(&self, previous: &Row) -> bool {
@@ -621,10 +627,12 @@ impl Column {
         row_matches(self.show_hidden, self.filter.as_ref(), row)
     }
 
-    pub(crate) fn apply(&mut self, edit: Edit) {
+    /// Returns the old and new thumbnail keys of the files whose content changed.
+    pub(crate) fn apply(&mut self, edit: Edit) -> Vec<(ThumbKey, ThumbKey)> {
+        let mut outdated = Vec::new();
         match edit {
             Edit::Replace(mut rows) => {
-                self.keep_keys(&mut rows);
+                self.keep_keys(&mut rows, &mut outdated);
                 self.rows = rows;
                 self.index();
             }
@@ -644,22 +652,32 @@ impl Column {
                     self.index();
                 }
             }
-            Edit::Splice(splices) => {
-                for (position, removed, mut rows) in splices {
-                    self.keep_keys(&mut rows);
-                    let start = position.min(self.rows.len());
-                    let end = start.saturating_add(removed).min(self.rows.len());
-                    self.rows.splice(start..end, rows);
-                }
-                self.index();
-            }
+            Edit::Splice(splices) => self.splice(splices, &mut outdated),
             Edit::Refill(updates) => {
                 for (position, row) in updates {
-                    self.refill(position, row);
+                    outdated.extend(self.refill(position, row));
                 }
                 self.version += 1;
             }
         }
+        outdated
+    }
+
+    fn splice(
+        &mut self,
+        mut splices: Vec<(usize, usize, Vec<Row>)>,
+        outdated: &mut Vec<(ThumbKey, ThumbKey)>,
+    ) {
+        // Before any splice: a changed file that also moves is removed, then inserted.
+        for (_, _, rows) in &mut splices {
+            self.keep_keys(rows, outdated);
+        }
+        for (position, removed, rows) in splices {
+            let start = position.min(self.rows.len());
+            let end = start.saturating_add(removed).min(self.rows.len());
+            self.rows.splice(start..end, rows);
+        }
+        self.index();
     }
 
     fn append(&mut self, rows: Vec<Row>) {
@@ -734,13 +752,11 @@ impl Column {
         }
     }
 
-    fn refill(&mut self, position: usize, row: Row) {
+    fn refill(&mut self, position: usize, row: Row) -> Option<(ThumbKey, ThumbKey)> {
         let is_grouped = self.is_grouped();
         let has_filter = self.filter.is_some();
         let has_plugin_sort = self.plugin_sort.is_some();
-        let Some(current) = self.rows.get_mut(position) else {
-            return;
-        };
+        let current = self.rows.get_mut(position)?;
         // A row that changed its name or its kind may have changed its type, filter, or sort order.
         let name_changed = current.name != row.name || current.native_name() != row.native_name();
         let retyped = name_changed || current.entry_kind != row.entry_kind;
@@ -753,7 +769,7 @@ impl Column {
         let old_model = current.rendered_model;
         let group = current.group.filter(|_| !retyped);
         let mut row = row;
-        row.keep_key_of(current);
+        let outdated = row.keep_key_of(current);
         *current = row;
         current.group = group;
         if moved {
@@ -761,13 +777,14 @@ impl Column {
         } else if current.thumbnail != old_thumb || current.rendered_model != old_model {
             self.thumb_version += 1;
         }
+        outdated
     }
 
     /// Rows read again keep the thumbnail keys of the rows they replace ([`Row::keep_key_of`]).
-    fn keep_keys(&self, rows: &mut [Row]) {
+    fn keep_keys(&self, rows: &mut [Row], outdated: &mut Vec<(ThumbKey, ThumbKey)>) {
         for row in rows {
             if let Some(previous) = self.row_of(row.id) {
-                row.keep_key_of(previous);
+                outdated.extend(row.keep_key_of(previous));
             }
         }
     }

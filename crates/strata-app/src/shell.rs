@@ -159,6 +159,8 @@ pub(crate) struct Window {
     /// Closing shield lifecycle for animated top-level dialogs built in `Slot::Dialogs`.
     dialog_shield: strata_components::dialog::ClosingShield,
     size: (f32, f32),
+    /// The size of the window's first layout.
+    opened_size: (f32, f32),
 }
 
 /// Rows handed over between two frames after the first 128: enough to keep Rune's O(k) key scans
@@ -515,10 +517,7 @@ impl App {
 
     /// The window's size in whole points, once it has been laid out.
     pub(crate) fn window_size(&self) -> Option<(i32, i32)> {
-        let (width, height) = self.window.size;
-        #[expect(clippy::cast_possible_truncation, reason = "a window's size fits i32")]
-        let size = (width.round() as i32, height.round() as i32);
-        (size.0.min(size.1) > 0).then_some(size)
+        whole_points(self.window.size)
     }
 
     pub(crate) fn open(&self, location: Location) {
@@ -662,6 +661,23 @@ pub(crate) fn set_animations_allowed(app: &mut App, allowed: bool) {
 /// The saved settings as they are now, for a build or a reader that does not change them.
 pub(crate) fn preferences(app: &App) -> &strata_desktop::settings::Preferences {
     app.window.settings.preferences()
+}
+
+fn whole_points((width, height): (f32, f32)) -> Option<(i32, i32)> {
+    #[expect(clippy::cast_possible_truncation, reason = "a window's size fits i32")]
+    let size = (width.round() as i32, height.round() as i32);
+    (size.0.min(size.1) > 0).then_some(size)
+}
+
+/// The size a free-standing window was given since it opened. A maximized, fullscreen or tiled
+/// window's size is the compositor's.
+pub(crate) fn resized_to(app: &App) -> Option<(i32, i32)> {
+    let chrome = app.chrome();
+    let arranged = chrome.maximized == Some(true)
+        || chrome.fullscreen == Some(true)
+        || chrome.tiled_edges.is_some_and(rune::TiledEdges::any);
+    app.window_size()
+        .filter(|size| !arranged && Some(*size) != whole_points(app.window.opened_size))
 }
 
 /// The saved surface transparency and frosted glass settings.
@@ -961,6 +977,7 @@ impl Window {
             activity: activity::ActivityState::default(),
             dialog_shield: strata_components::dialog::ClosingShield::default(),
             size: (0.0, 0.0),
+            opened_size: (0.0, 0.0),
         };
         (first.built, window, look)
     }

@@ -323,6 +323,8 @@ pub struct Preferences {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chooser_column_width: Option<i32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chooser_size: Option<(i32, i32)>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub browser_column_width: Option<i32>,
     #[serde(default = "default_cross_volume_drop_strategy")]
     pub cross_volume_drop_strategy: String,

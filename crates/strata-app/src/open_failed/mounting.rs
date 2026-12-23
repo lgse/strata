@@ -340,6 +340,7 @@ fn complete_mount_success(
         }
         MountGoal::Descend { parent_depth, .. } => {
             shell::publish(app);
+            close_unmounted_child(&app.browser, parent_depth, &target);
             app.browser.descend(parent_depth, target.clone());
             super::record_mounted_attempt(
                 app,
@@ -351,6 +352,25 @@ fn complete_mount_success(
         }
         MountGoal::RetryColumn { depth, .. } => complete_retry_column(app, depth, &target, tx),
         MountGoal::Run(then) => then(app, tx),
+    }
+}
+
+/// Columns view can open the share beside its folder before it is mounted, and `descend` leaves
+/// an open child as it is. One still loading was asked for before the mount and can fail yet.
+fn close_unmounted_child(
+    browser: &Rc<strata_fs::app::Browser>,
+    parent_depth: usize,
+    target: &Location,
+) {
+    if !browser.is_open_child(parent_depth, target) {
+        return;
+    }
+    let child = parent_depth + 1;
+    let listed = browser
+        .column_snapshot(child)
+        .is_some_and(|column| !column.loading && column.error.is_none());
+    if !listed {
+        browser.close_column(child);
     }
 }
 

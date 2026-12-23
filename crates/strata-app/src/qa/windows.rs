@@ -19,7 +19,9 @@ use super::{
     tree::{Node, Snapshot},
 };
 use crate::{
-    App, application, chooser::geometry::chooser_initial_dimensions, host::offscreen::Offscreen,
+    App, application,
+    chooser::geometry::{SizeHints, chooser_initial_dimensions},
+    host::offscreen::Offscreen,
     launch, shell,
 };
 
@@ -175,16 +177,17 @@ impl Windows {
         let Some(request) = self.main.take_floating() else {
             return false;
         };
+        let hints = SizeHints {
+            saved: self.main.app(|app| shell::preferences(app).chooser_size),
+            parent: request.request.parent_size_hint.or(Some(self.parent_size)),
+        };
         let keymap = self.keymap.borrow();
         let placement = Placement {
             ui: self.main.ui(),
             log: &self.log,
             keymap: keymap.as_ref(),
             root: FLOATING_ROOT.to_owned(),
-            size: chooser_initial_dimensions(
-                None,
-                request.request.parent_size_hint.or(Some(self.parent_size)),
-            ),
+            size: chooser_initial_dimensions(None, hints),
         };
         let parts = ChooserParts {
             settings: self.main.app(shell::share_settings),

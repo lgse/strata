@@ -12,7 +12,10 @@ use strata_core::model::Location;
 use super::chooser_window::{self, ChooserWindow, chooser_app};
 use crate::{
     App,
-    chooser::{floating::FloatingRequest, geometry::chooser_initial_dimensions},
+    chooser::{
+        floating::FloatingRequest,
+        geometry::{SizeHints, chooser_initial_dimensions, remember_size},
+    },
     folder_views,
     portal::{Completion, PortalError, window_geometry},
     settings::Saved,
@@ -100,7 +103,10 @@ pub(crate) fn open_requested(app: &mut App) {
                 placement.as_ref(),
                 display.as_ref(),
                 rune::displays,
-                request.request.parent_size_hint,
+                SizeHints {
+                    saved: shell::preferences(app).chooser_size,
+                    parent: request.request.parent_size_hint,
+                },
             );
             schedule_open(PendingOpen {
                 ui,
@@ -263,6 +269,7 @@ fn chooser_poll(app: &mut App, clock: f64, tx: &mut Tx) -> bool {
 }
 
 fn close_chooser(app: &mut App, tx: &mut Tx) {
+    remember_size(app);
     crate::chooser::cancel(app, tx);
     folder_views::flush_at_exit(app);
     let chooser = shell::window_id(app);
@@ -282,10 +289,10 @@ fn resolved_chooser_size(
     placement: Option<&rune::WindowPlacement>,
     display: Option<&rune::Display>,
     displays: impl FnOnce() -> Vec<rune::Display>,
-    parent_size_hint: Option<(i32, i32)>,
+    hints: SizeHints,
 ) -> (f32, f32) {
     let monitor = super::monitor::resolve_floating_monitor(placement, display, displays);
-    let (width, height) = chooser_initial_dimensions(monitor, parent_size_hint);
+    let (width, height) = chooser_initial_dimensions(monitor, hints);
     #[expect(clippy::cast_precision_loss, reason = "window dimensions fit f32")]
     (width as f32, height as f32)
 }

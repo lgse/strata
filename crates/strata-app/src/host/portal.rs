@@ -20,7 +20,10 @@ use strata_platform::{
 use super::chooser_window::{self, ChooserWindow};
 use crate::{
     App,
-    chooser::{geometry::chooser_initial_dimensions, source::ChooserFileSource},
+    chooser::{
+        geometry::{SizeHints, chooser_initial_dimensions, remember_size},
+        source::ChooserFileSource,
+    },
     folder_views,
     portal::{
         CHOOSER_APPLICATION_ID, ChooserRequest, Completion, PortalError, PortalPresent,
@@ -269,6 +272,7 @@ fn lost_parent(app: &mut App, tx: &mut Tx) {
 /// A chooser window closing, by its close button or after its request finished.
 fn close_chooser(app: &mut App, tx: &mut Tx) {
     super::queues::forget(shell::window_id(app));
+    remember_size(app);
     crate::chooser::cancel(app, tx);
     folder_views::flush_at_exit(app);
     crate::dnd::detach(app);
@@ -328,10 +332,10 @@ fn build_chooser_state(
 fn resolved_chooser_size(
     monitor_size_hint: Option<(i32, i32)>,
     displays: impl FnOnce() -> Vec<rune::Display>,
-    parent_size_hint: Option<(i32, i32)>,
+    hints: SizeHints,
 ) -> (f32, f32) {
     let monitor = super::monitor::resolve_portal_monitor(monitor_size_hint, displays);
-    let (width, height) = chooser_initial_dimensions(monitor, parent_size_hint);
+    let (width, height) = chooser_initial_dimensions(monitor, hints);
     #[expect(clippy::cast_precision_loss, reason = "window dimensions fit f32")]
     (width as f32, height as f32)
 }
@@ -354,7 +358,13 @@ fn open_chooser_window(daemon: &mut Daemon, present: PortalPresent) {
     if let Some((old_window, _)) = previous {
         old_window.close();
     }
-    let size = resolved_chooser_size(monitor_size_hint, rune::displays, request.parent_size_hint);
+    // A browser window's floating chooser may have saved another size since the last request.
+    daemon.settings.refresh_from_disk();
+    let hints = SizeHints {
+        saved: daemon.settings.preferences().chooser_size,
+        parent: request.parent_size_hint,
+    };
+    let size = resolved_chooser_size(monitor_size_hint, rune::displays, hints);
     let initial = Location::local(request.initial_directory.clone());
     let dnd = Dnd::<App>::new();
     let app = chooser_app(&request, size, dnd.clone());
