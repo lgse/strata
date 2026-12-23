@@ -373,7 +373,7 @@ sudo dnf install libX11 libXcursor libXi libxkbcommon-x11
 sudo dnf install gvfs-smb ImageMagick LibRaw dcraw squashfs-tools
 ```
 
-Strata requires glibc **2.39 or newer**. It renders on the GPU through a Vulkan driver when one is installed and on the CPU otherwise, and plays preview sound through PulseAudio (or PipeWire's PulseAudio service) or ALSA. No GTK4, GtkSourceView, or GStreamer runtime dependencies are needed. Other glibc-based distributions may work when they provide equivalent runtime libraries, but their package names and binary compatibility vary. Systems with an older glibc must [build Strata from source](#development-and-documentation).
+Strata requires glibc **2.39 or newer**. It renders on the GPU through a Vulkan driver when one is installed and on the CPU otherwise, and plays preview sound through PulseAudio (or PipeWire's PulseAudio service) or ALSA. No GTK4, GtkSourceView, or GStreamer runtime dependencies are needed. Other glibc-based distributions may work when they provide equivalent runtime libraries, but their package names and binary compatibility vary. Systems with glibc older than 2.39 must [build Strata from source](#building-from-source-on-older-glibc-systems).
 
 Device discovery requires the GVfs UDisks2 volume monitor (`gvfs` on Arch and
 Fedora; `gvfs-daemons` on Debian/Ubuntu). Without that backend, removable drives
@@ -962,6 +962,69 @@ mise run start-dev        # rebuild and restart as files change
 mise run dev              # build and launch the main app once
 mise run chooser-dev      # build and open an isolated Save chooser with choices
 mise run check            # format, compile, Clippy, tests, and policy checks
+```
+
+### Building from source on older glibc systems
+
+Strata's prebuilt Linux binaries require glibc **2.39 or newer**. This requirement
+comes from the compatibility level used to build the release, not from a particular
+desktop environment. Systems that ship an older glibc cannot run those binaries
+even if their other runtime libraries are installed.
+
+Do not replace or downgrade the system glibc. Instead, build Strata from source on
+the distribution that provides the older glibc. For example, Pop!_OS 22.04 LTS and
+Ubuntu 22.04 ship with glibc 2.35 and need the source-build procedure below.
+
+Install the native build dependencies:
+
+```bash
+sudo apt update
+sudo apt install -y build-essential cargo rustc pkg-config \
+  libcairo2-dev libfontconfig1-dev libgdk-pixbuf-2.0-dev libglib2.0-dev \
+  libxkbcommon-dev libpoppler-glib-dev libssl-dev libsqlite3-dev \
+  bubblewrap gvfs-daemons
+```
+
+Install [mise](https://mise.jdx.dev), then clone the repository and use the pinned
+Rust toolchain:
+
+```bash
+curl https://mise.run | sh
+git clone https://github.com/lgse/strata.git
+cd strata
+mise install
+```
+
+Build the release binary and install it into the current user's `~/.local/bin`,
+along with its bundled plugins, icon, and desktop entry:
+
+```bash
+mise run install-local
+strata --version
+strata
+```
+
+`mise run install-local` refreshes the desktop database and icon cache. It also
+creates `~/.local/share/applications/io.github.lgse.Strata.desktop` and does not
+require a system-wide `sudo cp`. Ensure `~/.local/bin` is in `PATH`; for example,
+many shells include it after logging out and back in.
+
+To update a source checkout, fetch the upstream repository, fast-forward the
+default branch, and rebuild:
+
+```bash
+cd ~/Downloads/developer/strata
+git fetch upstream
+git switch main
+git merge --ff-only upstream/main
+mise run install-local
+```
+
+If the checkout uses the fork as `origin` and `lgse/strata` as `upstream`, keep
+the fork's `main` branch in sync as usual:
+
+```bash
+git push origin main
 ```
 
 `start-dev`, `dev`, and `chooser-dev` make unoptimized debug builds for development, which
