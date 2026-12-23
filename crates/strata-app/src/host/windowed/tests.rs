@@ -9,14 +9,17 @@ use std::{
 };
 
 use rune::Env;
+use strata_core::model::Location;
+use strata_platform::glib_loop::GlibLoop;
 
 use super::{
-    LastWindowCloseHooks, SIZE, WindowLaunch, drain_glib, finish_last_window_close_with, window,
+    GLIB, LastWindowCloseHooks, SIZE, WindowLaunch, drain_glib, finish_last_window_close_with,
+    pump, window,
 };
 use crate::{
-    application, launch, shell,
+    App, application, filter, launch, shell,
     startup::{self, UiThread},
-    test_support::{in_own_process, view},
+    test_support::{PATIENCE, in_own_process, view},
 };
 
 #[test]
@@ -185,6 +188,56 @@ fn last_window_close_drains_glib_and_opens_queued_launches_before_shutdown() {
                         && opened.borrow().len() == 1
                         && opened.borrow()[0].opening == application::Opening::Present
                 );
+            }
+        },
+    );
+}
+
+#[test]
+fn a_large_folders_first_rows_are_drawn_before_the_rest_arrive() {
+    in_own_process(
+        "host::windowed::tests::a_large_folders_first_rows_are_drawn_before_the_rest_arrive",
+        &[],
+        || {
+            const FILES: usize = 600;
+            let folder = tempfile::tempdir().unwrap();
+            for i in 0..FILES {
+                fs::write(folder.path().join(format!("f{i:04}.txt")), "").unwrap();
+            }
+            let ui = UiThread::claim().unwrap();
+            let mut rt = window(WindowLaunch::browser(
+                ui,
+                startup::load_settings(),
+                launch::Initial::Explicit(Location::local(folder.path())),
+                None,
+            ))
+            .headless_runtime(SIZE, Env::new(true, 1.0));
+            let glib = GlibLoop::start(glib::MainContext::default(), || {}).unwrap();
+            assert!(GLIB.with(|cell| cell.set(glib)).is_ok());
+            let rows = |app: &App| {
+                filter::Where::shown(app)
+                    .zip(app.browser().active_depth())
+                    .map_or(0, |(view, depth)| view.listing_len(app, depth))
+            };
+
+            // GLib's own wake applies the first rows, outside a frame.
+            let until = Instant::now() + PATIENCE;
+            while rows(&rt.state) == 0 {
+                assert!(Instant::now() < until, "the folder was never listed");
+                rt.update_if(pump);
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            let first = rows(&rt.state);
+            assert!(first < FILES, "the listing arrived whole: {first}");
+
+            // The frame that draws them polls first, which must not bring in the rest.
+            let _ = rt.frame(0.016);
+            assert_eq!(rows(&rt.state), first);
+
+            while rows(&rt.state) < FILES {
+                assert!(Instant::now() < until, "the rest never arrived");
+                let _ = rt.frame(0.016);
+                std::thread::sleep(Duration::from_millis(1));
             }
         },
     );

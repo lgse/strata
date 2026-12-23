@@ -9,17 +9,13 @@
 //! Refused closes: `App::on_close_request` returns `CloseResponse::Defer` when
 //! `shell::close_guard` refuses closing so the window stays open in place.
 
-#[cfg(any(feature = "rune-tooling", all(feature = "qa", debug_assertions)))]
 use std::{
-    cell::Cell,
-    time::{Duration, Instant},
-};
-use std::{
-    cell::OnceCell,
+    cell::{Cell, OnceCell},
     sync::{
         Mutex,
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
+    time::{Duration, Instant},
 };
 
 use rune::{AppHandle, AppSpec, CloseResponse, Tx, WindowHandle, WindowSpec};
@@ -37,10 +33,15 @@ use crate::{
 mod tests;
 
 const SIZE: (f32, f32) = (1200.0, 760.0);
+/// The longest GLib waits for a frame to show a listing's new rows: a covered window draws none.
+const PAINT_HOLD: Duration = Duration::from_millis(100);
 
 thread_local! {
     /// The interface thread's GLib context in Rune's loop, from before the first frame.
     static GLIB: OnceCell<GlibLoop> = const { OnceCell::new() };
+    /// Until when GLib waits for the frame with a listing's latest rows (`hold_for_paint`); set
+    /// until that frame is presented, even once the wait is over.
+    static HELD_UNTIL: Cell<Option<Instant>> = const { Cell::new(None) };
     /// The interface thread, for the windows opened after the first.
     static UI: OnceCell<UiThread> = const { OnceCell::new() };
     /// Remaining readiness deadline for `--rune --plain`, whose navigation runs in first `poll`.
@@ -61,15 +62,50 @@ fn unused() -> App {
 pub(super) fn pump(app: &mut App, tx: &mut Tx) -> bool {
     note_window_presented(tx);
     shell::publish(app);
-    GLIB.with(|glib| {
-        if let Some(glib) = glib.get() {
-            glib.pump_until(super::DISPATCH_BUDGET, || app.take_yield_paint());
+    if !held_for_paint(tx) {
+        let mut yielded = false;
+        GLIB.with(|glib| {
+            if let Some(glib) = glib.get() {
+                glib.pump_until(super::DISPATCH_BUDGET, || {
+                    yielded = app.take_yield_paint();
+                    yielded
+                });
+            }
+        });
+        if yielded {
+            hold_for_paint(tx);
         }
-    });
+    }
     let settled = shell::settle(app, tx);
     super::queues::wake_pending();
     let _ = open_asked(app);
     settled
+}
+
+/// Keeps GLib from handing over more of a listing before its latest rows are on screen: the
+/// frame that draws them polls first, and that poll pumps GLib too.
+fn hold_for_paint(tx: &mut Tx) {
+    if HELD_UNTIL.get().is_some() {
+        // The last frame waited for never came, so the window is covered: just fill the listing.
+        return;
+    }
+    HELD_UNTIL.set(Some(Instant::now() + PAINT_HOLD));
+    tx.wake_after(PAINT_HOLD);
+    tx.after_presented(|_: &mut App, _, _| {
+        HELD_UNTIL.set(None);
+        notify();
+    });
+}
+
+fn held_for_paint(tx: &mut Tx) -> bool {
+    let left = HELD_UNTIL
+        .get()
+        .map(|until| until.saturating_duration_since(Instant::now()))
+        .filter(|left| !left.is_zero());
+    if let Some(left) = left {
+        tx.wake_after(left);
+    }
+    left.is_some()
 }
 
 static WINDOW_PRESENTED_ARMED: AtomicBool = AtomicBool::new(false);

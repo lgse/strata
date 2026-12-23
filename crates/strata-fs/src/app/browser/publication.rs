@@ -17,7 +17,6 @@ const MIN_PUBLISH_CHUNK: usize = 128;
 const MAX_PUBLISH_CHUNK: usize = 2048;
 pub(super) const DEFAULT_CHUNKS: (usize, usize) = (INITIAL_PUBLISH_CHUNK, MAX_PUBLISH_CHUNK);
 const PUBLISH_CHUNK_BUDGET: Duration = Duration::from_millis(12);
-const PUBLISH_SLICE_BUDGET: Duration = Duration::from_millis(8);
 
 pub(super) enum PublishTerminal {
     LoadFinished {
@@ -70,9 +69,9 @@ impl StagedPublish {
     }
 
     fn next_chunk(&self, available: usize) -> (usize, usize) {
-        let end = (self.published + self.chunk_size)
-            .min(available)
-            .min(self.plan.total);
+        // Growing with the list keeps the key scans above linear in the folder's size.
+        let size = self.chunk_size.max(self.published / 8);
+        let end = (self.published + size).min(available).min(self.plan.total);
         (self.published, end.saturating_sub(self.published))
     }
 }
@@ -89,9 +88,9 @@ fn adjusted_chunk_size(current: usize, elapsed: Duration, max_chunk: usize) -> u
 
 impl Browser {
     /// Configures the `(initial, max)` tail chunk sizes used by staged directory publication.
-    /// First paint still publishes `FIRST_PUBLISH_COUNT` rows immediately; larger tail chunks
-    /// let interfaces whose virtual lists re-scan keys on length changes (Rune #203) converge
-    /// in fewer commits.
+    /// First paint still publishes `FIRST_PUBLISH_COUNT` rows immediately, then one chunk goes
+    /// out per dispatch. Larger chunks let interfaces whose virtual lists re-scan keys on length
+    /// changes (Rune #203) converge in fewer commits.
     pub fn set_publication_chunks(&self, initial: usize, max: usize) {
         let initial = initial.max(MIN_PUBLISH_CHUNK);
         let max = max.max(initial);
@@ -254,7 +253,6 @@ impl Browser {
 
     fn fire_publish_tails(self: &Rc<Self>) {
         self.publish_timer.borrow_mut().take();
-        let started = Instant::now();
         loop {
             let depth = self.staged_publishes.borrow().keys().copied().next();
             let Some(depth) = depth else {
@@ -263,11 +261,12 @@ impl Browser {
             if self.discard_stale_publication(depth) {
                 continue;
             }
-            if started.elapsed() >= PUBLISH_SLICE_BUDGET {
+            self.publish_next_chunk(depth);
+            // Observers only queue rows here, so let them apply this chunk before the next.
+            if self.staged_publishes.borrow().contains_key(&depth) {
                 self.arm_publish_timer();
                 return;
             }
-            self.publish_next_chunk(depth);
         }
     }
 
