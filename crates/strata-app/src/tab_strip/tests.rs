@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use rune::{Key, KeyEvent, Mods, Tx};
+use rune::{Key, KeyEvent, Mods, TitlebarAction, Tx};
 use strata_components::tabs::TabIcon;
 use strata_core::model::{FolderColor, FolderColorValue, Location};
 use strata_desktop::settings::Preferences;
@@ -109,23 +109,30 @@ fn drawn_in_shown_tab(host: &mut Offscreen, key: &str) -> bool {
 }
 
 #[test]
-fn empty_strip_drags_the_window_but_tabs_and_buttons_keep_their_presses() {
+fn empty_strip_drags_and_zooms_the_window_but_tabs_and_buttons_keep_their_presses() {
     hosted(
         MODULE,
-        "empty_strip_drags_the_window_but_tabs_and_buttons_keep_their_presses",
+        "empty_strip_drags_and_zooms_the_window_but_tabs_and_buttons_keep_their_presses",
         |mut host| {
             let folder = fixture();
             opened(&mut host, folder.path());
-            let first = shown_tab(host.app());
             press(&mut host, Key::Text("t".into()), ctrl());
             located(&mut host, 2);
-            let key = strata_components::tabs::tab_key("tabs", super::id(first));
-            click_key(&mut host, &key);
-            assert_eq!(shown_tab(host.app()), first);
-            assert_eq!(host.runtime().take_titlebar_action(), None);
+            let order = tabs(host.app()).to_vec();
+            let key = strata_components::tabs::tab_key("tabs", super::id(order[0]));
+            let [x, y, w, h] = bounds(&mut host, &key);
+            let (x, y) = (x + w / 2.0, y + h / 2.0);
+            let rt = host.runtime();
+            rt.pointer_move(x, y);
+            rt.pointer_down(x, y);
+            rt.pointer_move(x + w, y);
+            assert_eq!(rt.take_titlebar_action(), None);
+            rt.pointer_up(x + w, y);
+            idle(&mut host);
+            assert_eq!(tabs(host.app()), [order[1], order[0]]);
+
             click_key(&mut host, "tabs-new");
             located(&mut host, 3);
-            assert_eq!(host.runtime().take_titlebar_action(), None);
 
             let [x, y, w, h] = bounds(&mut host, "tabs");
             let (x, y) = (x + w - 10.0, y + h / 2.0);
@@ -133,8 +140,19 @@ fn empty_strip_drags_the_window_but_tabs_and_buttons_keep_their_presses() {
             rt.pointer_move(x, y);
             rt.pointer_down(x, y);
             rt.pointer_move(x - 16.0, y);
-            assert_eq!(rt.take_titlebar_action(), Some(rune::TitlebarAction::Drag));
+            assert_eq!(rt.take_titlebar_action(), Some(TitlebarAction::Drag));
             rt.pointer_up(x - 16.0, y);
+            idle(&mut host);
+
+            let interval = host.runtime_ref().double_click_interval;
+            let _ = host.step_virtual(interval + 0.05);
+            let rt = host.runtime();
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            assert_eq!(rt.take_titlebar_action(), None);
+            rt.pointer_down(x, y);
+            assert_eq!(rt.take_titlebar_action(), Some(TitlebarAction::DoubleClick));
+            rt.pointer_up(x, y);
         },
     );
 }
