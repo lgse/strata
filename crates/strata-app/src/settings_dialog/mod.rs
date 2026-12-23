@@ -920,9 +920,6 @@ fn build(app: &App, frame: &mut Frame<'_, App>) -> Option<El> {
     None
 }
 
-/// Closing Settings returns focus to the active file view, never header or sidebar chrome;
-/// the one exception is a pane-filter field that held focus when Settings opened and is still
-/// mounted (filter results share the file view's focus key).
 /// Moves the keyboard to the page's entry in the rail as a pressed control turns itself off;
 /// Rune would hand it to the search field. Returns whether to show the ring on handing it back.
 fn step_aside(app: &App, tx: &mut Tx) -> bool {
@@ -931,6 +928,9 @@ fn step_aside(app: &App, tx: &mut Tx) -> bool {
     ring
 }
 
+/// Closing Settings returns focus to the active file view, never header or sidebar chrome;
+/// the one exception is a pane-filter field that held focus when Settings opened and is still
+/// mounted (filter results share the file view's focus key).
 fn return_focus_target(app: &App) -> Option<String> {
     app.settings_dialog
         .return_focus

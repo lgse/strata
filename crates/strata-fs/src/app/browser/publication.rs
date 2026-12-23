@@ -69,7 +69,8 @@ impl StagedPublish {
     }
 
     fn next_chunk(&self, available: usize) -> (usize, usize) {
-        // Growing with the list keeps the key scans above linear in the folder's size.
+        // A chunk that grows with the list keeps the interface's key re-scans (Rune #203)
+        // linear overall in the folder's size.
         let size = self.chunk_size.max(self.published / 8);
         let end = (self.published + size).min(available).min(self.plan.total);
         (self.published, end.saturating_sub(self.published))
