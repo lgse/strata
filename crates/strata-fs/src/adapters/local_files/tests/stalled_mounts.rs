@@ -223,3 +223,47 @@ fn stalled_mounts_coalesce_isolate_symlinks_reject_gvfs_and_relist_cleanly()
     assert_eq!(hscope.count(FsOp::FolderStamp), 1);
     Ok(())
 }
+
+#[test]
+fn a_check_clears_the_stall_left_by_a_slow_check_that_failed() -> Result<(), Box<dyn Error>> {
+    let _serial = serial();
+    let folder = tempfile::tempdir()?;
+    let gate = Gate::default();
+    let _scope = FsQuirks::install(
+        folder.path(),
+        Quirks {
+            before: vec![(FsOp::FolderStamp, "*", 0, gate.racer())],
+            fail: vec![(FsOp::FolderStamp, "*", 0, rustix::io::Errno::HOSTDOWN)],
+            ..Quirks::default()
+        },
+    );
+    let answers = Rc::new(RefCell::new(Vec::new()));
+    let check = || {
+        let answers = answers.clone();
+        LocalFileSource.check_stamps(
+            vec![Location::local(folder.path())],
+            Rc::new(move |_, answer| answers.borrow_mut().push(answer)),
+        )
+    };
+
+    let _slow = check();
+    drain_until(|| gate.reached());
+    let since = Instant::now();
+    drain_until(|| since.elapsed() > mount_lanes::STALLED_AFTER + Duration::from_millis(200));
+    gate.release();
+    drain_until(|| answers.borrow().len() == 1);
+    assert!(matches!(answers.borrow()[0], StampAnswer::Unreachable));
+    assert_eq!(
+        mount_lanes::responsiveness(folder.path()),
+        mount_lanes::Responsiveness::Stalled
+    );
+
+    let _next = check();
+    drain_until(|| answers.borrow().len() == 2);
+    assert!(matches!(answers.borrow()[1], StampAnswer::Stamp(_)));
+    assert_eq!(
+        mount_lanes::responsiveness(folder.path()),
+        mount_lanes::Responsiveness::Answering
+    );
+    Ok(())
+}
