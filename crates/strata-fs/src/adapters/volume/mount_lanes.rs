@@ -147,6 +147,10 @@ impl Ticket {
     fn quiet(&self, now: Instant) -> Duration {
         now.saturating_duration_since(self.progress_at)
     }
+
+    fn occupies(&self, target: &Target<'_>) -> bool {
+        self.key.covers(target) || self.holds().covers(target)
+    }
 }
 
 type JoinKey = (PathBuf, String);
@@ -252,18 +256,8 @@ impl Lanes {
                 .filter(move |(ticket, _)| Some(**ticket) != asking)
                 .map(|(_, ticket)| ticket)
         };
-        let mut stalls = self
-            .stalls
-            .iter()
-            .filter(|(key, _)| key.covers(target))
-            .peekable();
-        if matches!(class, Class::Background) {
-            let busy =
-                others().any(|ticket| ticket.key.covers(target) || ticket.holds().covers(target));
-            return match busy || stalls.peek().is_some() {
-                true => Err(Unanswered::Skipped),
-                false => Ok(None),
-            };
+        if matches!(class, Class::Background) && others().any(|ticket| ticket.occupies(target)) {
+            return Err(Unanswered::Skipped);
         }
         if others()
             .any(|ticket| ticket.holds().covers(target) && ticket.quiet(now) >= STALLED_AFTER)
@@ -271,7 +265,7 @@ impl Lanes {
             return Err(Unanswered::TimedOut);
         }
         let mut probe: Option<(&LaneKey, Instant)> = None;
-        for (key, since) in stalls {
+        for (key, since) in self.stalls.iter().filter(|(key, _)| key.covers(target)) {
             if others().any(|ticket| ticket.holds() == key) {
                 return Err(Unanswered::TimedOut);
             }
