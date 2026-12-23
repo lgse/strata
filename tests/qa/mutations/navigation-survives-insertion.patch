@@ -1,22 +1,22 @@
 diff --git a/crates/strata-app/src/listing.rs b/crates/strata-app/src/listing.rs
-index 4aa6513ad..b97eb0bb9 100644
+index 0f7a1ffe8..8a9bbaf64 100644
 --- a/crates/strata-app/src/listing.rs
 +++ b/crates/strata-app/src/listing.rs
-@@ -657,12 +657,16 @@ impl Column {
-                 for (_, _, rows) in &mut splices {
-                     self.keep_keys(rows, &mut outdated);
-                 }
-+                let mut removing = false;
-                 for (position, removed, rows) in splices {
-                     let start = position.min(self.rows.len());
-                     let end = start.saturating_add(removed).min(self.rows.len());
-+                    removing |= removed > 0;
-                     self.rows.splice(start..end, rows);
-                 }
--                self.index();
-+                if removing {
-+                    self.index();
-+                }
-             }
-             Edit::Refill(updates) => {
-                 for (position, row) in updates {
+@@ -672,12 +672,16 @@ impl Column {
+         for (_, _, rows) in &mut splices {
+             self.keep_keys(rows, outdated);
+         }
++        let mut removing = false;
+         for (position, removed, rows) in splices {
+             let start = position.min(self.rows.len());
+             let end = start.saturating_add(removed).min(self.rows.len());
++            removing |= removed > 0;
+             self.rows.splice(start..end, rows);
+         }
+-        self.index();
++        if removing {
++            self.index();
++        }
+     }
+ 
+     fn append(&mut self, rows: Vec<Row>) {
