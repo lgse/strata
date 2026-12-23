@@ -55,13 +55,10 @@ pub(super) fn is_stale_portal_process(
     fs::read_link(proc_entry.join("exe")).is_ok_and(|path| path.as_os_str() == deleted_path)
 }
 
-// Binary-only updates leave `.portal` and D-Bus service files unchanged, so
-// stopping only Strata's backend lets D-Bus activate the new binary on demand
-// without restarting `xdg-desktop-portal.service` (which can orphan active
-// portal sessions such as sleep inhibitors held by other backends). Because
-// `systemctl stop` with a wildcard succeeds when `dbus-daemon` or a manual
-// backend runs outside a transient unit, verify the D-Bus owner exited and
-// fall back to pidfd-pinned termination if it is still running.
+// A replaced binary leaves the `.portal` and D-Bus service files as they were, so the
+// frontend keeps running: restarting it can orphan other backends' sessions, such as a
+// sleep inhibitor. `systemctl stop` on a glob succeeds when no unit matches (dbus-daemon,
+// or a backend started by hand), so the bus owner is checked afterwards.
 pub(super) fn refresh_portal_backend(executable: &Path, proc_root: &Path) -> &'static str {
     let Ok(installed) = fs::metadata(executable) else {
         return PORTAL_RESTART_WARNING;
@@ -70,7 +67,13 @@ pub(super) fn refresh_portal_backend(executable: &Path, proc_root: &Path) -> &'s
         portal_backend_owner,
         |pid| is_stale_portal_process(&proc_root.join(pid.to_string()), executable, &installed),
         run_trusted,
-        |pid| terminate_stale_portal_owner(pid, executable, &installed, proc_root),
+        |pid| {
+            let stopped = terminate_stale_portal_owner(pid, executable, &installed, proc_root);
+            if stopped {
+                wait_bus_owner_release(pid, Duration::from_millis(500));
+            }
+            stopped
+        },
     )
 }
 
@@ -170,7 +173,7 @@ fn portal_backend_owner_on(connection: &gio::DBusConnection) -> PortalOwner {
     }
 }
 
-fn terminate_stale_portal_owner(
+pub(super) fn terminate_stale_portal_owner(
     pid: u32,
     executable: &Path,
     installed: &fs::Metadata,
@@ -185,22 +188,16 @@ fn terminate_stale_portal_owner(
     else {
         return false;
     };
-    let proc_entry = proc_root.join(pid.to_string());
-    let exited = match rustix::process::pidfd_open(raw_pid, rustix::process::PidfdFlags::empty()) {
+    // The pidfd is opened before the last /proc check, so a PID reused in between is
+    // never signalled.
+    match rustix::process::pidfd_open(raw_pid, rustix::process::PidfdFlags::empty()) {
         Ok(fd) => {
-            if is_stale_portal_process(&proc_entry, executable, installed) {
-                signal_pidfd_to_exit(&fd)
-            } else {
-                true
-            }
+            !is_stale_portal_process(&proc_root.join(pid.to_string()), executable, installed)
+                || signal_pidfd_to_exit(&fd)
         }
         Err(rustix::io::Errno::SRCH) => true,
         Err(_) => false,
-    };
-    if exited {
-        wait_bus_owner_release(pid, Duration::from_millis(500));
     }
-    exited
 }
 
 fn signal_pidfd_to_exit(fd: &rustix::fd::OwnedFd) -> bool {

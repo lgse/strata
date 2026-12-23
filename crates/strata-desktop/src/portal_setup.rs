@@ -8,7 +8,9 @@ mod refresh;
 pub mod udiskie;
 
 #[cfg(test)]
-use refresh::{PortalOwner, refresh_portal_backend_with, refresh_portals_with};
+use refresh::{
+    PortalOwner, refresh_portal_backend_with, refresh_portals_with, terminate_stale_portal_owner,
+};
 use refresh::{is_stale_portal_process, refresh_portal_backend, refresh_portals};
 
 use std::{
@@ -564,39 +566,43 @@ pub fn status() -> Result<PortalStatus, String> {
 }
 
 pub fn refresh_after_in_place_update() -> Result<(), String> {
+    refresh_backend(|_, _| Ok(true))
+}
+
+pub fn refresh_stale_portal() -> Result<(), String> {
+    refresh_backend(stale_backend_runs)
+}
+
+fn refresh_backend(
+    outdated: impl FnOnce(&Path, &Path) -> Result<bool, String>,
+) -> Result<(), String> {
     if !crate::build_info::runtime_integrations_enabled() {
         return Ok(());
     }
     let context = SetupContext::from_environment()?;
     let executable = installed_executable_for_portal()?;
-    refresh_after_in_place_update_at(&context, &executable, || {
-        refresh_portal_backend(&executable, Path::new("/proc"))
-    })
+    let proc_root = Path::new("/proc");
+    refresh_backend_at(
+        &context,
+        &executable,
+        || outdated(&executable, proc_root),
+        || refresh_portal_backend(&executable, proc_root),
+    )
 }
 
-fn refresh_after_in_place_update_at(
+fn refresh_backend_at(
     context: &SetupContext,
     executable: &Path,
+    outdated: impl FnOnce() -> Result<bool, String>,
     refresh: impl FnOnce() -> &'static str,
 ) -> Result<(), String> {
-    if !status_at(context)?.configured || !service_matches_executable(context, executable)? {
+    if !(portal_runs_executable(context, executable)? && outdated()?) {
         return Ok(());
     }
     match refresh() {
         "" => Ok(()),
         warning => Err(crate::i18n::tr(warning.trim())),
     }
-}
-
-pub fn refresh_stale_portal() -> Result<(), String> {
-    if !crate::build_info::runtime_integrations_enabled() {
-        return Ok(());
-    }
-    let context = SetupContext::from_environment()?;
-    let executable = installed_executable_for_portal()?;
-    refresh_stale_portal_at(&context, &executable, Path::new("/proc"), || {
-        refresh_portal_backend(&executable, Path::new("/proc"))
-    })
 }
 
 fn installed_executable_for_portal() -> Result<PathBuf, String> {
@@ -609,7 +615,11 @@ fn installed_executable_for_portal() -> Result<PathBuf, String> {
     })
 }
 
-fn service_matches_executable(context: &SetupContext, executable: &Path) -> Result<bool, String> {
+// False for a portal explicitly installed from another Strata build, which is left alone.
+fn portal_runs_executable(context: &SetupContext, executable: &Path) -> Result<bool, String> {
+    if !status_at(context)?.configured {
+        return Ok(false);
+    }
     let service = context.data_home.join("dbus-1/services").join(SERVICE_FILE);
     let expected_exec = format!("Exec={} --portal", executable.display());
     Ok(read_utf8(&service)?
@@ -617,61 +627,19 @@ fn service_matches_executable(context: &SetupContext, executable: &Path) -> Resu
         .any(|line| line == expected_exec))
 }
 
-fn refresh_stale_portal_at(
-    context: &SetupContext,
-    executable: &Path,
-    proc_root: &Path,
-    refresh: impl FnOnce() -> &'static str,
-) -> Result<(), String> {
-    if !portal_backend_is_stale_at(context, executable, proc_root)? {
-        return Ok(());
-    }
-    refresh_configured_portal_at(context, refresh)
-}
-
-fn refresh_configured_portal_at(
-    context: &SetupContext,
-    refresh: impl FnOnce() -> &'static str,
-) -> Result<(), String> {
-    if !status_at(context)?.configured {
-        return Ok(());
-    }
-    match refresh() {
-        "" => Ok(()),
-        warning => Err(crate::i18n::tr(warning.trim())),
-    }
-}
-
-fn portal_backend_is_stale_at(
-    context: &SetupContext,
-    executable: &Path,
-    proc_root: &Path,
-) -> Result<bool, String> {
-    if !status_at(context)?.configured {
-        return Ok(false);
-    }
-    // Do not interfere with a portal explicitly installed from another Strata build.
-    if !service_matches_executable(context, executable)? {
-        return Ok(false);
-    }
+fn stale_backend_runs(executable: &Path, proc_root: &Path) -> Result<bool, String> {
     let installed = fs::metadata(executable).map_err(|error| {
         path_error("inspect the installed Strata executable", executable, error)
     })?;
     let entries = fs::read_dir(proc_root)
         .map_err(|error| path_error("inspect running processes", proc_root, error))?;
-    for entry in entries.flatten() {
-        if entry
+    Ok(entries.flatten().any(|entry| {
+        entry
             .file_name()
             .to_str()
-            .is_none_or(|name| name.parse::<u32>().is_err())
-        {
-            continue;
-        }
-        if is_stale_portal_process(&entry.path(), executable, &installed) {
-            return Ok(true);
-        }
-    }
-    Ok(false)
+            .is_some_and(|name| name.parse::<u32>().is_ok())
+            && is_stale_portal_process(&entry.path(), executable, &installed)
+    }))
 }
 
 fn status_at(context: &SetupContext) -> Result<PortalStatus, String> {
