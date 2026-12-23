@@ -31,6 +31,9 @@ fn apply(app: &mut App, change: Change, tx: &mut Tx) -> bool {
     for (from, to) in app.columns.take_relocated_thumbnails() {
         app.window.thumbnails_mut().relocate(from, to);
     }
+    for (from, to) in app.columns.take_outdated_thumbnails() {
+        app.window.thumbnails_mut().supersede(from, to);
+    }
     true
 }
 

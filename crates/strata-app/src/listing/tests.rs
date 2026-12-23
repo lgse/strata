@@ -469,3 +469,46 @@ fn refill_file_to_folder_resorts_under_plugin_sort_folders_first() {
         assert_eq!(c.index_of(c.id_at(i)), Some(i));
     }
 }
+
+#[test]
+fn an_edit_reports_the_thumbnails_of_files_whose_content_changed() {
+    let ids = Ids::default();
+    let image = |name: &str, size: u64, mode: u32| {
+        let mut image = entry(name);
+        image.size = MV::Known(size);
+        image.modified_unix_seconds = MV::Known(100);
+        image.mode = MV::Known(mode);
+        Row::of(&image, &ids)
+    };
+    let listed = || {
+        let mut c = Column::new(Location::local(FOLDER), false, None);
+        c.apply(Edit::Replace(vec![
+            image("a.png", 1, 0o644),
+            image("b.png", 2, 0o644),
+        ]));
+        c
+    };
+    let old = listed().rows[0].thumbnail.unwrap();
+    let grown = || image("a.png", 3, 0o644);
+    let new = grown().thumbnail.unwrap();
+
+    for (edit, expected) in [
+        (Edit::Splice(vec![(0, 1, vec![grown()])]), vec![(old, new)]),
+        // Sorted by size, the file that grew also moves.
+        (
+            Edit::Splice(vec![(0, 1, Vec::new()), (1, 0, vec![grown()])]),
+            vec![(old, new)],
+        ),
+        (Edit::Refill(vec![(0, grown())]), vec![(old, new)]),
+        (
+            Edit::Splice(vec![(0, 1, vec![image("a.png", 1, 0o600)])]),
+            Vec::new(),
+        ),
+        (
+            Edit::Splice(vec![(0, 1, vec![image("c.png", 9, 0o644)])]),
+            Vec::new(),
+        ),
+    ] {
+        assert_eq!(listed().apply(edit), expected);
+    }
+}

@@ -300,6 +300,44 @@ fn fuzz_budget_protection_and_still_view_drain_invariants() {
 }
 
 #[test]
+fn a_changed_files_image_stays_until_its_new_one_arrives_or_fails() {
+    let src = source(4, &[]);
+    let (failed, changed, again) = (key(0), ThumbKey::new(5000), ThumbKey::new(5001));
+    for renders in [true, false] {
+        let mut st = store(1 << 20);
+        let v = st.viewer();
+        st.sync(v, &src, view(0..1));
+        serve(&mut st, 0.0);
+        let shown = st.thumb(failed).epoch();
+        assert!(st.supersede(failed, changed) && !st.supersede(failed, changed));
+        assert!(st.supersede(changed, again));
+        assert!(matches!(st.state(again), State::Ready { .. }));
+        assert_eq!(st.thumb(again).epoch(), shown);
+
+        let asked = drain(&mut st, 0.1);
+        let asked: Vec<_> = asked.iter().filter(|r| r.key == again).collect();
+        assert_eq!(asked.len(), 1);
+        let outcome = match renders {
+            true => image(asked[0].step),
+            false => Outcome::Failed,
+        };
+        st.complete(asked[0].ticket, outcome, 0.2);
+        assert_eq!(matches!(st.state(again), State::Ready { .. }), renders);
+        assert!(drain(&mut st, 0.3).iter().all(|r| r.key != again));
+    }
+
+    // A file that failed before it changed is asked for again without waiting.
+    let mut st = store(1 << 20);
+    let v = st.viewer();
+    st.sync(v, &src, view(0..1));
+    for r in drain(&mut st, 0.0) {
+        st.complete(r.ticket, Outcome::Failed, 0.0);
+    }
+    st.supersede(failed, changed);
+    assert!(drain(&mut st, 0.1).iter().any(|r| r.key == changed));
+}
+
+#[test]
 fn cancellation_backoff_toggle_relocate_upgrades_pruning_and_recovery() {
     let src = source(1000, &[]);
     let mut st = store(1 << 20);

@@ -114,6 +114,11 @@ impl Columns {
         self.moving.take_thumbnails()
     }
 
+    /// Thumbnail `(from, to)` keys of files whose content changed.
+    pub(super) fn take_outdated_thumbnails(&mut self) -> Vec<(ThumbKey, ThumbKey)> {
+        self.moving.take_outdated()
+    }
+
     pub(super) fn arrived(&mut self, depth: usize) {
         let Some(column) = self.listings.columns.get(depth) else {
             return;
