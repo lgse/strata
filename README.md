@@ -964,72 +964,38 @@ mise run chooser-dev      # build and open an isolated Save chooser with choices
 mise run check            # format, compile, Clippy, tests, and policy checks
 ```
 
-### Building from source on older glibc systems
-
-Strata's prebuilt Linux binaries require glibc **2.39 or newer**. This requirement
-comes from the compatibility level used to build the release, not from a particular
-desktop environment. Systems that ship an older glibc cannot run those binaries
-even if their other runtime libraries are installed.
-
-Do not replace or downgrade the system glibc. Instead, build Strata from source on
-the distribution that provides the older glibc. For example, Pop!_OS 22.04 LTS and
-Ubuntu 22.04 ship with glibc 2.35 and need the source-build procedure below.
-
-Install the native build dependencies:
-
-```bash
-sudo apt update
-sudo apt install -y build-essential cargo rustc pkg-config \
-  libcairo2-dev libfontconfig1-dev libgdk-pixbuf-2.0-dev libglib2.0-dev \
-  libxkbcommon-dev libpoppler-glib-dev libssl-dev libsqlite3-dev \
-  bubblewrap gvfs-daemons
-```
-
-Install [mise](https://mise.jdx.dev), then clone the repository and use the pinned
-Rust toolchain:
-
-```bash
-curl https://mise.run | sh
-git clone https://github.com/lgse/strata.git
-cd strata
-mise install
-```
-
-Build the release binary and install it into the current user's `~/.local/bin`,
-along with its bundled plugins, icon, and desktop entry:
-
-```bash
-mise run install-local
-strata --version
-strata
-```
-
-`mise run install-local` refreshes the desktop database and icon cache. It also
-creates `~/.local/share/applications/io.github.lgse.Strata.desktop` and does not
-require a system-wide `sudo cp`. Ensure `~/.local/bin` is in `PATH`; for example,
-many shells include it after logging out and back in.
-
-To update a source checkout, fetch the upstream repository, fast-forward the
-default branch, and rebuild:
-
-```bash
-cd ~/Downloads/developer/strata
-git fetch upstream
-git switch main
-git merge --ff-only upstream/main
-mise run install-local
-```
-
-If the checkout uses the fork as `origin` and `lgse/strata` as `upstream`, keep
-the fork's `main` branch in sync as usual:
-
-```bash
-git push origin main
-```
-
 `start-dev`, `dev`, and `chooser-dev` make unoptimized debug builds for development, which
 scroll and load noticeably slower. Use `install-local` for everyday use. A debug build reports
 its version with a `+debug` suffix in `strata --version` and in Settings → About.
+
+### Building from source on older glibc systems
+
+The release binaries are built on Ubuntu 24.04, so they need glibc **2.39 or newer**. A
+source build uses the glibc of the system it is built on instead. For example, on
+Ubuntu 22.04 or Pop!_OS 22.04, which ship glibc 2.35:
+
+```bash
+sudo apt update
+sudo apt install build-essential curl git pkg-config libcairo2-dev \
+  libfontconfig1-dev libgdk-pixbuf-2.0-dev libglib2.0-dev libxkbcommon-dev \
+  bubblewrap ffmpeg ffmpegthumbnailer gvfs-backends libxkbcommon-x11-0
+curl https://mise.run | sh               # installs mise in ~/.local/bin
+export PATH="$HOME/.local/bin:$PATH"
+git clone https://github.com/lgse/strata.git
+cd strata
+mise install                             # the Rust toolchain pinned in mise.toml
+mise run install-local
+strata --version
+```
+
+`install-local` puts `strata` in `~/.local/bin` and its bundled plugins, icon, and desktop
+entry under `~/.local/share`. To update, run `git pull --ff-only` and
+`mise run install-local` again in the checkout: the in-app updater only installs the
+release binaries, which these systems cannot run.
+
+The preview sandbox needs bubblewrap 0.7.0 or newer. Ubuntu 22.04 packages 0.6.1, so image,
+PDF, and media previews and thumbnails show **Preview unavailable** there until
+`/usr/bin/bwrap` is a newer version.
 
 ### Builds without RAR support
 
