@@ -306,13 +306,19 @@ impl Pool {
                 continue;
             }
             let kind = queued.job.target.kind;
-            if (kind != Kind::RenderedModel || !self.model) && (!kind.heavy() || heavy_room) {
+            if self.may_start(kind, heavy_room) {
                 let queued = self.renders.remove(index)?;
                 self.count(kind, true);
                 return Some(queued);
             }
             index += 1;
         }
+    }
+
+    fn may_start(&self, kind: Kind, heavy_room: bool) -> bool {
+        let model_free = kind != Kind::RenderedModel || !self.model;
+        let heavy_free = !kind.heavy() || heavy_room;
+        model_free && heavy_free
     }
 
     fn count(&mut self, kind: Kind, starting: bool) {
