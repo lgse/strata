@@ -600,12 +600,7 @@ pub(crate) fn apply<V: SinglePane>(app: &mut App, change: Change, tx: &mut Tx) -
     let arrived = !transient
         && single.pane.depth().is_some()
         && matches!(applied, Applied::Entered | Applied::Returned);
-    for (from, to) in relocated {
-        app.window.thumbnails_mut().relocate(from, to);
-    }
-    for (from, to) in outdated {
-        app.window.thumbnails_mut().supersede(from, to);
-    }
+    crate::thumbnails::rekey(app, relocated, outdated);
     if listing_gone {
         V::autoscroll(app).stop_now(tx);
     }

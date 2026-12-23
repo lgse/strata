@@ -652,18 +652,7 @@ impl Column {
                     self.index();
                 }
             }
-            Edit::Splice(mut splices) => {
-                // Before any splice: a changed file that also moves is removed, then inserted.
-                for (_, _, rows) in &mut splices {
-                    self.keep_keys(rows, &mut outdated);
-                }
-                for (position, removed, rows) in splices {
-                    let start = position.min(self.rows.len());
-                    let end = start.saturating_add(removed).min(self.rows.len());
-                    self.rows.splice(start..end, rows);
-                }
-                self.index();
-            }
+            Edit::Splice(splices) => self.splice(splices, &mut outdated),
             Edit::Refill(updates) => {
                 for (position, row) in updates {
                     outdated.extend(self.refill(position, row));
@@ -672,6 +661,23 @@ impl Column {
             }
         }
         outdated
+    }
+
+    fn splice(
+        &mut self,
+        mut splices: Vec<(usize, usize, Vec<Row>)>,
+        outdated: &mut Vec<(ThumbKey, ThumbKey)>,
+    ) {
+        // Before any splice: a changed file that also moves is removed, then inserted.
+        for (_, _, rows) in &mut splices {
+            self.keep_keys(rows, outdated);
+        }
+        for (position, removed, rows) in splices {
+            let start = position.min(self.rows.len());
+            let end = start.saturating_add(removed).min(self.rows.len());
+            self.rows.splice(start..end, rows);
+        }
+        self.index();
     }
 
     fn append(&mut self, rows: Vec<Row>) {

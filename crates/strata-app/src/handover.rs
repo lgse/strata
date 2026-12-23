@@ -226,7 +226,6 @@ impl Moving {
         self.outdated.extend(outdated);
     }
 
-    /// The pairs noted by [`Self::changed`] since the last call.
     pub(crate) fn take_outdated(&mut self) -> Vec<(ThumbKey, ThumbKey)> {
         std::mem::take(&mut self.outdated)
     }

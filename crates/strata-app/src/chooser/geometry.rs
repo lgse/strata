@@ -58,7 +58,6 @@ pub(crate) fn chooser_initial_dimensions(
     )
 }
 
-/// Keeps the size the user gave this chooser, for the next one to open at.
 pub(crate) fn remember_size(app: &mut App) {
     if let Some(size) = shell::resized_to(app) {
         shell::saved(app).change(|settings| settings.chooser_size = Some(size));
