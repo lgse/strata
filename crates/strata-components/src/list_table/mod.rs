@@ -330,13 +330,18 @@ impl<S: 'static> ListTable<S> {
         let look = parts.look;
         let lead = strata_kit::slots::list::ROW_MARGIN;
         let live = parts.table.resize.as_ref().map(|r| (&r.column, r.live));
+        // Before the first layout, measure in this build so the first frame has its final columns.
+        let viewport = match parts.table.viewport.w {
+            w if w > 0.0 => w,
+            _ => rune::memo::layout_with(&self.scroll_key(), |r| r[2]).unwrap_or(0.0),
+        };
         Rc::new(resolve(
             &self.shared.columns,
             &Inputs {
                 layout: parts.layout,
                 widths: parts.widths,
                 live,
-                viewport: parts.table.viewport.w,
+                viewport,
                 lead,
                 scale: text_scale(look),
             },
