@@ -166,8 +166,8 @@ fn header_new_tab(app: &App, key: &'static str) -> El {
     buttons::on_return(key, el)
 }
 
-/// The strip while it shows, with the window's Close after New tab.
-fn build(app: &App, close: Option<El>, frame: &mut Frame<'_, App>) -> Option<El> {
+/// The strip while it shows, with the window controls after New tab.
+fn build(app: &App, controls: Option<El>, frame: &mut Frame<'_, App>) -> Option<El> {
     if tabs(app).len() < 2 {
         return None;
     }
@@ -193,7 +193,7 @@ fn build(app: &App, close: Option<El>, frame: &mut Frame<'_, App>) -> Option<El>
     });
     let band = strip.build_layered(&app.look, frame.cx, frame.layer);
     debug_assert_eq!(new_tab_key(app.tab_strip.state.key()), "tabs-new");
-    Some(band.children(close))
+    Some(band.window_drag().children(controls))
 }
 
 fn badges_shown(app: &App) -> bool {

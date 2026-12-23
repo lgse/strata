@@ -19,6 +19,12 @@ use crate::{
 };
 
 const MODULE: &str = "tenxer::keys::tests";
+const STRIP_BUTTONS: [&str; 4] = [
+    "tabs-new",
+    "window-minimize",
+    "window-maximize",
+    "window-close",
+];
 
 fn mods(ctrl: bool, shift: bool) -> Mods {
     let mut m = Mods::default();
@@ -196,7 +202,7 @@ fn chrome_location_tabs_sidebar_menu_and_popover_blocking() {
             // 2. List + remapped context_menu: location bar, tab strip, remapped Alt+M sidebar menu.
             {
                 write_settings(
-                    "browser_mode = \"list\"\ntenxer_mode = true\n[keymap.tenxer]\ncontext_menu = [\"<Alt>m\"]\n",
+                    "browser_mode = \"list\"\ntenxer_mode = true\nwindow_show_minimize = true\nwindow_show_maximize = true\nwindow_show_close = true\n[keymap.tenxer]\ncontext_menu = [\"<Alt>m\"]\n",
                 );
                 let mut h = Offscreen::new(ui, load_settings());
                 let (_root, sub) = open_nested(&mut h);
@@ -220,11 +226,14 @@ fn chrome_location_tabs_sidebar_menu_and_popover_blocking() {
                 k(&mut h, "n");
                 wait_key(&mut h, "tabs-new");
                 open_loc(&mut h, &sub);
-                focus(&mut h, "tabs-new");
-                key(&mut h, Key::Delete);
-                assert!(sub.join("alpha.txt").exists());
-                k(&mut h, "j");
-                assert_eq!(focused(&h).as_deref(), Some(crate::list::VIEW));
+                for held in STRIP_BUTTONS {
+                    focus(&mut h, held);
+                    assert_eq!(focused(&h).as_deref(), Some(held));
+                    key(&mut h, Key::Delete);
+                    assert!(sub.join("alpha.txt").exists(), "{held}");
+                    k(&mut h, "j");
+                    assert_eq!(focused(&h).as_deref(), Some(crate::list::VIEW), "{held}");
+                }
 
                 focus(&mut h, "sidebar-place-home");
                 tap(&mut h, Key::Function(10), mods(false, true));

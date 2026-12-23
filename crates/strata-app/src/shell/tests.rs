@@ -155,14 +155,18 @@ fn act<T>(host: &mut Offscreen, f: impl FnOnce(&mut App, &mut Tx) -> T) -> T {
     while host.turn() {}
     out.expect("update")
 }
-fn buttons(host: &Offscreen) -> ([bool; 3], bool) {
+fn buttons(host: &Offscreen) -> ([bool; 3], [bool; 3]) {
     (
         [
             has_key_in(host, "header", "header-minimize"),
             has_key_in(host, "header", "header-maximize"),
             has_key_in(host, "header", "header-close"),
         ],
-        has_key_in(host, "made-tabs", "window-close"),
+        [
+            has_key_in(host, "made-tabs", "window-minimize"),
+            has_key_in(host, "made-tabs", "window-maximize"),
+            has_key_in(host, "made-tabs", "window-close"),
+        ],
     )
 }
 fn write_settings(contents: &str) {
@@ -376,7 +380,7 @@ fn window_buttons_follow_tiling_desktop_defaults_and_live_overrides() {
             while host.turn() {}
             assert_eq!(
                 (buttons(&host), shell::header_last(host.app()).as_str()),
-                (([false; 3], false), "header-settings")
+                (([false; 3], [false; 3]), "header-settings")
             );
             STRIP_SHOWS.set(true);
             act(&mut host, |a, _| {
@@ -388,13 +392,17 @@ fn window_buttons_follow_tiling_desktop_defaults_and_live_overrides() {
             });
             assert_eq!(
                 (buttons(&host), shell::header_last(host.app()).as_str()),
-                (([true, true, false], true), "header-maximize")
+                (([false; 3], [true; 3]), "header-settings")
             );
+            act(&mut host, |a, _| {
+                shell::saved(a).change(|s| s.window_show_close = false)
+            });
+            assert_eq!(buttons(&host), ([false; 3], [true, true, false]));
             STRIP_SHOWS.set(false);
             act(&mut host, |_, _| ());
             assert_eq!(
                 (buttons(&host), shell::header_last(host.app()).as_str()),
-                (([true; 3], false), "header-close")
+                (([true, true, false], [false; 3]), "header-maximize")
             );
         },
     );
@@ -411,7 +419,7 @@ fn window_buttons_follow_stacking_desktop_defaults_and_saved_overrides() {
             STRIP_SHOWS.set(false);
             let mut host = host_parts(ui, view_and_strip);
             while host.turn() {}
-            assert_eq!(buttons(&host), ([true; 3], false));
+            assert_eq!(buttons(&host), ([true; 3], [false; 3]));
             drop(host);
 
             write_settings(
@@ -419,7 +427,7 @@ fn window_buttons_follow_stacking_desktop_defaults_and_saved_overrides() {
             );
             let mut host = host_parts(ui, view_and_strip);
             while host.turn() {}
-            assert_eq!(buttons(&host), ([false; 3], false));
+            assert_eq!(buttons(&host), ([false; 3], [false; 3]));
         },
     );
 }
