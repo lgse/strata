@@ -10,14 +10,14 @@ use strata_desktop::services::extras::{
 use strata_fs::services::{error_detail, io_error_message};
 
 use super::{
-    Page, PluginChange, Review, community, error_text, keyboard_waits, refresh_installed, run,
+    Page, PluginChange, Review, error_text, keyboard_waits, plugin_list, refresh_installed, run,
 };
 use crate::{
     App,
     settings_dialog::{integrations as page, plugins as plugins_page},
 };
 
-pub(super) fn install_key(id: &str) -> String {
+pub(in crate::settings_dialog) fn install_key(id: &str) -> String {
     format!("extras-install-{id}")
 }
 
@@ -101,7 +101,9 @@ pub(super) fn install_plugin(app: &mut App, id: &str, discard_edits: bool, tx: &
     let Some(download) = download_of(app, id) else {
         return;
     };
-    let missed = community::missed(app).iter().any(|(moved, _)| *moved == id);
+    let missed = plugin_list::missed(app)
+        .iter()
+        .any(|(moved, _)| *moved == id);
     let service = crate::plugins::service(app);
     if !service
         .descriptors()
@@ -193,7 +195,7 @@ fn change_plugin(app: &mut App, id: &str, change: Change, tx: &Tx) {
                 }
                 service.reload_all();
                 refresh_installed(app);
-                plugins_page::focus_after_change(&id, change == PluginChange::Remove)
+                plugins_page::focus_after_change(app, &id, change == PluginChange::Remove)
             }
             Ok(Outcome::Edited) if shown => {
                 state.confirm = Some((id.clone(), change));
