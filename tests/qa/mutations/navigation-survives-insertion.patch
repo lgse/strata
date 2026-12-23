@@ -2,7 +2,7 @@ diff --git a/crates/strata-app/src/listing.rs b/crates/strata-app/src/listing.rs
 index 0f7a1ffe8..8a9bbaf64 100644
 --- a/crates/strata-app/src/listing.rs
 +++ b/crates/strata-app/src/listing.rs
-@@ -672,12 +672,16 @@ impl Column {
+@@ -672,10 +672,14 @@ impl Column {
          for (_, _, rows) in &mut splices {
              self.keep_keys(rows, outdated);
          }
@@ -18,5 +18,3 @@ index 0f7a1ffe8..8a9bbaf64 100644
 +            self.index();
 +        }
      }
- 
-     fn append(&mut self, rows: Vec<Row>) {
