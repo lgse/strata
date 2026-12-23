@@ -62,7 +62,7 @@ pub(crate) struct Lives {
     /// The pointer's line, and whether it shows.
     pub(crate) pointer: Live<[f32; 2]>,
     pub(crate) pointer_shown: Live<f32>,
-    /// The hover bubble's offset along the frame.
+    /// The hover bubble's offset from the frame's left edge.
     pub(crate) bubble: Live<[f32; 2]>,
     /// The stand-in's opacity.
     pub(crate) stand_in: Live<f32>,
@@ -1123,9 +1123,11 @@ impl MediaState {
             }
         }
         if let Some(f) = pointer {
-            let fw = self.frame_box.get()[0];
             let bw = self.bubble_w.get();
-            let x = (f * fw - bw / 2.0).clamp(0.0, (fw - bw).max(0.0));
+            let along = (f * w - bw / 2.0).clamp(0.0, (w - bw).max(0.0));
+            // The bubble is laid out from the frame, which is centred over the timeline and
+            // can be narrower than it.
+            let x = along + (self.frame_box.get()[0] - w) / 2.0;
             self.live.bubble.set([x, 0.0]);
         }
         let side = self.plan.get().art.unwrap_or(0.0);
