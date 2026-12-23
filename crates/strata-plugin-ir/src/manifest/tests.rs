@@ -5,6 +5,7 @@ use super::{
     MIN_SUPPORTED_PLUGIN_API_VERSION, ManifestError, PluginKind, PluginManifest, PreviewMatcher,
     ProcessScope, SettingFieldKind, SettingFieldSchema, validate_unix_http_socket_path,
 };
+use crate::listing::{PluginCategory, shown_topics};
 
 const VALID_MANIFEST: &str = r#"
 id = "acme.font-preview"
@@ -1129,4 +1130,26 @@ fn a_manifest_that_asks_for_more_is_not_covered_by_an_earlier_consent() {
 
     let fewer_programs = permissions(&ANNOTATOR.replace(r#"["git", "hg"]"#, r#"["git"]"#));
     assert!(fewer_programs.is_subset(&permissions(ANNOTATOR)));
+}
+
+#[test]
+fn a_category_or_topic_this_strata_does_not_know_never_stops_a_plugin_from_loading() {
+    let listed = |extra: &str| {
+        let source =
+            VALID_MANIFEST.replacen("api_version = 1", &format!("api_version = 1\n{extra}"), 1);
+        PluginManifest::from_toml_str(&source).expect("loads")
+    };
+    assert_eq!(listed("").category, None, "none is named");
+    let known = listed("category = \"security\"\ntopics = [\"x509\", \"tls-1-3\"]");
+    assert_eq!(known.category, Some(PluginCategory::Security));
+    assert_eq!(shown_topics(&known.topics), ["x509", "tls-1-3"]);
+
+    let newer = listed(
+        "category = \"astronomy\"\n\
+         topics = [\"Fonts\", \"a b\", \"-x\", \"ok\", \"ok\", \"1\", \"2\", \"3\", \"4\", \"5\"]",
+    );
+    assert_eq!(newer.category, Some(PluginCategory::Other));
+    assert_eq!(shown_topics(&newer.topics), ["ok", "1", "2", "3", "4"]);
+    let long = "a".repeat(25);
+    assert!(shown_topics(&[long]).is_empty());
 }

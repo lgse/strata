@@ -47,6 +47,8 @@ fn make_sidebar_descriptor(
             api_version: 3,
             default_enabled,
             description: String::new(),
+            category: None,
+            topics: Vec::new(),
             entry: "init.luau".to_owned(),
             kinds: vec![PluginKind::Sidebar],
             capabilities: Vec::new(),

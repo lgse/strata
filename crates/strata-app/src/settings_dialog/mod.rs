@@ -50,6 +50,7 @@ mod general_more;
 mod install_command;
 mod integrations;
 mod keyboard;
+mod library;
 mod notice;
 mod pages;
 mod plugins;
@@ -94,10 +95,10 @@ pub(super) enum PageId {
     #[default]
     General,
     Appearance,
-    Actions,
-    Plugins,
     Keyboard,
+    Actions,
     Integrations,
+    Plugins,
     Updates,
     Diagnostics,
     About,
@@ -130,22 +131,6 @@ const NAVIGATION: [NavEntry; 9] = [
         icon: IconName::Palette,
     },
     NavEntry {
-        id: PageId::Actions,
-        key: "actions",
-        label: "Actions",
-        subtitle: "Custom actions",
-        accessible: "Actions",
-        icon: IconName::Play,
-    },
-    NavEntry {
-        id: PageId::Plugins,
-        key: "plugins",
-        label: "Plugins",
-        subtitle: "Previews and extensions",
-        accessible: "Plugins",
-        icon: IconName::Puzzle,
-    },
-    NavEntry {
         id: PageId::Keyboard,
         key: "keyboard",
         label: "Keyboard",
@@ -154,12 +139,28 @@ const NAVIGATION: [NavEntry; 9] = [
         icon: IconName::Keyboard,
     },
     NavEntry {
+        id: PageId::Actions,
+        key: "actions",
+        label: "Actions",
+        subtitle: "Custom actions",
+        accessible: "Actions",
+        icon: IconName::Play,
+    },
+    NavEntry {
         id: PageId::Integrations,
         key: "integrations",
         label: "Integrations",
         subtitle: "Apps and services",
         accessible: "Integrations",
         icon: IconName::Blocks,
+    },
+    NavEntry {
+        id: PageId::Plugins,
+        key: "plugins",
+        label: "Plugins",
+        subtitle: "Previews and extensions",
+        accessible: "Plugins",
+        icon: IconName::Puzzle,
     },
     NavEntry {
         id: PageId::Updates,
@@ -480,6 +481,7 @@ impl SettingsDialog {
             || self.keyboard.query.focused
             || self.actions.has_focused_field()
             || (self.page == PageId::Plugins && self.plugins.has_focused_field())
+            || (self.page == PageId::Integrations && self.integrations.has_focused_field())
     }
 
     /// Whether one of the pages' choice menus is open over Settings, with no message over it.
@@ -847,9 +849,7 @@ fn sync_open_settings(app: &mut App) -> bool {
         PageId::Updates => updates::on_updates_page_shown(app),
         _ => {}
     }
-    if let Some(page) = extras_page(app.settings_dialog.page) {
-        extras::updates::page_shown(app, page);
-    }
+    extras::page_shown(app);
     changed
 }
 

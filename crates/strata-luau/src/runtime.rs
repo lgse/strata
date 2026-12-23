@@ -1100,6 +1100,8 @@ impl PluginManager {
             api_version: 0,
             default_enabled: false,
             description: String::new(),
+            category: None,
+            topics: Vec::new(),
             entry: "init.luau".to_owned(),
             kinds: Vec::new(),
             capabilities: Vec::new(),

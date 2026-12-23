@@ -44,6 +44,13 @@ fn plugin_offer<'a>(state: &'a ExtrasState, id: &str) -> Offer<'a> {
     }
 }
 
+pub(in crate::settings_dialog) fn has_update(app: &App, id: &str) -> bool {
+    matches!(
+        plugin_offer(&app.settings_dialog.extras, id),
+        Offer::Update(_)
+    )
+}
+
 /// Beside an installed plugin's name.
 pub(in crate::settings_dialog) fn plugin_badges(app: &App, id: &str) -> Vec<El> {
     let state = &app.settings_dialog.extras;
@@ -161,7 +168,10 @@ fn new_permissions(desc: &PluginDescriptor, entry: &Entry) -> Option<String> {
     })
 }
 
-pub(super) fn permission_chips(look: &Look, permissions: &BTreeSet<String>) -> Vec<El> {
+pub(in crate::settings_dialog) fn permission_chips(
+    look: &Look,
+    permissions: &BTreeSet<String>,
+) -> Vec<El> {
     permissions
         .iter()
         .filter_map(|permission| permission_label(permission))
