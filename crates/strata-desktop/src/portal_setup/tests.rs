@@ -13,10 +13,11 @@ use std::{
 };
 
 use super::{
-    PORTAL_BACKEND_UNIT, PORTAL_RESTART_WARNING, SetupContext, disable_config, enable_config,
-    group_is_private, install_at, install_file_manager_at, output_within,
-    refresh_configured_portal_at, refresh_portal_backend_with, refresh_portals_with,
-    refresh_stale_portal_at, secure_executable_for_user, uninstall_at, uninstall_file_manager_at,
+    PORTAL_BACKEND_UNIT, PORTAL_RESTART_WARNING, PortalOwner, SetupContext, disable_config,
+    enable_config, group_is_private, install_at, install_file_manager_at, is_stale_portal_process,
+    output_within, refresh_after_in_place_update_at, refresh_configured_portal_at,
+    refresh_portal_backend_with, refresh_portals_with, refresh_stale_portal_at,
+    secure_executable_for_user, uninstall_at, uninstall_file_manager_at,
 };
 
 const FILE_CHOOSER: &str = "org.freedesktop.impl.portal.FileChooser";
@@ -363,28 +364,140 @@ fn prompt_offer_concurrency_and_file_manager_lifecycle() {
     }
 }
 
+fn run_backend_refresh_case(
+    owners: &[PortalOwner],
+    stale_pids: &[u32],
+    stop_ok: bool,
+    terminate_ok: bool,
+) -> (&'static str, Vec<String>) {
+    let mut owner_iter = owners.iter().copied();
+    let events = std::cell::RefCell::new(Vec::new());
+    let result = refresh_portal_backend_with(
+        || owner_iter.next().unwrap_or(PortalOwner::None),
+        |pid| stale_pids.contains(&pid),
+        |program, args| {
+            events
+                .borrow_mut()
+                .push(format!("{program} {}", args.join(" ")));
+            stop_ok
+        },
+        |pid| {
+            events.borrow_mut().push(format!("terminate {pid}"));
+            terminate_ok
+        },
+    );
+    (result, events.into_inner())
+}
+
 #[test]
-fn portal_refresh_only_stops_backend_for_binary_updates() {
+fn portal_refresh_verifies_stale_dbus_owner_success_paths() {
+    let stop_backend = format!("systemctl --user stop {PORTAL_BACKEND_UNIT}");
+    let (stale_1, stale_2, fresh_pid) = (4242, 4343, 5252);
+
+    // No stale owner (unowned or already running the updated binary): no-op success.
+    for owner in [PortalOwner::None, PortalOwner::Pid(fresh_pid)] {
+        let (res, events) = run_backend_refresh_case(&[owner], &[stale_1], true, true);
+        assert_eq!(res, "");
+        assert!(events.is_empty());
+    }
+
+    // Matching systemd unit stops the stale owner cleanly without direct kill or frontend restart.
+    for post_stop in [PortalOwner::None, PortalOwner::Pid(fresh_pid)] {
+        let (res, events) = run_backend_refresh_case(
+            &[PortalOwner::Pid(stale_1), post_stop],
+            &[stale_1],
+            true,
+            false,
+        );
+        assert_eq!(res, "");
+        assert_eq!(events, vec![stop_backend.clone()]);
+    }
+
+    // No matching unit (dbus-daemon or manual backend): systemctl silently succeeds or fails,
+    // stale owner stays alive (or swaps to another stale PID), pidfd fallback stops it and verifies.
+    for (owners, stop_ok, terminated) in [
+        (
+            vec![
+                PortalOwner::Pid(stale_1),
+                PortalOwner::Pid(stale_1),
+                PortalOwner::None,
+            ],
+            true,
+            stale_1,
+        ),
+        (
+            vec![
+                PortalOwner::Pid(stale_1),
+                PortalOwner::Pid(stale_1),
+                PortalOwner::Pid(fresh_pid),
+            ],
+            false,
+            stale_1,
+        ),
+        (
+            vec![
+                PortalOwner::Pid(stale_1),
+                PortalOwner::Pid(stale_2),
+                PortalOwner::None,
+            ],
+            true,
+            stale_2,
+        ),
+    ] {
+        let (res, events) = run_backend_refresh_case(&owners, &[stale_1, stale_2], stop_ok, true);
+        assert_eq!(res, "");
+        assert_eq!(
+            events,
+            vec![stop_backend.clone(), format!("terminate {terminated}")]
+        );
+    }
+}
+
+#[test]
+fn portal_refresh_reports_failures_and_preserves_full_reload() {
     let stop_backend = format!("systemctl --user stop {PORTAL_BACKEND_UNIT}");
     let restart_frontend = "systemctl --user restart xdg-desktop-portal.service".to_owned();
-    let format_call = |program: &str, args: &[&str]| format!("{program} {}", args.join(" "));
+    let stale_pid = 4242;
 
+    for (owners, terminate_ok) in [
+        (
+            vec![PortalOwner::Pid(stale_pid), PortalOwner::Pid(stale_pid)],
+            false,
+        ),
+        (
+            vec![
+                PortalOwner::Pid(stale_pid),
+                PortalOwner::Pid(stale_pid),
+                PortalOwner::Pid(stale_pid),
+            ],
+            true,
+        ),
+        (vec![PortalOwner::Unknown], true),
+        (
+            vec![PortalOwner::Pid(stale_pid), PortalOwner::Unknown],
+            true,
+        ),
+        (
+            vec![
+                PortalOwner::Pid(stale_pid),
+                PortalOwner::Pid(stale_pid),
+                PortalOwner::Unknown,
+            ],
+            true,
+        ),
+    ] {
+        let (res, events) = run_backend_refresh_case(&owners, &[stale_pid], true, terminate_ok);
+        assert_eq!(res, PORTAL_RESTART_WARNING);
+        assert!(!events.iter().any(|event| event == &restart_frontend));
+    }
+
+    // Install/uninstall refreshes still stop the backend, reload D-Bus, and restart the frontend.
     let events = std::cell::RefCell::new(Vec::new());
-    let backend = refresh_portal_backend_with(|program, args| {
-        events.borrow_mut().push(format_call(program, args));
-        true
-    });
-    assert_eq!(backend, "");
-    assert_eq!(*events.borrow(), vec![stop_backend.clone()]);
-    assert_eq!(
-        refresh_portal_backend_with(|_, _| false),
-        PORTAL_RESTART_WARNING
-    );
-
-    events.borrow_mut().clear();
     let full = refresh_portals_with(
         |program, args| {
-            events.borrow_mut().push(format_call(program, args));
+            events
+                .borrow_mut()
+                .push(format!("{program} {}", args.join(" ")));
             true
         },
         || {
@@ -405,4 +518,67 @@ fn portal_refresh_only_stops_backend_for_binary_updates() {
         refresh_portals_with(|_, _| false, || true),
         PORTAL_RESTART_WARNING
     );
+}
+
+#[test]
+fn stale_portal_process_detects_dbus_and_manual_backends() {
+    let (d, ctx, exe) = setup();
+    let installed = fs::metadata(&exe).expect("ok");
+    let proc_root = d.path().join("proc");
+
+    // Fresh backend running the installed inode is not stale.
+    portal_process(&proc_root, 10, &exe, &exe);
+    assert!(!is_stale_portal_process(
+        &proc_root.join("10"),
+        &exe,
+        &installed
+    ));
+
+    // D-Bus-activated stale backend (argv[0] == exe, old inode) is stale.
+    portal_process(&proc_root, 11, &exe, &d.path().join("old-strata"));
+    assert!(is_stale_portal_process(
+        &proc_root.join("11"),
+        &exe,
+        &installed
+    ));
+
+    // Manually started stale backend (`strata --portal` via PATH, `/proc/pid/exe` ends with " (deleted)").
+    let mut deleted = exe.as_os_str().to_os_string();
+    deleted.push(" (deleted)");
+    portal_process(&proc_root, 12, Path::new("strata"), &PathBuf::from(deleted));
+    assert!(is_stale_portal_process(
+        &proc_root.join("12"),
+        &exe,
+        &installed
+    ));
+
+    // Separate Strata build at another path is not treated as stale and is skipped on update.
+    let other_exe = d.path().join("other/strata");
+    fs::create_dir_all(other_exe.parent().expect("ok")).expect("ok");
+    fs::write(&other_exe, b"other").expect("ok");
+    fs::set_permissions(&other_exe, fs::Permissions::from_mode(0o755)).expect("ok");
+    portal_process(&proc_root, 13, &other_exe, &other_exe);
+    assert!(!is_stale_portal_process(
+        &proc_root.join("13"),
+        &exe,
+        &installed
+    ));
+
+    let cfg = ctx.portal_directory().join("portals.conf");
+    fs::create_dir_all(cfg.parent().expect("ok")).expect("ok");
+    fs::write(&cfg, "[preferred]\ndefault=gtk;\n").expect("ok");
+    install_at(&ctx, &other_exe).expect("ok");
+    let hit = Cell::new(false);
+    refresh_after_in_place_update_at(&ctx, &exe, || {
+        hit.set(true);
+        ""
+    })
+    .expect("ok");
+    assert!(!hit.get());
+    refresh_after_in_place_update_at(&ctx, &other_exe, || {
+        hit.set(true);
+        ""
+    })
+    .expect("ok");
+    assert!(hit.get());
 }

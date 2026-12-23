@@ -4,13 +4,17 @@
 mod tests;
 
 mod omarchy;
+mod refresh;
 pub mod udiskie;
+
+#[cfg(test)]
+use refresh::{PortalOwner, refresh_portal_backend_with, refresh_portals_with};
+use refresh::{is_stale_portal_process, refresh_portal_backend, refresh_portals};
 
 use std::{
     env, fs, io,
     io::{Read as _, Write as _},
     os::unix::{
-        ffi::OsStrExt as _,
         fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
         process::CommandExt as _,
     },
@@ -28,6 +32,7 @@ pub use omarchy::omarchy_is_present;
 
 const FILE_CHOOSER_KEY: &str = "org.freedesktop.impl.portal.FileChooser";
 const PORTAL_FILE: &str = "strata.portal";
+const PORTAL_BACKEND_BUS_NAME: &str = "org.freedesktop.impl.portal.desktop.strata";
 const SERVICE_FILE: &str = "org.freedesktop.impl.portal.desktop.strata.service";
 const STATE_DIRECTORY: &str = "strata/portal-install";
 const STATE_FILE: &str = "state.toml";
@@ -563,7 +568,24 @@ pub fn refresh_after_in_place_update() -> Result<(), String> {
         return Ok(());
     }
     let context = SetupContext::from_environment()?;
-    refresh_configured_portal_at(&context, refresh_portal_backend)
+    let executable = installed_executable_for_portal()?;
+    refresh_after_in_place_update_at(&context, &executable, || {
+        refresh_portal_backend(&executable, Path::new("/proc"))
+    })
+}
+
+fn refresh_after_in_place_update_at(
+    context: &SetupContext,
+    executable: &Path,
+    refresh: impl FnOnce() -> &'static str,
+) -> Result<(), String> {
+    if !status_at(context)?.configured || !service_matches_executable(context, executable)? {
+        return Ok(());
+    }
+    match refresh() {
+        "" => Ok(()),
+        warning => Err(crate::i18n::tr(warning.trim())),
+    }
 }
 
 pub fn refresh_stale_portal() -> Result<(), String> {
@@ -571,19 +593,28 @@ pub fn refresh_stale_portal() -> Result<(), String> {
         return Ok(());
     }
     let context = SetupContext::from_environment()?;
-    let executable = crate::services::installed_executable().map_err(|error| {
+    let executable = installed_executable_for_portal()?;
+    refresh_stale_portal_at(&context, &executable, Path::new("/proc"), || {
+        refresh_portal_backend(&executable, Path::new("/proc"))
+    })
+}
+
+fn installed_executable_for_portal() -> Result<PathBuf, String> {
+    crate::services::installed_executable().map_err(|error| {
         rust_i18n::t!(
             "Could not locate the Strata executable: %{error}",
             error = error
         )
         .into_owned()
-    })?;
-    refresh_stale_portal_at(
-        &context,
-        &executable,
-        Path::new("/proc"),
-        refresh_portal_backend,
-    )
+    })
+}
+
+fn service_matches_executable(context: &SetupContext, executable: &Path) -> Result<bool, String> {
+    let service = context.data_home.join("dbus-1/services").join(SERVICE_FILE);
+    let expected_exec = format!("Exec={} --portal", executable.display());
+    Ok(read_utf8(&service)?
+        .lines()
+        .any(|line| line == expected_exec))
 }
 
 fn refresh_stale_portal_at(
@@ -619,13 +650,8 @@ fn portal_backend_is_stale_at(
     if !status_at(context)?.configured {
         return Ok(false);
     }
-    let service = context.data_home.join("dbus-1/services").join(SERVICE_FILE);
-    let expected_exec = format!("Exec={} --portal", executable.display());
     // Do not interfere with a portal explicitly installed from another Strata build.
-    if !read_utf8(&service)?
-        .lines()
-        .any(|line| line == expected_exec)
-    {
+    if !service_matches_executable(context, executable)? {
         return Ok(false);
     }
     let installed = fs::metadata(executable).map_err(|error| {
@@ -641,20 +667,7 @@ fn portal_backend_is_stale_at(
         {
             continue;
         }
-        let Ok(arguments) = fs::read(entry.path().join("cmdline")) else {
-            continue;
-        };
-        let mut arguments = arguments.split(|byte| *byte == 0);
-        if arguments.next() != Some(executable.as_os_str().as_bytes())
-            || arguments.next() != Some(b"--portal")
-        {
-            continue;
-        }
-        let Ok(running) = fs::metadata(entry.path().join("exe")) else {
-            continue;
-        };
-        // Replacing a running executable preserves its old inode under /proc.
-        if (running.dev(), running.ino()) != (installed.dev(), installed.ino()) {
+        if is_stale_portal_process(&entry.path(), executable, &installed) {
             return Ok(true);
         }
     }
@@ -1310,45 +1323,6 @@ fn path_error(action: &str, path: &Path, error: io::Error) -> String {
         _ => return format!("Could not {action} {path}: {error}"),
     }
     .into_owned()
-}
-
-// Binary-only updates leave `.portal` and D-Bus service files unchanged, so
-// stopping only Strata's backend lets D-Bus activate the new binary on demand
-// without restarting `xdg-desktop-portal.service` (which can orphan active
-// portal sessions such as sleep inhibitors held by other backends).
-fn refresh_portal_backend() -> &'static str {
-    refresh_portal_backend_with(run_trusted)
-}
-
-fn refresh_portal_backend_with(mut run: impl FnMut(&str, &[&str]) -> bool) -> &'static str {
-    if run("systemctl", &["--user", "stop", PORTAL_BACKEND_UNIT]) {
-        ""
-    } else {
-        PORTAL_RESTART_WARNING
-    }
-}
-
-fn refresh_portals() -> &'static str {
-    refresh_portals_with(run_trusted, reload_dbus_config)
-}
-
-fn refresh_portals_with(
-    mut run: impl FnMut(&str, &[&str]) -> bool,
-    reload_dbus: impl FnOnce() -> bool,
-) -> &'static str {
-    let steps = [
-        run("systemctl", &["--user", "stop", PORTAL_BACKEND_UNIT]),
-        reload_dbus(),
-        run(
-            "systemctl",
-            &["--user", "restart", "xdg-desktop-portal.service"],
-        ),
-    ];
-    if steps.into_iter().all(|ok| ok) {
-        ""
-    } else {
-        PORTAL_RESTART_WARNING
-    }
 }
 
 fn run_trusted(name: &str, args: &[&str]) -> bool {
