@@ -150,7 +150,7 @@ fn ceil_millis(duration: Duration) -> Duration {
     Duration::from_millis(u64::try_from(rounded).unwrap_or(u64::MAX).max(1))
 }
 
-fn qa_mode_active() -> bool {
+pub(in crate::settings_dialog) fn qa_mode_active() -> bool {
     #[cfg(feature = "qa")]
     {
         crate::qa::is_active()

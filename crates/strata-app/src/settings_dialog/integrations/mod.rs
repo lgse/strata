@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: MIT
 
-mod catalog;
 mod installed;
+mod library;
+mod list;
 mod probe;
+mod requirements;
 #[cfg(test)]
 mod tests;
+mod toolbar;
 mod view;
 
 use std::{
@@ -27,7 +30,6 @@ use strata_desktop::services::{
 };
 use strata_fs::services::file_providers;
 
-pub(in crate::settings_dialog) use catalog::installed_label;
 pub(in crate::settings_dialog) use installed::{ConfirmButtonSpec, confirm_button};
 pub(in crate::settings_dialog) use view::{IconLabelButton, build, icon_label_button, note_text};
 
@@ -221,7 +223,8 @@ pub(in crate::settings_dialog) struct IntegrationsState {
     pub(super) rows: Vec<CatalogRow>,
     pub(super) manual: Vec<ManualRow>,
     pub(super) manager: Option<PackageManager>,
-    pub(super) category: Option<Category>,
+    pub(super) library: library::LibraryState,
+    /// The rows that are open.
     pub(super) expanded: HashSet<String>,
     pub(super) requirements: HashMap<String, Vec<RequirementResult>>,
     pub(super) busy: HashMap<String, u64>,
@@ -246,7 +249,7 @@ impl IntegrationsState {
             rows: Vec::new(),
             manual: Vec::new(),
             manager: None,
-            category: None,
+            library: library::LibraryState::default(),
             expanded: HashSet::new(),
             requirements: HashMap::new(),
             busy: HashMap::new(),
@@ -273,12 +276,18 @@ impl IntegrationsState {
             .store(self.scan_generation, Ordering::Release);
         self.session_generation = self.session_generation.saturating_add(1);
         self.needs_scan = false;
+        self.library = library::LibraryState::default();
+        self.expanded.clear();
         self.busy.clear();
         self.confirmations.clear();
         self.row_messages.clear();
         self.copied_command = None;
         self.terminal_status.clear();
         self.pending_focus = None;
+    }
+
+    pub(in crate::settings_dialog) fn has_focused_field(&self) -> bool {
+        self.library.query.focused
     }
 
     /// Whether an integration with this id is installed or bundled.
@@ -348,14 +357,15 @@ pub(super) fn open_folder(app: &mut App) {
 
 pub(super) fn select_category(app: &mut App, category: Option<Category>) {
     let state = &mut app.settings_dialog.integrations;
-    state.category = category;
+    state.library.category = category;
     state.pending_focus = None;
 }
 
-pub(super) fn toggle_requirements(app: &mut App, id: String) {
+/// Opens the row of `id`, or closes it.
+pub(super) fn toggle_row(app: &mut App, id: &str) {
     let expanded = &mut app.settings_dialog.integrations.expanded;
-    if !expanded.remove(&id) {
-        expanded.insert(id);
+    if !expanded.remove(id) {
+        expanded.insert(id.to_owned());
     }
 }
 
@@ -545,9 +555,7 @@ fn remove_entry(app: &mut App, id: String, tx: &mut Tx) {
     let Some(root) = app.settings_dialog.integrations.source.root.clone() else {
         return;
     };
-    let index = installed::ordered_ids(&app.settings_dialog.integrations)
-        .iter()
-        .position(|existing| existing == &id);
+    let index = library::position(app, &id);
     let target = id.clone();
     let focus = MutationFocus {
         target: MutationOutcomeFocus::AfterRemove {

@@ -62,6 +62,8 @@ fn manifest_with_annotations(
         api_version: 2,
         default_enabled: false,
         description: String::new(),
+        category: None,
+        topics: Vec::new(),
         entry: "init.luau".to_owned(),
         kinds: vec![PluginKind::Annotations],
         capabilities: Vec::new(),

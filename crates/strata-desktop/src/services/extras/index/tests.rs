@@ -2,7 +2,9 @@
 
 use serde_json::{Value, json};
 
-use super::{EntryVersion, Index, Kind, Removed};
+use strata_plugin_ir::PluginCategory;
+
+use super::{EntryVersion, Index, Kind, PluginInfo, Removed};
 use crate::services::extras::moved;
 
 fn plugin() -> Value {
@@ -57,6 +59,26 @@ fn an_index_lists_plugins_integrations_and_removed_entries() {
             id: "ada.old".to_owned()
         }]
     );
+}
+
+#[test]
+fn a_plugin_is_filed_under_its_category_and_the_topics_this_strata_can_show() {
+    let filed = |entry: Value| {
+        let index = parse(vec![entry]);
+        match &index.plugin("ada.wc").expect("listed").kind {
+            Kind::Plugin(PluginInfo {
+                category, topics, ..
+            }) => (*category, topics.clone()),
+            Kind::Integration(_) => unreachable!(),
+        }
+    };
+    assert_eq!(filed(plugin()), (PluginCategory::Other, Vec::new()));
+    let listed = with(plugin(), "category", json!("documents"));
+    let listed = with(listed, "topics", json!(["text", "Not One", "words"]));
+    let topics = vec!["text".to_owned(), "words".to_owned()];
+    assert_eq!(filed(listed), (PluginCategory::Documents, topics));
+    let newer = with(plugin(), "category", json!("astronomy"));
+    assert_eq!(filed(newer).0, PluginCategory::Other);
 }
 
 #[test]

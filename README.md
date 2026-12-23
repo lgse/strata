@@ -373,7 +373,7 @@ sudo dnf install libX11 libXcursor libXi libxkbcommon-x11
 sudo dnf install gvfs-smb ImageMagick LibRaw dcraw squashfs-tools
 ```
 
-Strata requires glibc **2.39 or newer**. It renders on the GPU through a Vulkan driver when one is installed and on the CPU otherwise, and plays preview sound through PulseAudio (or PipeWire's PulseAudio service) or ALSA. No GTK4, GtkSourceView, or GStreamer runtime dependencies are needed. Other glibc-based distributions may work when they provide equivalent runtime libraries, but their package names and binary compatibility vary. Systems with an older glibc must [build Strata from source](#development-and-documentation).
+Strata requires glibc **2.39 or newer**. It renders on the GPU through a Vulkan driver when one is installed and on the CPU otherwise, and plays preview sound through PulseAudio (or PipeWire's PulseAudio service) or ALSA. No GTK4, GtkSourceView, or GStreamer runtime dependencies are needed. Other glibc-based distributions may work when they provide equivalent runtime libraries, but their package names and binary compatibility vary. Systems with glibc older than 2.39 must [build Strata from source](#building-from-source-on-older-glibc-systems).
 
 Device discovery requires the GVfs UDisks2 volume monitor (`gvfs` on Arch and
 Fedora; `gvfs-daemons` on Debian/Ubuntu). Without that backend, removable drives
@@ -967,6 +967,35 @@ mise run check            # format, compile, Clippy, tests, and policy checks
 `start-dev`, `dev`, and `chooser-dev` make unoptimized debug builds for development, which
 scroll and load noticeably slower. Use `install-local` for everyday use. A debug build reports
 its version with a `+debug` suffix in `strata --version` and in Settings → About.
+
+### Building from source on older glibc systems
+
+The release binaries are built on Ubuntu 24.04, so they need glibc **2.39 or newer**. A
+source build uses the glibc of the system it is built on instead. For example, on
+Ubuntu 22.04 or Pop!_OS 22.04, which ship glibc 2.35:
+
+```bash
+sudo apt update
+sudo apt install build-essential curl git pkg-config libcairo2-dev \
+  libfontconfig1-dev libgdk-pixbuf-2.0-dev libglib2.0-dev libxkbcommon-dev \
+  bubblewrap ffmpeg ffmpegthumbnailer gvfs-backends libxkbcommon-x11-0
+curl https://mise.run | sh               # installs mise in ~/.local/bin
+export PATH="$HOME/.local/bin:$PATH"
+git clone https://github.com/lgse/strata.git
+cd strata
+mise install                             # the Rust toolchain pinned in mise.toml
+mise run install-local
+strata --version
+```
+
+`install-local` puts `strata` in `~/.local/bin` and its bundled plugins, icon, and desktop
+entry under `~/.local/share`. To update, run `git pull --ff-only` and
+`mise run install-local` again in the checkout: the in-app updater only installs the
+release binaries, which these systems cannot run.
+
+The preview sandbox needs bubblewrap 0.7.0 or newer. Ubuntu 22.04 packages 0.6.1, so image,
+PDF, and media previews and thumbnails show **Preview unavailable** there until
+`/usr/bin/bwrap` is a newer version.
 
 ### Builds without RAR support
 

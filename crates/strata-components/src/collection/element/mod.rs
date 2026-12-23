@@ -612,7 +612,7 @@ impl<S: 'static> Collection<S> {
         }
         let look = (cfg.look)(s);
         let len = src.len();
-        let per = per_line(&cfg, st.viewport.w, st.per_line.get());
+        let per = per_line(&cfg, st.line_width(&cfg.key), st.per_line.get());
         st.per_line.set(per);
         let map = LineMap::new(per, Some(&st.groups), len);
         let top_pad = map.top_pad(cfg.top_pad);

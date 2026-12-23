@@ -206,7 +206,12 @@ fn chrome_or_escape(
 }
 
 fn in_tenxer_header(at: &Situation) -> bool {
-    if at.in_top_bar() || at.within("tabs") || at.within("window-close") {
+    if at.in_top_bar()
+        || at.within("tabs")
+        || ["window-minimize", "window-maximize", "window-close"]
+            .iter()
+            .any(|key| at.within(key))
+    {
         return true;
     }
     if at.in_view() {

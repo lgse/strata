@@ -91,6 +91,9 @@ fn resize(host: &mut Offscreen, w: f32, h: f32) {
 fn hover_entry(host: &mut Offscreen, name: &str) {
     host.runtime().pointer_move(4.0, 4.0);
     let _ = host.run_until(Duration::from_millis(150), |_| false);
+    // A turn adds the time since the turn before it to Rune's clock. After a slow one the open
+    // delay would run out in the frame that brings the pointer, before the view hears the move.
+    while host.turn() {}
     let (x, y) = centre_of(host, name);
     host.runtime().pointer_move(x + 1.0, y);
     host.turn();

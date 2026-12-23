@@ -4,7 +4,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Deserialize;
 use strata_plugin_ir::{
-    CURRENT_PLUGIN_API_VERSION, MIN_SUPPORTED_PLUGIN_API_VERSION, locale_of_file,
+    CURRENT_PLUGIN_API_VERSION, MIN_SUPPORTED_PLUGIN_API_VERSION, PluginCategory, locale_of_file,
+    shown_topics,
 };
 
 use super::{EntryVersion, download::hex_digest};
@@ -68,6 +69,8 @@ pub struct PluginInfo {
     ///
     /// [`PluginManifest::permissions`]: strata_plugin_ir::PluginManifest::permissions
     pub permissions: BTreeSet<String>,
+    pub category: PluginCategory,
+    pub topics: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -121,6 +124,10 @@ enum RawKind {
     Plugin {
         api_version: u32,
         grants: BTreeSet<String>,
+        #[serde(default)]
+        category: PluginCategory,
+        #[serde(default)]
+        topics: Vec<String>,
     },
     Integration {
         category: Category,
@@ -279,10 +286,17 @@ impl RawKind {
             Self::Plugin {
                 api_version,
                 grants,
+                category,
+                topics,
             } => (
                 Kind::Plugin(PluginInfo {
                     api_version,
                     permissions: grants,
+                    category,
+                    topics: shown_topics(&topics)
+                        .into_iter()
+                        .map(str::to_owned)
+                        .collect(),
                 }),
                 (MIN_SUPPORTED_PLUGIN_API_VERSION..=CURRENT_PLUGIN_API_VERSION)
                     .contains(&api_version),
