@@ -135,6 +135,9 @@ impl Preferences {
         self.chooser_size = self
             .chooser_size
             .filter(|(width, height)| *width > 0 && *height > 0);
+        self.window_size = self
+            .window_size
+            .filter(|(width, height)| *width > 0 && *height > 0);
         self.browser_column_width = self.browser_column_width.filter(|width| *width > 0);
         self.chooser_list_columns = self
             .chooser_list_columns

@@ -145,9 +145,8 @@ impl Windows {
         let ui = self.main.ui();
         let settings = self.main.app(shell::share_settings);
         let initial = launch::initial_for(opening, &settings);
+        let size = crate::host::windowed::opening_size(settings.preferences().window_size);
         let app = App::new(&ui, settings);
-        #[expect(clippy::cast_precision_loss, reason = "a window's size fits f32")]
-        let size = (self.parent_size.0 as f32, self.parent_size.1 as f32);
         let mut host = Offscreen::from_app(ui, app, size).without_animations();
         host.start(initial);
         let staged = Rc::new(Staged::named(root.clone(), host, self.log.clone()));

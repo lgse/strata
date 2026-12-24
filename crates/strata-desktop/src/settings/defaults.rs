@@ -93,6 +93,7 @@ impl Default for Preferences {
             icons_thumbnail_size: default_icons_thumbnail_size(),
             chooser_column_width: None,
             chooser_size: None,
+            window_size: None,
             browser_column_width: None,
             cross_volume_drop_strategy: default_cross_volume_drop_strategy(),
             open_folder_after_drop: false,
