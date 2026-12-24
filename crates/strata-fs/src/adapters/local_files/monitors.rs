@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MIT
 
 use std::{
-    path::PathBuf,
+    cell::RefCell,
+    collections::{HashMap, hash_map::Entry},
+    path::{Path, PathBuf},
     sync::{Mutex, OnceLock, mpsc},
 };
 
@@ -15,12 +17,39 @@ use crate::{
         mount_lanes::{self, Class},
     },
     model::Location,
-    services::LoadHandle,
+    services::{LoadHandle, MountToken},
 };
+
+thread_local! {
+    /// The mount each path was watched on, and by how many monitors. Only the worker uses it.
+    static HELD: RefCell<HashMap<PathBuf, (MountToken, usize)>> = RefCell::default();
+}
+
+/// GLib gives every monitor of a path the watch of the first one, which stays on the folder that
+/// a later mount covers.
+fn held_on_another_mount(path: &Path, mount: &MountToken) -> bool {
+    HELD.with_borrow(|held| held.get(path).is_some_and(|(on, _)| on != mount))
+}
+
+fn hold(path: PathBuf, mount: MountToken) {
+    HELD.with_borrow_mut(|held| held.entry(path).or_insert((mount, 0)).1 += 1);
+}
+
+fn let_go(path: PathBuf) {
+    HELD.with_borrow_mut(|held| {
+        if let Entry::Occupied(mut on) = held.entry(path) {
+            on.get_mut().1 -= 1;
+            if on.get().1 == 0 {
+                on.remove();
+            }
+        }
+    });
+}
 
 pub(super) struct BareMonitor {
     monitor: Option<gio::FileMonitor>,
     file: gio::File,
+    held: Option<PathBuf>,
 }
 
 #[expect(
@@ -45,6 +74,7 @@ impl Drop for BareMonitor {
             let release = BareMonitor {
                 monitor: Some(monitor),
                 file: self.file.clone(),
+                held: self.held.take(),
             };
             if let Err(mpsc::SendError(Job::Release(mut unsent))) = send(Job::Release(release)) {
                 std::mem::forget(unsent.monitor.take());
@@ -59,6 +89,7 @@ enum Job {
         watched: Watched,
         lane: Lane,
         flags: gio::FileMonitorFlags,
+        mount: Option<MountToken>,
         reply: oneshot::Sender<BareMonitor>,
     },
     Release(BareMonitor),
@@ -91,9 +122,18 @@ fn run(job: Job) {
             watched,
             lane,
             flags,
+            mount,
             reply,
         } => {
             if reply.is_canceled() {
+                return;
+            }
+            let held = file.path().zip(mount);
+            if held
+                .as_ref()
+                .is_some_and(|(path, mount)| held_on_another_mount(path, mount))
+            {
+                tracing::debug!("directory still watched under the mount that covers it");
                 return;
             }
             let admitted = match &lane {
@@ -110,9 +150,14 @@ fn run(job: Job) {
             drop(admitted);
             match created {
                 Ok(monitor) => {
+                    let path = held.map(|(path, mount)| {
+                        hold(path.clone(), mount);
+                        path
+                    });
                     let _ = reply.send(BareMonitor {
                         monitor: Some(monitor),
                         file,
+                        held: path,
                     });
                 }
                 Err(error) => tracing::warn!(
@@ -126,6 +171,9 @@ fn run(job: Job) {
             if let Some(monitor) = bare.monitor.take() {
                 local_operations::unwatch(&bare.file, monitor);
             }
+            if let Some(path) = bare.held.take() {
+                let_go(path);
+            }
         }
     }
 }
@@ -134,6 +182,7 @@ pub(super) fn start(
     location: &Location,
     watched: Watched,
     flags: gio::FileMonitorFlags,
+    mount: Option<MountToken>,
 ) -> impl std::future::Future<Output = Option<BareMonitor>> + use<> {
     let file = gio_file_for_location(location);
     let lane = match location.native_path() {
@@ -148,6 +197,7 @@ pub(super) fn start(
         watched,
         lane,
         flags,
+        mount,
         reply,
     })
     .is_ok();
@@ -165,7 +215,7 @@ pub fn watch(
     changed: impl Fn(&gio::File, Option<&gio::File>) + 'static,
     live: impl FnOnce() + 'static,
 ) -> LoadHandle {
-    let started = start(location, watched, gio::FileMonitorFlags::NONE);
+    let started = start(location, watched, gio::FileMonitorFlags::NONE, None);
     let held = std::rc::Rc::new(std::cell::RefCell::new(
         None::<(BareMonitor, glib::SignalHandlerId)>,
     ));
