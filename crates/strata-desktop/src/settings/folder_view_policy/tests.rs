@@ -1,15 +1,14 @@
 // SPDX-License-Identifier: MIT
 
 use super::{
-    IconsSizeKept, Prune, icons_size_for, keep_icons_size, remembered_key, set_default_icons_size,
-    set_remember_folder_views,
+    IconsSizeKept, ListSizeKept, icons_size_for, keep_icons_size, keep_list_size, list_size_for,
+    remembered_key, set_remember_folder_views,
 };
 use crate::{
     model::{Location, SortDirection, SortKey},
     settings::{
         Preferences,
-        folder_views::{FolderViews, key_for_location},
-        sort_preferences,
+        folder_views::{FolderView, FolderViews, key_for_location},
     },
 };
 
@@ -71,22 +70,6 @@ fn icons_size_resolution_keep_and_prune_policies() {
     check_keep(true, Some(&remote), 128, IconsSizeKept::Shown);
     check_keep(true, None, 128, IconsSizeKept::Shown);
 
-    for (remember, want) in [(true, Some(Prune::IconsSize(256))), (false, None)] {
-        let mut p = prefs(remember, 96);
-        assert_eq!(
-            (set_default_icons_size(&mut p, 300), p.icons_thumbnail_size),
-            (want, 256)
-        );
-    }
-
-    let mut on = prefs(false, 112);
-    let defaults = Prune::Defaults {
-        sort: sort_preferences(&on).sort_options(),
-        icons_size: 112,
-    };
-    assert_eq!(set_remember_folder_views(&mut on, true), Some(defaults));
-    assert!(on.remember_folder_views && set_remember_folder_views(&mut on, false).is_none());
-
     let other = key_for_location(&Location::local("/home/someone/music")).expect("ok");
     let sort = (SortKey::Size, SortDirection::Descending, Default::default());
     let mut views = FolderViews::default();
@@ -95,19 +78,80 @@ fn icons_size_resolution_keep_and_prune_policies() {
         v.icons_size = Some(160);
         v.sort = Some(sort);
     });
-    assert!(Prune::IconsSize(128).apply(&mut views) && !Prune::IconsSize(128).apply(&mut views));
-    assert_eq!(
-        (views.view(&key).icons_size, views.view(&other).icons_size),
-        (None, Some(160))
-    );
-    let prune_all = Prune::Defaults {
-        sort,
-        icons_size: 160,
+    let mut p = Preferences {
+        sort_key: "size".into(),
+        sort_direction: "descending".into(),
+        ..prefs(true, 160)
     };
-    assert!(
-        prune_all.apply(&mut views)
-            && views.view(&other).sort.is_none()
-            && views.view(&other).icons_size.is_none()
-    );
-    assert!(prune_all.reaches_sorts() && !Prune::IconsSize(1).reaches_sorts());
+    assert!(set_remember_folder_views(&mut p, false).is_none());
+    let prune = set_remember_folder_views(&mut p, true).expect("ok");
+    assert!(prune.apply(&mut views) && !prune.apply(&mut views));
+    assert_eq!(views.view(&other), FolderView::default());
+    assert_eq!(views.view(&key).icons_size, Some(128));
+}
+
+#[test]
+fn list_size_resolution_keep_and_prune_policies() {
+    let local = Location::local("/home/someone/pictures");
+    let remote = Location::uri("sftp://host/pictures");
+    let key = key_for_location(&local).expect("ok");
+    let list_prefs = |remember, list_thumbnail_size| Preferences {
+        list_thumbnail_size,
+        ..prefs(remember, 96)
+    };
+
+    for (remember, loc, default, own, want) in [
+        (true, Some(&local), Some(24), Some(40), Some(40)),
+        (true, Some(&local), Some(24), None, Some(24)),
+        (true, Some(&local), None, None, None),
+        (false, Some(&local), None, Some(40), None),
+        (true, Some(&remote), Some(24), Some(40), Some(24)),
+        (true, None, Some(24), Some(40), Some(24)),
+    ] {
+        assert_eq!(
+            list_size_for(&list_prefs(remember, default), loc, |_| own),
+            want
+        );
+    }
+
+    let folder = |own| ListSizeKept::Folder(key.clone(), own);
+    for (remember, loc, default, size, want) in [
+        (
+            false,
+            Some(&local),
+            None,
+            Some(999),
+            ListSizeKept::Default(Some(64)),
+        ),
+        (
+            false,
+            Some(&local),
+            Some(24),
+            None,
+            ListSizeKept::Default(None),
+        ),
+        (true, Some(&local), None, Some(40), folder(Some(40))),
+        (true, Some(&local), Some(24), Some(24), folder(None)),
+        (true, Some(&local), Some(16), Some(2), folder(None)),
+        (true, Some(&local), Some(24), None, folder(None)),
+        (true, Some(&remote), None, Some(40), ListSizeKept::Shown),
+        (true, None, None, Some(40), ListSizeKept::Shown),
+    ] {
+        assert_eq!(
+            keep_list_size(&list_prefs(remember, default), loc, size),
+            want
+        );
+    }
+
+    let mut views = FolderViews::default();
+    let mut remembered = |default| {
+        views.update(&key, |v| {
+            (v.icons_size, v.list_size) = (Some(128), Some(40));
+        });
+        let prune = set_remember_folder_views(&mut list_prefs(false, default), true).expect("ok");
+        (prune.apply(&mut views), views.view(&key).list_size)
+    };
+    assert_eq!(remembered(None), (false, Some(40)));
+    assert_eq!(remembered(Some(40)), (true, None));
+    assert_eq!(views.view(&key).icons_size, Some(128));
 }
