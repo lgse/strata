@@ -12,6 +12,7 @@ use super::resolve::{Inputs, resolve};
 use super::*;
 use crate::collection::element::Region;
 use crate::contract::Point;
+use crate::row_size::RowSize;
 
 fn id(s: &str) -> ColumnId {
     ColumnId::new(s)
@@ -153,7 +154,16 @@ fn layout_normalization_move_width_bounds_sort_and_regions() {
     r.lead = 10.0;
     let name = r.cols.iter().find(|p| p.primary).unwrap().clone();
     let mid_y = (strata_kit::slots::list::row_height(&look) - 2.0) * 0.5;
-    let at = |x: f32| rows::region(&r, &look, "a.txt", Point::new(r.lead + x, mid_y));
+    let hit = |size| rows::HitRow {
+        look: &look,
+        size,
+        name: "a.txt",
+    };
+    let normal = hit(RowSize {
+        height: strata_kit::slots::list::row_height(&look),
+        icon: strata_kit::slots::list::icon_size(&look),
+    });
+    let at = |x: f32| rows::region(&r, &normal, Point::new(r.lead + x, mid_y));
     let lead = strata_kit::slots::list::NAME_PAD;
     let icon = strata_kit::slots::list::icon_size(&look) + strata_kit::slots::list::NAME_GAP;
     assert_eq!(at(name.x + 2.0), Region::Gutter);
@@ -162,13 +172,31 @@ fn layout_normalization_move_width_bounds_sort_and_regions() {
     assert_eq!(at(name.x + name.w - 20.0), Region::Gutter);
     assert_eq!(at(r.cols[0].x + 30.0), Region::Gutter);
     assert_eq!(
-        rows::region(&r, &look, "a.txt", Point::new(4.0, mid_y)),
+        rows::region(&r, &normal, Point::new(4.0, mid_y)),
         Region::Gutter
     );
     assert_eq!(
-        rows::region(&r, &look, "a.txt", Point::new(r.lead + name.x + 2.0, 0.5)),
+        rows::region(&r, &normal, Point::new(r.lead + name.x + 2.0, 0.5)),
         Region::Gutter
     );
+
+    // A zoomed icon takes the presses it is drawn under, and the name starts after it.
+    let zoomed = hit(RowSize {
+        height: 72.0,
+        icon: 64.0,
+    });
+    let name_x = 64.0 + strata_kit::slots::list::NAME_GAP + 2.0;
+    for (x, y, want) in [
+        (2.0, 36.0, Region::Content),
+        (62.0, 6.0, Region::Content),
+        (62.0, 66.0, Region::Content),
+        (62.0, 2.0, Region::Gutter),
+        (name_x, 36.0, Region::Name),
+        (name_x, 10.0, Region::Gutter),
+    ] {
+        let p = Point::new(r.lead + name.x + lead + x, y);
+        assert_eq!(rows::region(&r, &zoomed, p), want, "({x}, {y})");
+    }
 }
 
 #[test]
@@ -219,7 +247,7 @@ fn default_sort_dir_and_semantic_cell_color_contrast_behavior() {
     }
 
     let look = Look::fallback(false);
-    let fonts = rows::Fonts::of(&look);
+    let fonts = rows::Fonts::of(&look, 18.0);
     let warn = look.kit.c.warning.fg;
     let base = look.kit.c.text_base;
     let muted = look.kit.c.text_muted;

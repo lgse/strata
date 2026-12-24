@@ -302,10 +302,10 @@ impl CollectionState {
     // Setting what the host decides.
 
     /// Sets the layout key: the view mode and anything that changes wrapping (an icons grid's width).
+    ///
+    /// A restore that waits for its listing stays: a folder's own size may change the layout while
+    /// it loads, and an offset measured in another layout is not used ([`ScrollMemo::offset_for`]).
     pub fn set_layout_key(&mut self, layout: u64) {
-        if layout != self.layout {
-            self.cancel_restore();
-        }
         self.layout = layout;
     }
 
