@@ -18,6 +18,27 @@ fn created_items_and_typed_placements_record_combined_undo_entries() {
         [vec![loc("/fixture/new folder")]]
     );
 
+    // A template copy is named after the template and undone like New File.
+    forget_requests(&UNDO_COPY_REQUESTS);
+    forget_requests(&CREATE_FILE_TEMPLATES);
+    let events = observe_events(&browser);
+    let template = loc("/templates/Report.docx");
+    browser.create_from_template(loc("/fixture"), template.clone());
+    browser.create_from_template(loc("/fixture"), loc("/"));
+    assert_eq!(
+        requests_in(&CREATE_FILE_TEMPLATES),
+        [Some(template.clone())]
+    );
+    assert!(
+        has_ev!(events, BrowserEvent::EntryCreated { location } if *location == loc("/fixture/Report.docx"))
+    );
+    assert!(has_ev!(events, BrowserEvent::OperationFailed { .. }));
+    assert!(undo_pending_copy(&browser));
+    assert_eq!(
+        requests_in(&UNDO_COPY_REQUESTS),
+        [vec![loc("/fixture/Report.docx")]]
+    );
+
     for (use_path, expected) in [
         (false, loc("/fixture/notes.txt")),
         (true, loc("/fixture/docs")),
@@ -40,6 +61,10 @@ fn created_items_and_typed_placements_record_combined_undo_entries() {
         assert!(undo_pending_copy(&browser));
         assert_eq!(requests_in(&UNDO_COPY_REQUESTS), [vec![expected]]);
     }
+    assert_eq!(
+        requests_in(&CREATE_FILE_TEMPLATES),
+        [Some(template), None, None]
+    );
 
     // Placing existing item into new folders -> Group undo + ItemRelocated.
     let events = observe_events(&browser);

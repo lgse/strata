@@ -1240,5 +1240,8 @@
   "Update to %{version}": "Frissítés erre: %{version}",
   "Go back to %{version}": "Visszafejlesztés erre: %{version}",
   "Go back to the previous version of %{name}": "„%{name}” visszafejlesztése az előző verziójára",
-  "The update asks for new permissions: %{items}. The plugin stays off until you turn it on again.": "A frissítés új engedélyeket kér: %{items}. A bővítmény kikapcsolva marad, amíg újra be nem kapcsolja."
+  "The update asks for new permissions: %{items}. The plugin stays off until you turn it on again.": "A frissítés új engedélyeket kér: %{items}. A bővítmény kikapcsolva marad, amíg újra be nem kapcsolja.",
+  "Remove template %{name}": "%{name} sablon eltávolítása",
+  "Could not add the template: %{error}": "Nem sikerült hozzáadni a sablont: %{error}",
+  "Could not remove the template: %{error}": "Nem sikerült eltávolítani a sablont: %{error}"
 }
