@@ -188,8 +188,9 @@ three groups:
   tests (serialization-only tests are insufficient).
 - **i18n (`docs/internationalization.md`):** Localize every new/changed
   application-owned user-facing string (including accessible names/descriptions)
-  with `rust-i18n` in **all 16 languages** under `data/locales/` in the same
-  change (en, pl, fr, hu, de, es, ja, pt-BR, ko, vi, it, tr, ru, sv, zh-CN, zh-TW).
+  with `rust-i18n` in **all 20 languages** under `data/locales/` in the same
+  change (en, pl, fr, hu, de, es, ja, pt-BR, pt-PT, ko, vi, it, tr, ru, sv,
+  cs, nl, uk, zh-CN, zh-TW).
   Never copy English as a placeholder or translate paths/filenames/external
   labels. Run `mise run test i18n::` when touching text or catalogs.
 - **Shortcuts (`docs/keyboard-shortcuts.md`):** Define all shortcuts in

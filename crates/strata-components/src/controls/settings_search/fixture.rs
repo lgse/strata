@@ -59,7 +59,7 @@ pub fn index() -> SearchIndex {
             "language",
             "general",
             "Language",
-            "locale translation auto detect restart English Polski Polish Français Deutsch Español 日本語 Português 한국어 Tiếng Việt Italiano Magyar Hungarian Türkçe Turkish Русский Svenska Swedish 简体中文",
+            "locale translation auto detect restart English Polski Polish Français Deutsch Español 日本語 Português 한국어 Tiếng Việt Italiano Magyar Hungarian Türkçe Turkish Русский Svenska Swedish Čeština Czech Nederlands Dutch Українська Ukrainian 简体中文",
             Some("language-units"),
         ),
         row(

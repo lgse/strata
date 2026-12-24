@@ -37,6 +37,22 @@ fn a_message_comes_from_the_language_then_from_english() {
 }
 
 #[test]
+fn each_portuguese_stands_in_for_the_other_before_english() {
+    for (shipped, shown) in [("pt-BR", "pt-PT"), ("pt-PT", "pt-BR")] {
+        let mut messages = ExtraMessages::default();
+        messages
+            .insert(shipped, br#"{"Status": "Estado"}"#)
+            .expect("valid catalog");
+        messages
+            .insert("en", br#"{"Status": "Status", "Other": "Other"}"#)
+            .expect("valid catalog");
+
+        assert_eq!(messages.get(shown, "Status"), Some("Estado"), "{shown}");
+        assert_eq!(messages.get(shown, "Other"), Some("Other"), "{shown}");
+    }
+}
+
+#[test]
 fn a_malformed_or_oversized_file_adds_nothing() {
     let mut messages = ExtraMessages::default();
     let oversized = format!(r#"{{"key": "{}"}}"#, "x".repeat(MAX_LOCALE_FILE_BYTES));

@@ -96,7 +96,7 @@ feature exposes `strata_core::logging::criticals` so QA replies can report GLib 
 
 ## Translations
 
-`strata-core` embeds all sixteen locale catalogs from `data/locales/`. Every crate that
+`strata-core` embeds all twenty locale catalogs from `data/locales/`. Every crate that
 calls `t!` declares `rust_i18n::i18n!` with `strata_core::i18n::Catalogs::compiled()` as its
 backend so all crates share the same translation tables.
 

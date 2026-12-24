@@ -1146,6 +1146,9 @@ printf '#!/bin/bash\\necho unexpected >> "$CALLS"\\n' > "$binary"
             ("pl_PL.UTF-8", "C.UTF-8", f"Zainstaluj w {path}"),
             ("ru", "C.UTF-8", f"Установить в {path}"),
             ("sv_SE.UTF-8", "C.UTF-8", f"Installera i {path}"),
+            ("cs_CZ.UTF-8", "C.UTF-8", f"Nainstalovat do {path}"),
+            ("nl_NL.UTF-8", "C.UTF-8", f"Installeren in {path}"),
+            ("uk_UA.UTF-8", "C.UTF-8", f"Встановити в {path}"),
             ("zh_CN", "C.UTF-8", f"安装到 {path}"),
             ("zh_TW", "C.UTF-8", f"安裝到 {path}"),
             ("zh-Hant-HK", "C.UTF-8", f"安裝到 {path}"),
@@ -1157,6 +1160,12 @@ printf '#!/bin/bash\\necho unexpected >> "$CALLS"\\n' > "$binary"
                 )
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(result.stdout, expected)
+
+    def test_brazilian_and_european_portuguese_are_told_apart(self) -> None:
+        for locale, expected in (("pt_BR.UTF-8", "pt-BR"), ("pt_PT.UTF-8", "pt-PT"), ("pt", "pt-PT")):
+            with self.subTest(locale=locale):
+                result = bash("installer_locale", env={"LANGUAGE": "", "LC_ALL": locale})
+                self.assertEqual(result.stdout, expected, result.stderr)
 
     def test_embedded_translations_match_the_shared_catalog(self) -> None:
         result = subprocess.run(
