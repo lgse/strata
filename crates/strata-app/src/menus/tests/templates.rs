@@ -110,10 +110,15 @@ fn new_file_becomes_a_submenu_of_blank_and_the_stored_templates() {
             idle(&mut host);
 
             let todo = id_of(&host, root, "todo.txt");
-            for (templates, submenu) in
-                [(None, None), (Some(store), Some(["Blank", "Report.docx"]))]
-            {
+            for (templates, enabled, submenu) in [
+                (None, true, None),
+                (Some(store), false, None),
+                (Some(store), true, Some(["Blank", "Report.docx"])),
+            ] {
                 use_templates(&mut host, templates);
+                host.runtime().update(move |app, _| {
+                    crate::shell::saved(app).change(|p| p.document_templates = enabled);
+                });
                 for entry in [None, Some(todo)] {
                     open_menu(&mut host, entry);
                     let item = new_file(host.app().menu.state.model().unwrap());

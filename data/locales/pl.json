@@ -1943,9 +1943,12 @@
   "Document templates": "Szablony dokumentów",
   "Files added here appear under New File in the right-click menu. Strata keeps its own copy, so later changes to the original file do not change the template.": "Pliki dodane tutaj pojawiają się w podmenu Nowy plik w menu kontekstowym prawego przycisku myszy. Strata przechowuje własną kopię, więc późniejsze zmiany w oryginalnym pliku nie zmieniają szablonu.",
   "Choose a template file": "Wybierz plik szablonu",
+  "Enable document templates": "Włącz szablony dokumentów",
+  "Offer these templates under New File in the right-click menu.": "Pokazuj te szablony w podmenu Nowy plik w menu kontekstowym.",
   "Template file": "Plik szablonu",
   "Path to a file, e.g. ~/Documents/Report.docx": "Ścieżka do pliku, np. ~/Dokumenty/Raport.docx",
   "Remove template": "Usuń szablon",
   "This path is not a file.": "Ta ścieżka nie wskazuje pliku.",
+  "settings_keywords.document-templates": "szablony nowy dokument włącz wyłącz pokaż ukryj prawy przycisk menu kontekstowe",
   "settings_keywords.templates": "szablony nowy dokument plik utwórz kopia prawy przycisk menu kontekstowe"
 }

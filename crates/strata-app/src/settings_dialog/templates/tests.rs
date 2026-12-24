@@ -18,6 +18,7 @@ use crate::{
     host::offscreen::Offscreen,
     menus::{self, Request},
     settings_dialog::tests::{click, press, type_text},
+    shell,
     test_support::{
         PATIENCE, fixture, hosted,
         view::{self, idle},
@@ -189,6 +190,23 @@ fn templates_editor_adds_copies_refuses_non_files_removes_and_follows_the_store(
                 new_file_labels(&mut host),
                 ["Blank", "Letter.odt", "Report.docx"]
             );
+
+            // Turning templates off hides them everywhere and keeps the stored files.
+            for (enabled, offered) in [
+                (false, &[][..]),
+                (true, &["Blank", "Letter.odt", "Report.docx"][..]),
+            ] {
+                click(&mut host, "header-settings");
+                click(&mut host, "settings-switch-document-templates");
+                assert!(host.run_until(PATIENCE, |h| {
+                    shell::preferences(h.app()).document_templates == enabled
+                        && shown(h, INPUT_KEY) == enabled
+                }));
+                press(&mut host, Key::Escape, Mods::default());
+                press(&mut host, Key::Escape, Mods::default());
+                assert_eq!(new_file_labels(&mut host), offered);
+                assert_eq!(stored(&store), ["Letter.odt", "Report.docx"]);
+            }
         },
     );
 }

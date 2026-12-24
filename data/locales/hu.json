@@ -1943,9 +1943,12 @@
   "Document templates": "Dokumentumsablonok",
   "Files added here appear under New File in the right-click menu. Strata keeps its own copy, so later changes to the original file do not change the template.": "Az itt hozzáadott fájlok a jobb kattintásos menü Új fájl almenüjében jelennek meg. A Strata saját másolatot tárol, így az eredeti fájl későbbi módosításai nem változtatják meg a sablont.",
   "Choose a template file": "Válasszon sablonfájlt",
+  "Enable document templates": "Dokumentumsablonok engedélyezése",
+  "Offer these templates under New File in the right-click menu.": "Sablonok felkínálása az Új fájl almenüben a jobb gombos menüben.",
   "Template file": "Sablonfájl",
   "Path to a file, e.g. ~/Documents/Report.docx": "Egy fájl útvonala, pl. ~/Dokumentumok/Jelentés.docx",
   "Remove template": "Sablon eltávolítása",
   "This path is not a file.": "Ez az útvonal nem fájl.",
+  "settings_keywords.document-templates": "sablonok új dokumentum engedélyez letilt be ki megjelenít elrejt jobb kattintás helyi menü",
   "settings_keywords.templates": "sablonok új dokumentum fájl létrehozás másolat jobb kattintás helyi menü"
 }

@@ -1943,9 +1943,12 @@
   "Document templates": "Dokumentmallar",
   "Files added here appear under New File in the right-click menu. Strata keeps its own copy, so later changes to the original file do not change the template.": "Filer som läggs till här visas under Ny fil i högerklicksmenyn. Strata sparar en egen kopia, så senare ändringar i originalfilen ändrar inte mallen.",
   "Choose a template file": "Välj en mallfil",
+  "Enable document templates": "Aktivera dokumentmallar",
+  "Offer these templates under New File in the right-click menu.": "Erbjud dessa mallar under Ny fil i högerklicksmenyn.",
   "Template file": "Mallfil",
   "Path to a file, e.g. ~/Documents/Report.docx": "Sökväg till en fil, t.ex. ~/Dokument/Rapport.docx",
   "Remove template": "Ta bort mall",
   "This path is not a file.": "Den här sökvägen är inte en fil.",
+  "settings_keywords.document-templates": "mallar nytt dokument aktivera inaktivera på av visa dölj högerklick snabbmeny",
   "settings_keywords.templates": "mallar nytt dokument fil skapa kopia högerklick snabbmeny"
 }

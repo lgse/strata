@@ -1943,9 +1943,12 @@
   "Document templates": "Шаблоны документов",
   "Files added here appear under New File in the right-click menu. Strata keeps its own copy, so later changes to the original file do not change the template.": "Файлы, добавленные здесь, появляются в пункте «Новый файл» контекстного меню правой кнопки мыши. Strata хранит собственную копию, поэтому последующие изменения исходного файла не меняют шаблон.",
   "Choose a template file": "Выберите файл шаблона",
+  "Enable document templates": "Включить шаблоны документов",
+  "Offer these templates under New File in the right-click menu.": "Предлагать эти шаблоны в пункте «Новый файл» контекстного меню.",
   "Template file": "Файл шаблона",
   "Path to a file, e.g. ~/Documents/Report.docx": "Путь к файлу, например ~/Документы/Отчёт.docx",
   "Remove template": "Удалить шаблон",
   "This path is not a file.": "Этот путь не указывает на файл.",
+  "settings_keywords.document-templates": "шаблоны новый документ включить отключить показать скрыть правый клик контекстное меню",
   "settings_keywords.templates": "шаблоны новый документ файл создать копия правый клик контекстное меню"
 }

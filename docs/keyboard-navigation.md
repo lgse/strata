@@ -170,17 +170,18 @@ recursive search results.
 
 While document templates are stored, **New File** in both menus is a submenu:
 **Blank** creates the empty file described above, and each template below it
-creates a copy. With no templates, **New File** stays a plain action. Add
-templates in **Settings → General → Templates** by entering a file's path or
-choosing it with **Browse…**, then **Add**. Strata stores its own copy in
-`~/.local/share/strata/templates`, so later edits to the original do not change
-the template, and removing it there deletes only that copy. A template is named
-after its file; adding a second file with a name already in use stores it as
-`Report (1).docx`. The copy created in the pane's directory takes the template's
-file name, numbered before the extension when that name is taken, and starts an inline
-rename with only the name before the extension selected. It is an ordinary file,
-so it is never turned into a folder. **Undo** moves it to Trash. Every window
-follows changes to the templates at once.
+creates a copy. With no templates, or with **Enable document templates** turned
+off, **New File** stays a plain action; turning it off keeps the stored
+templates. Add templates in **Settings → General → Templates** by entering a
+file's path or choosing it with **Browse…**, then **Add**. Strata stores its
+own copy in `~/.local/share/strata/templates`, so later edits to the original
+do not change the template, and removing it there deletes only that copy. A
+template is named after its file; adding a second file with a name already in
+use stores it as `Report (1).docx`. The copy created in the pane's directory
+takes the template's file name, numbered before the extension when that name is
+taken, and starts an inline rename with only the name before the extension
+selected. It is an ordinary file, so it is never turned into a folder. **Undo**
+moves it to Trash. Every window follows changes to the templates at once.
 
 Item menu → **New Folder with Selection** (or **Ctrl+Alt+N**) creates `new folder`
 in the same directory, moves the selected items into it, and names it in place.

@@ -1943,9 +1943,12 @@
   "Document templates": "文件範本",
   "Files added here appear under New File in the right-click menu. Strata keeps its own copy, so later changes to the original file do not change the template.": "在此新增的檔案會出現在右鍵選單的「新增檔案」下。Strata 會保留自己的副本，因此之後修改原始檔案不會變更範本。",
   "Choose a template file": "選擇範本檔案",
+  "Enable document templates": "啟用文件範本",
+  "Offer these templates under New File in the right-click menu.": "在右鍵選單的「新增檔案」下提供這些範本。",
   "Template file": "範本檔案",
   "Path to a file, e.g. ~/Documents/Report.docx": "檔案路徑，例如 ~/Documents/Report.docx",
   "Remove template": "移除範本",
   "This path is not a file.": "此路徑不是檔案。",
+  "settings_keywords.document-templates": "範本 新增文件 啟用 停用 開啟 關閉 顯示 隱藏 右鍵 內容選單",
   "settings_keywords.templates": "範本 新增文件 檔案 建立 副本 右鍵 內容選單"
 }
