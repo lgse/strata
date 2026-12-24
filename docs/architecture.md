@@ -129,6 +129,11 @@ for files and directories and closes an empty file before reporting its creation
 carries the allocated location, which selects the real row and starts a normal inline rename.
 A pending request identity prevents late focus after cancellation or navigation. There are no
 temporary creation rows; both new and existing items use the same validation and rename path.
+A document template travels with the same request: `strata_desktop::services::templates` stores the
+copies that Settings → General adds and keeps their list current with a GIO monitor, `strata-app`'s
+`menus/templates.rs` turns New File into a submenu while there are any, and `create_entry.rs`
+creates the copy atomically before writing the template's bytes into it, so it shares the conflict
+retries and `EntryCreated` flow.
 
 Every local operation that puts an item at a name goes through `placement::place` in
 `crates/strata-fs/src/adapters/local_operations/placement.rs`, a no-clobber ladder that adapts to what the mount

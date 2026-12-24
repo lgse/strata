@@ -566,6 +566,7 @@
   "Network": "Ağ",
   "Never": "Asla",
   "New File": "Yeni dosya",
+  "new_file.blank": "Boş",
   "New Folder": "Yeni klasör",
   "New Folder (%{keys})": "Yeni klasör (%{keys})",
   "New Folder with Selection": "Seçimle yeni klasör",
@@ -1937,5 +1938,17 @@
   "Search integrations": "Tümleştirme ara",
   "No matching integrations": "Eşleşen tümleştirme yok",
   "No integrations installed": "Yüklü tümleştirme yok",
-  "Missing requirements": "Eksik gereksinimler"
+  "Missing requirements": "Eksik gereksinimler",
+  "TEMPLATES": "ŞABLONLAR",
+  "Document templates": "Belge şablonları",
+  "Files added here appear under New File in the right-click menu. Strata keeps its own copy, so later changes to the original file do not change the template.": "Buraya eklenen dosyalar sağ tık menüsünde Yeni dosya altında görünür. Strata kendi kopyasını saklar; bu nedenle özgün dosyada sonradan yapılan değişiklikler şablonu değiştirmez.",
+  "Choose a template file": "Bir şablon dosyası seçin",
+  "Enable document templates": "Belge şablonlarını etkinleştir",
+  "Offer these templates under New File in the right-click menu.": "Bu şablonları sağ tık menüsünde Yeni dosya altında sun.",
+  "Template file": "Şablon dosyası",
+  "Path to a file, e.g. ~/Documents/Report.docx": "Bir dosyanın yolu, ör. ~/Belgeler/Rapor.docx",
+  "Remove template": "Şablonu kaldır",
+  "This path is not a file.": "Bu yol bir dosya değil.",
+  "settings_keywords.document-templates": "şablonlar yeni belge etkinleştir devre dışı aç kapat göster gizle sağ tık bağlam menüsü",
+  "settings_keywords.templates": "şablonlar yeni belge dosya oluştur kopya sağ tık bağlam menüsü"
 }

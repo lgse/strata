@@ -264,6 +264,8 @@ pub struct CreateFileRequest {
     pub parent: Location,
     pub name: String,
     pub unique_name: bool,
+    /// File copied into the new file; `None` creates it empty.
+    pub template: Option<Location>,
 }
 
 #[derive(Clone, Debug)]

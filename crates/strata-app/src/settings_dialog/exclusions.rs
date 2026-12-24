@@ -207,8 +207,19 @@ fn exclusions_list(look: &Look, list_bar: &Bar, exclusions: &[String]) -> El {
         col().w_full().min_w(0.0).children(rows)
     };
 
+    bounded_list(look, list_bar, (SCROLLBAR_KEY, SCROLL_KEY), inner)
+}
+
+/// A short scrolling list in a bordered panel; `keys` are the scrollbar's and the viewport's.
+pub(super) fn bounded_list(
+    look: &Look,
+    list_bar: &Bar,
+    keys: (&'static str, &'static str),
+    inner: El,
+) -> El {
+    let kit = &look.kit;
     let viewport = col()
-        .key(SCROLL_KEY)
+        .key(keys.1)
         .w_full()
         .h(LIST_HEIGHT)
         .scroll(ScrollSpec {
@@ -220,7 +231,7 @@ fn exclusions_list(look: &Look, list_bar: &Bar, exclusions: &[String]) -> El {
     let scrolled = bounded_scroll_with_bar(
         viewport,
         list_bar,
-        (SCROLLBAR_KEY, SCROLL_KEY),
+        keys,
         settings_bar_look(look, SCROLLBAR_EDGE_INSET, SCROLLBAR_END_INSET),
     );
     col()
@@ -274,20 +285,30 @@ fn exclusion_row(look: &Look, idx: usize, item: &str, border: Color) -> El {
 }
 
 fn remove_button(look: &Look, idx: usize, item: &str) -> El {
-    let kit = &look.kit;
-    let c = &kit.c;
     let target = item.to_owned();
     let label = rust_i18n::t!("Remove exclusion %{item}", item = item).into_owned();
+    let btn = remove_icon_button(look, label, tr("Remove exclusion")).on_press(
+        move |app: &mut App, _: &mut Tx| {
+            let item = target.clone();
+            shell::saved(app).change(|s| s.search_exclusions.retain(|c| c != &item));
+        },
+    );
+    buttons::on_return(format!("settings-search-exclusion-remove-{idx}"), btn)
+}
+
+pub(super) fn remove_icon_button(look: &Look, label: String, help: String) -> El {
+    let kit = &look.kit;
+    let c = &kit.c;
     let btn = row()
         .role("button")
         .label(label)
-        .help(tr("Remove exclusion"))
+        .help(help)
         .size(28.0, 28.0)
         .center()
         .radius(look.round(5.0))
         .fill(Color::TRANSPARENT)
         .border(1.0, kit.alpha(c.danger.fg, 0.40));
-    let btn = danger_states(look, btn)
+    danger_states(look, btn)
         .focusable(true)
         .focus_ring(2.0, 1.0, c.danger.fg)
         .cursor(Cursor::Pointer)
@@ -296,11 +317,6 @@ fn remove_button(look: &Look, idx: usize, item: &str) -> El {
                 .color(c.danger.icon)
                 .a11y_hidden(),
         )
-        .on_press(move |app: &mut App, _: &mut Tx| {
-            let item = target.clone();
-            shell::saved(app).change(|s| s.search_exclusions.retain(|c| c != &item));
-        });
-    buttons::on_return(format!("settings-search-exclusion-remove-{idx}"), btn)
 }
 
 pub(super) fn validate_exclusion_input(

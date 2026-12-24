@@ -5,6 +5,7 @@ mod install_source;
 pub mod integration_catalog;
 pub mod package_manager;
 mod release_channel;
+pub mod templates;
 pub mod update_check;
 mod update_install;
 
