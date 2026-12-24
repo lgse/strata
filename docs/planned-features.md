@@ -20,12 +20,16 @@ look sharp and readable.
 ### How it fits Rune
 
 - **Transparent swapchain at window creation:** `WindowOptions::transparent(true)` is
-  passed when constructing windowed Rune surfaces (`crates/strata-app/src/host/windowed.rs` and
-  `chooser_window.rs`). On Wayland/Vulkan this selects `PreMultiplied` alpha when the compositor
-  supports it and falls back cleanly to `Opaque` on uncomposited surfaces.
-- **Zero-restart live adjustment:** Because the swapchain carries an alpha channel, disabling
-  transparency keeps every surface at 100% opacity (pixel-identical to an opaque window), and
-  adjusting any slider or toggling focus updates live without recreating the window.
+  passed for choosers, X11 windows and Wayland browser windows opened with transparency on
+  (`crates/strata-app/src/host/windowed.rs` and `chooser_window.rs`). On Wayland/Vulkan this
+  selects `PreMultiplied` alpha when the compositor supports it and falls back cleanly to
+  `Opaque` on uncomposited surfaces. A Wayland browser window opened with transparency off
+  starts opaque instead, so Rune can paint its first frame on the CPU before the GPU is ready.
+- **Zero-restart live adjustment:** Turning transparency on in an opaque Wayland window calls
+  `Tx::set_window_transparent(true)`, and the window keeps its alpha surface from then on.
+  Turning it off again keeps every surface at 100% opacity (pixel-identical to an opaque
+  window), and adjusting any slider or toggling focus updates live without recreating the
+  window.
 - **Layered surface-only alpha scaling:** `strata_kit::transparency` scales main background
   surfaces (`bg_base`, `page`) and raised chrome surfaces (`bg_deep`, `surface_raised`,
   sidebar, header, tab strip, footer) independently, keeps floating overlays above a legibility
