@@ -888,7 +888,7 @@
   "Stop indexing a search after this many files and folders. Higher limits use more memory.": "Detiene la indexación de una búsqueda tras este número de archivos y carpetas. Los límites más altos usan más memoria.",
   "Storage": "Almacenamiento",
   "Strata must be installed at a UTF-8 path": "Strata debe instalarse en una ruta UTF-8",
-  "Strata no longer reads style.css. Move your changes to overrides.toml, then delete style.css.": "Strata ya no lee style.css. Mueva sus cambios a overrides.toml y luego elimine style.css.",
+  "Strata no longer reads style.css. Move your changes to overrides.toml, then delete style.css.": "Strata ya no lee style.css. Mueve tus cambios a overrides.toml y luego elimina style.css.",
   "Strip EXIF metadata": "Eliminar metadatos EXIF",
   "Surface": "Superficie",
   "Syntax constants": "Sintaxis: constantes",
