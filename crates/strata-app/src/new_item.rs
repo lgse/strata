@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: MIT
 
-use std::time::{Duration, Instant};
+use std::{
+    path::PathBuf,
+    time::{Duration, Instant},
+};
 
 use rune::Tx;
+use strata_components::rename::Initial;
 use strata_core::model::{FileEntry, Location};
 use strata_desktop::keys::{
     Modifiers,
@@ -29,6 +33,8 @@ struct NewEntry {
     parent: Location,
     directory: bool,
     move_sources: Vec<Location>,
+    /// The file whose copy a new document starts as.
+    template: Option<Location>,
 }
 
 /// A new item asked for and not yet named (`PendingEntryRename`).
@@ -41,6 +47,8 @@ struct Pending {
     /// Where the browser created it, and when the wait for its row ends.
     created: Option<(Location, Instant)>,
     selected: bool,
+    /// How much of the name the editor first selects.
+    initial: Initial,
 }
 
 pub(crate) struct NewItem {
@@ -210,15 +218,25 @@ pub(crate) fn focused_create_parent(app: &App) -> Option<(usize, Location)> {
 }
 
 fn begin(app: &mut App, on: &On, directory: bool, tx: &mut Tx) -> Outcome {
-    let Some((depth, parent)) =
-        column(app, on).and_then(|depth| Some((depth, app.browser.location_at(depth)?)))
-    else {
-        return Outcome::Ran;
+    if let Some(depth) = column(app, on) {
+        begin_at(app, depth, directory, None, tx);
+    }
+    Outcome::Ran
+}
+
+/// Creates a copy of `template` in column `depth`'s folder, then opens its name for editing.
+pub(crate) fn begin_template(app: &mut App, depth: usize, template: PathBuf, tx: &mut Tx) {
+    begin_at(app, depth, false, Some(Location::local(template)), tx);
+}
+
+fn begin_at(app: &mut App, depth: usize, directory: bool, template: Option<Location>, tx: &mut Tx) {
+    let Some(parent) = app.browser.location_at(depth) else {
+        return;
     };
     if crate::remote_status::out_of_reach(app, Some(depth), &[])
         || crate::remote_status::is_location_disconnected(app, &parent)
     {
-        return Outcome::Ran;
+        return;
     }
     start_pending(
         app,
@@ -227,10 +245,10 @@ fn begin(app: &mut App, on: &On, directory: bool, tx: &mut Tx) -> Outcome {
             parent,
             directory,
             move_sources: Vec::new(),
+            template,
         },
         tx,
     );
-    Outcome::Ran
 }
 
 fn create_for_selection(app: &mut App, tx: &mut Tx) -> bool {
@@ -264,6 +282,7 @@ fn begin_group(app: &mut App, depth: usize, entries: &[FileEntry], tx: &mut Tx) 
             parent,
             directory: true,
             move_sources,
+            template: None,
         },
         tx,
     );
@@ -275,6 +294,7 @@ fn start_pending(app: &mut App, depth: usize, entry: NewEntry, tx: &mut Tx) {
         parent,
         directory,
         move_sources,
+        template,
     } = entry;
     if !may_create_in(&parent) {
         return;
@@ -282,7 +302,16 @@ fn start_pending(app: &mut App, depth: usize, entry: NewEntry, tx: &mut Tx) {
     cancel(app);
     rename::cancel(app, tx);
     filter::clear_for_new_item(app, depth, tx);
-    let naming = if move_sources.is_empty() {
+    // A template's copy keeps its extension, as a rename does.
+    let initial = if template.is_some() {
+        Initial::Stem
+    } else {
+        Initial::All
+    };
+    // A copy of a template holds data, so it is not new: naming it as a folder would replace it.
+    let naming = if template.is_some() {
+        Naming::Path
+    } else if move_sources.is_empty() {
         Naming::NewItem
     } else {
         Naming::Single
@@ -295,12 +324,13 @@ fn start_pending(app: &mut App, depth: usize, entry: NewEntry, tx: &mut Tx) {
         group_sources: Vec::new(),
         created: None,
         selected: false,
+        initial,
     });
     shell::sync_freshness_hold(app);
-    if directory {
-        app.browser.create_new_folder(parent);
-    } else {
-        app.browser.create_new_file(parent);
+    match template {
+        Some(template) => app.browser.create_from_template(parent, template),
+        None if directory => app.browser.create_new_folder(parent),
+        None => app.browser.create_new_file(parent),
     }
 }
 
@@ -318,6 +348,7 @@ pub(crate) fn expect_recovered(app: &mut App, depth: usize, parent: Location, tx
         group_sources: Vec::new(),
         created: None,
         selected: false,
+        initial: Initial::All,
     });
     shell::sync_freshness_hold(app);
 }
@@ -456,7 +487,12 @@ fn tick(app: &mut App, tx: &mut Tx) -> bool {
         return false;
     }
     tx.wake_after(AGAIN);
-    let (depth, naming, selected) = (pending.depth, pending.naming, pending.selected);
+    let (depth, naming, selected, initial) = (
+        pending.depth,
+        pending.naming,
+        pending.selected,
+        pending.initial,
+    );
     let Some(position) = listed_at(app, depth, &location) else {
         return false;
     };
@@ -474,7 +510,7 @@ fn tick(app: &mut App, tx: &mut Tx) -> bool {
     let Some(entry) = app.browser.entry_at(depth, position) else {
         return false;
     };
-    if rename::begin_new_item(app, depth, entry, naming, tx) {
+    if rename::begin_new_item(app, depth, entry, naming, initial, tx) {
         app.new_item.pending = None;
         shell::sync_freshness_hold(app);
     }

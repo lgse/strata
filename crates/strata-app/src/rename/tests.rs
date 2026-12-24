@@ -128,8 +128,16 @@ fn entry_named(host: &Offscreen, name: &str) -> (usize, FileEntry) {
 }
 
 fn open_new_item(host: &mut Offscreen, entry: FileEntry, naming: Naming) {
-    host.runtime()
-        .update(|app: &mut App, tx| assert!(super::begin_new_item(app, 0, entry, naming, tx)));
+    host.runtime().update(|app: &mut App, tx| {
+        assert!(super::begin_new_item(
+            app,
+            0,
+            entry,
+            naming,
+            Initial::All,
+            tx
+        ))
+    });
     while host.turn() {}
     assert!(host.app().rename.state.is_open());
 }

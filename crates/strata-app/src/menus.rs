@@ -16,6 +16,7 @@ use strata_core::{
 use strata_desktop::keys::{
     self, Binding, Command, Key as DesktopKey, Keys, Map, Shown, bindings as key,
 };
+use strata_desktop::services::templates::TemplateCatalog;
 use strata_kit::icons::IconName;
 
 use crate::{
@@ -29,6 +30,7 @@ use crate::{
 
 mod field;
 mod send_to;
+mod templates;
 
 pub(crate) use field::{
     build as build_field_menu, is_open as field_menu_open, open as open_field_menu,
@@ -43,6 +45,10 @@ pub(crate) struct Menu {
     provider_slot: usize,
     /// Active `Send to…` destinations and actions for the currently open item menu.
     send_to: send_to::OpenSendTo,
+    /// The open menu's `New Document` templates.
+    templates: templates::OpenTemplates,
+    /// The Templates folder's contents, kept current while the window exists.
+    catalog: Rc<TemplateCatalog>,
     /// Keeps the removable-destination watcher live while the window exists.
     _removable_watch: Option<crate::removable::RemovableWatch>,
     /// What assistive technology hears the menu called: its entry or its folder.
@@ -332,6 +338,8 @@ pub(crate) fn open(app: &mut App, request: Request, tx: &mut Tx) {
             .send_to
             .begin(send_to_sources, send_to_providers, &preferences);
         app.menu.send_to.splice(&mut opening.model);
+        let templates = app.menu.catalog.templates();
+        app.menu.templates.splice(&mut opening.model, &templates);
         app.menu
             .show(depth, opening, Point::new(anchor.x, anchor.y));
         crate::open_with::prepare_menu(app, depth, entry);
@@ -505,6 +513,12 @@ fn chosen(app: &mut App, intent: MenuIntent, tx: &mut Tx) {
         send_to::activate(app, &action);
         return;
     }
+    if templates::is_action(&action) {
+        crate::file_providers::clear_menu(app);
+        app.menu.send_to.clear();
+        templates::activate(app, &action, tx);
+        return;
+    }
     if crate::file_providers::menus::is_provider_action(&action) {
         app.menu.send_to.clear();
         crate::file_providers::activate_menu_action(app, &action, tx);
@@ -594,6 +608,8 @@ impl Part for Menu {
             depth: 0,
             provider_slot: 0,
             send_to: send_to::OpenSendTo::default(),
+            templates: templates::OpenTemplates::default(),
+            catalog: strata_desktop::services::templates::shared(),
             _removable_watch: Some(watch),
             name: String::new(),
             field: field::FieldMenu::default(),
@@ -788,6 +804,8 @@ impl Row {
 pub(crate) const NEW_FOLDER: Row =
     row("new-folder", "New Folder", IconName::FolderPlus).hint(key::NEW_FOLDER.shown());
 pub(crate) const NEW_FILE: Row = row("new-file", "New File", IconName::FilePlus);
+/// A submenu of the Templates folder's files, spliced in after New File (`templates.rs`).
+pub(crate) const NEW_DOCUMENT: Row = row("new-document", "New Document", IconName::FileText);
 pub(crate) const GROUP: Row = row("group", "New Folder with Selection", IconName::FolderPlus);
 pub(crate) const OPEN: Row = row("open", "Open", IconName::Open).hint(key::ENTER.shown());
 pub(crate) const OPEN_WITH: Row = row("open-with", "Open With…", IconName::AppWindow);
@@ -887,6 +905,7 @@ pub(crate) const HIDE_HIDDEN: Row =
 const ROWS: &[Row] = &[
     NEW_FOLDER,
     NEW_FILE,
+    NEW_DOCUMENT,
     GROUP,
     OPEN,
     OPEN_WITH,
