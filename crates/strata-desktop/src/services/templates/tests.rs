@@ -38,6 +38,7 @@ fn discovery_labels_sorts_and_skips_what_is_not_a_template() {
         "Invoice.xlsx",
         "notes",
         "archive.tar.gz",
+        ".gitignore",
         ".adding-1-0",
     ] {
         fs::write(dir.join(name), b"template").expect("test fixture");
@@ -50,6 +51,7 @@ fn discovery_labels_sorts_and_skips_what_is_not_a_template() {
     assert_eq!(
         labels(&found),
         [
+            ".gitignore",
             "archive.tar.gz",
             "Invoice.xlsx",
             "linked.md",
@@ -71,8 +73,10 @@ fn adding_copies_the_file_and_numbers_taken_names() {
     let dir = store.path().join("templates");
     let report = sources.path().join("Report.docx");
     let plain = sources.path().join("README");
+    let hidden = sources.path().join(".gitignore");
     fs::write(&report, b"styled report").expect("test fixture");
     fs::write(&plain, b"readme").expect("test fixture");
+    fs::write(&hidden, b"target").expect("test fixture");
 
     for (source, expected) in [
         (&report, "Report.docx"),
@@ -80,6 +84,8 @@ fn adding_copies_the_file_and_numbers_taken_names() {
         (&report, "Report (2).docx"),
         (&plain, "README"),
         (&plain, "README (1)"),
+        (&hidden, ".gitignore"),
+        (&hidden, ".gitignore (1)"),
     ] {
         let added = add_template(&dir, source).expect("the file is added");
         assert_eq!(added, dir.join(expected));
@@ -93,6 +99,8 @@ fn adding_copies_the_file_and_numbers_taken_names() {
     assert_eq!(
         names(&dir),
         [
+            ".gitignore",
+            ".gitignore (1)",
             "README",
             "README (1)",
             "Report (1).docx",

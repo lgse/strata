@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-//! Document templates added in Settings, stored as copies for the "New Document" menu.
+//! Document templates added in Settings, stored as copies for the New File submenu.
 
 use std::{
     cell::{Cell, OnceCell, RefCell},
@@ -18,23 +18,20 @@ use strata_fs::app::compare_display_names;
 #[cfg(test)]
 mod tests;
 
+/// Marks a copy still being written, so it is not listed.
+const STAGED_PREFIX: &str = ".adding-";
 /// Monitor events closer together than this cause one rescan.
 const RESCAN_DELAY: Duration = Duration::from_millis(200);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Template {
-    /// The stored copy.
     pub path: PathBuf,
-    /// Its file name, which is the template's name.
     pub label: String,
 }
 
-/// Why a file could not become a template.
 #[derive(Debug)]
 pub enum AddError {
-    /// The path is missing, or is not a regular file.
     NotAFile,
-    /// Reading the file or writing its copy failed.
     Io(io::Error),
 }
 
@@ -43,7 +40,6 @@ pub fn templates_dir() -> PathBuf {
     glib::user_data_dir().join("strata/templates")
 }
 
-/// Lists the templates stored in `dir`, sorted by name (empty when there are none).
 pub fn discover(dir: &Path) -> Vec<Template> {
     let Ok(entries) = fs::read_dir(dir) else {
         return Vec::new();
@@ -58,8 +54,7 @@ pub fn discover(dir: &Path) -> Vec<Template> {
 
 fn template(path: PathBuf) -> Option<Template> {
     let label = path.file_name()?.to_string_lossy().into_owned();
-    // Partial copies are written under a hidden name, then renamed into place.
-    if label.starts_with('.') || !fs::metadata(&path).ok()?.is_file() {
+    if label.starts_with(STAGED_PREFIX) || !fs::metadata(&path).ok()?.is_file() {
         return None;
     }
     Some(Template { path, label })
@@ -89,7 +84,7 @@ pub fn add_template(dir: &Path, source: &Path) -> Result<PathBuf, AddError> {
     fs::create_dir_all(dir).map_err(AddError::Io)?;
     static STAGED: AtomicU64 = AtomicU64::new(0);
     let serial = STAGED.fetch_add(1, AtomicOrdering::Relaxed);
-    let staged = dir.join(format!(".adding-{}-{serial}", std::process::id()));
+    let staged = dir.join(format!("{STAGED_PREFIX}{}-{serial}", std::process::id()));
     let copied = fs::copy(source, &staged)
         .map_err(AddError::Io)
         .and_then(|_| place(dir, Path::new(name), &staged));
@@ -130,7 +125,6 @@ fn numbered(name: &Path, number: u32) -> PathBuf {
     .into()
 }
 
-/// Deletes a stored template; refuses anything outside `dir`.
 pub fn remove_template(dir: &Path, template: &Path) -> io::Result<()> {
     if template.parent() != Some(dir) {
         return Err(io::Error::from(io::ErrorKind::InvalidInput));
@@ -138,7 +132,6 @@ pub fn remove_template(dir: &Path, template: &Path) -> io::Result<()> {
     fs::remove_file(template)
 }
 
-/// Keeps the stored templates current while the app runs, in every window.
 pub struct TemplateCatalog {
     dir: Option<PathBuf>,
     templates: RefCell<Rc<[Template]>>,
@@ -152,8 +145,7 @@ pub struct TemplateCatalog {
 type Listener = Box<dyn Fn() -> glib::ControlFlow>;
 
 impl TemplateCatalog {
-    /// Lists `dir` once synchronously, then watches it with a GIO monitor (even before it
-    /// exists) and rescans after changes.
+    /// `dir` need not exist yet: the monitor reports it when it appears.
     pub fn new(dir: Option<PathBuf>) -> Rc<Self> {
         let initial = dir.as_deref().map(discover).unwrap_or_default();
         let catalog = Rc::new(Self {
@@ -168,12 +160,10 @@ impl TemplateCatalog {
         catalog
     }
 
-    /// The latest scan.
     pub fn templates(&self) -> Rc<[Template]> {
         self.templates.borrow().clone()
     }
 
-    /// The folder the templates are stored in, when there is one.
     pub fn dir(&self) -> Option<&Path> {
         self.dir.as_deref()
     }
@@ -275,8 +265,7 @@ thread_local! {
     static SHARED: OnceCell<Rc<TemplateCatalog>> = const { OnceCell::new() };
 }
 
-/// The process's catalog for [`templates_dir`], created lazily (thread-local; call it on
-/// the GLib main thread).
+/// The process's catalog for [`templates_dir`]; call it on the GLib main thread.
 pub fn shared() -> Rc<TemplateCatalog> {
     SHARED.with(|cell| {
         cell.get_or_init(|| TemplateCatalog::new(Some(templates_dir())))
