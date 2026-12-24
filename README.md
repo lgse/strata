@@ -712,6 +712,8 @@ Open folders on network shares, including these, are checked every few seconds w
 
 SFTP accepts password and SSH-key authentication. Encrypted keys can be unlocked in your SSH agent; if GVfs asks Strata for a key passphrase or host-key decision, Strata presents the request without deciding for you. See [docs/remote-sftp.md](docs/remote-sftp.md), which also documents `scripts/sftp-fixture.sh`, a disposable OpenSSH server for testing.
 
+Plain `ftp://` and `dav://` connections send passwords and files unencrypted, so Strata asks before the first connection to each server in a session. `ftps://` and `davs://` keep full certificate checks, and Strata never accepts an unverified certificate for you. See [docs/remote-ftp-webdav.md](docs/remote-ftp-webdav.md).
+
 ## Custom actions and script authoring
 
 Use **Settings → Actions → New action…** to create an action, or ask a coding
