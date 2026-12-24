@@ -170,11 +170,11 @@ recursive search results.
 
 **New Document**, beside **New File** in both menus, lists your document
 templates. Add one in **Settings → General → Templates** by entering the path
-of a file: Strata stores its own copy in `~/.local/share/strata/templates`, so
+of a file, or by choosing it with **Browse…**, then **Add**: Strata stores its own copy in `~/.local/share/strata/templates`, so
 later edits to the original do not change the template, and removing it there
 deletes only that copy. A template is named after its file; adding a second
 file with a name already in use stores it as `Report (1).docx`. The menu shows
-each template's name without its extension. Choosing one copies it into the
+each template by that file name. Choosing one copies it into the
 pane's directory under the template's file name, numbered like the defaults
 above when that name is taken, and starts an inline rename with only the name
 before the extension selected. The copy is an ordinary file, so it is never

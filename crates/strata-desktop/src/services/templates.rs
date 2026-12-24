@@ -25,7 +25,7 @@ const RESCAN_DELAY: Duration = Duration::from_millis(200);
 pub struct Template {
     /// The stored copy.
     pub path: PathBuf,
-    /// Its file name without the extension.
+    /// Its file name, which is the template's name.
     pub label: String,
 }
 
@@ -43,7 +43,7 @@ pub fn templates_dir() -> PathBuf {
     glib::user_data_dir().join("strata/templates")
 }
 
-/// Lists the templates stored in `dir`, sorted by label (empty when there are none).
+/// Lists the templates stored in `dir`, sorted by name (empty when there are none).
 pub fn discover(dir: &Path) -> Vec<Template> {
     let Ok(entries) = fs::read_dir(dir) else {
         return Vec::new();
@@ -52,22 +52,31 @@ pub fn discover(dir: &Path) -> Vec<Template> {
         .filter_map(Result::ok)
         .filter_map(|entry| template(entry.path()))
         .collect();
-    templates.sort_by(|left, right| compare_labels(&left.label, &right.label));
+    templates.sort_by(compare_templates);
     templates
 }
 
 fn template(path: PathBuf) -> Option<Template> {
-    let name = path.file_name()?.to_string_lossy();
+    let label = path.file_name()?.to_string_lossy().into_owned();
     // Partial copies are written under a hidden name, then renamed into place.
-    if name.starts_with('.') || !fs::metadata(&path).ok()?.is_file() {
+    if label.starts_with('.') || !fs::metadata(&path).ok()?.is_file() {
         return None;
     }
-    let label = path.file_stem()?.to_string_lossy().into_owned();
     Some(Template { path, label })
 }
 
-fn compare_labels(left: &str, right: &str) -> Ordering {
-    compare_display_names(left, right).then_with(|| left.cmp(right))
+/// By the name before the extension first, so `Report (1).docx` follows `Report.docx`.
+fn compare_templates(left: &Template, right: &Template) -> Ordering {
+    let stem = |template: &Template| {
+        template
+            .path
+            .file_stem()
+            .map(|stem| stem.to_string_lossy().into_owned())
+            .unwrap_or_default()
+    };
+    compare_display_names(&stem(left), &stem(right))
+        .then_with(|| compare_display_names(&left.label, &right.label))
+        .then_with(|| left.label.cmp(&right.label))
 }
 
 /// Copies `source` into `dir` under its own file name, numbered `name (n).ext` when that

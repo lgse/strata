@@ -24,7 +24,7 @@ use super::{
         settings_bar,
     },
     exclusions::{bounded_list, remove_icon_button},
-    fonts,
+    folder_picker, fonts, general_more,
 };
 use crate::{
     App, buttons,
@@ -38,6 +38,7 @@ mod tests;
 pub(super) const ROW: &str = "templates";
 pub(super) const INPUT_KEY: &str = "settings-templates-input";
 pub(super) const ADD_KEY: &str = "settings-templates-add";
+pub(super) const BROWSE_KEY: &str = "settings-templates-browse";
 pub(super) const ERROR_KEY: &str = "settings-templates-error";
 pub(super) const EMPTY_KEY: &str = "settings-templates-empty";
 const SCROLL_KEY: &str = "settings-templates-scroll";
@@ -176,13 +177,23 @@ fn input_row(ctx: PageCtx<'_>, state: &TemplatesState) -> El {
         .on_press(|app: &mut App, _: &mut Tx| add_from_input(app))
         .build(kit);
     let add = buttons::on_return(ADD_KEY, action_surface(look, add));
+    let browse = form_button(tr("Browse…")).on_press(browse_file).build(kit);
+    let browse = buttons::on_return(BROWSE_KEY, action_surface(look, browse));
     if ctx.layout.compact_content {
         col()
             .w_full()
             .min_w(0.0)
             .gap(8.0)
             .child(input.w_full().min_w(0.0))
-            .child(add.w_full())
+            .child(
+                row()
+                    .w_full()
+                    .min_w(0.0)
+                    .gap(8.0)
+                    .items_center()
+                    .child(browse.grow(1.0))
+                    .child(add.grow(1.0)),
+            )
     } else {
         row()
             .w_full()
@@ -190,8 +201,34 @@ fn input_row(ctx: PageCtx<'_>, state: &TemplatesState) -> El {
             .gap(8.0)
             .items_center()
             .child(input.grow(1.0).min_w(0.0))
+            .child(browse)
             .child(add)
     }
+}
+
+/// Puts the chosen file's path in the field, as the exclusions editor does, for Add to take.
+fn browse_file(app: &mut App, _: &mut Tx) {
+    folder_picker::pick_file(app, tr("Choose a template file"), |app, tx, picked| {
+        if !app.settings_dialog.is_open() {
+            return false;
+        }
+        let state = &mut app.settings_dialog.templates;
+        match picked {
+            Ok(Some(path)) => {
+                state.error = None;
+                state
+                    .input
+                    .replace_text(general_more::abbreviate_home(&path));
+                tx.focus(INPUT_KEY, true);
+                true
+            }
+            Ok(None) => false,
+            Err(message) => {
+                state.error = Some(message);
+                true
+            }
+        }
+    });
 }
 
 fn templates_list(look: &Look, list_bar: &Bar, stored: &[Template]) -> El {

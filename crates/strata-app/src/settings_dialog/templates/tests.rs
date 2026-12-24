@@ -3,6 +3,7 @@
 use std::{
     fs,
     path::{Path, PathBuf},
+    rc::Rc,
     time::Duration,
 };
 
@@ -12,7 +13,7 @@ use strata_components::contract::Rect;
 use strata_core::{i18n::tr, model::Location};
 use strata_desktop::services::templates::{TemplateCatalog, add_template};
 
-use super::{ADD_KEY, EMPTY_KEY, ERROR_KEY, INPUT_KEY, expand_home};
+use super::{ADD_KEY, BROWSE_KEY, EMPTY_KEY, ERROR_KEY, INPUT_KEY, expand_home};
 use crate::{
     host::offscreen::Offscreen,
     menus::{self, Request},
@@ -166,6 +167,23 @@ fn templates_editor_adds_copies_refuses_non_files_removes_and_follows_the_store(
             assert!(host.run_until(PATIENCE, |h| !names_shown(h, "Report (1).docx")));
             assert_eq!(stored(&store), ["Report.docx"]);
 
+            // Browse puts the chosen file's path in the field, and Add stores it.
+            let letter = sources.path().join("Letter.odt");
+            fs::write(&letter, b"dear sir").unwrap();
+            let picked = letter.clone();
+            host.app_mut().settings_dialog.folder_picker =
+                Some(Rc::new(move |_| Ok(Some(picked.clone()))));
+            click(&mut host, BROWSE_KEY);
+            let typed = letter.to_string_lossy().into_owned();
+            assert!(
+                host.run_until(PATIENCE, |h| h.app().settings_dialog.templates.input.text
+                    == typed),
+                "the chosen file did not fill the field"
+            );
+            click(&mut host, ADD_KEY);
+            assert!(host.run_until(PATIENCE, |h| names_shown(h, "Letter.odt")));
+            assert_eq!(stored(&store), ["Letter.odt", "Report.docx"]);
+
             // Search finds the section; the menu offers what Settings lists.
             click(&mut host, "settings-search-field");
             type_text(&mut host, "template");
@@ -173,7 +191,10 @@ fn templates_editor_adds_copies_refuses_non_files_removes_and_follows_the_store(
             press(&mut host, Key::Escape, Mods::default());
             press(&mut host, Key::Escape, Mods::default());
             assert!(!host.app().settings_dialog.is_open());
-            assert_eq!(new_document_labels(&mut host), ["Report"]);
+            assert_eq!(
+                new_document_labels(&mut host),
+                ["Letter.odt", "Report.docx"]
+            );
         },
     );
 }

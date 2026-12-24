@@ -1942,6 +1942,7 @@
   "TEMPLATES": "VORLAGEN",
   "Document templates": "Dokumentvorlagen",
   "Files added here appear under New Document in the right-click menu. Strata keeps its own copy, so later changes to the original file do not change the template.": "Hier hinzugefügte Dateien erscheinen im Rechtsklickmenü unter Neues Dokument. Strata speichert eine eigene Kopie, daher ändern spätere Änderungen an der Originaldatei die Vorlage nicht.",
+  "Choose a template file": "Vorlagendatei auswählen",
   "Template file": "Vorlagendatei",
   "Path to a file, e.g. ~/Documents/Report.docx": "Pfad zu einer Datei, z. B. ~/Dokumente/Bericht.docx",
   "No templates added.": "Keine Vorlagen hinzugefügt.",

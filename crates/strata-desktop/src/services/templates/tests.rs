@@ -33,6 +33,7 @@ fn discovery_labels_sorts_and_skips_what_is_not_a_template() {
     let store = tempfile::tempdir().expect("temporary folder");
     let dir = store.path();
     for name in [
+        "report (1).docx",
         "report.docx",
         "Invoice.xlsx",
         "notes",
@@ -48,7 +49,14 @@ fn discovery_labels_sorts_and_skips_what_is_not_a_template() {
     let found = discover(dir);
     assert_eq!(
         labels(&found),
-        ["archive.tar", "Invoice", "linked", "notes", "report"]
+        [
+            "archive.tar.gz",
+            "Invoice.xlsx",
+            "linked.md",
+            "notes",
+            "report.docx",
+            "report (1).docx"
+        ]
     );
     assert!(found.iter().all(|t| t.path.parent() == Some(dir)));
     assert!(discover(&dir.join("absent")).is_empty());
@@ -179,7 +187,7 @@ fn catalog_follows_adds_and_removals_in_a_store_created_later_and_tells_listener
 
     let added = add_template(&dir, &source).expect("test fixture");
     assert!(
-        wait_for(&catalog, |t| labels(t) == ["Report"]),
+        wait_for(&catalog, |t| labels(t) == ["Report.docx"]),
         "a template added to a store created later was not picked up"
     );
     assert_eq!((heard.get(), stopping.get()), (1, 1));

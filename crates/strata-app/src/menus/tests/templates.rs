@@ -127,7 +127,7 @@ fn new_document_lists_templates_and_creates_named_copies() {
                 let after = shown.iter().position(|a| *a == "new-file").unwrap() + 1;
                 assert_eq!(shown[after], "new-document", "{shown:?}");
                 let menu = new_document(model).unwrap();
-                assert_eq!(labels(menu), ["Report"]);
+                assert_eq!(labels(menu), ["Report.docx"]);
                 host.runtime().update(|app, _| {
                     app.menu.state.close();
                 });
@@ -139,16 +139,16 @@ fn new_document_lists_templates_and_creates_named_copies() {
             assert!(host.run_until(PATIENCE, |_| catalog.templates().len() == 2));
             open_menu(&mut host, None);
             let menu = new_document(host.app().menu.state.model().unwrap()).unwrap();
-            assert_eq!(labels(menu), ["Formal", "Report"]);
+            assert_eq!(labels(menu), ["Formal.odt", "Report.docx"]);
             host.runtime().update(|app, _| {
                 app.menu.state.close();
             });
 
             // Choosing a template copies it under its own name, then numbers the next copy.
             for (label, name, bytes) in [
-                ("Report", "Report.docx", &b"styled report"[..]),
-                ("Report", "Report (1).docx", &b"styled report"[..]),
-                ("Formal", "Formal.odt", &b"dear sir"[..]),
+                ("Report.docx", "Report.docx", &b"styled report"[..]),
+                ("Report.docx", "Report (1).docx", &b"styled report"[..]),
+                ("Formal.odt", "Formal.odt", &b"dear sir"[..]),
             ] {
                 open_menu(&mut host, None);
                 choose(&mut host, label);

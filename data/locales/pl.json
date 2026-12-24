@@ -1942,6 +1942,7 @@
   "TEMPLATES": "SZABLONY",
   "Document templates": "Szablony dokumentów",
   "Files added here appear under New Document in the right-click menu. Strata keeps its own copy, so later changes to the original file do not change the template.": "Pliki dodane tutaj pojawiają się w podmenu Nowy dokument w menu kontekstowym prawego przycisku myszy. Strata przechowuje własną kopię, więc późniejsze zmiany w oryginalnym pliku nie zmieniają szablonu.",
+  "Choose a template file": "Wybierz plik szablonu",
   "Template file": "Plik szablonu",
   "Path to a file, e.g. ~/Documents/Report.docx": "Ścieżka do pliku, np. ~/Dokumenty/Raport.docx",
   "No templates added.": "Nie dodano żadnych szablonów.",

@@ -45,6 +45,21 @@ pub(super) fn pick_folder_with_override(
     });
 }
 
+/// Like [`pick_folder`], for one existing file.
+pub(super) fn pick_file(
+    app: &mut App,
+    title: String,
+    on_done: impl FnOnce(&mut App, &mut Tx, Result<Option<PathBuf>, String>) -> bool + 'static,
+) {
+    if let Some(picked) = test_pick_folder(app, &title) {
+        pick_folder_with_override(app, title, Some(picked), on_done);
+        return;
+    }
+    floating::pick_file(app, title, tr("Choose"), move |app, tx, file| {
+        let _ = on_done(app, tx, Ok(file));
+    });
+}
+
 fn test_pick_folder(_app: &App, _title: &str) -> Option<Result<Option<PathBuf>, String>> {
     #[cfg(test)]
     if let Some(hook) = &_app.settings_dialog.folder_picker {
