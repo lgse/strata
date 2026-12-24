@@ -566,6 +566,7 @@
   "Network": "Network",
   "Never": "Never",
   "New File": "New File",
+  "new_file.blank": "Blank",
   "New Folder": "New Folder",
   "New Folder (%{keys})": "New Folder (%{keys})",
   "New Folder with Selection": "New Folder with Selection",
@@ -1937,5 +1938,17 @@
   "Search integrations": "Search integrations",
   "No matching integrations": "No matching integrations",
   "No integrations installed": "No integrations installed",
-  "Missing requirements": "Missing requirements"
+  "Missing requirements": "Missing requirements",
+  "TEMPLATES": "TEMPLATES",
+  "Document templates": "Document templates",
+  "Files added here appear under New File in the right-click menu. Strata keeps its own copy, so later changes to the original file do not change the template.": "Files added here appear under New File in the right-click menu. Strata keeps its own copy, so later changes to the original file do not change the template.",
+  "Choose a template file": "Choose a template file",
+  "Enable document templates": "Enable document templates",
+  "Offer these templates under New File in the right-click menu.": "Offer these templates under New File in the right-click menu.",
+  "Template file": "Template file",
+  "Path to a file, e.g. ~/Documents/Report.docx": "Path to a file, e.g. ~/Documents/Report.docx",
+  "Remove template": "Remove template",
+  "This path is not a file.": "This path is not a file.",
+  "settings_keywords.document-templates": "templates new document enable disable turn on off show hide right click context menu",
+  "settings_keywords.templates": "templates new document file create copy right click context menu"
 }
