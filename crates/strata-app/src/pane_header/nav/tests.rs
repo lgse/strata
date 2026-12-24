@@ -102,7 +102,6 @@ fn header_arrow_tab_filter_and_empty_folder_navigation_across_views() {
             let controls = [
                 "icons-up",
                 "icons-refresh",
-                "icons-thumbnail-size",
                 "icons-sort-direction",
                 "icons-sort",
                 "icons-filter",
@@ -143,6 +142,21 @@ fn header_arrow_tab_filter_and_empty_folder_navigation_across_views() {
             tap(&mut host, Key::Down);
             assert_eq!(fkey(&mut host).as_deref(), Some(field.as_str()));
             tap(&mut host, Key::Escape);
+
+            // List header traversal.
+            switch(&mut host, "list");
+            tap(&mut host, Key::Up);
+            for k in [
+                "list-up",
+                "list-refresh",
+                "list-sort-direction",
+                "list-sort",
+                "list-columns-button",
+                "list-filter",
+            ] {
+                assert_eq!(fkey(&mut host).as_deref(), Some(k));
+                tap(&mut host, Key::Right);
+            }
 
             // Columns multi-column header arrows, cross-column Left/Right, Tab/Shift+Tab, and filter blur-close.
             switch(&mut host, "columns");

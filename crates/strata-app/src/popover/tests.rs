@@ -20,10 +20,13 @@ use crate::{
 };
 
 const MODULE: &str = "popover::tests";
-const BUTTON: &str = "icons-thumbnail-size";
-const SLIDER: &str = "icons-thumbnail-slider";
-const MAKE_DEFAULT: &str = "icons-thumbnail-make-default";
-const RESET: &str = "icons-thumbnail-reset";
+const BUTTON: &str = "header-appearance";
+const FIRST: &str = "appearance-columns";
+const LAST: &str = "appearance-hidden";
+const SLIDER: &str = "appearance-thumbnail-size";
+const DEFAULT: &str = "appearance-thumbnail-size-snap-0";
+const MEDIUM: &str = "appearance-thumbnail-size-snap-1";
+const LARGE: &str = "appearance-thumbnail-size-snap-2";
 
 fn drawn(host: &Offscreen, key: &str) -> bool {
     !view::all(&host.tree(), &|n| n["key"] == key).is_empty()
@@ -65,7 +68,7 @@ fn open_popover(host: &mut Offscreen) {
     let pt = centre(host, BUTTON);
     click_at(host, pt);
     assert!(host.run_until(PATIENCE, |h| drawn(h, SLIDER)));
-    assert_eq!(focused_state(host), (Some(SLIDER.into()), false));
+    assert_eq!(focused_state(host), (Some(FIRST.into()), false));
 }
 
 fn assert_closed(host: &mut Offscreen, ring: bool) {
@@ -118,14 +121,15 @@ fn test_popover(mut host: Offscreen) {
 
     // Tab/Shift+Tab/Up/Down cycling, slider arrow adjustment, and Ctrl+[ escape alias.
     open_popover(&mut host);
-    press(&mut host, Key::Right, plain);
-    assert!(host.run_until(PATIENCE, |h| drawn(h, MAKE_DEFAULT)));
+    host.runtime()
+        .update(|_: &mut App, tx: &mut Tx| tx.focus(SLIDER, true));
+    idle(&mut host);
     for (k, m, lands) in [
-        (Key::Tab, plain, MAKE_DEFAULT),
-        (Key::Down, plain, RESET),
-        (Key::Tab, plain, SLIDER),
-        (Key::Tab, shift(), RESET),
-        (Key::Up, plain, MAKE_DEFAULT),
+        (Key::Tab, plain, DEFAULT),
+        (Key::Down, plain, MEDIUM),
+        (Key::Tab, plain, LARGE),
+        (Key::Tab, shift(), MEDIUM),
+        (Key::Up, plain, DEFAULT),
         (Key::Up, plain, SLIDER),
     ] {
         press(&mut host, k, m);
@@ -134,6 +138,13 @@ fn test_popover(mut host: Offscreen) {
     let size = crate::icons::size::shown(host.app());
     press(&mut host, Key::Up, plain);
     assert!(host.run_until(PATIENCE, |h| crate::icons::size::shown(h.app()) > size));
+    host.runtime()
+        .update(|_: &mut App, tx: &mut Tx| tx.focus(LAST, true));
+    idle(&mut host);
+    for (k, m, lands) in [(Key::Tab, plain, FIRST), (Key::Tab, shift(), LAST)] {
+        press(&mut host, k, m);
+        assert_eq!(focused(&mut host).as_deref(), Some(lands));
+    }
     press(
         &mut host,
         Key::Text("[".into()),

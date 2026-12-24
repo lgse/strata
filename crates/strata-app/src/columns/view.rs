@@ -13,13 +13,13 @@ use strata_components::{
         element::{Collection, RowCx, RowMarks},
         pointer::PointerSettings,
     },
-    columns::{ColumnsLabels, ColumnsParts, ColumnsPartsMut, ColumnsView, SubtleBadge},
+    columns::{ColumnsLabels, ColumnsParts, ColumnsPartsMut, ColumnsView, ROW_GAP_Y, SubtleBadge},
     contract::EntryId,
     skeleton::ColumnsSkeleton,
 };
 use strata_core::i18n::tr;
 
-use super::intents;
+use super::{intents, size};
 use crate::{App, commands, filter, pane_header, rename, shell, surface, tenxer::highlight};
 
 /// The view's words, translated once: the language changes only on restart.
@@ -79,11 +79,14 @@ fn shown_status(app: &App, depth: usize) -> Option<El> {
         surface::Status::Loading(label) => {
             let key = format!("columns-{depth}-skeleton");
             let show_sizes = shell::preferences(app).columns_show_sizes;
+            let (look, chosen) = (&app.look, size::chosen(app));
             Some(
                 ColumnsSkeleton::new(&key)
                     .label(label)
                     .show_sizes(show_sizes)
-                    .build(&app.look),
+                    .row_height(size::row_height(look, chosen) + 2.0 * ROW_GAP_Y)
+                    .icon_size(size::icon_points(look, chosen))
+                    .build(look),
             )
         }
         surface::Status::Empty(said) => Some(surface::drawn(app, &app.columns.surface, said, None)),
@@ -115,6 +118,8 @@ pub(crate) fn view(app: &App) -> ColumnsView<App> {
     .drop_action(intents::drop_action)
     // "Show sizes in Columns view", read at each build: the popover's row changes it live.
     .show_sizes(|app: &App| shell::preferences(app).columns_show_sizes)
+    .row_icon_size(|app: &App, look| size::icon_points(look, size::chosen(app)))
+    .row_height(|app: &App, look| size::row_height(look, size::chosen(app)))
     .trailing_edge(|app: &App| !crate::preview::draws_divider(app))
     .active_header(|app: &App| !crate::preview::owns_focus(app))
     .escape_closes(|app: &App| {
@@ -245,7 +250,7 @@ fn column_collection(app: &App, depth: usize, collection: Collection<App>) -> Co
     let collection = collection
         .announce(|_: &App, a| crate::footer::selection_announcement(a))
         .empty(move |app: &App| shown_status(app, depth))
-        .icon(app.columns.thumbs.icon(&app.look, depth))
+        .icon(app.columns.thumbs.icon(&app.look, size::chosen(app), depth))
         .on_drag_phase(|app: &mut App, d, key, tx| crate::dnd::drag_phase(app, d, key, tx))
         .on_visible(move |app: &mut App, range| {
             // Recorded only: the part syncs the store and asks for fills once a poll.
@@ -266,7 +271,9 @@ fn column_collection(app: &App, depth: usize, collection: Collection<App>) -> Co
     let collection = match app.columns.scope(depth) {
         Some(scope) => collection.rename(
             move |app: &App| app.rename.state.renaming_in(&scope),
-            rename::editor(app).slot(),
+            rename::editor(app)
+                .max_height(|look| look.row.columns)
+                .slot(),
         ),
         None => collection,
     };

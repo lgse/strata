@@ -21,6 +21,7 @@ use crate::{
 mod columns;
 pub(crate) mod dates;
 mod part;
+pub(crate) mod size;
 mod thumbs;
 pub(crate) mod view;
 
@@ -100,6 +101,7 @@ pub(crate) struct List {
     dates: dates::Dates,
     /// The rows' thumbnails, from the window's store.
     thumbs: thumbs::Thumbs,
+    size: size::Size,
 }
 
 impl List {
@@ -144,6 +146,7 @@ impl List {
             relative_dates: date_format == DateFormat::Relative,
             dates: dates::Dates::default(),
             thumbs: thumbs::Thumbs::new(setup.later.clone()),
+            size: size::Size::new(settings),
         }
     }
 

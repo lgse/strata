@@ -6,7 +6,7 @@ use strata_desktop::keys::{
     bindings::{DOWN, FOCUS_NEXT, FOCUS_PREVIOUS, LEFT, RIGHT},
 };
 
-use super::{BUTTONS, actions, empty_trash, leftovers, thumbnail_size};
+use super::{BUTTONS, actions, empty_trash, leftovers};
 use crate::{
     App,
     commands::{Action, Call, Keys, Outcome, Situation, Stage},
@@ -110,9 +110,6 @@ fn push_icons_actions(app: &App, depth: Option<usize>, keys: &mut Vec<String>) {
             keys.push("icons-empty-trash".to_owned());
         }
         keys.push("icons-refresh".to_owned());
-    }
-    keys.push(thumbnail_size::BUTTON.to_owned());
-    if let Some(depth) = depth {
         if crate::sort::direction_enabled(app, depth) {
             keys.push("icons-sort-direction".to_owned());
         }

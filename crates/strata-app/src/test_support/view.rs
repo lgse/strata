@@ -135,7 +135,7 @@ fn has_state(node: &Value, state: &str) -> bool {
     states.is_some_and(|states| states.iter().any(|held| held == state))
 }
 
-fn keyed_as_entry(node: &Value) -> bool {
+pub(super) fn keyed_as_entry(node: &Value) -> bool {
     let key = node["key"].as_str().unwrap_or_default();
     let id = key
         .trim_start_matches(|c: char| !c.is_ascii_digit())
@@ -327,6 +327,28 @@ fn first_entry_centre(host: &Offscreen) -> (f32, f32) {
     #[expect(clippy::cast_possible_truncation, reason = "window points")]
     let centre = ((at(0) + at(2) / 2.0) as f32, (at(1) + at(3) / 2.0) as f32);
     centre
+}
+
+/// The entry drawn nearest the window's middle: its name, and its own middle.
+pub(crate) fn middle_entry(host: &Offscreen) -> (String, (f32, f32)) {
+    let tree = host.tree();
+    let at = |node: &Value, index: usize| node["bounds"][index].as_f64().expect("a bound");
+    let half = at(&tree, 3) / 2.0;
+    let centre = |node: &Value| at(node, 1) + at(node, 3) / 2.0;
+    let entry = all(&tree, &keyed_as_entry)
+        .into_iter()
+        .min_by(|a, b| {
+            (centre(a) - half)
+                .abs()
+                .total_cmp(&(centre(b) - half).abs())
+        })
+        .expect("an entry");
+    #[expect(clippy::cast_possible_truncation, reason = "window points")]
+    let middle = (
+        (at(entry, 0) + at(entry, 2) / 2.0) as f32,
+        centre(entry) as f32,
+    );
+    (text(entry, "name"), middle)
 }
 
 /// Turns the wheel `turns` times by `dy` points, over where the first entry is drawn now.

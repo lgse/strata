@@ -8,10 +8,16 @@ use std::{
 };
 
 use rune::{Align, Tx};
-use strata_components::{contract::EntrySource, list_table::MenuAt, scroll::Autoscroll};
+use strata_components::{
+    contract::EntrySource,
+    list_table::{MenuAt, ROW_GAP_Y},
+    rename::RenameEditor,
+    scroll::Autoscroll,
+};
 use strata_fs::app::VisibleDepths;
+use strata_kit::slots::list;
 
-use super::{List, VIEW, view};
+use super::{List, VIEW, size, view};
 #[cfg(feature = "qa")]
 use crate::slots::Probe;
 use crate::{
@@ -67,6 +73,11 @@ impl SinglePane for List {
         Align::Start
     }
 
+    /// One line of text needs no more than an unzoomed row, however tall the icons make it.
+    fn shape_rename(editor: RenameEditor<App>) -> RenameEditor<App> {
+        editor.max_height(list::row_height)
+    }
+
     fn single(app: &App) -> &Single {
         &app.list.single
     }
@@ -94,16 +105,21 @@ impl SinglePane for List {
     }
 
     /// The table's mode and its row height: rows of one height scroll alike at any width.
+    fn follow_folder(app: &mut App, tx: &mut Tx) -> bool {
+        size::follow_folder(app, tx)
+    }
+
     fn layout_key(app: &App) -> u64 {
         let mut hasher = DefaultHasher::new();
         VIEW.hash(&mut hasher);
-        strata_kit::slots::list::row_height(&app.look)
+        size::row_height(&app.look, app.list.size.chosen)
             .to_bits()
             .hash(&mut hasher);
         hasher.finish()
     }
 
     fn loading_skeleton(app: &App, label: &str) -> rune::El {
+        let chosen = app.list.size.chosen;
         let columns: Vec<_> = view::table(app)
             .resolved_columns(app)
             .into_iter()
@@ -114,6 +130,8 @@ impl SinglePane for List {
             .collect();
         strata_components::skeleton::ListSkeleton::new("list-skeleton", &columns)
             .label(label)
+            .row_height(size::row_height(&app.look, chosen) + 2.0 * ROW_GAP_Y)
+            .icon_size(size::icon_points(&app.look, chosen))
             .build(&app.look)
     }
 }
@@ -178,11 +196,12 @@ impl Part for List {
 
     fn poll(app: &mut App, clock: f64, tx: &mut Tx) -> bool {
         let said = single::poll::<Self>(app, clock, tx);
+        let resized = Self::follow_folder(app, tx);
         // A filter's results tick in the table's place, and the table waits under them.
         let ticked = tick_active(app, tx);
         fill(app, clock, tx);
         let pruned = super::thumbs::poll(app, clock, tx);
-        ticked | said | pruned | redate(app, clock, tx)
+        ticked | said | resized | pruned | redate(app, clock, tx)
     }
 
     fn keyboard(app: &App) -> Option<Holds> {

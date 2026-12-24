@@ -22,6 +22,7 @@ use crate::{
 
 pub(crate) mod held;
 pub(crate) mod remote;
+pub(crate) mod sizes;
 #[cfg(test)]
 mod tests;
 pub(crate) mod view;

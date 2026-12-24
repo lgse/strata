@@ -31,7 +31,6 @@ mod history;
 mod leftovers;
 mod nav;
 mod refresh;
-mod thumbnail_size;
 
 pub(crate) use nav::{
     column_filter_tab, focus_column_from_listing, focus_from_listing, is_column_control,
@@ -55,7 +54,6 @@ pub(crate) struct PaneHeader {
     return_focus: Option<String>,
     /// Whether the history menu was opened from the keyboard (controls focus ring on return).
     opened_by_keys: bool,
-    thumbnails: thumbnail_size::ThumbnailSize,
     /// One-shot pass-through so a synthetic `Shift+Tab` from `"columns"` leaves before the strip.
     pass_through_tab: bool,
 }
@@ -134,9 +132,6 @@ pub(crate) fn bar(app: &App, spec: PaneHeaderSpec<'_>) -> El {
         .gap(look.frame.inset)
         .items_center()
         .children(actions::pane(app, view));
-    if view == crate::icons::VIEW {
-        actions = actions.child(thumbnail_size::button(app));
-    }
     if view == crate::icons::VIEW || view == crate::list::VIEW {
         actions = actions.children(crate::sort::direction_and_menu(app, view));
     }
@@ -352,7 +347,6 @@ fn build(app: &App, frame: &mut Frame<'_, App>) -> Option<El> {
     .on_intent(chosen)
     .on_dismiss_tx(|app: &mut App, _, tx| closed(app, tx))
     .build(app, &app.look, frame.layer);
-    thumbnail_size::build(app, frame);
     Some(menu)
 }
 
@@ -383,20 +377,18 @@ impl Part for PaneHeader {
             back: [0.0; 4],
             return_focus: None,
             opened_by_keys: false,
-            thumbnails: thumbnail_size::ThumbnailSize::new(),
             pass_through_tab: false,
         }
     }
 
     fn poll(app: &mut App, clock: f64, tx: &mut Tx) -> bool {
-        let followed = thumbnail_size::follow(app, tx);
         let Some(since) = app.pane_header.held else {
-            return followed;
+            return false;
         };
         let left = history::HOLD - (clock - since);
         if left > 1e-6 {
             tx.wake_after(std::time::Duration::from_secs_f64(left));
-            return followed;
+            return false;
         }
         app.pane_header.held = None;
         app.pane_header.swallow = true;
@@ -405,12 +397,6 @@ impl Part for PaneHeader {
     }
 
     fn keyboard(app: &App) -> Option<Holds> {
-        if app.pane_header.menu.is_open() {
-            return Some(Holds::Menu);
-        }
-        app.pane_header
-            .thumbnails
-            .is_open()
-            .then_some(Holds::Popover)
+        app.pane_header.menu.is_open().then_some(Holds::Menu)
     }
 }

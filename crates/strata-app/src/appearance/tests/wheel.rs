@@ -53,20 +53,19 @@ fn wheel_over_header(host: &mut Offscreen, mods: Mods) {
     });
 }
 
-fn step_tile_and_back(host: &mut Offscreen) -> i32 {
-    host.runtime()
-        .update(|app, tx: &mut Tx| crate::icons::size::step(app, 1, tx));
-    idle(host);
-    let up = crate::icons::size::shown(host.app());
-    host.runtime()
-        .update(|app, tx: &mut Tx| crate::icons::size::step(app, -1, tx));
-    idle(host);
-    up
+/// The size of each view's thumbnails: Columns, List and Icons.
+fn thumbnail_sizes(host: &Offscreen) -> [i32; 3] {
+    let app = host.app();
+    [
+        crate::columns::size::shown(app),
+        crate::list::size::shown(app),
+        crate::icons::size::shown(app),
+    ]
 }
 
 #[test]
-fn wheel_zoom_steps_text_across_views_and_tiles_only_in_icons() {
-    let name = "wheel::wheel_zoom_steps_text_across_views_and_tiles_only_in_icons";
+fn wheel_zoom_steps_text_and_the_shown_views_thumbnails() {
+    let name = "wheel::wheel_zoom_steps_text_and_the_shown_views_thumbnails";
     hosted_with(
         MODULE,
         "columns",
@@ -113,21 +112,17 @@ fn wheel_zoom_steps_text_across_views_and_tiles_only_in_icons() {
                 expected += 1;
                 assert_eq!(text_size(&host), TextSize::new(expected), "{mode}: header");
 
-                if idx == 1 {
-                    // List ignores Ctrl+Shift+wheel.
-                    wheel_held(&mut host, NOTCH, with(true, false));
-                    assert_eq!(text_size(&host), TextSize::new(expected), "list Ctrl+Shift");
-                } else if idx == 2 {
-                    // Icons steps tiles on Ctrl+Shift+wheel over grid and header without changing text.
-                    let tiles = crate::icons::size::shown(host.app());
-                    let one_step = step_tile_and_back(&mut host);
-                    assert!(one_step > tiles);
-                    wheel_held(&mut host, NOTCH, with(true, false));
-                    assert_eq!(crate::icons::size::shown(host.app()), one_step);
-                    wheel_over_header(&mut host, with(true, false));
-                    assert!(crate::icons::size::shown(host.app()) > one_step);
-                    assert_eq!(text_size(&host), TextSize::new(expected));
-                }
+                // Ctrl+Shift+wheel sizes the shown view's thumbnails alone, over rows and header.
+                let mut sizes = thumbnail_sizes(&host);
+                wheel_held(&mut host, NOTCH, with(true, false));
+                let over_rows = thumbnail_sizes(&host)[idx];
+                assert!(over_rows > sizes[idx], "{mode}: rows");
+                wheel_over_header(&mut host, with(true, false));
+                let over_header = thumbnail_sizes(&host);
+                assert!(over_header[idx] > over_rows, "{mode}: header");
+                sizes[idx] = over_header[idx];
+                assert_eq!(over_header, sizes, "{mode}: the other views");
+                assert_eq!(text_size(&host), TextSize::new(expected), "{mode}");
             }
         },
     );
@@ -185,7 +180,7 @@ fn chooser_mode_ignores_wheel_zoom_across_views() {
             assert!(host.app().browser().is_chooser_mode());
 
             let initial_text = text_size(&host);
-            let initial_tiles = crate::icons::size::shown(host.app());
+            let initial_sizes = thumbnail_sizes(&host);
             for mods in [ctrl(), with(true, false)] {
                 let mut consumed = false;
                 host.runtime().update(|app, tx: &mut Tx| {
@@ -199,7 +194,7 @@ fn chooser_mode_ignores_wheel_zoom_across_views() {
                 wheel_held(&mut host, NOTCH, mods);
                 wheel_over_node(&mut host, mods, |n| n["key"] == "header-chooser-close");
             }
-            assert_eq!(crate::icons::size::shown(host.app()), initial_tiles);
+            assert_eq!(thumbnail_sizes(&host), initial_sizes);
             assert_eq!(text_size(&host), initial_text);
         },
     );
