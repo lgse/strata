@@ -47,8 +47,8 @@ pub(crate) struct Menu {
     send_to: send_to::OpenSendTo,
     /// The open menu's `New Document` templates.
     templates: templates::OpenTemplates,
-    /// The Templates folder's contents, kept current while the window exists.
-    catalog: Rc<TemplateCatalog>,
+    /// The stored templates, shared with Settings and kept current while the window exists.
+    pub(crate) catalog: Rc<TemplateCatalog>,
     /// Keeps the removable-destination watcher live while the window exists.
     _removable_watch: Option<crate::removable::RemovableWatch>,
     /// What assistive technology hears the menu called: its entry or its folder.

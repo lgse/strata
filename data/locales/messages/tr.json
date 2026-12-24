@@ -1240,5 +1240,8 @@
   "Update to %{version}": "%{version} sürümüne güncelle",
   "Go back to %{version}": "%{version} sürümüne dön",
   "Go back to the previous version of %{name}": "“%{name}” için önceki sürüme dön",
-  "The update asks for new permissions: %{items}. The plugin stays off until you turn it on again.": "Güncelleme yeni izinler istiyor: %{items}. Siz yeniden açana kadar eklenti kapalı kalır."
+  "The update asks for new permissions: %{items}. The plugin stays off until you turn it on again.": "Güncelleme yeni izinler istiyor: %{items}. Siz yeniden açana kadar eklenti kapalı kalır.",
+  "Remove template %{name}": "%{name} şablonunu kaldır",
+  "Could not add the template: %{error}": "Şablon eklenemedi: %{error}",
+  "Could not remove the template: %{error}": "Şablon kaldırılamadı: %{error}"
 }

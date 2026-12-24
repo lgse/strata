@@ -1938,5 +1938,14 @@
   "Search integrations": "搜尋整合",
   "No matching integrations": "沒有符合的整合",
   "No integrations installed": "尚未安裝整合",
-  "Missing requirements": "缺少相依項目"
+  "Missing requirements": "缺少相依項目",
+  "TEMPLATES": "範本",
+  "Document templates": "文件範本",
+  "Files added here appear under New Document in the right-click menu. Strata keeps its own copy, so later changes to the original file do not change the template.": "在此新增的檔案會出現在右鍵選單的「新增文件」下。Strata 會保留自己的副本，因此之後修改原始檔案不會變更範本。",
+  "Template file": "範本檔案",
+  "Path to a file, e.g. ~/Documents/Report.docx": "檔案路徑，例如 ~/Documents/Report.docx",
+  "No templates added.": "尚未新增範本。",
+  "Remove template": "移除範本",
+  "This path is not a file.": "此路徑不是檔案。",
+  "settings_keywords.templates": "範本 新增文件 檔案 建立 副本 右鍵 內容選單"
 }

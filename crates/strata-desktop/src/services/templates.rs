@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: MIT
 
-//! The user's document templates (`~/Templates`), for the "New Document" menu.
+//! Document templates added in Settings, stored as copies for the "New Document" menu.
 
 use std::{
     cell::{Cell, OnceCell, RefCell},
     cmp::Ordering,
-    fs,
+    fs, io,
     path::{Path, PathBuf},
     rc::{Rc, Weak},
+    sync::atomic::{AtomicU64, Ordering as AtomicOrdering},
     time::Duration,
 };
 
@@ -17,201 +18,196 @@ use strata_fs::app::compare_display_names;
 #[cfg(test)]
 mod tests;
 
-/// Folders nested deeper than this below the templates folder are not scanned.
-const MAX_DEPTH: usize = 5;
-/// The scan stops after this many template files so a huge folder cannot flood the menu.
-const MAX_TEMPLATES: usize = 100;
 /// Monitor events closer together than this cause one rescan.
 const RESCAN_DELAY: Duration = Duration::from_millis(200);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum TemplateNode {
-    /// A template file; `label` is its file name without the extension.
-    File { path: PathBuf, label: String },
-    /// A subfolder holding at least one template, shown as a nested submenu.
-    Folder {
-        label: String,
-        children: Vec<TemplateNode>,
-    },
+pub struct Template {
+    /// The stored copy.
+    pub path: PathBuf,
+    /// Its file name without the extension.
+    pub label: String,
 }
 
-/// The XDG Templates folder, or None when it is unset, not a directory, or is `$HOME`
-/// itself (Nautilus refuses a home-directory templates folder so the whole home folder
-/// never becomes a menu).
-pub fn templates_dir() -> Option<PathBuf> {
-    templates_dir_in(
-        glib::user_special_dir(glib::UserDirectory::Templates),
-        &glib::home_dir(),
-    )
+/// Why a file could not become a template.
+#[derive(Debug)]
+pub enum AddError {
+    /// The path is missing, or is not a regular file.
+    NotAFile,
+    /// Reading the file or writing its copy failed.
+    Io(io::Error),
 }
 
-/// Testable core of [`templates_dir`].
-pub fn templates_dir_in(special: Option<PathBuf>, home: &Path) -> Option<PathBuf> {
-    let dir = special?;
-    if !dir.is_dir() || same_dir(&dir, home) {
-        return None;
-    }
-    Some(dir)
+/// Where Strata keeps its copies of the templates (`~/.local/share/strata/templates`).
+pub fn templates_dir() -> PathBuf {
+    glib::user_data_dir().join("strata/templates")
 }
 
-fn same_dir(left: &Path, right: &Path) -> bool {
-    match (fs::canonicalize(left), fs::canonicalize(right)) {
-        (Ok(left), Ok(right)) => left == right,
-        _ => left == right,
-    }
-}
-
-/// Scans `dir` synchronously and returns the tree to show (empty when nothing qualifies).
-pub fn discover(dir: &Path) -> Vec<TemplateNode> {
-    scan(dir).templates
-}
-
-struct Scan {
-    templates: Vec<TemplateNode>,
-    /// Every folder that was listed, so it can be watched for new templates.
-    folders: Vec<PathBuf>,
-}
-
-fn scan(dir: &Path) -> Scan {
-    let mut walk = Walk {
-        remaining: MAX_TEMPLATES,
-        folders: Vec::new(),
+/// Lists the templates stored in `dir`, sorted by label (empty when there are none).
+pub fn discover(dir: &Path) -> Vec<Template> {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return Vec::new();
     };
-    let templates = walk.list(dir, 0);
-    Scan {
-        templates,
-        folders: walk.folders,
-    }
+    let mut templates: Vec<_> = entries
+        .filter_map(Result::ok)
+        .filter_map(|entry| template(entry.path()))
+        .collect();
+    templates.sort_by(|left, right| compare_labels(&left.label, &right.label));
+    templates
 }
 
-struct Walk {
-    remaining: usize,
-    folders: Vec<PathBuf>,
-}
-
-enum Candidate {
-    File(PathBuf),
-    Folder(PathBuf),
-}
-
-impl Walk {
-    fn list(&mut self, dir: &Path, depth: usize) -> Vec<TemplateNode> {
-        let Ok(entries) = fs::read_dir(dir) else {
-            return Vec::new();
-        };
-        self.folders.push(dir.to_path_buf());
-        let mut candidates: Vec<(String, Candidate)> = entries
-            .filter_map(Result::ok)
-            .filter_map(|entry| candidate(entry.path(), depth))
-            .collect();
-        candidates.sort_by(|(left, _), (right, _)| compare_labels(left, right));
-        let mut nodes = Vec::new();
-        for (label, candidate) in candidates {
-            if self.remaining == 0 {
-                break;
-            }
-            match candidate {
-                Candidate::File(path) => {
-                    self.remaining -= 1;
-                    nodes.push(TemplateNode::File { path, label });
-                }
-                Candidate::Folder(path) => {
-                    let children = self.list(&path, depth + 1);
-                    if !children.is_empty() {
-                        nodes.push(TemplateNode::Folder { label, children });
-                    }
-                }
-            }
-        }
-        nodes
-    }
-}
-
-/// Classifies one directory entry, following symlinks, with the label it would show.
-fn candidate(path: PathBuf, depth: usize) -> Option<(String, Candidate)> {
-    let name = path.file_name()?.to_string_lossy().into_owned();
-    if name.starts_with('.') || name.ends_with('~') {
+fn template(path: PathBuf) -> Option<Template> {
+    let name = path.file_name()?.to_string_lossy();
+    // Partial copies are written under a hidden name, then renamed into place.
+    if name.starts_with('.') || !fs::metadata(&path).ok()?.is_file() {
         return None;
     }
-    let metadata = fs::metadata(&path).ok()?;
-    if metadata.is_file() {
-        let label = path.file_stem()?.to_string_lossy().into_owned();
-        Some((label, Candidate::File(path)))
-    } else if metadata.is_dir() && depth < MAX_DEPTH {
-        Some((name, Candidate::Folder(path)))
-    } else {
-        None
-    }
+    let label = path.file_stem()?.to_string_lossy().into_owned();
+    Some(Template { path, label })
 }
 
 fn compare_labels(left: &str, right: &str) -> Ordering {
     compare_display_names(left, right).then_with(|| left.cmp(right))
 }
 
-/// Keeps the discovered templates current while the app runs.
+/// Copies `source` into `dir` under its own file name, numbered `name (n).ext` when that
+/// name is taken, and returns the copy's path. Blocking: call it off the main thread.
+pub fn add_template(dir: &Path, source: &Path) -> Result<PathBuf, AddError> {
+    let name = source.file_name().ok_or(AddError::NotAFile)?;
+    if !fs::metadata(source).is_ok_and(|metadata| metadata.is_file()) {
+        return Err(AddError::NotAFile);
+    }
+    fs::create_dir_all(dir).map_err(AddError::Io)?;
+    static STAGED: AtomicU64 = AtomicU64::new(0);
+    let serial = STAGED.fetch_add(1, AtomicOrdering::Relaxed);
+    let staged = dir.join(format!(".adding-{}-{serial}", std::process::id()));
+    let copied = fs::copy(source, &staged)
+        .map_err(AddError::Io)
+        .and_then(|_| place(dir, Path::new(name), &staged));
+    if copied.is_err() {
+        let _ = fs::remove_file(&staged);
+    }
+    copied
+}
+
+/// Moves the staged copy to the first free name, never replacing a stored template.
+fn place(dir: &Path, name: &Path, staged: &Path) -> Result<PathBuf, AddError> {
+    for number in 0u32.. {
+        let target = dir.join(numbered(name, number));
+        match fs::hard_link(staged, &target) {
+            Ok(()) => {
+                fs::remove_file(staged).map_err(AddError::Io)?;
+                return Ok(target);
+            }
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(AddError::Io(error)),
+        }
+    }
+    unreachable!("a free template name exists below u32::MAX")
+}
+
+fn numbered(name: &Path, number: u32) -> PathBuf {
+    if number == 0 {
+        return name.to_path_buf();
+    }
+    let stem = name
+        .file_stem()
+        .unwrap_or(name.as_os_str())
+        .to_string_lossy();
+    match name.extension() {
+        Some(extension) => format!("{stem} ({number}).{}", extension.to_string_lossy()),
+        None => format!("{stem} ({number})"),
+    }
+    .into()
+}
+
+/// Deletes a stored template; refuses anything outside `dir`.
+pub fn remove_template(dir: &Path, template: &Path) -> io::Result<()> {
+    if template.parent() != Some(dir) {
+        return Err(io::Error::from(io::ErrorKind::InvalidInput));
+    }
+    fs::remove_file(template)
+}
+
+/// Keeps the stored templates current while the app runs, in every window.
 pub struct TemplateCatalog {
     dir: Option<PathBuf>,
-    templates: RefCell<Rc<[TemplateNode]>>,
-    monitors: RefCell<Vec<gio::FileMonitor>>,
+    templates: RefCell<Rc<[Template]>>,
+    monitor: RefCell<Option<gio::FileMonitor>>,
     pending: RefCell<Option<glib::SourceId>>,
     /// Bumped whenever a rescan starts; a finished scan with an older number is stale.
     generation: Cell<u64>,
+    listeners: RefCell<Vec<Listener>>,
 }
 
+type Listener = Box<dyn Fn() -> glib::ControlFlow>;
+
 impl TemplateCatalog {
-    /// Scans `dir` once synchronously, then watches it (and its discovered subfolders)
-    /// with GIO directory monitors and rescans after changes.
+    /// Lists `dir` once synchronously, then watches it with a GIO monitor (even before it
+    /// exists) and rescans after changes.
     pub fn new(dir: Option<PathBuf>) -> Rc<Self> {
-        let initial = dir.as_deref().map(scan);
+        let initial = dir.as_deref().map(discover).unwrap_or_default();
         let catalog = Rc::new(Self {
             dir,
-            templates: RefCell::new(Rc::from(Vec::new())),
-            monitors: RefCell::new(Vec::new()),
+            templates: RefCell::new(Rc::from(initial)),
+            monitor: RefCell::new(None),
             pending: RefCell::new(None),
             generation: Cell::new(0),
+            listeners: RefCell::new(Vec::new()),
         });
-        if let Some(initial) = initial {
-            catalog.apply(initial);
-        }
+        catalog.watch();
         catalog
     }
 
     /// The latest scan.
-    pub fn templates(&self) -> Rc<[TemplateNode]> {
+    pub fn templates(&self) -> Rc<[Template]> {
         self.templates.borrow().clone()
     }
 
-    fn apply(self: &Rc<Self>, scan: Scan) {
-        *self.templates.borrow_mut() = Rc::from(scan.templates);
-        self.watch(scan.folders);
+    /// The folder the templates are stored in, when there is one.
+    pub fn dir(&self) -> Option<&Path> {
+        self.dir.as_deref()
     }
 
-    /// Replaces the monitors with ones on the templates folder and `folders`. The
-    /// templates folder is always watched, even before it exists, so creating it is seen.
-    fn watch(self: &Rc<Self>, folders: Vec<PathBuf>) {
-        let Some(root) = self.dir.as_deref() else {
+    /// Calls `listener` on the main thread after each rescan that changes the list, until it
+    /// returns [`glib::ControlFlow::Break`].
+    pub fn connect_changed(&self, listener: impl Fn() -> glib::ControlFlow + 'static) {
+        self.listeners.borrow_mut().push(Box::new(listener));
+    }
+
+    /// Rescans now, for a change this process just made, without waiting for the monitor.
+    pub fn refresh(self: &Rc<Self>) {
+        self.rescan();
+    }
+
+    fn notify(&self) {
+        let listeners = self.listeners.take();
+        let mut kept: Vec<_> = listeners
+            .into_iter()
+            .filter(|listener| listener().is_continue())
+            .collect();
+        let mut current = self.listeners.borrow_mut();
+        kept.append(&mut current);
+        *current = kept;
+    }
+
+    fn watch(self: &Rc<Self>) {
+        let Some(dir) = self.dir.as_deref() else {
             return;
         };
-        let mut paths = vec![root.to_path_buf()];
-        paths.extend(folders.into_iter().filter(|folder| folder != root));
-        let monitors: Vec<_> = paths.iter().filter_map(|path| self.monitor(path)).collect();
-        for old in self.monitors.replace(monitors) {
-            old.cancel();
-        }
-    }
-
-    fn monitor(self: &Rc<Self>, path: &Path) -> Option<gio::FileMonitor> {
-        let monitor = gio::File::for_path(path)
+        let monitor = gio::File::for_path(dir)
             .monitor_directory(gio::FileMonitorFlags::WATCH_MOVES, gio::Cancellable::NONE)
-            .inspect_err(|error| tracing::debug!(?path, %error, "cannot watch templates"))
-            .ok()?;
-        let catalog = Rc::downgrade(self);
-        monitor.connect_changed(move |_, _, _, _| {
-            if let Some(catalog) = catalog.upgrade() {
-                catalog.schedule_rescan();
-            }
-        });
-        Some(monitor)
+            .inspect_err(|error| tracing::debug!(?dir, %error, "cannot watch templates"))
+            .ok();
+        if let Some(monitor) = &monitor {
+            let catalog = Rc::downgrade(self);
+            monitor.connect_changed(move |_, _, _, _| {
+                if let Some(catalog) = catalog.upgrade() {
+                    catalog.schedule_rescan();
+                }
+            });
+        }
+        *self.monitor.borrow_mut() = monitor;
     }
 
     fn schedule_rescan(self: &Rc<Self>) {
@@ -236,7 +232,7 @@ impl TemplateCatalog {
         self.generation.set(generation);
         let catalog = Rc::downgrade(self);
         glib::MainContext::default().spawn_local(async move {
-            let Ok(result) = gio::spawn_blocking(move || scan(&dir)).await else {
+            let Ok(result) = gio::spawn_blocking(move || discover(&dir)).await else {
                 return;
             };
             finish_rescan(&catalog, generation, result);
@@ -244,12 +240,15 @@ impl TemplateCatalog {
     }
 }
 
-fn finish_rescan(catalog: &Weak<TemplateCatalog>, generation: u64, result: Scan) {
-    if let Some(catalog) = catalog.upgrade()
-        && catalog.generation.get() == generation
-    {
-        catalog.apply(result);
+fn finish_rescan(catalog: &Weak<TemplateCatalog>, generation: u64, result: Vec<Template>) {
+    let Some(catalog) = catalog.upgrade() else {
+        return;
+    };
+    if catalog.generation.get() != generation || **catalog.templates.borrow() == *result {
+        return;
     }
+    *catalog.templates.borrow_mut() = Rc::from(result);
+    catalog.notify();
 }
 
 impl Drop for TemplateCatalog {
@@ -257,7 +256,7 @@ impl Drop for TemplateCatalog {
         if let Some(source) = self.pending.get_mut().take() {
             source.remove();
         }
-        for monitor in self.monitors.get_mut().drain(..) {
+        if let Some(monitor) = self.monitor.get_mut().take() {
             monitor.cancel();
         }
     }
@@ -271,7 +270,7 @@ thread_local! {
 /// the GLib main thread).
 pub fn shared() -> Rc<TemplateCatalog> {
     SHARED.with(|cell| {
-        cell.get_or_init(|| TemplateCatalog::new(templates_dir()))
+        cell.get_or_init(|| TemplateCatalog::new(Some(templates_dir())))
             .clone()
     })
 }

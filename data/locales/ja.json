@@ -1938,5 +1938,14 @@
   "Search integrations": "連携を検索",
   "No matching integrations": "一致する連携はありません",
   "No integrations installed": "連携がインストールされていません",
-  "Missing requirements": "必要条件が不足"
+  "Missing requirements": "必要条件が不足",
+  "TEMPLATES": "テンプレート",
+  "Document templates": "ドキュメントテンプレート",
+  "Files added here appear under New Document in the right-click menu. Strata keeps its own copy, so later changes to the original file do not change the template.": "ここで追加したファイルは、右クリックメニューの「新しいドキュメント」に表示されます。Strata は独自のコピーを保持するため、元のファイルを後で変更してもテンプレートは変わりません。",
+  "Template file": "テンプレートファイル",
+  "Path to a file, e.g. ~/Documents/Report.docx": "ファイルのパス（例: ~/Documents/Report.docx）",
+  "No templates added.": "テンプレートは追加されていません。",
+  "Remove template": "テンプレートを削除",
+  "This path is not a file.": "このパスはファイルではありません。",
+  "settings_keywords.templates": "テンプレート 新しいドキュメント ファイル 作成 コピー 右クリック コンテキストメニュー"
 }

@@ -7,7 +7,7 @@ use strata_components::{
     contract::{EntryId, Rect},
 };
 use strata_core::model::Location;
-use strata_desktop::services::templates::TemplateCatalog;
+use strata_desktop::services::templates::{TemplateCatalog, add_template};
 
 use super::{Request, id_of, items};
 use crate::{
@@ -55,14 +55,12 @@ fn child<'a>(item: &'a Item, label: &str) -> &'a Item {
         .unwrap_or_else(|| panic!("no {label:?} in {:?}", labels(item)))
 }
 
-/// Chooses `path` (labels below New Document) the way a click on the open menu does.
-fn choose(h: &mut Offscreen, path: &[&str]) {
+/// Chooses the template labelled `label` the way a click on the open menu does.
+fn choose(h: &mut Offscreen, label: &str) {
     let model = h.app().menu.state.model().expect("an open menu").clone();
-    let mut item = new_document(&model).expect("New Document");
-    for label in path {
-        item = child(item, label);
-    }
-    let action = item.action.clone();
+    let action = child(new_document(&model).expect("New Document"), label)
+        .action
+        .clone();
     h.runtime().update(move |app, tx| {
         let target = app.menu.state.close().expect("an open menu");
         super::super::chosen(app, MenuIntent::Activate { target, action }, tx);
@@ -91,13 +89,19 @@ fn new_document_lists_templates_and_creates_named_copies() {
         "menus::tests::templates",
         "new_document_lists_templates_and_creates_named_copies",
         |mut host| {
-            let (folder, templates) = (fixture(), tempfile::tempdir().unwrap());
-            let root = folder.path();
-            fs::write(templates.path().join("Report.docx"), b"styled report").unwrap();
-            fs::create_dir(templates.path().join("Letters")).unwrap();
-            fs::write(templates.path().join("Letters/Formal.odt"), b"dear sir").unwrap();
-            fs::write(templates.path().join(".hidden.txt"), b"").unwrap();
-            fs::write(templates.path().join("Report.docx~"), b"").unwrap();
+            let (folder, store, sources) = (
+                fixture(),
+                tempfile::tempdir().unwrap(),
+                tempfile::tempdir().unwrap(),
+            );
+            let (root, store) = (folder.path(), store.path());
+            for (name, bytes) in [
+                ("Report.docx", &b"styled report"[..]),
+                ("Formal.odt", b"dear sir"),
+            ] {
+                fs::write(sources.path().join(name), bytes).unwrap();
+            }
+            add_template(store, &sources.path().join("Report.docx")).unwrap();
 
             host.app().open(Location::local(root));
             assert!(host.run_until(PATIENCE, |h| {
@@ -113,8 +117,8 @@ fn new_document_lists_templates_and_creates_named_copies() {
                 app.menu.state.close();
             });
 
-            // The background and item menus both list the tree right after New File.
-            use_templates(&mut host, Some(templates.path()));
+            // The background and item menus both list the store right after New File.
+            use_templates(&mut host, Some(store));
             let todo = id_of(&host, root, "todo.txt");
             for entry in [None, Some(todo)] {
                 open_menu(&mut host, entry);
@@ -123,26 +127,36 @@ fn new_document_lists_templates_and_creates_named_copies() {
                 let after = shown.iter().position(|a| *a == "new-file").unwrap() + 1;
                 assert_eq!(shown[after], "new-document", "{shown:?}");
                 let menu = new_document(model).unwrap();
-                assert_eq!(labels(menu), ["Letters", "Report"]);
-                assert_eq!(labels(child(menu, "Letters")), ["Formal"]);
+                assert_eq!(labels(menu), ["Report"]);
                 host.runtime().update(|app, _| {
                     app.menu.state.close();
                 });
             }
 
+            // A template added while the window is open is listed the next time the menu opens.
+            add_template(store, &sources.path().join("Formal.odt")).unwrap();
+            let catalog = host.app().menu.catalog.clone();
+            assert!(host.run_until(PATIENCE, |_| catalog.templates().len() == 2));
+            open_menu(&mut host, None);
+            let menu = new_document(host.app().menu.state.model().unwrap()).unwrap();
+            assert_eq!(labels(menu), ["Formal", "Report"]);
+            host.runtime().update(|app, _| {
+                app.menu.state.close();
+            });
+
             // Choosing a template copies it under its own name, then numbers the next copy.
-            for (path, name, bytes) in [
-                (&["Report"][..], "Report.docx", &b"styled report"[..]),
-                (&["Report"][..], "Report (1).docx", &b"styled report"[..]),
-                (&["Letters", "Formal"][..], "Formal.odt", &b"dear sir"[..]),
+            for (label, name, bytes) in [
+                ("Report", "Report.docx", &b"styled report"[..]),
+                ("Report", "Report (1).docx", &b"styled report"[..]),
+                ("Formal", "Formal.odt", &b"dear sir"[..]),
             ] {
                 open_menu(&mut host, None);
-                choose(&mut host, path);
+                choose(&mut host, label);
                 renaming(&mut host, name);
                 assert_eq!(fs::read(root.join(name)).unwrap(), bytes);
             }
             assert_eq!(
-                fs::read(templates.path().join("Report.docx")).unwrap(),
+                fs::read(store.join("Report.docx")).unwrap(),
                 b"styled report"
             );
         },

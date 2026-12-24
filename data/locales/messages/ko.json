@@ -1240,5 +1240,8 @@
   "Update to %{version}": "%{version} 버전으로 업데이트",
   "Go back to %{version}": "%{version} 버전으로 되돌리기",
   "Go back to the previous version of %{name}": "“%{name}” 항목을 이전 버전으로 되돌리기",
-  "The update asks for new permissions: %{items}. The plugin stays off until you turn it on again.": "업데이트가 새 권한을 요청합니다: %{items}. 다시 켤 때까지 플러그인은 꺼져 있습니다."
+  "The update asks for new permissions: %{items}. The plugin stays off until you turn it on again.": "업데이트가 새 권한을 요청합니다: %{items}. 다시 켤 때까지 플러그인은 꺼져 있습니다.",
+  "Remove template %{name}": "템플릿 %{name} 제거",
+  "Could not add the template: %{error}": "템플릿을 추가할 수 없습니다: %{error}",
+  "Could not remove the template: %{error}": "템플릿을 제거할 수 없습니다: %{error}"
 }

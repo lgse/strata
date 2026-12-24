@@ -1938,5 +1938,14 @@
   "Search integrations": "Pesquisar integrações",
   "No matching integrations": "Nenhuma integração correspondente",
   "No integrations installed": "Nenhuma integração instalada",
-  "Missing requirements": "Requisitos ausentes"
+  "Missing requirements": "Requisitos ausentes",
+  "TEMPLATES": "MODELOS",
+  "Document templates": "Modelos de documento",
+  "Files added here appear under New Document in the right-click menu. Strata keeps its own copy, so later changes to the original file do not change the template.": "Os arquivos adicionados aqui aparecem em Novo documento no menu do clique direito. O Strata guarda a própria cópia, então alterações posteriores no arquivo original não mudam o modelo.",
+  "Template file": "Arquivo de modelo",
+  "Path to a file, e.g. ~/Documents/Report.docx": "Caminho para um arquivo, p. ex. ~/Documentos/Relatório.docx",
+  "No templates added.": "Nenhum modelo adicionado.",
+  "Remove template": "Remover modelo",
+  "This path is not a file.": "Este caminho não é um arquivo.",
+  "settings_keywords.templates": "modelos novo documento arquivo criar cópia clique direito menu de contexto"
 }

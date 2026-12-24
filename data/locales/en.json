@@ -1938,5 +1938,14 @@
   "Search integrations": "Search integrations",
   "No matching integrations": "No matching integrations",
   "No integrations installed": "No integrations installed",
-  "Missing requirements": "Missing requirements"
+  "Missing requirements": "Missing requirements",
+  "TEMPLATES": "TEMPLATES",
+  "Document templates": "Document templates",
+  "Files added here appear under New Document in the right-click menu. Strata keeps its own copy, so later changes to the original file do not change the template.": "Files added here appear under New Document in the right-click menu. Strata keeps its own copy, so later changes to the original file do not change the template.",
+  "Template file": "Template file",
+  "Path to a file, e.g. ~/Documents/Report.docx": "Path to a file, e.g. ~/Documents/Report.docx",
+  "No templates added.": "No templates added.",
+  "Remove template": "Remove template",
+  "This path is not a file.": "This path is not a file.",
+  "settings_keywords.templates": "templates new document file create copy right click context menu"
 }

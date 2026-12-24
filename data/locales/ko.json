@@ -1938,5 +1938,14 @@
   "Search integrations": "통합 검색",
   "No matching integrations": "일치하는 통합 없음",
   "No integrations installed": "설치된 통합 없음",
-  "Missing requirements": "요구 사항 누락"
+  "Missing requirements": "요구 사항 누락",
+  "TEMPLATES": "템플릿",
+  "Document templates": "문서 템플릿",
+  "Files added here appear under New Document in the right-click menu. Strata keeps its own copy, so later changes to the original file do not change the template.": "여기에 추가한 파일은 오른쪽 클릭 메뉴의 새 문서 아래에 표시됩니다. Strata는 자체 사본을 보관하므로 나중에 원본 파일을 변경해도 템플릿은 바뀌지 않습니다.",
+  "Template file": "템플릿 파일",
+  "Path to a file, e.g. ~/Documents/Report.docx": "파일 경로(예: ~/Documents/Report.docx)",
+  "No templates added.": "추가된 템플릿이 없습니다.",
+  "Remove template": "템플릿 제거",
+  "This path is not a file.": "이 경로는 파일이 아닙니다.",
+  "settings_keywords.templates": "템플릿 새 문서 파일 만들기 복사본 오른쪽 클릭 컨텍스트 메뉴"
 }

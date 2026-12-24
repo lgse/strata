@@ -168,17 +168,18 @@ pane's directory, including when a folder or multiple items are selected. The
 selected items stay in place. These actions are hidden in Trash, Recent, and
 recursive search results.
 
-**New Document**, beside **New File** in both menus, lists the files in your
-Templates folder (`xdg-user-dir TEMPLATES`, usually `~/Templates`), as GNOME
-Files does. Each entry is the template's name without its extension, and
-subfolders become nested submenus; hidden files and backups ending in `~` are
-left out. Choosing a template copies it into the pane's directory under the
-template's own name, numbered like the defaults above when that name is taken
-(`Report (1).docx`), and starts an inline rename with only the name before the
-extension selected. The copy is an ordinary file, so it is never turned into a
-folder. **Undo** moves it to Trash. The menu follows changes to the Templates
-folder, and is hidden when that folder is empty, missing, or set to your home
-folder.
+**New Document**, beside **New File** in both menus, lists your document
+templates. Add one in **Settings → General → Templates** by entering the path
+of a file: Strata stores its own copy in `~/.local/share/strata/templates`, so
+later edits to the original do not change the template, and removing it there
+deletes only that copy. A template is named after its file; adding a second
+file with a name already in use stores it as `Report (1).docx`. The menu shows
+each template's name without its extension. Choosing one copies it into the
+pane's directory under the template's file name, numbered like the defaults
+above when that name is taken, and starts an inline rename with only the name
+before the extension selected. The copy is an ordinary file, so it is never
+turned into a folder. **Undo** moves it to Trash. Every window follows changes
+to the templates at once, and **New Document** is hidden while there are none.
 
 Item menu → **New Folder with Selection** (or **Ctrl+Alt+N**) creates `new folder`
 in the same directory, moves the selected items into it, and names it in place.

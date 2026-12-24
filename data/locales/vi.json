@@ -1938,5 +1938,14 @@
   "Search integrations": "Tìm tích hợp",
   "No matching integrations": "Không có tích hợp phù hợp",
   "No integrations installed": "Chưa cài đặt tích hợp nào",
-  "Missing requirements": "Thiếu yêu cầu"
+  "Missing requirements": "Thiếu yêu cầu",
+  "TEMPLATES": "MẪU",
+  "Document templates": "Mẫu tài liệu",
+  "Files added here appear under New Document in the right-click menu. Strata keeps its own copy, so later changes to the original file do not change the template.": "Các tệp thêm vào đây sẽ xuất hiện trong mục Tài liệu mới của menu chuột phải. Strata giữ bản sao riêng, nên các thay đổi sau này trên tệp gốc không làm thay đổi mẫu.",
+  "Template file": "Tệp mẫu",
+  "Path to a file, e.g. ~/Documents/Report.docx": "Đường dẫn đến tệp, ví dụ: ~/Documents/BaoCao.docx",
+  "No templates added.": "Chưa thêm mẫu nào.",
+  "Remove template": "Xóa mẫu",
+  "This path is not a file.": "Đường dẫn này không phải là tệp.",
+  "settings_keywords.templates": "mẫu tài liệu mới tệp tạo bản sao chuột phải menu ngữ cảnh"
 }
