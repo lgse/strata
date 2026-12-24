@@ -1240,5 +1240,15 @@
   "Update to %{version}": "Uppdatera till %{version}",
   "Go back to %{version}": "Gå tillbaka till %{version}",
   "Go back to the previous version of %{name}": "Gå tillbaka till föregående version av ”%{name}”",
-  "The update asks for new permissions: %{items}. The plugin stays off until you turn it on again.": "Uppdateringen begär nya behörigheter: %{items}. Tillägget är avstängt tills du slår på det igen."
+  "The update asks for new permissions: %{items}. The plugin stays off until you turn it on again.": "Uppdateringen begär nya behörigheter: %{items}. Tillägget är avstängt tills du slår på det igen.",
+  "Verify server certificate": "Verifiera servercertifikat",
+  "The server’s certificate couldn’t be verified. Someone may be impersonating it.": "Serverns certifikat kunde inte verifieras. Någon kanske utger sig för att vara servern.",
+  "Only continue if the server administrator confirmed this certificate. Strata never accepts it for you.": "Fortsätt bara om serveradministratören har bekräftat certifikatet. Strata godkänner det aldrig åt dig.",
+  "Connect without encryption?": "Ansluta utan kryptering?",
+  "This connection sends your password and files unencrypted.": "Den här anslutningen skickar ditt lösenord och dina filer okrypterade.",
+  "Anyone on the network could read or change them. Use ftps:// or davs:// instead if the server supports it.": "Vem som helst i nätverket kan läsa eller ändra dem. Använd ftps:// eller davs:// i stället om servern stöder det.",
+  "Connect Anyway": "Anslut ändå",
+  "The server’s certificate couldn’t be verified. Ask the server administrator for a valid certificate before trying again.": "Serverns certifikat kunde inte verifieras. Be serveradministratören om ett giltigt certifikat innan du försöker igen.",
+  "The server requires a client certificate, which Strata can’t provide.": "Servern kräver ett klientcertifikat, som Strata inte kan tillhandahålla.",
+  "A secure connection couldn’t be established. Check that the server supports FTPS or HTTPS for WebDAV.": "Det gick inte att upprätta en säker anslutning. Kontrollera att servern stöder FTPS, eller HTTPS för WebDAV."
 }

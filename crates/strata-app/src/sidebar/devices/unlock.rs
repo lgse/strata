@@ -370,7 +370,6 @@ fn spawn_device_mount(
         window_later.clone(),
         OperationOptions {
             encrypted,
-            host_key: false,
             supplied: credentials,
             on_prompt_open: Some(Rc::new(move || {
                 dismiss_unlock_progress(&dismiss_later, &dismiss_keys);
@@ -380,7 +379,7 @@ fn spawn_device_mount(
                     present_unlock_progress(&resume_later, &resume_keys, &resume_name);
                 }
             })),
-            on_unmount_progress: None,
+            ..OperationOptions::default()
         },
     );
     let activity = shell::begin_activity_later(window_later.clone(), tr("Connecting…"));

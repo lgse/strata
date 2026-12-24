@@ -21,6 +21,7 @@ mod path_match;
 mod remote_download;
 mod search;
 mod transfer_action;
+mod transport_security;
 
 pub use strata_core::file_activity;
 pub use strata_preview::services::*;
@@ -93,3 +94,4 @@ pub use transfer_action::{
     CrossVolumeDropStrategy, DropActionInput, DropCommit, DropOverride, TransferKind,
     VolumeIdentity, VolumeRelation, drop_commit, transferable_drop_sources, volume_relation,
 };
+pub use transport_security::{PlaintextEndpoint, plaintext_endpoint_to_confirm};

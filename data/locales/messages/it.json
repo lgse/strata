@@ -1240,5 +1240,15 @@
   "Update to %{version}": "Aggiorna a %{version}",
   "Go back to %{version}": "Torna a %{version}",
   "Go back to the previous version of %{name}": "Torna alla versione precedente di “%{name}”",
-  "The update asks for new permissions: %{items}. The plugin stays off until you turn it on again.": "L’aggiornamento chiede nuove autorizzazioni: %{items}. Il plugin resta disattivato finché non lo riattivi."
+  "The update asks for new permissions: %{items}. The plugin stays off until you turn it on again.": "L’aggiornamento chiede nuove autorizzazioni: %{items}. Il plugin resta disattivato finché non lo riattivi.",
+  "Verify server certificate": "Verifica il certificato del server",
+  "The server’s certificate couldn’t be verified. Someone may be impersonating it.": "Non è stato possibile verificare il certificato del server. Qualcuno potrebbe spacciarsi per il server.",
+  "Only continue if the server administrator confirmed this certificate. Strata never accepts it for you.": "Continua solo se l’amministratore del server ha confermato questo certificato. Strata non lo accetta mai al posto tuo.",
+  "Connect without encryption?": "Connettersi senza crittografia?",
+  "This connection sends your password and files unencrypted.": "Questa connessione invia password e file senza crittografia.",
+  "Anyone on the network could read or change them. Use ftps:// or davs:// instead if the server supports it.": "Chiunque sulla rete potrebbe leggerli o modificarli. Usa ftps:// o davs:// se il server li supporta.",
+  "Connect Anyway": "Connetti comunque",
+  "The server’s certificate couldn’t be verified. Ask the server administrator for a valid certificate before trying again.": "Non è stato possibile verificare il certificato del server. Chiedi all’amministratore del server un certificato valido prima di riprovare.",
+  "The server requires a client certificate, which Strata can’t provide.": "Il server richiede un certificato client, che Strata non può fornire.",
+  "A secure connection couldn’t be established. Check that the server supports FTPS or HTTPS for WebDAV.": "Impossibile stabilire una connessione sicura. Controlla che il server supporti FTPS, o HTTPS per WebDAV."
 }

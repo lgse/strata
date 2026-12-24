@@ -81,7 +81,7 @@ pub fn mount_error_is_authentication_failure(location: &Location, error: &glib::
     if location.uri_value().is_none() || location.is_administrator() {
         return false;
     }
-    if mount_error_is_host_key_rejection(error) {
+    if mount_error_is_host_key_rejection(error) || TlsFailure::of(error).is_some() {
         return false;
     }
     error.matches(gio::IOErrorEnum::PermissionDenied)
@@ -122,6 +122,9 @@ pub fn mount_failure_message(location: &Location, error: &glib::Error) -> Option
             "The remote computer’s host key could not be verified. Confirm its fingerprint with the server administrator before trying again.",
         ));
     }
+    if let Some(failure) = TlsFailure::of(error) {
+        return Some(tr(failure.guidance()));
+    }
     if let Some(message) = transport_failure_message(error) {
         return Some(message);
     }
@@ -130,6 +133,54 @@ pub fn mount_failure_message(location: &Location, error: &glib::Error) -> Option
     } else {
         gio_backend_error_message(error)
     })
+}
+
+/// A TLS failure on `ftps://` or `davs://`. The backends never skip validation on their own,
+/// so each one is reported rather than retried without it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum TlsFailure {
+    UntrustedCertificate,
+    ClientCertificate,
+    Handshake,
+}
+
+impl TlsFailure {
+    fn of(error: &glib::Error) -> Option<Self> {
+        use gio::TlsError;
+        if let Some(code) = error.kind::<TlsError>() {
+            return Some(match code {
+                TlsError::BadCertificate => Self::UntrustedCertificate,
+                TlsError::CertificateRequired => Self::ClientCertificate,
+                _ => Self::Handshake,
+            });
+        }
+        // GVfs's WebDAV backend reports libsoup's TLS failures as `G_IO_ERROR_FAILED` text.
+        let message = error.message().to_ascii_lowercase();
+        if message.contains("certificate") {
+            Some(Self::UntrustedCertificate)
+        } else if message
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .any(|word| word == "tls")
+        {
+            Some(Self::Handshake)
+        } else {
+            None
+        }
+    }
+
+    fn guidance(self) -> &'static str {
+        match self {
+            Self::UntrustedCertificate => {
+                "The server’s certificate couldn’t be verified. Ask the server administrator for a valid certificate before trying again."
+            }
+            Self::ClientCertificate => {
+                "The server requires a client certificate, which Strata can’t provide."
+            }
+            Self::Handshake => {
+                "A secure connection couldn’t be established. Check that the server supports FTPS or HTTPS for WebDAV."
+            }
+        }
+    }
 }
 
 fn transport_failure_message(error: &glib::Error) -> Option<String> {

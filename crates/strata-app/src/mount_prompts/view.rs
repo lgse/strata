@@ -110,6 +110,18 @@ fn translated_labels() -> MountLabels {
         host_key_warning: tr(
             "If the server did not provide a fingerprint, verify it outside Strata before continuing.",
         ),
+        certificate_title: tr("Verify server certificate"),
+        certificate_subtitle: tr(
+            "The server’s certificate couldn’t be verified. Someone may be impersonating it.",
+        ),
+        certificate_warning: tr(
+            "Only continue if the server administrator confirmed this certificate. Strata never accepts it for you.",
+        ),
+        plaintext_title: tr("Connect without encryption?"),
+        plaintext_subtitle: tr("This connection sends your password and files unencrypted."),
+        plaintext_warning: tr(
+            "Anyone on the network could read or change them. Use ftps:// or davs:// instead if the server supports it.",
+        ),
         processes: tr("Programs using the volume"),
         pid: tr("PID"),
         end_process: tr("End process"),

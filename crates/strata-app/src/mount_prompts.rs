@@ -23,7 +23,7 @@ pub(crate) mod operation;
 mod view;
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 

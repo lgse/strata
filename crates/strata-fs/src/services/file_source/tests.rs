@@ -172,6 +172,8 @@ fn uri_credentials_usb_hosts_error_messages_and_default_fill() {
     assert!(backend_unavailable_message("afp://h/p").contains("distribution"));
     let sftp_msg = backend_unavailable_message("sftp://host.example:2222/home");
     assert!(sftp_msg.contains("gvfs-backends") && !sftp_msg.contains("host.example"));
+    let dav_msg = backend_unavailable_message("davs://alice@dav.example/share");
+    assert!(dav_msg.contains("gvfs-dnssd") && !dav_msg.contains("dav.example"));
     let busy = glib::Error::new(gio::IOErrorEnum::Failed, "eject: Device or resource busy");
     assert_eq!(gio_device_error_message(&busy), "The item is in use");
     let label = "Error mounting /dev/sdb1 at /run/media/me/BUSYBOX: wrong fs type";

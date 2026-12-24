@@ -1240,5 +1240,15 @@
   "Update to %{version}": "Mettre à jour vers %{version}",
   "Go back to %{version}": "Revenir à %{version}",
   "Go back to the previous version of %{name}": "Revenir à la version précédente de « %{name} »",
-  "The update asks for new permissions: %{items}. The plugin stays off until you turn it on again.": "La mise à jour demande de nouvelles autorisations : %{items}. Le greffon reste désactivé jusqu’à ce que vous le réactiviez."
+  "The update asks for new permissions: %{items}. The plugin stays off until you turn it on again.": "La mise à jour demande de nouvelles autorisations : %{items}. Le greffon reste désactivé jusqu’à ce que vous le réactiviez.",
+  "Verify server certificate": "Vérifier le certificat du serveur",
+  "The server’s certificate couldn’t be verified. Someone may be impersonating it.": "Le certificat du serveur n’a pas pu être vérifié. Quelqu’un se fait peut-être passer pour lui.",
+  "Only continue if the server administrator confirmed this certificate. Strata never accepts it for you.": "Ne continuez que si l’administrateur du serveur a confirmé ce certificat. Strata ne l’accepte jamais à votre place.",
+  "Connect without encryption?": "Se connecter sans chiffrement ?",
+  "This connection sends your password and files unencrypted.": "Cette connexion envoie votre mot de passe et vos fichiers sans chiffrement.",
+  "Anyone on the network could read or change them. Use ftps:// or davs:// instead if the server supports it.": "N’importe qui sur le réseau pourrait les lire ou les modifier. Utilisez plutôt ftps:// ou davs:// si le serveur le prend en charge.",
+  "Connect Anyway": "Se connecter quand même",
+  "The server’s certificate couldn’t be verified. Ask the server administrator for a valid certificate before trying again.": "Le certificat du serveur n’a pas pu être vérifié. Demandez un certificat valide à l’administrateur du serveur avant de réessayer.",
+  "The server requires a client certificate, which Strata can’t provide.": "Le serveur exige un certificat client, que Strata ne peut pas fournir.",
+  "A secure connection couldn’t be established. Check that the server supports FTPS or HTTPS for WebDAV.": "Impossible d’établir une connexion sécurisée. Vérifiez que le serveur prend en charge FTPS, ou HTTPS pour WebDAV."
 }
