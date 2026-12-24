@@ -312,6 +312,9 @@ pub struct Preferences {
     pub preview_video_start: u32,
     #[serde(default = "default_enabled")]
     pub watch_network_folders: bool,
+    /// Whether the right-click menus offer New Document with the stored templates.
+    #[serde(default)]
+    pub document_templates: bool,
     #[serde(default = "crate::sandbox::browser::default_worker_limit")]
     pub thumbnail_workers: usize,
     #[serde(default = "default_enabled")]

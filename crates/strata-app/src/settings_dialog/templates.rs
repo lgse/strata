@@ -20,8 +20,8 @@ use strata_kit::{icons::IconName, look::Look};
 
 use super::{
     controls::{
-        PageCtx, action_surface, entry_kit, entry_surface, form_button, group_card, row_pad,
-        settings_bar,
+        PageCtx, RowSpec, action_surface, entry_kit, entry_surface, form_button, group_card,
+        row_pad, settings_bar, switch_row,
     },
     exclusions::{bounded_list, remove_icon_button},
     folder_picker, fonts, general_more,
@@ -29,7 +29,7 @@ use super::{
 use crate::{
     App, buttons,
     commands::{self, Situation},
-    launch,
+    launch, shell,
 };
 
 #[cfg(test)]
@@ -101,6 +101,23 @@ pub(super) fn on_open(app: &mut App) {
 }
 
 pub(super) fn build_section(ctx: PageCtx<'_>) -> Option<El> {
+    let enabled = shell::preferences(ctx.app).document_templates;
+    let toggle = switch_row(
+        ctx,
+        RowSpec::new(
+            "document-templates",
+            "Enable document templates",
+            "Show New Document with these templates in the right-click menu.",
+        ),
+        enabled,
+        |app, on, _| shell::saved(app).change(|s| s.document_templates = on),
+    );
+    let editor = enabled.then(|| editor(ctx)).flatten();
+    group_card(&ctx.app.look, vec![toggle, editor])
+}
+
+/// The template editor, shown while templates are enabled.
+fn editor(ctx: PageCtx<'_>) -> Option<El> {
     let app = ctx.app;
     if !ctx.search.shows_row(app, ROW) {
         return None;
@@ -126,7 +143,7 @@ pub(super) fn build_section(ctx: PageCtx<'_>) -> Option<El> {
     }
     let stored = app.menu.catalog.templates();
     content = content.child(templates_list(look, &state.list_bar, &stored));
-    group_card(look, vec![ctx.search.row(app, look, ROW, content)])
+    ctx.search.row(app, look, ROW, content)
 }
 
 fn header_copy(ctx: PageCtx<'_>) -> El {

@@ -18,11 +18,14 @@ use crate::{
     host::offscreen::Offscreen,
     menus::{self, Request},
     settings_dialog::tests::{click, press, type_text},
+    shell,
     test_support::{
         PATIENCE, fixture, hosted,
         view::{self, idle},
     },
 };
+
+const TOGGLE_KEY: &str = "settings-switch-document-templates";
 
 /// Well past the catalog's rescan delay, well short of anything else waking the window.
 const SOON: Duration = Duration::from_secs(5);
@@ -90,6 +93,15 @@ fn new_document_labels(host: &mut Offscreen) -> Vec<String> {
         .collect()
 }
 
+/// Searches Settings for the Templates section; the query outlives closing Settings.
+fn find_templates(host: &mut Offscreen) {
+    if host.app().settings_dialog.search.query() != "template" {
+        click(host, "settings-search-field");
+        type_text(host, "template");
+    }
+    assert!(host.run_until(PATIENCE, |h| shown(h, TOGGLE_KEY)));
+}
+
 #[test]
 fn a_leading_tilde_stands_for_home() {
     let home = Path::new("/home/ada");
@@ -127,8 +139,14 @@ fn templates_editor_adds_copies_refuses_non_files_removes_and_follows_the_store(
             }));
             idle(&mut host);
 
+            // Templates start off: Settings offers only the switch.
             click(&mut host, "header-settings");
-            assert!(shown(&host, EMPTY_KEY));
+            find_templates(&mut host);
+            assert!(!shell::preferences(host.app()).document_templates);
+            assert!(host.run_until(PATIENCE, |h| shown(h, TOGGLE_KEY)));
+            assert!(!shown(&host, INPUT_KEY));
+            click(&mut host, TOGGLE_KEY);
+            assert!(host.run_until(PATIENCE, |h| shown(h, EMPTY_KEY)));
 
             // A folder or a missing file is refused and stores nothing.
             for refused in [
@@ -184,10 +202,7 @@ fn templates_editor_adds_copies_refuses_non_files_removes_and_follows_the_store(
             assert!(host.run_until(PATIENCE, |h| names_shown(h, "Letter.odt")));
             assert_eq!(stored(&store), ["Letter.odt", "Report.docx"]);
 
-            // Search finds the section; the menu offers what Settings lists.
-            click(&mut host, "settings-search-field");
-            type_text(&mut host, "template");
-            assert!(shown(&host, INPUT_KEY) && shown(&host, ADD_KEY));
+            // The menu offers what Settings lists.
             press(&mut host, Key::Escape, Mods::default());
             press(&mut host, Key::Escape, Mods::default());
             assert!(!host.app().settings_dialog.is_open());
@@ -195,6 +210,27 @@ fn templates_editor_adds_copies_refuses_non_files_removes_and_follows_the_store(
                 new_document_labels(&mut host),
                 ["Letter.odt", "Report.docx"]
             );
+
+            // Turning templates off hides the editor and New Document, and keeps the store.
+            for enabled in [false, true] {
+                click(&mut host, "header-settings");
+                find_templates(&mut host);
+                click(&mut host, TOGGLE_KEY);
+                assert!(host.run_until(PATIENCE, |h| {
+                    shell::preferences(h.app()).document_templates == enabled
+                        && shown(h, INPUT_KEY) == enabled
+                }));
+                assert!(shown(&host, TOGGLE_KEY));
+                press(&mut host, Key::Escape, Mods::default());
+                press(&mut host, Key::Escape, Mods::default());
+                let expected: &[&str] = if enabled {
+                    &["Letter.odt", "Report.docx"]
+                } else {
+                    &[]
+                };
+                assert_eq!(new_document_labels(&mut host), expected);
+                assert_eq!(stored(&store), ["Letter.odt", "Report.docx"]);
+            }
         },
     );
 }

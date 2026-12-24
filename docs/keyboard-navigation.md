@@ -169,7 +169,10 @@ selected items stay in place. These actions are hidden in Trash, Recent, and
 recursive search results.
 
 **New Document**, beside **New File** in both menus, lists your document
-templates. Add one in **Settings → General → Templates** by entering the path
+templates. It is off by default: turn on **Enable document templates** in
+**Settings → General → Templates**, which also shows the template editor;
+turning it off hides both the editor and **New Document** and keeps the stored
+templates. Add one there by entering the path
 of a file, or by choosing it with **Browse…**, then **Add**: Strata stores its own copy in `~/.local/share/strata/templates`, so
 later edits to the original do not change the template, and removing it there
 deletes only that copy. A template is named after its file; adding a second

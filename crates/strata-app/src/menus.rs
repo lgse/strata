@@ -338,7 +338,11 @@ pub(crate) fn open(app: &mut App, request: Request, tx: &mut Tx) {
             .send_to
             .begin(send_to_sources, send_to_providers, &preferences);
         app.menu.send_to.splice(&mut opening.model);
-        let templates = app.menu.catalog.templates();
+        let templates = if shell::preferences(app).document_templates {
+            app.menu.catalog.templates()
+        } else {
+            Rc::from([])
+        };
         app.menu.templates.splice(&mut opening.model, &templates);
         app.menu
             .show(depth, opening, Point::new(anchor.x, anchor.y));

@@ -117,8 +117,16 @@ fn new_document_lists_templates_and_creates_named_copies() {
                 app.menu.state.close();
             });
 
-            // The background and item menus both list the store right after New File.
+            // Stored templates stay out of the menus until templates are turned on.
             use_templates(&mut host, Some(store));
+            open_menu(&mut host, None);
+            assert!(new_document(host.app().menu.state.model().unwrap()).is_none());
+            host.runtime().update(|app, _| {
+                app.menu.state.close();
+                crate::shell::saved(app).change(|p| p.document_templates = true);
+            });
+
+            // The background and item menus both list the store right after New File.
             let todo = id_of(&host, root, "todo.txt");
             for entry in [None, Some(todo)] {
                 open_menu(&mut host, entry);
