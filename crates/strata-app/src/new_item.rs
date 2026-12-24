@@ -33,7 +33,6 @@ struct NewEntry {
     parent: Location,
     directory: bool,
     move_sources: Vec<Location>,
-    /// The file whose copy a new document starts as.
     template: Option<Location>,
 }
 
@@ -47,7 +46,6 @@ struct Pending {
     /// Where the browser created it, and when the wait for its row ends.
     created: Option<(Location, Instant)>,
     selected: bool,
-    /// How much of the name the editor first selects.
     initial: Initial,
 }
 
@@ -224,7 +222,6 @@ fn begin(app: &mut App, on: &On, directory: bool, tx: &mut Tx) -> Outcome {
     Outcome::Ran
 }
 
-/// Creates a copy of `template` in column `depth`'s folder, then opens its name for editing.
 pub(crate) fn begin_template(app: &mut App, depth: usize, template: PathBuf, tx: &mut Tx) {
     begin_at(app, depth, false, Some(Location::local(template)), tx);
 }

@@ -255,8 +255,6 @@ pub(crate) fn pick_folder(
     );
 }
 
-/// Opens an in-process file chooser over the window and delivers the chosen file,
-/// or `None` when cancelled.
 pub(crate) fn pick_file(
     app: &mut App,
     title: String,
@@ -412,7 +410,6 @@ struct OpenSpec {
     base: PathBuf,
     root_limit: Option<PathBuf>,
     allow_create: bool,
-    /// Whether it chooses a folder rather than a file.
     directory: bool,
     validate: ValidateDestination,
     destined: Destined,
@@ -509,7 +506,6 @@ fn answered(later: Later<App>, destined: Destined) -> Completion {
     })
 }
 
-/// The folder or file the chooser answered with; none when it was cancelled.
 fn chosen_path(result: Result<SelectedResult, PortalError>) -> Option<PathBuf> {
     let uri = result.ok()?.uris.into_iter().next()?;
     gio::prelude::FileExt::path(&gio::File::for_uri(&uri))

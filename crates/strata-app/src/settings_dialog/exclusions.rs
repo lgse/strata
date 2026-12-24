@@ -296,7 +296,6 @@ fn remove_button(look: &Look, idx: usize, item: &str) -> El {
     buttons::on_return(format!("settings-search-exclusion-remove-{idx}"), btn)
 }
 
-/// The icon-only trash button that ends a list row, named `label` with tooltip `help`.
 pub(super) fn remove_icon_button(look: &Look, label: String, help: String) -> El {
     let kit = &look.kit;
     let c = &kit.c;

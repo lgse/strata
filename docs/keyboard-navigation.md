@@ -168,21 +168,19 @@ pane's directory, including when a folder or multiple items are selected. The
 selected items stay in place. These actions are hidden in Trash, Recent, and
 recursive search results.
 
-**New Document**, beside **New File** in both menus, lists your document
-templates. It is off by default: turn on **Enable document templates** in
-**Settings → General → Templates**, which also shows the template editor;
-turning it off hides both the editor and **New Document** and keeps the stored
-templates. Add one there by entering the path
-of a file, or by choosing it with **Browse…**, then **Add**: Strata stores its own copy in `~/.local/share/strata/templates`, so
-later edits to the original do not change the template, and removing it there
-deletes only that copy. A template is named after its file; adding a second
-file with a name already in use stores it as `Report (1).docx`. The menu shows
-each template by that file name. Choosing one copies it into the
-pane's directory under the template's file name, numbered like the defaults
-above when that name is taken, and starts an inline rename with only the name
-before the extension selected. The copy is an ordinary file, so it is never
-turned into a folder. **Undo** moves it to Trash. Every window follows changes
-to the templates at once, and **New Document** is hidden while there are none.
+While document templates are stored, **New File** in both menus is a submenu:
+**Blank** creates the empty file described above, and each template below it
+creates a copy. With no templates, **New File** stays a plain action. Add
+templates in **Settings → General → Templates** by entering a file's path or
+choosing it with **Browse…**, then **Add**. Strata stores its own copy in
+`~/.local/share/strata/templates`, so later edits to the original do not change
+the template, and removing it there deletes only that copy. A template is named
+after its file; adding a second file with a name already in use stores it as
+`Report (1).docx`. The copy created in the pane's directory takes the template's
+file name, numbered before the extension when that name is taken, and starts an inline
+rename with only the name before the extension selected. It is an ordinary file,
+so it is never turned into a folder. **Undo** moves it to Trash. Every window
+follows changes to the templates at once.
 
 Item menu → **New Folder with Selection** (or **Ctrl+Alt+N**) creates `new folder`
 in the same directory, moves the selected items into it, and names it in place.

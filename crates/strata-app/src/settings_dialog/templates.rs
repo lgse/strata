@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-//! The Templates section of General settings: the files offered under New Document.
+//! The Templates section of General settings: the files offered under New File.
 
 use std::{
     io,
@@ -20,8 +20,8 @@ use strata_kit::{icons::IconName, look::Look};
 
 use super::{
     controls::{
-        PageCtx, RowSpec, action_surface, entry_kit, entry_surface, form_button, group_card,
-        row_pad, settings_bar, switch_row,
+        PageCtx, action_surface, entry_kit, entry_surface, form_button, group_card, row_pad,
+        settings_bar,
     },
     exclusions::{bounded_list, remove_icon_button},
     folder_picker, fonts, general_more,
@@ -29,7 +29,7 @@ use super::{
 use crate::{
     App, buttons,
     commands::{self, Situation},
-    launch, shell,
+    launch,
 };
 
 #[cfg(test)]
@@ -40,7 +40,6 @@ pub(super) const INPUT_KEY: &str = "settings-templates-input";
 pub(super) const ADD_KEY: &str = "settings-templates-add";
 pub(super) const BROWSE_KEY: &str = "settings-templates-browse";
 pub(super) const ERROR_KEY: &str = "settings-templates-error";
-pub(super) const EMPTY_KEY: &str = "settings-templates-empty";
 const SCROLL_KEY: &str = "settings-templates-scroll";
 const SCROLLBAR_KEY: &str = "settings-templates-scrollbar";
 
@@ -77,7 +76,6 @@ impl TemplatesState {
     }
 }
 
-/// Rebuilds Settings whenever the stored templates change, from any window.
 pub(super) fn on_open(app: &mut App) {
     let catalog = app.menu.catalog.clone();
     let state = &mut app.settings_dialog.templates;
@@ -101,23 +99,6 @@ pub(super) fn on_open(app: &mut App) {
 }
 
 pub(super) fn build_section(ctx: PageCtx<'_>) -> Option<El> {
-    let enabled = shell::preferences(ctx.app).document_templates;
-    let toggle = switch_row(
-        ctx,
-        RowSpec::new(
-            "document-templates",
-            "Enable document templates",
-            "Show New Document with these templates in the right-click menu.",
-        ),
-        enabled,
-        |app, on, _| shell::saved(app).change(|s| s.document_templates = on),
-    );
-    let editor = enabled.then(|| editor(ctx)).flatten();
-    group_card(&ctx.app.look, vec![toggle, editor])
-}
-
-/// The template editor, shown while templates are enabled.
-fn editor(ctx: PageCtx<'_>) -> Option<El> {
     let app = ctx.app;
     if !ctx.search.shows_row(app, ROW) {
         return None;
@@ -142,8 +123,10 @@ fn editor(ctx: PageCtx<'_>) -> Option<El> {
         );
     }
     let stored = app.menu.catalog.templates();
-    content = content.child(templates_list(look, &state.list_bar, &stored));
-    ctx.search.row(app, look, ROW, content)
+    if !stored.is_empty() {
+        content = content.child(templates_list(look, &state.list_bar, &stored));
+    }
+    group_card(look, vec![ctx.search.row(app, look, ROW, content)])
 }
 
 fn header_copy(ctx: PageCtx<'_>) -> El {
@@ -158,7 +141,7 @@ fn header_copy(ctx: PageCtx<'_>) -> El {
         ))
         .child(
             text(tr(
-                "Files added here appear under New Document in the right-click menu. Strata keeps its own copy, so later changes to the original file do not change the template.",
+                "Files added here appear under New File in the right-click menu. Strata keeps its own copy, so later changes to the original file do not change the template.",
             ))
             .font(fonts::description(look))
             .color(look.kit.c.text_muted)
@@ -223,7 +206,6 @@ fn input_row(ctx: PageCtx<'_>, state: &TemplatesState) -> El {
     }
 }
 
-/// Puts the chosen file's path in the field, as the exclusions editor does, for Add to take.
 fn browse_file(app: &mut App, _: &mut Tx) {
     folder_picker::pick_file(app, tr("Choose a template file"), |app, tx, picked| {
         if !app.settings_dialog.is_open() {
@@ -250,23 +232,12 @@ fn browse_file(app: &mut App, _: &mut Tx) {
 
 fn templates_list(look: &Look, list_bar: &Bar, stored: &[Template]) -> El {
     let kit = &look.kit;
-    let inner = if stored.is_empty() {
-        col().w_full().min_w(0.0).padding(8.0).child(
-            text(tr("No templates added."))
-                .key(EMPTY_KEY)
-                .font(fonts::description(look))
-                .color(kit.c.text_muted)
-                .wrap(),
-        )
-    } else {
-        let border = kit.alpha(kit.c.std_border, kit.c.std_border.a * 0.35);
-        let rows: Vec<El> = stored
-            .iter()
-            .enumerate()
-            .map(|(idx, template)| template_row(look, idx, template, border))
-            .collect();
-        col().w_full().min_w(0.0).children(rows)
-    };
+    let border = kit.alpha(kit.c.std_border, kit.c.std_border.a * 0.35);
+    let rows = stored
+        .iter()
+        .enumerate()
+        .map(|(idx, template)| template_row(look, idx, template, border));
+    let inner = col().w_full().min_w(0.0).children(rows);
     bounded_list(look, list_bar, (SCROLLBAR_KEY, SCROLL_KEY), inner)
 }
 

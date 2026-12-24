@@ -45,9 +45,7 @@ pub(crate) struct Menu {
     provider_slot: usize,
     /// Active `Send to…` destinations and actions for the currently open item menu.
     send_to: send_to::OpenSendTo,
-    /// The open menu's `New Document` templates.
     templates: templates::OpenTemplates,
-    /// The stored templates, shared with Settings and kept current while the window exists.
     pub(crate) catalog: Rc<TemplateCatalog>,
     /// Keeps the removable-destination watcher live while the window exists.
     _removable_watch: Option<crate::removable::RemovableWatch>,
@@ -338,11 +336,7 @@ pub(crate) fn open(app: &mut App, request: Request, tx: &mut Tx) {
             .send_to
             .begin(send_to_sources, send_to_providers, &preferences);
         app.menu.send_to.splice(&mut opening.model);
-        let templates = if shell::preferences(app).document_templates {
-            app.menu.catalog.templates()
-        } else {
-            Rc::from([])
-        };
+        let templates = app.menu.catalog.templates();
         app.menu.templates.splice(&mut opening.model, &templates);
         app.menu
             .show(depth, opening, Point::new(anchor.x, anchor.y));
@@ -808,8 +802,10 @@ impl Row {
 pub(crate) const NEW_FOLDER: Row =
     row("new-folder", "New Folder", IconName::FolderPlus).hint(key::NEW_FOLDER.shown());
 pub(crate) const NEW_FILE: Row = row("new-file", "New File", IconName::FilePlus);
-/// A submenu of the Templates folder's files, spliced in after New File (`templates.rs`).
-pub(crate) const NEW_DOCUMENT: Row = row("new-document", "New Document", IconName::FileText);
+/// Takes New File's place while templates are stored (`templates.rs`).
+const NEW_FILE_FROM: Row = row("new-file-from", NEW_FILE.label, NEW_FILE.icon);
+/// Runs New File from that submenu.
+const BLANK_FILE: Row = row(NEW_FILE.id, "new_file.blank", IconName::FilePlus);
 pub(crate) const GROUP: Row = row("group", "New Folder with Selection", IconName::FolderPlus);
 pub(crate) const OPEN: Row = row("open", "Open", IconName::Open).hint(key::ENTER.shown());
 pub(crate) const OPEN_WITH: Row = row("open-with", "Open With…", IconName::AppWindow);
@@ -909,7 +905,8 @@ pub(crate) const HIDE_HIDDEN: Row =
 const ROWS: &[Row] = &[
     NEW_FOLDER,
     NEW_FILE,
-    NEW_DOCUMENT,
+    NEW_FILE_FROM,
+    BLANK_FILE,
     GROUP,
     OPEN,
     OPEN_WITH,

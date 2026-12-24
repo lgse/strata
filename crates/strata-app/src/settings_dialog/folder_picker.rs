@@ -45,7 +45,6 @@ pub(super) fn pick_folder_with_override(
     });
 }
 
-/// Like [`pick_folder`], for one existing file.
 pub(super) fn pick_file(
     app: &mut App,
     title: String,

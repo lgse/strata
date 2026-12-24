@@ -234,13 +234,6 @@ const TARGETS: &[TargetDef] = &[
         "templates new document file create copy right click context menu",
     ),
     row!(
-        "document-templates",
-        "general",
-        "templates",
-        "Enable document templates",
-        "templates new document enable disable turn on off show hide right click context menu",
-    ),
-    row!(
         "transfers",
         "general",
         "transfers",

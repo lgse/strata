@@ -13,19 +13,16 @@ use strata_components::contract::Rect;
 use strata_core::{i18n::tr, model::Location};
 use strata_desktop::services::templates::{TemplateCatalog, add_template};
 
-use super::{ADD_KEY, BROWSE_KEY, EMPTY_KEY, ERROR_KEY, INPUT_KEY, expand_home};
+use super::{ADD_KEY, BROWSE_KEY, ERROR_KEY, INPUT_KEY, expand_home};
 use crate::{
     host::offscreen::Offscreen,
     menus::{self, Request},
     settings_dialog::tests::{click, press, type_text},
-    shell,
     test_support::{
         PATIENCE, fixture, hosted,
         view::{self, idle},
     },
 };
-
-const TOGGLE_KEY: &str = "settings-switch-document-templates";
 
 /// Well past the catalog's rescan delay, well short of anything else waking the window.
 const SOON: Duration = Duration::from_secs(5);
@@ -50,7 +47,6 @@ fn stored(dir: &Path) -> Vec<String> {
     names
 }
 
-/// Types `path` into the template field and adds it with Enter.
 fn enter_path(host: &mut Offscreen, path: &Path) {
     click(host, INPUT_KEY);
     let path = path.to_string_lossy().into_owned();
@@ -67,8 +63,7 @@ fn error_text(host: &mut Offscreen) -> Option<String> {
         .map(|node| view::text(node, "name"))
 }
 
-/// The labels under New Document in the folder's right-click menu.
-fn new_document_labels(host: &mut Offscreen) -> Vec<String> {
+fn new_file_labels(host: &mut Offscreen) -> Vec<String> {
     host.runtime().update(|app, tx| {
         let request = Request {
             depth: 0,
@@ -87,19 +82,10 @@ fn new_document_labels(host: &mut Offscreen) -> Vec<String> {
         .sections
         .iter()
         .flat_map(|section| section.items.iter())
-        .filter(|item| &*item.action == "new-document")
+        .filter(|item| &*item.action == "new-file-from")
         .flat_map(|item| item.submenu.iter().flatten())
         .flat_map(|section| section.items.iter().map(|item| item.label.clone()))
         .collect()
-}
-
-/// Searches Settings for the Templates section; the query outlives closing Settings.
-fn find_templates(host: &mut Offscreen) {
-    if host.app().settings_dialog.search.query() != "template" {
-        click(host, "settings-search-field");
-        type_text(host, "template");
-    }
-    assert!(host.run_until(PATIENCE, |h| shown(h, TOGGLE_KEY)));
 }
 
 #[test]
@@ -139,23 +125,18 @@ fn templates_editor_adds_copies_refuses_non_files_removes_and_follows_the_store(
             }));
             idle(&mut host);
 
-            // Templates start off: Settings offers only the switch.
             click(&mut host, "header-settings");
-            find_templates(&mut host);
-            assert!(!shell::preferences(host.app()).document_templates);
-            assert!(host.run_until(PATIENCE, |h| shown(h, TOGGLE_KEY)));
-            assert!(!shown(&host, INPUT_KEY));
-            click(&mut host, TOGGLE_KEY);
-            assert!(host.run_until(PATIENCE, |h| shown(h, EMPTY_KEY)));
+            click(&mut host, "settings-search-field");
+            type_text(&mut host, "template");
+            assert!(host.run_until(PATIENCE, |h| shown(h, INPUT_KEY)));
 
-            // A folder or a missing file is refused and stores nothing.
             for refused in [
                 sources.path().to_path_buf(),
                 sources.path().join("Gone.odt"),
             ] {
                 enter_path(&mut host, &refused);
                 assert_eq!(error_text(&mut host), Some(tr("This path is not a file.")));
-                assert!(stored(&store).is_empty() && shown(&host, EMPTY_KEY));
+                assert!(stored(&store).is_empty());
             }
 
             // Adding keeps a copy under the file's own name, lists it, and clears the field.
@@ -180,7 +161,6 @@ fn templates_editor_adds_copies_refuses_non_files_removes_and_follows_the_store(
                 "a template added elsewhere was not listed"
             );
 
-            // Removing deletes the stored copy and drops its row.
             click(&mut host, "settings-template-remove-1");
             assert!(host.run_until(PATIENCE, |h| !names_shown(h, "Report (1).docx")));
             assert_eq!(stored(&store), ["Report.docx"]);
@@ -202,35 +182,13 @@ fn templates_editor_adds_copies_refuses_non_files_removes_and_follows_the_store(
             assert!(host.run_until(PATIENCE, |h| names_shown(h, "Letter.odt")));
             assert_eq!(stored(&store), ["Letter.odt", "Report.docx"]);
 
-            // The menu offers what Settings lists.
             press(&mut host, Key::Escape, Mods::default());
             press(&mut host, Key::Escape, Mods::default());
             assert!(!host.app().settings_dialog.is_open());
             assert_eq!(
-                new_document_labels(&mut host),
-                ["Letter.odt", "Report.docx"]
+                new_file_labels(&mut host),
+                ["Blank", "Letter.odt", "Report.docx"]
             );
-
-            // Turning templates off hides the editor and New Document, and keeps the store.
-            for enabled in [false, true] {
-                click(&mut host, "header-settings");
-                find_templates(&mut host);
-                click(&mut host, TOGGLE_KEY);
-                assert!(host.run_until(PATIENCE, |h| {
-                    shell::preferences(h.app()).document_templates == enabled
-                        && shown(h, INPUT_KEY) == enabled
-                }));
-                assert!(shown(&host, TOGGLE_KEY));
-                press(&mut host, Key::Escape, Mods::default());
-                press(&mut host, Key::Escape, Mods::default());
-                let expected: &[&str] = if enabled {
-                    &["Letter.odt", "Report.docx"]
-                } else {
-                    &[]
-                };
-                assert_eq!(new_document_labels(&mut host), expected);
-                assert_eq!(stored(&store), ["Letter.odt", "Report.docx"]);
-            }
         },
     );
 }

@@ -33,8 +33,11 @@ fn open_menu(h: &mut Offscreen, entry: Option<EntryId>) {
     while h.turn() {}
 }
 
-fn new_document(m: &MenuModel) -> Option<&Item> {
-    items(m).find(|i| &*i.action == "new-document")
+fn new_file(m: &MenuModel) -> &Item {
+    let mut found = items(m).filter(|i| i.label == "New File");
+    let item = found.next().expect("New File");
+    assert!(found.next().is_none(), "New File is offered twice");
+    item
 }
 
 fn labels(item: &Item) -> Vec<&str> {
@@ -55,12 +58,9 @@ fn child<'a>(item: &'a Item, label: &str) -> &'a Item {
         .unwrap_or_else(|| panic!("no {label:?} in {:?}", labels(item)))
 }
 
-/// Chooses the template labelled `label` the way a click on the open menu does.
 fn choose(h: &mut Offscreen, label: &str) {
     let model = h.app().menu.state.model().expect("an open menu").clone();
-    let action = child(new_document(&model).expect("New Document"), label)
-        .action
-        .clone();
+    let action = child(new_file(&model), label).action.clone();
     h.runtime().update(move |app, tx| {
         let target = app.menu.state.close().expect("an open menu");
         super::super::chosen(app, MenuIntent::Activate { target, action }, tx);
@@ -84,10 +84,10 @@ fn use_templates(h: &mut Offscreen, dir: Option<&Path>) {
 }
 
 #[test]
-fn new_document_lists_templates_and_creates_named_copies() {
+fn new_file_becomes_a_submenu_of_blank_and_the_stored_templates() {
     hosted(
         "menus::tests::templates",
-        "new_document_lists_templates_and_creates_named_copies",
+        "new_file_becomes_a_submenu_of_blank_and_the_stored_templates",
         |mut host| {
             let (folder, store, sources) = (
                 fixture(),
@@ -109,51 +109,34 @@ fn new_document_lists_templates_and_creates_named_copies() {
             }));
             idle(&mut host);
 
-            // No templates: neither menu offers New Document.
-            use_templates(&mut host, None);
-            open_menu(&mut host, None);
-            assert!(new_document(host.app().menu.state.model().unwrap()).is_none());
-            host.runtime().update(|app, _| {
-                app.menu.state.close();
-            });
-
-            // Stored templates stay out of the menus until templates are turned on.
-            use_templates(&mut host, Some(store));
-            open_menu(&mut host, None);
-            assert!(new_document(host.app().menu.state.model().unwrap()).is_none());
-            host.runtime().update(|app, _| {
-                app.menu.state.close();
-                crate::shell::saved(app).change(|p| p.document_templates = true);
-            });
-
-            // The background and item menus both list the store right after New File.
             let todo = id_of(&host, root, "todo.txt");
-            for entry in [None, Some(todo)] {
-                open_menu(&mut host, entry);
-                let model = host.app().menu.state.model().unwrap();
-                let shown: Vec<_> = items(model).map(|i| &*i.action).collect();
-                let after = shown.iter().position(|a| *a == "new-file").unwrap() + 1;
-                assert_eq!(shown[after], "new-document", "{shown:?}");
-                let menu = new_document(model).unwrap();
-                assert_eq!(labels(menu), ["Report.docx"]);
-                host.runtime().update(|app, _| {
-                    app.menu.state.close();
-                });
+            for (templates, submenu) in
+                [(None, None), (Some(store), Some(["Blank", "Report.docx"]))]
+            {
+                use_templates(&mut host, templates);
+                for entry in [None, Some(todo)] {
+                    open_menu(&mut host, entry);
+                    let item = new_file(host.app().menu.state.model().unwrap());
+                    assert_eq!(item.submenu.is_some(), submenu.is_some());
+                    assert_eq!(labels(item), submenu.as_ref().map_or(&[][..], |s| &s[..]));
+                    host.runtime().update(|app, _| {
+                        app.menu.state.close();
+                    });
+                }
             }
 
-            // A template added while the window is open is listed the next time the menu opens.
             add_template(store, &sources.path().join("Formal.odt")).unwrap();
             let catalog = host.app().menu.catalog.clone();
             assert!(host.run_until(PATIENCE, |_| catalog.templates().len() == 2));
             open_menu(&mut host, None);
-            let menu = new_document(host.app().menu.state.model().unwrap()).unwrap();
-            assert_eq!(labels(menu), ["Formal.odt", "Report.docx"]);
+            let menu = new_file(host.app().menu.state.model().unwrap());
+            assert_eq!(labels(menu), ["Blank", "Formal.odt", "Report.docx"]);
             host.runtime().update(|app, _| {
                 app.menu.state.close();
             });
 
-            // Choosing a template copies it under its own name, then numbers the next copy.
             for (label, name, bytes) in [
+                ("Blank", "new file", &b""[..]),
                 ("Report.docx", "Report.docx", &b"styled report"[..]),
                 ("Report.docx", "Report (1).docx", &b"styled report"[..]),
                 ("Formal.odt", "Formal.odt", &b"dear sir"[..]),
