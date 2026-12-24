@@ -74,7 +74,7 @@ not from another control that might be midway through synchronization.
 | Cross-device drag and drop | Drop dispatch reads the current Copy, Move, or Ask strategy; unresolved volume lookups follow the same cross-device policy. |
 | Default sort key/direction | The sort for folders without their own; see [Per-folder sort and thumbnail size](#per-folder-sort-and-thumbnail-size). Set under **Settings → General → Browsing → Default sort**; open columns that follow the default re-sort live in every window. With per-folder settings off, an explicit field sort updates the default instead and existing columns keep their own sort. Camera Photos libraries open in column-local Device order (see below). |
 | Folders first | Application-wide: toggling it in any pane's sort menu re-sorts every open column in every window and applies to new columns. Recent keeps its fixed order. |
-| Remember sort and icon size per folder | On by default. Browsers and the portal chooser bind at construction, before Settings opens, and resolve each column's folder sort and the Icons folder's size live. Off restores the last-sort-wins defaults; saved folder values stay stored but unused. See [Per-folder sort and thumbnail size](#per-folder-sort-and-thumbnail-size). |
+| Remember sort and icon size per folder | On by default. Browsers and the portal chooser bind at construction, before Settings opens, and resolve each column's folder sort and the Icons or List folder's size live. Off restores the last-sort-wins defaults; saved folder values stay stored but unused. See [Per-folder sort and thumbnail size](#per-folder-sort-and-thumbnail-size). |
 | Type-to-search, opening search results directly | Keyboard/search actions read the current manager value at dispatch. |
 | Global search exclusions | Each global-search invocation reads the current rules before indexing, including before Settings opens. Existing search snapshots keep their rules until reopened. Exclusion editors synchronize across windows. Pane filters, 10xer path search, folder-history search, and destination pickers retain their explicit browsing scope and ignore these rules. |
 | Search time limit, search entry limit | Global search, pane filters, 10xer path search, and folder pickers read the current limits when they start a query, including before Settings opens. A changed limit restarts the next query's index walk; an open result snapshot keeps its limits until it requeries. See [Search limits](#search-limits). |
@@ -98,7 +98,9 @@ not from another control that might be midway through synchronization.
 | List column order and visibility | Browser windows and the portal chooser share column order and visibility, including newly opened List panes. Dragging a heading previews its destination with an accent-colored line; column order changes only on release. Cancelling or releasing outside the headings leaves the order unchanged. The Columns menu, heading context menu, and Appearance → Customize columns edit the same saved choices. Name cannot be hidden. Hiding, showing, reordering, or resetting columns changes only their presentation, never the sort key or direction. A hidden sort column remains active, including for saved folder sorts, newly opened folders, and view switches; showing it again restores its sort indicator. Widths retain their independent browser and chooser scopes below. |
 | Browser and chooser column widths | A Columns resize or a List heading resize, including double-click autofit, saves the unscaled width. A Columns drag or autofit stops at the visible browser area: the window minus the preview divider and the sidebar at its full width, so while a narrow window rails the sidebar, columns stop short of the window edge by the width the rail gives up. Columns opened later, including a saved width from before, are narrowed to the current area, and so are open columns when the window first lays out and after a text-size change; returning to the earlier text size restores the dragged width. Resizing the window does not narrow open columns; dragging the edge of one that is wider than the area snaps it to the area. New columns and rebuilt List panes read the latest saved defaults before Settings opens. Dragging a Columns edge resizes that column as the pointer moves, with a **Column width** caption that appears once the pointer rests on the edge and follows it through the drag, and when the drag ends the window's other open columns ease to the same width; double-click autofit changes only its own column. Other windows keep their widths. Browser defaults (`browser_column_width`, `browser_list_columns`) and chooser defaults (`chooser_column_width`, `chooser_list_columns`) are independent. The Name column keeps expanding until it is resized itself. Not exposed in Settings. |
 | Chooser window size | Closing a portal or floating chooser that the user resized saves its size (`chooser_size`). The next chooser reads it before its window opens, capped to the monitor when that is known and ahead of the size its parent window would give it. Maximized, fullscreen and tiled choosers save nothing. Not exposed in Settings. |
-| Icons view thumbnail size | The default size for folders without their own; see [Per-folder sort and thumbnail size](#per-folder-sort-and-thumbnail-size). Every browser binds at construction, and an Icons pane resolves its folder's size before it is built, so it opens at that size. With per-folder settings off, the popover slider sets the default. Visible Icons panes in other windows resize when their folder's size or the default changes. Clamped to 32–256 px; not exposed in Settings. |
+| Icons view thumbnail size | The default size for folders without their own; see [Per-folder sort and thumbnail size](#per-folder-sort-and-thumbnail-size). Every browser binds at construction, and an Icons pane resolves its folder's size before it is built, so it opens at that size. The **Thumbnails** slider in the **Appearance** popover sets it for the folder shown, or the default with per-folder settings off. Visible Icons panes in other windows resize when their folder's size or the default changes. Clamped to 32–256 px; not exposed in Settings. |
+| List view thumbnail size | The default size for folders without their own; see [Per-folder sort and thumbnail size](#per-folder-sort-and-thumbnail-size). Unset by default, which is 18 px. Sizes are at the default 13 px text and scale with the text size, chosen or not. Every browser binds at construction, and visible List panes in other windows resize when their folder's size or the default changes. Rows grow to fit a larger icon. The **Thumbnails** slider in the **Appearance** popover sets it for the folder shown, or the default with per-folder settings off. With per-folder settings off, its **Default** unsets a chosen default. Saved as `list_thumbnail_size`, clamped to 16–64 px; not exposed in Settings. |
+| Columns view thumbnail size | One size for every column of every folder, never stored per folder. Unset by default, which is 17 px. Sizes are at the default 13 px text and scale with the text size, chosen or not. The **Thumbnails** slider in the **Appearance** popover, while Columns shows, and the size keys and wheel change it; open columns in every window resize live. **Default** under the slider unsets it. Saved as `columns_thumbnail_size`, clamped to 16–64 px; not exposed in Settings. |
 | Hardware video acceleration/backend | Preview providers read the current choice when requesting a preview; changing it does not restart an already playing file. Settings controls and backend availability synchronize live. |
 | Units | Metric by default: kilometres and metres. Imperial uses miles and feet. Settings → General → Units edits the saved `unit_system` choice. Open previews, including the chooser, update immediately without resetting playback; new files and later sessions use the saved choice. |
 | Preview text wrap | Every text preview and header toggle binds to the saved wrap choice, including newly loaded files. On by default; preferences saved before this default keep their choice. |
@@ -170,13 +172,13 @@ unchanged and the save fails.
 
 With **Settings → General → Browsing → Remember sort and icon size per folder** on
 (the default), choosing a sort field or direction in a pane, a List heading, or the
-10xer sort chord remembers it for that folder only, and the Icons thumbnail slider
-remembers the size for the folder it shows. Folders without their own value use
+10xer sort chord remembers it for that folder only, and the Icons and List thumbnail
+sliders remember the size for the folder they show, separately for each view. Folders without their own value use
 the default sort and default size; values are exact per folder and are not
 inherited by subfolders. A value equal to the default is not stored, so the folder
 follows later default changes. Every open column, tab, and window showing the same
-folder updates live. View mode, density, hidden files, grouping, folders first, and
-List column widths stay application-wide.
+folder updates live. View mode, density, hidden files, grouping, folders first,
+List column widths, and the Columns thumbnail size stay application-wide.
 
 The sort menu lists Name, Size, Modified, Type, Extension and Created. Its **Name
 order** section chooses Natural or Alphabetical, with a separate **Case-sensitive
@@ -212,20 +214,45 @@ values after known values within the folder and file groups, when Folders first
 is on, or across the whole list otherwise. Dimensions sorts by total pixels.
 Media details load in the background for supported local files.
 
-In Icons, **Ctrl+Alt++** (or **Ctrl+Alt+=**) and **Ctrl+Alt+−**, **Ctrl+Shift+wheel**,
-and in 10xer mode **+** / **−** on the listing step the thumbnail size through 32,
-36, 40, 44, 48, 56, 64, 72, 80, 96, 112, 128, 144, 160, 192, 224, and 256 px; a size
-between two steps moves to the nearer one in that direction. **Ctrl+Alt+0** resets
-it: a remembered folder follows the default again, any other folder returns to the
-default, and with per-folder settings off the default returns to 64 px. These
-change the size exactly as the slider does and change no size in Columns or List.
-Each change briefly shows the new size in the bottom-right corner.
+**Ctrl+Alt++** (or **Ctrl+Alt+=**) and **Ctrl+Alt+−**, **Ctrl+Shift+wheel**, and in
+10xer mode **+** / **−** on the listing step the thumbnail size of the view shown and
+of no other view; the file chooser ignores the wheel. A size between two steps moves
+to the nearer one in that direction. Icons steps through 32, 36, 40, 44, 48, 56, 64,
+72, 80, 96, 112, 128, 144, 160, 192, 224, and 256 px; List and Columns through 16, 18,
+20, 24, 28, 32, 36, 40, 44, 48, 56, and 64 px, starting from 18 px in List and 17 px in
+Columns while no size is chosen.
+
+List and Columns sizes are what the default 13 px text shows. Like column widths, they
+scale with the text size: at 26 px text, a 32 px size is drawn at 64 px, in a row tall
+enough for it. So the text size (**Ctrl+wheel**, **Ctrl++** / **Ctrl+−**) scales text and
+thumbnails together, while the thumbnail size changes thumbnails and row height alone.
+The sliders and the size notice always say the size at 13 px text. Icons sizes do not
+follow the text size.
+
+**Ctrl+Alt+0** resets the size. In Icons and List a remembered folder follows the
+default again, and any other folder returns to the default; with per-folder settings
+off the Icons default returns to 64 px and the List default is unset. Columns always
+unsets its size. These change the size exactly as the sliders do, and each briefly
+shows the new size in the bottom-right corner.
+
+The **Size** section of the **Appearance** popover holds the text size and, in every
+view, the **Thumbnails** slider for the view shown: 32–256 px in Icons and 16–64 px in
+List and Columns. The popover stays open while they change. Under the slider,
+**Default**, **Medium** and **Large** choose 64, 128 and 256 px in Icons, 18, 32 and
+64 px in List, and 17, 32 and 64 px in Columns; the value beside **Thumbnails** names
+the one shown, or **Custom** for any other size.
 
 A pane's sort menu shows **Make default** when its sort differs from
-the default and **Reset to default sort** when the folder has its own sort; the
-thumbnail popover has the matching size actions. Making a value the default leaves
-other folders' values alone, except those now equal to it, which are dropped. With
-per-folder settings off, a new default drops nothing; turning them back on drops
+the default and **Reset to default sort** when the folder has its own sort.
+
+**Default** under the **Thumbnails** slider drops a remembered folder's own size in
+Icons and List. Where `settings.toml` holds another default size, the folder keeps 64
+or 18 px as its own instead. With per-folder settings off, **Default** returns the
+Icons default to 64 px and unsets the List default. Columns unsets its size.
+Cancelling a slider drag brings back what was saved before it.
+
+Making a sort the default leaves other folders' sorts alone, except those now equal
+to it, which are dropped. With per-folder settings off, a new default drops nothing; turning them back on drops
 the values that equal the defaults at that point. **Forget all folder settings**
 clears every saved value.
 
@@ -302,12 +329,15 @@ folder defaults are not changed by entering Device order.
 In **Settings → Appearance → Text**, enter an integer text size
 from **8 to 48 logical pixels**. The default is **13 px**. The setting applies
 immediately across windows, file views, settings, menus, dialogs, and text
-previews; opening Settings is not required to initialize it. **Appearance** also
-has decrease/increase controls and a size button that resets to the default.
+previews; opening Settings is not required to initialize it. The **Size** section of
+the **Appearance** popover also has decrease/increase controls beside **Text** and a
+size button that resets to the default.
 Use **Ctrl++** (or **Ctrl+=**), **Ctrl+−**, and **Ctrl+0** to increase, decrease,
 and reset, including while an inline editor or Settings is open; **Ctrl+wheel**
-does the same. Each briefly shows the new size in the bottom-right corner; changes
-made in Settings do not. **Ctrl+Shift+wheel** resizes Icons thumbnails instead (see
+does the same. List and Columns thumbnails scale with the text, whether or not a
+thumbnail size is chosen. Each briefly shows the new size in the bottom-right corner;
+changes made in Settings do not. **Ctrl+Shift+wheel** resizes only the view's
+thumbnails (see
 [Per-folder sort and thumbnail size](#per-folder-sort-and-thumbnail-size)).
 Over a PDF or still-image preview, **Ctrl+wheel** (or a touchpad pinch) zooms the
 pages or picture instead. With the PDF page or picture focused, **Reset zoom**
@@ -325,7 +355,7 @@ column widths follow typography. Grid captions reserve their measured space,
 Settings compacts its navigation relative to text size, and oversized dialogs
 and settings content remain scrollable within the available window.
 
-Thumbnail zoom, image/PDF zoom, media decode resolution, volume, and playback
+The Icons thumbnail size, image/PDF zoom, media decode resolution, volume, and playback
 position remain independent of interface text size. At extreme sizes on small
 logical displays, scrolling or resizing panes may be necessary. Physical
 mixed-DPI monitor transitions still need compositor-specific manual testing.
