@@ -452,11 +452,16 @@ fn package_managed_methods_and_channel_withdrawal_update_actions_live() {
     run(
         "package_managed_methods_and_channel_withdrawal_update_actions_live",
         |mut host| {
-            open_simple(&mut host, "9.5.0", UpdateMethod::Pacman);
-            assert_eq!(label(&host, PRIMARY_KEY), tr("Close"));
-            assert!(label(&host, STATUS_KEY).contains("pacman"));
-            click(&mut host, PRIMARY_KEY);
-            assert!(!host.app().settings_dialog.updates.dialog_open());
+            for (method, status) in [
+                (UpdateMethod::Pacman, "pacman"),
+                (UpdateMethod::Notify, "package manager"),
+            ] {
+                open_simple(&mut host, "9.5.0", method);
+                assert_eq!(label(&host, PRIMARY_KEY), tr("Close"));
+                assert!(label(&host, STATUS_KEY).contains(status));
+                click(&mut host, PRIMARY_KEY);
+                assert!(!host.app().settings_dialog.updates.dialog_open());
+            }
 
             let attempts = Arc::new(AtomicUsize::new(0));
             let ah = Arc::clone(&attempts);

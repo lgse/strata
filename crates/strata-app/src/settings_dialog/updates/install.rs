@@ -175,7 +175,7 @@ pub(super) fn spawn_managed_update_for(
     match method {
         UpdateMethod::Aur => launch_aur_update(app, on_done),
         UpdateMethod::Omarchy => launch_omarchy_update(app, on_done),
-        UpdateMethod::InPlace | UpdateMethod::Pacman => {}
+        UpdateMethod::InPlace | UpdateMethod::Pacman | UpdateMethod::Notify => {}
     }
 }
 
