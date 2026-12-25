@@ -184,6 +184,10 @@ harness = false
 [profile.dev]
 debug = 0
 
+# Tests lay out and paint with Rune, which is several times slower unoptimized.
+[profile.dev.package."*"]
+opt-level = 1
+
 # reader-core's fixes live in Darkline's vendored copies of these crates; Cargo doesn't carry a
 # dependency's [patch] over, so it is repeated here at the same rev (Darkline's root Cargo.toml).
 [patch.crates-io]
