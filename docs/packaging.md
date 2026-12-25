@@ -134,7 +134,7 @@ The default folder handler stays a user-level association because it stores only
 
 For a stable release, the Release workflow calls the same workflow on the tag and then fast-forwards the `stable` branch to it. The order matters: a user who follows `github:lgse/strata/stable` gets the release only after the cache holds it, and Strata's own update notice for Nix installs reads that branch. The push is not forced, so it fails if `stable` is ever ahead of the release.
 
-`flake.nix` cannot make a NixOS or Home Manager configuration trust the cache: `nixConfig` applies to the flake a command names, not to its inputs. Such a configuration lists the cache in `nix.settings.substituters` and `nix.settings.trusted-public-keys` itself.
+The cache is `strata` on Cachix (`https://strata.cachix.org`), and `flake.nix` names it and its public key in `nixConfig`. Nix offers those settings to a user who runs a command on the flake itself, such as `nix run` or `nix profile add`. They cannot make a NixOS or Home Manager configuration trust the cache: `nixConfig` applies to the flake a command names, not to its inputs. Such a configuration lists the cache in `nix.settings.substituters` and `nix.settings.trusted-public-keys` itself.
 
 ## Fedora COPR
 

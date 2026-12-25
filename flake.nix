@@ -3,6 +3,13 @@
 
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
 
+  # Offered to someone who runs a command on this flake. A configuration that takes the flake
+  # as an input names the cache in its own `nix.settings`.
+  nixConfig = {
+    extra-substituters = [ "https://strata.cachix.org" ];
+    extra-trusted-public-keys = [ "strata.cachix.org-1:XQpDy5O4pFmh+obrlLbSOyYdUetActO5nHEb6RjitJk=" ];
+  };
+
   outputs =
     { self, nixpkgs }:
     let

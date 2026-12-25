@@ -101,7 +101,7 @@ The flake has three kinds of reference:
 
 | Reference | Follows |
 | --- | --- |
-| `github:lgse/strata/stable` | The latest stable release. The branch moves once that release has built with Nix on both systems. |
+| `github:lgse/strata/stable` | The latest stable release. The branch moves once that release's build is in the binary cache. |
 | `github:lgse/strata/v1.5.1` | One release, until you change the tag. |
 | `github:lgse/strata` | `main`: every merged change, released or not. |
 
@@ -174,6 +174,31 @@ and `services.dbus.packages`:
 ```nix
 inputs.strata.packages.${pkgs.stdenv.hostPlatform.system}.default
 ```
+
+#### Binary cache
+
+Compiling Strata takes about half an hour. The cache at `strata.cachix.org` holds
+the builds of `stable`, of each release from the first one after 1.5.1, and of the
+newest `main` commits, for both systems, so Nix downloads them instead.
+
+On NixOS, name the cache in your configuration. The flake cannot do it for a
+configuration that takes it as an input:
+
+```nix
+nix.settings = {
+  substituters = [ "https://strata.cachix.org" ];
+  trusted-public-keys = [ "strata.cachix.org-1:XQpDy5O4pFmh+obrlLbSOyYdUetActO5nHEb6RjitJk=" ];
+};
+```
+
+Elsewhere, `nix run` and `nix profile add` ask whether to use the cache the flake
+names. Nix honors the answer only for a
+[trusted user](https://nix.dev/manual/nix/latest/command-ref/conf-file#conf-trusted-users);
+otherwise add the two values to `/etc/nix/nix.conf` as `extra-substituters` and
+`extra-trusted-public-keys`.
+
+The cache holds the package built against the flake's own nixpkgs. `rarSupport`,
+`follows`, and the overlay give a different build, which compiles on your machine.
 
 #### Updating
 
