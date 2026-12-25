@@ -44,6 +44,5 @@ pub const ICON_BOX: f32 = 40.0;
 pub const ICON_BOX_RADIUS: f32 = 6.0;
 
 pub const FOCUS_RING_WIDTH: f32 = 3.0;
-pub const FOCUS_RING_ALPHA: f32 = 0.28;
 
 pub const KOREAN_WORD_MAX: usize = 12;

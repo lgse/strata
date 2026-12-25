@@ -198,13 +198,6 @@ impl PluginsConfig {
         }
     }
 
-    pub fn clear_all_column_overrides(&mut self) {
-        let ids: Vec<String> = self.plugins.keys().cloned().collect();
-        for id in ids {
-            self.clear_column_overrides(&id);
-        }
-    }
-
     pub fn sidebar_section_collapsed(
         &self,
         id: &str,
