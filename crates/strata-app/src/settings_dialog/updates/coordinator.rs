@@ -396,14 +396,10 @@ fn due_check_blocked(app: &App) -> bool {
     }
     COORDINATOR.with(|c| {
         let coord = c.borrow();
-        if coord.check_in_flight {
-            return true;
-        }
+        let blocked = coord.check_in_flight;
         #[cfg(test)]
-        if coord.test_check_hook.is_none() {
-            return true;
-        }
-        false
+        let blocked = blocked || coord.test_check_hook.is_none();
+        blocked
     })
 }
 

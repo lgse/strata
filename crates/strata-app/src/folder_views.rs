@@ -331,7 +331,7 @@ pub(crate) fn follow_view_mode(app: &mut App, tx: &mut Tx) -> bool {
     let Some(key) = key_for_location(&location) else {
         return false;
     };
-    let mode = views(app).view(&key).view_mode.clone();
+    let mode = views(app).view(&key).view_mode;
     let Some(mode) = mode else {
         return false;
     };

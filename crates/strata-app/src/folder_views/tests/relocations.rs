@@ -409,6 +409,7 @@ fn end_to_end_rename_move_undo_redo_delete_load_failed_and_cross_window_trash() 
             }
             let custom = FolderView {
                 sort: Some(size_down),
+                view_mode: None,
                 icons_size: Some(128),
                 list_size: Some(40),
             };
@@ -479,6 +480,7 @@ fn end_to_end_rename_move_undo_redo_delete_load_failed_and_cross_window_trash() 
             fs::write(wdir.join("a.txt"), "x").expect("w");
             let wcustom = FolderView {
                 sort: Some(size_down),
+                view_mode: None,
                 icons_size: Some(144),
                 list_size: None,
             };

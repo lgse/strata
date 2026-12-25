@@ -142,7 +142,7 @@ impl FolderViews {
     pub fn view(&self, key: &FolderKey) -> FolderView {
         self.entries
             .get(key)
-            .map(|entry| entry.view.clone())
+            .map(|entry| entry.view)
             .unwrap_or_default()
     }
 
@@ -206,7 +206,7 @@ impl FolderViews {
 
     pub fn update(&mut self, key: &FolderKey, change: impl FnOnce(&mut FolderView)) -> bool {
         let previous = self.view(key);
-        let mut view = previous.clone();
+        let mut view = previous;
         change(&mut view);
         if view == previous {
             return false;
@@ -248,7 +248,7 @@ impl FolderViews {
 
     pub fn prune_default_view_mode(&mut self, mode: &str) -> bool {
         self.update_all(|view| {
-            if view.view_mode.as_deref() == Some(mode) {
+            if view.view_mode == Some(mode) {
                 view.view_mode = None;
             }
         })
@@ -257,7 +257,7 @@ impl FolderViews {
     fn update_all(&mut self, mut change: impl FnMut(&mut FolderView)) -> bool {
         let mut changed = Vec::new();
         self.entries.retain(|key, entry| {
-            let previous = entry.view.clone();
+            let previous = entry.view;
             change(&mut entry.view);
             if entry.view != previous {
                 changed.push(key.clone());
@@ -351,7 +351,7 @@ impl FolderViews {
         for key in self.changed.keys() {
             match self.entries.get(key) {
                 Some(entry) => {
-                    merged.entries.insert(key.clone(), entry.clone());
+                    merged.entries.insert(key.clone(), *entry);
                 }
                 None => {
                     merged.entries.remove(key);
@@ -496,7 +496,7 @@ impl FolderViews {
                     direction: sort.map(|(_, direction, _)| direction.stored_name()),
                     natural_sort: sort.map(|(_, _, comparison)| comparison.natural),
                     case_sensitive_sort: sort.map(|(_, _, comparison)| comparison.case_sensitive),
-                    view_mode: entry.view.view_mode.as_deref(),
+                    view_mode: entry.view.view_mode,
                     icons_size: entry.view.icons_size,
                     list_size: entry.view.list_size,
                     used: entry.used,
