@@ -149,6 +149,19 @@ fn with_exif_thumb(main: &[u8], tw: i32, th: i32) -> Vec<u8> {
 }
 
 #[test]
+fn command_probe_requires_success_before_timeout() -> std::io::Result<()> {
+    let probe = super::run_command_with_timeout;
+    let limit = Duration::from_secs(2);
+    assert!(probe(&mut Command::new("true"), limit)?);
+    assert!(!probe(&mut Command::new("false"), limit)?);
+    assert!(!probe(
+        Command::new("sleep").arg("5"),
+        Duration::from_millis(50)
+    )?);
+    Ok(())
+}
+
+#[test]
 fn bounded_io_and_pdf_operations_enforce_limits_timeouts_and_passwords() {
     let t0 = Instant::now();
     assert!(

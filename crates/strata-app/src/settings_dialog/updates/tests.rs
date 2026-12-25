@@ -40,7 +40,7 @@ use super::{
 };
 use crate::{
     host::offscreen::Offscreen,
-    settings_dialog::tests::{click, has_state, press},
+    settings_dialog::tests::{assert_keyboard_stepped_aside, click, has_state, press},
     shell,
     startup::{self, UiThread},
     terminal::OMARCHY_PRESENTATION_LAUNCHER,
@@ -257,6 +257,7 @@ fn run_checks_notes_and_install(mut host: Offscreen) {
     );
 
     click(&mut host, ACTION_BUTTON_KEY);
+    assert_keyboard_stepped_aside(&host);
     let stale = checks.borrow().len() - 1;
     click(&mut host, CHANNEL_KEY);
     click(&mut host, "settings-choice-release-channel-opt-1");

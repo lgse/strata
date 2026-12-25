@@ -226,11 +226,20 @@ fn shown_in(folder: &Path) -> usize {
 }
 
 pub(crate) fn open(host: &mut Offscreen, shape: Shape, folder: &Path) -> Seen {
-    host.app().open(Location::local(folder));
+    let location = Location::local(folder);
+    host.app().open(location.clone());
     let count = shown_in(folder);
-    wait(host, shape, "the folder's whole listing", |seen| {
-        seen.entries.len() == count
+    // Rows far outside the viewport are not in the tree, so count what the browser loaded.
+    let loaded = host.run_until(PATIENCE, |host| {
+        let browser = host.app().browser();
+        browser.active_location().as_ref() == Some(&location)
+            && browser.active_depth().is_some_and(|depth| {
+                browser.with_column_entries(depth, |entries| {
+                    entries.iter().filter(|entry| !entry.is_hidden).count()
+                }) == Some(count)
+            })
     });
+    assert!(loaded, "waited for the folder's whole listing");
     idle(host);
     seen(host, shape)
 }
@@ -306,10 +315,20 @@ pub(crate) fn right_click_at(host: &mut Offscreen, (x, y): (f32, f32)) -> Option
     open_menu(host)
 }
 
+/// The entries in view. Rune also mounts rows outside it, as many as its idle frames got to.
 pub(crate) fn drawn(host: &Offscreen) -> Vec<String> {
     let tree = host.tree();
+    let edge = |node: &Value, index: usize| node["bounds"][index].as_f64().expect("a bound");
+    let window = edge(&tree, 1)..edge(&tree, 1) + edge(&tree, 3);
     let entries = all(&tree, &keyed_as_entry);
-    entries.iter().map(|entry| text(entry, "name")).collect()
+    entries
+        .iter()
+        .filter(|entry| {
+            let top = edge(entry, 1);
+            top < window.end && top + edge(entry, 3) > window.start
+        })
+        .map(|entry| text(entry, "name"))
+        .collect()
 }
 
 pub(crate) fn top_of_first(host: &Offscreen) -> Option<f64> {

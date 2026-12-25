@@ -19,7 +19,7 @@ use crate::{
     host::offscreen::Offscreen,
     settings_dialog::{
         PageId, close_settings, dismiss_settings_or_notice, open_settings_tx,
-        tests::{click, press, resize_window},
+        tests::{assert_keyboard_stepped_aside, click, press, resize_window},
     },
     shell,
     startup::{self, UiThread},
@@ -316,6 +316,7 @@ fn run_preview_symlinks_and_overrides() {
                 accent(h) == w_acc && h.app().look.syntax.color(Syntax::String) == w_syn
             });
             click(&mut first, CANCEL_KEY);
+            assert_keyboard_stepped_aside(&first);
             assert!(
                 !te(&first).is_open()
                     && accent(&first) == orig_acc

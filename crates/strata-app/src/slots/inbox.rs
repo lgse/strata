@@ -248,15 +248,22 @@ impl<S: 'static> Inbox<S> {
         let mut queue = self.0.borrow_mut();
         queue.heard += 1;
         queue.copied += batch.copied;
+        let more_than = |depth, shown| {
+            browser
+                .with_column_entries(depth, |entries| entries.len() > shown)
+                .unwrap_or(false)
+        };
         match event {
             BrowserEvent::EntriesReplaced { depth, count }
-                if *count > 0
-                    && browser
-                        .with_column_entries(*depth, |entries| entries.len() > *count)
-                        .unwrap_or(false) =>
+                if *count > 0 && more_than(*depth, *count) =>
             {
                 queue.yield_paint = true;
             }
+            BrowserEvent::EntriesPublished {
+                depth,
+                position,
+                count,
+            } if more_than(*depth, position + count) => queue.yield_paint = true,
             BrowserEvent::LoadFinished { .. } | BrowserEvent::SortingFinished { .. } => {
                 queue.yield_paint = false;
             }

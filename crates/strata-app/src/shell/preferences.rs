@@ -155,6 +155,10 @@ pub(crate) fn follow_look_tx(app: &mut App, tx: &mut Tx) {
     let preview = window.settings.theme_preview();
     let ctx = look_context(window, preview.as_ref());
     let next = window.themes.build_look(window.settings.preferences(), ctx);
+    // Once enabled, retain the alpha surface; opaque colours need no second reconfiguration.
+    if next.transparency.enabled && !look.transparency.enabled {
+        tx.set_window_transparent(true);
+    }
     window.themes.apply_tx(look, next, tx);
     sync_window_backdrop_tx(app, tx);
     crate::appearance::density::follow_saved(app);

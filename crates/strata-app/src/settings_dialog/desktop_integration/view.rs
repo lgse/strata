@@ -13,7 +13,10 @@ use super::{
 };
 use crate::{
     App, buttons,
-    settings_dialog::controls::{DialogButton, PageCtx, dialog_button, group_card, row_pad},
+    settings_dialog::{
+        controls::{DialogButton, PageCtx, dialog_button, group_card, row_pad},
+        step_aside,
+    },
 };
 
 const PORTAL_DESCRIPTION: &str = "Use Strata for Open and Save dialogs, opening folders, and Reveal in File Manager. On Omarchy, this also sets file-manager keyboard shortcuts. Close open file dialogs before changing setup.";
@@ -47,8 +50,14 @@ const PORTAL_ACTIONS: ActionConfig = ActionConfig {
     enable_key: "settings-desktop-complete",
     enable_idle: "Complete setup",
     enable_busy: "Completing setup…",
-    on_restore: |app, _| apply_portal(app, false),
-    on_enable: |app, _| apply_portal(app, true),
+    on_restore: |app, tx| {
+        step_aside(app, tx);
+        apply_portal(app, false);
+    },
+    on_enable: |app, tx| {
+        step_aside(app, tx);
+        apply_portal(app, true);
+    },
 };
 
 const UDISKIE_ACTIONS: ActionConfig = ActionConfig {
@@ -56,8 +65,14 @@ const UDISKIE_ACTIONS: ActionConfig = ActionConfig {
     enable_key: "settings-udiskie-use",
     enable_idle: "Use Strata",
     enable_busy: "Using Strata…",
-    on_restore: |app, _| apply_udiskie(app, false),
-    on_enable: |app, _| apply_udiskie(app, true),
+    on_restore: |app, tx| {
+        step_aside(app, tx);
+        apply_udiskie(app, false);
+    },
+    on_enable: |app, tx| {
+        step_aside(app, tx);
+        apply_udiskie(app, true);
+    },
 };
 
 pub(in crate::settings_dialog) fn section(ctx: PageCtx<'_>) -> Option<El> {

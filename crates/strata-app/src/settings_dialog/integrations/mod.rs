@@ -35,7 +35,10 @@ pub(in crate::settings_dialog) use view::{IconLabelButton, build, icon_label_but
 
 use crate::{
     App,
-    settings_dialog::install_command::{self, COPY_FEEDBACK_SECS},
+    settings_dialog::{
+        install_command::{self, COPY_FEEDBACK_SECS},
+        step_aside,
+    },
     slots::Later,
 };
 
@@ -393,12 +396,12 @@ pub(super) fn run_command(app: &mut App, key: CommandKey, command: &str) {
     });
 }
 
-pub(super) fn install_entry(app: &mut App, entry: Entry, tx: &Tx) {
+pub(super) fn install_entry(app: &mut App, entry: Entry, tx: &mut Tx) {
     let on_error = install_key(&entry.id);
     install_or_update(app, entry, on_error, tx);
 }
 
-fn update_entry(app: &mut App, from: UpdateFrom, tx: &Tx) {
+fn update_entry(app: &mut App, from: UpdateFrom, tx: &mut Tx) {
     match from {
         UpdateFrom::Bundled(entry) => {
             let on_error = update_key(&entry.id);
@@ -408,7 +411,7 @@ fn update_entry(app: &mut App, from: UpdateFrom, tx: &Tx) {
     }
 }
 
-fn install_or_update(app: &mut App, entry: Entry, on_error: String, tx: &Tx) {
+fn install_or_update(app: &mut App, entry: Entry, on_error: String, tx: &mut Tx) {
     let id = entry.id.clone();
     change(app, (id, on_error), tx, move |root| {
         integration_catalog::install(&entry, root).map(|_| ())
@@ -420,7 +423,7 @@ fn install_or_update(app: &mut App, entry: Entry, on_error: String, tx: &Tx) {
 pub(in crate::settings_dialog) fn change(
     app: &mut App,
     (id, on_error): (String, String),
-    tx: &Tx,
+    tx: &mut Tx,
     work: impl FnOnce(&Path) -> Result<(), String> + Send + 'static,
 ) {
     let Some(root) = app.settings_dialog.integrations.source.root.clone() else {
@@ -435,12 +438,12 @@ pub(in crate::settings_dialog) fn change(
             id: id.clone(),
             on_error,
         },
-        ring: focus_ring(tx),
+        ring: step_aside(app, tx),
     };
     probe::run_mutation(app, id, Some(focus), move || work(&root));
 }
 
-pub(super) fn set_enabled(app: &mut App, id: String, enabled: bool, tx: &Tx) {
+pub(super) fn set_enabled(app: &mut App, id: String, enabled: bool, tx: &mut Tx) {
     let Some(root) = app.settings_dialog.integrations.source.root.clone() else {
         return;
     };
@@ -450,7 +453,7 @@ pub(super) fn set_enabled(app: &mut App, id: String, enabled: bool, tx: &Tx) {
             on_error: enabled_key(&id),
             id: id.clone(),
         },
-        ring: focus_ring(tx),
+        ring: step_aside(app, tx),
     };
     probe::run_mutation(app, id, Some(focus), move || {
         integration_catalog::set_enabled(&root, &target, enabled)
@@ -537,7 +540,7 @@ pub(super) fn cancel_confirm(app: &mut App, id: &str, tx: &mut Tx) {
     tx.focus_when_shown(return_key, focus_ring(tx));
 }
 
-pub(super) fn accept_confirm(app: &mut App, id: String, tx: &Tx) {
+pub(super) fn accept_confirm(app: &mut App, id: String, tx: &mut Tx) {
     let Some(confirm) = app.settings_dialog.integrations.confirmations.remove(&id) else {
         return;
     };
@@ -548,7 +551,7 @@ pub(super) fn accept_confirm(app: &mut App, id: String, tx: &Tx) {
     }
 }
 
-fn remove_entry(app: &mut App, id: String, tx: &Tx) {
+fn remove_entry(app: &mut App, id: String, tx: &mut Tx) {
     let Some(root) = app.settings_dialog.integrations.source.root.clone() else {
         return;
     };
@@ -559,13 +562,13 @@ fn remove_entry(app: &mut App, id: String, tx: &Tx) {
             id: id.clone(),
             index,
         },
-        ring: focus_ring(tx),
+        ring: step_aside(app, tx),
     };
     probe::run_mutation(app, id, Some(focus), move || extras::remove(&root, &target));
 }
 
 /// Goes back to the version the last update replaced.
-fn restore_entry(app: &mut App, id: &str, tx: &Tx) {
+fn restore_entry(app: &mut App, id: &str, tx: &mut Tx) {
     let target = id.to_owned();
     change(app, (id.to_owned(), restore_key(id)), tx, move |root| {
         extras::restore_previous(root, &target)

@@ -158,7 +158,7 @@ fn paints_focus_outline(rt: &Runtime<Host>, key: &str) -> bool {
         .find(|e| !e.exiting && e.key.as_deref() == Some(key))
         .unwrap()
         .rect;
-    rt.instances.iter().any(|i| {
+    crate::test_paint::drawn(rt).iter().any(|i| {
         i.params[1] == rune::render::KIND_RECT
             && i.fill[3] == 0.0
             && i.border[3] > 0.5

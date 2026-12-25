@@ -132,16 +132,16 @@ pub fn run_command_with_timeout(command: &mut Command, timeout: Duration) -> io:
     }
     let mut child = command.spawn()?;
     let deadline = Instant::now() + timeout;
+    let pidfd = crate::sandbox::child_pidfd(&child);
     loop {
         if let Some(status) = child.try_wait()? {
             return Ok(status.success());
         }
-        let remaining = deadline.saturating_duration_since(Instant::now());
-        if remaining.is_zero() {
+        if Instant::now() >= deadline {
             stop_child(&mut child);
             return Ok(false);
         }
-        thread::sleep(PROCESS_POLL_INTERVAL.min(remaining));
+        crate::sandbox::wait_step(pidfd.as_ref(), deadline);
     }
 }
 

@@ -195,33 +195,44 @@ fn compare_type_descriptions(left: &str, right: &str) -> Ordering {
 }
 
 const PREFIX_INVALID: u8 = u8::MAX;
+const NO_NUMBER: u32 = u32::MAX;
+
+fn prefix_number(bytes: &[u8]) -> u32 {
+    let mut number = 0;
+    for (i, &byte) in bytes.iter().enumerate() {
+        if !byte.is_ascii_digit() {
+            break;
+        }
+        if i == 9 {
+            return NO_NUMBER;
+        }
+        number = number * 10 + u32::from(byte - b'0');
+    }
+    number
+}
 
 /// Compact 8-byte mapped ASCII prefix for fast-path name comparisons without chasing pointers.
 #[derive(Clone, Copy)]
 struct NamePrefix {
     prefix: u64,
+    number: u32,
     safe_len: u8,
 }
 
 impl NamePrefix {
     fn new(name: &str, comparison: NameComparison) -> Self {
-        if !name.is_ascii() {
+        let bytes = name.as_bytes();
+        let len = bytes.len().min(8);
+        if !name.is_ascii() || bytes[..len].contains(&0) {
             return Self {
                 prefix: 0,
+                number: NO_NUMBER,
                 safe_len: PREFIX_INVALID,
             };
         }
-        let bytes = name.as_bytes();
-        let len = bytes.len().min(8);
         let mut prefix = 0_u64;
         let mut safe_len = 8_u8;
         for (i, &byte) in bytes[..len].iter().enumerate() {
-            if byte == 0 {
-                return Self {
-                    prefix: 0,
-                    safe_len: PREFIX_INVALID,
-                };
-            }
             let natural_digit = comparison.natural && byte.is_ascii_digit();
             if safe_len == 8 && natural_digit {
                 safe_len = i as u8;
@@ -229,7 +240,16 @@ impl NamePrefix {
             let mapped = name_byte(byte, comparison.case_sensitive);
             prefix |= u64::from(mapped) << (56 - 8 * i);
         }
-        Self { prefix, safe_len }
+        let number = if safe_len < 8 {
+            prefix_number(&bytes[usize::from(safe_len)..])
+        } else {
+            NO_NUMBER
+        };
+        Self {
+            prefix,
+            number,
+            safe_len,
+        }
     }
 
     fn is_valid(self) -> bool {
@@ -240,12 +260,13 @@ impl NamePrefix {
         if !self.is_valid() || !other.is_valid() {
             return None;
         }
-        if self.prefix == other.prefix {
-            return None;
-        }
         let diff_pos = ((self.prefix ^ other.prefix).leading_zeros() / 8) as u8;
-        (diff_pos < self.safe_len || diff_pos < other.safe_len)
-            .then(|| self.prefix.cmp(&other.prefix))
+        if diff_pos < self.safe_len || diff_pos < other.safe_len {
+            return Some(self.prefix.cmp(&other.prefix));
+        }
+        // Equal numbers still need the original padding, suffix and case tie-breaks.
+        (self.number != other.number && self.number != NO_NUMBER && other.number != NO_NUMBER)
+            .then(|| self.number.cmp(&other.number))
     }
 }
 

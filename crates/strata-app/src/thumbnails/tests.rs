@@ -122,7 +122,7 @@ fn check_pool(
     }
     pool.reads.extend((0..rds).map(|_| q(Kind::Image)));
     pool.renders.extend(rnds.iter().map(|&k| q(k)));
-    for item in pool.renders.iter().take(canc) {
+    for item in pool.reads.iter().chain(&pool.renders).take(canc) {
         item.job.cancellation.cancel();
     }
     assert_eq!(pool.room(lim), room);
@@ -255,6 +255,8 @@ fn viewer_decode_stale_failure_cancellation_refill_and_pool_scheduling() {
     check_pool(2, &[], 1, &[I], 0, READERS - 1, Some(S::Read));
     check_pool(1, &[I], 0, &[I; 64], 0, 0, None);
     check_pool(2, &[], 0, &[P, I], 1, READERS, Some(S::Render(I)));
+    check_pool(2, &[], 2, &[I], 2, READERS - 2, Some(S::Render(I)));
+    check_pool(3, &[M], 0, &[I, M, I], 1, READERS, Some(S::Render(I)));
 }
 
 #[test]

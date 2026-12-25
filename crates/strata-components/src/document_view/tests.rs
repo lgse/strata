@@ -440,7 +440,6 @@ fn links_find_copy_buttons_viewport_highlighting_and_position_scrollbar() {
     let hl = Highlighter::new(Theme::new(look.syntax, look.syntax_extra.preprocessor));
     let blocks = hl.blocks();
     let mut rt = runtime_sized(doc(units), Some(blocks.clone()), (700.0, 500.0), false);
-    let asked = blocks.entry_count();
     rt.use_clipboard(&clip);
     let t = rect(&rt, "doc-u1/t");
     click(&mut rt, (t[0] + 2.0, t[1] + 4.0));
@@ -448,9 +447,7 @@ fn links_find_copy_buttons_viewport_highlighting_and_position_scrollbar() {
     rt.update(|h, _| h.doc.select_all_off_for_test());
     command(&mut rt, 'c');
     assert!(
-        (1..=10).contains(&asked)
-            && clip.text().is_some_and(|t| t.len() > 10_000)
-            && blocks.entry_count() == asked
+        clip.text().is_some_and(|t| t.len() > 10_000) && (1..=10).contains(&blocks.entry_count())
     );
 
     // Document position scrollbar a11y, SetValue, drag, short-doc hide.

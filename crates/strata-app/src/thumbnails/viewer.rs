@@ -181,7 +181,7 @@ impl Viewer {
                             tx.wake_after(Duration::ZERO);
                         }
                         if let Some(metadata) = made.metadata {
-                            publish(app, locate, &sent, &metadata);
+                            publish(app, locate, sent, &metadata);
                         }
                         Viewer::pump(app, parts, clock);
                     }
@@ -255,10 +255,16 @@ fn locate_browser(app: &App, locate: Locate, id: EntryId) -> Option<(usize, usiz
 /// The thumbnail target of entry `id`, through the browser, filter, peek, or search palette.
 fn resolve(app: &App, locate: Locate, id: EntryId) -> Option<(Location, Target)> {
     if let Some((depth, position)) = locate_browser(app, locate, id)
-        && let Some(entry) = app.browser.entry_at(depth, position)
+        && let Some((location, resolved)) = app
+            .browser
+            .with_column_entries(depth, |entries| {
+                entries
+                    .get(position)
+                    .map(|entry| (entry.location.clone(), target(entry)))
+            })
+            .flatten()
     {
-        let resolved = target(&entry)?;
-        return Some((entry.location, resolved));
+        return Some((location, resolved?));
     }
     let entry = crate::filter::entry(app, id)
         .or_else(|| crate::peek::entry(app, id))
@@ -267,17 +273,12 @@ fn resolve(app: &App, locate: Locate, id: EntryId) -> Option<(Location, Target)>
     Some((entry.location.clone(), resolved))
 }
 
-fn publish(app: &App, locate: Locate, sent: &Sent, metadata: &MediaMetadata) {
+fn publish(app: &App, locate: Locate, sent: Sent, metadata: &MediaMetadata) {
     let Some((depth, position)) = locate_browser(app, locate, sent.entry) else {
         return;
     };
-    let Some(entry) = app.browser.entry_at(depth, position) else {
-        return;
-    };
-    if entry.location != sent.location {
-        return;
-    }
-    let update = update_of(entry.location, metadata);
+    // Positioned updates check the location against the current row before applying it.
+    let update = update_of(sent.location, metadata);
     app.browser
         .apply_thumbnail_metadata(depth, position, update);
 }

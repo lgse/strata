@@ -24,6 +24,14 @@ fn ctrl() -> Mods {
     }
 }
 
+/// A control that turned itself off leaves the keyboard on the page's entry in the rail.
+pub(in crate::settings_dialog) fn assert_keyboard_stepped_aside(host: &Offscreen) {
+    let entry = host.app().settings_dialog.page.nav_key();
+    let mut elements = host.elements().into_iter();
+    let focused = elements.find(|element| !element.exiting && element.focused);
+    assert_eq!(focused.and_then(|element| element.key), Some(entry));
+}
+
 fn switch_view(host: &mut Offscreen, mode: &str) {
     host.runtime().update(|app, tx| {
         let _ = shell::show_view(app, mode, tx);

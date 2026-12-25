@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-use std::path::Path;
+use std::{os::unix::ffi::OsStringExt as _, path::Path};
 
 use strata_components::contract::{EntryKind, EntrySource, LinkTarget};
 use strata_core::model::{
@@ -433,6 +433,45 @@ fn plugin_sort_orders_by_rank_default_rank_text_folders_and_preserves_index_on_a
     assert!(c.set_plugin_sort(None));
     assert!(c.is_grouped());
     assert!(!c.group_runs().is_empty());
+}
+
+#[test]
+fn row_reuses_the_shown_name_unless_the_native_name_differs() {
+    let ids = Ids::default();
+    let plain = Row::of(&entry("plain.txt"), &ids);
+    assert!(plain.native_name.is_none());
+    assert_eq!(plain.native_name(), "plain.txt");
+
+    let remote = FileEntry {
+        native_name: "decoded.txt".into(),
+        display_name: "shown.txt".to_owned(),
+        ..entry("shown.txt")
+    };
+    let renamed = Row::of(&remote, &ids);
+    assert!(renamed.native_name.is_some());
+    assert_eq!(renamed.native_name(), "decoded.txt");
+    assert_eq!(renamed.name.as_str(), "shown.txt");
+    assert_eq!(renamed, Row::of(&remote, &ids));
+    assert_ne!(renamed, Row::of(&entry("shown.txt"), &ids));
+
+    // Non-UTF8 native names stay lossy; an exact match with the shown name is not stored twice.
+    let lossy = String::from_utf8_lossy(b"bad\xff.txt").into_owned();
+    let invalid = FileEntry {
+        native_name: std::ffi::OsString::from_vec(b"bad\xff.txt".to_vec()),
+        display_name: lossy.clone(),
+        ..entry("bad.txt")
+    };
+    let matching = Row::of(&invalid, &ids);
+    assert!(matching.native_name.is_none());
+    assert_eq!(matching.native_name(), lossy.as_str());
+
+    let differing = FileEntry {
+        display_name: "other.txt".to_owned(),
+        ..invalid
+    };
+    let stored = Row::of(&differing, &ids);
+    assert!(stored.native_name.is_some());
+    assert_eq!(stored.native_name(), lossy.as_str());
 }
 
 #[test]

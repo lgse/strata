@@ -917,7 +917,7 @@ pub(crate) fn close(app: &mut App, key: TabKey, tx: &mut Tx) -> bool {
     }
     crate::transfer::on_tab_closed(app, key);
     drop(app.window.tabs.take(key));
-    super::ids_prune::prune_if_needed(app);
+    app.window.ids_prune_pending = true;
     session::persist_session(app);
     true
 }

@@ -214,7 +214,7 @@ pub(super) fn any_idle(app: &App, page: Page) -> bool {
 }
 
 /// Installs the updates that need no decision. The others stay listed, each with its question.
-pub(super) fn update_all(app: &mut App, page: Page, tx: &Tx) {
+pub(super) fn update_all(app: &mut App, page: Page, tx: &mut Tx) {
     for id in idle(app, page) {
         match page {
             Page::Plugins => actions::install_plugin(app, &id, false, tx),
