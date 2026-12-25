@@ -10,6 +10,7 @@ fn watch_req(loc: Location, began_on: Option<ItemIdentity>) -> crate::services::
         location: loc,
         include_hidden: false,
         began_on,
+        mount: None,
     }
 }
 
@@ -313,4 +314,35 @@ fn live_monitor_exchanges_links_departures_offloading_and_stalls() -> Result<(),
     );
     drop(load);
     Ok(())
+}
+
+#[test]
+fn a_watch_left_under_a_mount_is_not_shared_with_the_folder_on_top() {
+    let _serial = serial();
+    let folder = tempfile::tempdir().expect("ok");
+    let watch_on = |mount| {
+        let reported = Rc::new(Cell::new(None));
+        let report = reported.clone();
+        let handle = LocalFileSource.start_watch(
+            crate::services::WatchRequest {
+                mount: Some(crate::services::MountToken::Native(mount)),
+                ..watch_req(Location::local(folder.path()), None)
+            },
+            Rc::new(|_| {}),
+            Rc::new(move |watching| report.set(Some(watching))),
+        );
+        drain_until(|| reported.get().is_some());
+        (reported.get(), handle)
+    };
+    let (first, under) = watch_on(1);
+    let (second, also_under) = watch_on(1);
+    assert_eq!(
+        (first, second),
+        (Some(Watching::Live), Some(Watching::Live))
+    );
+    assert_eq!(watch_on(2).0, Some(Watching::Unavailable));
+    drop(under);
+    assert_eq!(watch_on(2).0, Some(Watching::Unavailable));
+    drop(also_under);
+    assert_eq!(watch_on(2).0, Some(Watching::Live));
 }

@@ -235,7 +235,10 @@ fn run_trash_and_perm_delete(mut host: Offscreen) {
     k0(&mut host, Key::Escape);
 
     k0(&mut host, Key::Delete);
-    wait(&mut host, |_| !todo.exists());
+    // The file leaves the disk before the finished operation makes it undoable.
+    wait(&mut host, |h| {
+        !todo.exists() && h.app().browser().pending_undo_trash().is_some()
+    });
     assert_eq!(trashed_count(), 1);
     key(
         &mut host,

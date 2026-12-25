@@ -312,6 +312,8 @@ pub struct Preferences {
     pub preview_video_start: u32,
     #[serde(default = "default_enabled")]
     pub watch_network_folders: bool,
+    #[serde(default = "default_enabled")]
+    pub document_templates: bool,
     #[serde(default = "crate::sandbox::browser::default_worker_limit")]
     pub thumbnail_workers: usize,
     #[serde(default = "default_enabled")]
@@ -324,6 +326,8 @@ pub struct Preferences {
     pub chooser_column_width: Option<i32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chooser_size: Option<(i32, i32)>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window_size: Option<(i32, i32)>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub browser_column_width: Option<i32>,
     #[serde(default = "default_cross_volume_drop_strategy")]

@@ -253,6 +253,17 @@ impl Browser {
         self.create_entry(NewEntry::new(parent, name, unique_name, false));
     }
 
+    /// Copies `template` into `parent` under its own name, numbered on collision.
+    pub fn create_from_template(self: &Rc<Self>, parent: Location, template: Location) {
+        let name = template
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let mut entry = NewEntry::new(parent, name, true, false);
+        entry.template = Some(template);
+        self.create_entry(entry);
+    }
+
     fn create_entry(self: &Rc<Self>, entry: NewEntry) {
         if entry.parent.is_recent_location() {
             return;
@@ -273,6 +284,7 @@ impl Browser {
             name,
             unique_name,
             directory,
+            template,
         } = entry;
         let emit = self.operation_callback(request_id, false, refresh);
         let load = if directory {
@@ -289,6 +301,7 @@ impl Browser {
                 parent,
                 name,
                 unique_name,
+                template,
             };
             provider.create_file(request, emit)
         };
@@ -640,6 +653,7 @@ struct NewEntry {
     name: String,
     unique_name: bool,
     directory: bool,
+    template: Option<Location>,
 }
 
 impl NewEntry {
@@ -649,6 +663,7 @@ impl NewEntry {
             name,
             unique_name,
             directory,
+            template: None,
         }
     }
 }

@@ -35,7 +35,7 @@ use crate::{
 
 pub(crate) type RemovableRootResolver = Rc<dyn Fn(&str) -> Option<PathBuf>>;
 type ValidatedRoot = Rc<RefCell<Option<PathBuf>>>;
-type PickedFolder = Box<dyn FnOnce(&mut App, &mut Tx, Option<PathBuf>)>;
+type Picked = Box<dyn FnOnce(&mut App, &mut Tx, Option<PathBuf>)>;
 
 /// A floating chooser for the host to open.
 pub(crate) struct FloatingRequest {
@@ -72,7 +72,7 @@ enum Destined {
         validated_root: ValidatedRoot,
         sources: Vec<Location>,
     },
-    Pick(PickedFolder),
+    Pick(Picked),
 }
 
 impl Destined {
@@ -255,6 +255,28 @@ pub(crate) fn pick_folder(
     );
 }
 
+pub(crate) fn pick_file(
+    app: &mut App,
+    title: String,
+    accept_label: String,
+    on_done: impl FnOnce(&mut App, &mut Tx, Option<PathBuf>) + 'static,
+) {
+    let base = active_local_folder(app);
+    open_spec(
+        app,
+        OpenSpec {
+            title,
+            accept_label,
+            base,
+            root_limit: None,
+            allow_create: false,
+            directory: false,
+            validate: Rc::new(existing_file),
+            destined: Destined::Pick(Box::new(on_done)),
+        },
+    );
+}
+
 fn active_local_folder(app: &App) -> PathBuf {
     app.browser
         .active_location()
@@ -325,6 +347,7 @@ fn open_send_to_chooser(
             base: root.clone(),
             root_limit: Some(root.clone()),
             allow_create: false,
+            directory: true,
             validate,
             destined: Destined::SendTo {
                 device_id,
@@ -387,6 +410,7 @@ struct OpenSpec {
     base: PathBuf,
     root_limit: Option<PathBuf>,
     allow_create: bool,
+    directory: bool,
     validate: ValidateDestination,
     destined: Destined,
 }
@@ -400,6 +424,7 @@ fn open(app: &mut App, (title, accept_label): (String, String), base: PathBuf, d
             base,
             root_limit: None,
             allow_create: true,
+            directory: true,
             validate: Rc::new(existing_folder),
             destined,
         },
@@ -424,7 +449,7 @@ fn open_spec(app: &mut App, spec: OpenSpec) {
         parent_size_hint,
         initial_directory: spec.base,
         kind: ChooserKind::Open {
-            directory: true,
+            directory: spec.directory,
             multiple: false,
         },
         filters: Vec::new(),
@@ -471,18 +496,17 @@ fn answered(later: Later<App>, destined: Destined) -> Completion {
     let mut guard = ResetOpen(Some(later.downgrade()));
     Box::new(move |result| {
         guard.disarm();
-        let folder = chosen_folder(result);
+        let chosen = chosen_path(result);
         later.then(move |app: &mut App, tx: &mut Tx| {
             app.chooser.floating.open = false;
             app.chooser.floating.raise = false;
-            destined.finish(app, folder, tx);
+            destined.finish(app, chosen, tx);
             true
         });
     })
 }
 
-/// The folder the chooser answered with; none when it was cancelled.
-fn chosen_folder(result: Result<SelectedResult, PortalError>) -> Option<PathBuf> {
+fn chosen_path(result: Result<SelectedResult, PortalError>) -> Option<PathBuf> {
     let uri = result.ok()?.uris.into_iter().next()?;
     gio::prelude::FileExt::path(&gio::File::for_uri(&uri))
 }
@@ -496,6 +520,23 @@ fn existing_folder(path: &Path) -> PendingValidation {
                 Err(tr("Choose an existing folder."))
             }
             Err(error) => Err(error.message()),
+        }
+    })
+}
+
+fn existing_file(path: &Path) -> PendingValidation {
+    let path = path.to_path_buf();
+    Box::pin(async move {
+        let is_file = gio::spawn_blocking({
+            let path = path.clone();
+            move || path.is_file()
+        })
+        .await
+        .unwrap_or(false);
+        if is_file {
+            Ok(path)
+        } else {
+            Err(tr("This path is not a file."))
         }
     })
 }

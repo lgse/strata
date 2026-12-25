@@ -13,7 +13,10 @@ use strata_components::contract::Rect;
 use strata_core::model::Location;
 use strata_test_support::PrivateContext;
 
-use super::{FloatingRequest, existing_folder, send_to_with_resolver, take, transferable};
+use super::{
+    FloatingRequest, existing_file, existing_folder, pick_file, send_to_with_resolver, take,
+    transferable,
+};
 use crate::{
     App,
     chooser::source::OUTSIDE_ROOT,
@@ -91,9 +94,17 @@ fn existing_folder_and_transferable_validate_destinations_and_sources() {
     for (p, want) in [
         (temp.path().to_path_buf(), Ok(temp.path().to_path_buf())),
         (temp.path().join("missing"), err.clone()),
-        (file, err),
+        (file.clone(), err),
     ] {
         assert_eq!(run_async(existing_folder(&p)), want);
+    }
+    let not_file = Err("This path is not a file.".to_owned());
+    for (p, want) in [
+        (file.clone(), Ok(file.clone())),
+        (temp.path().to_path_buf(), not_file.clone()),
+        (temp.path().join("missing"), not_file),
+    ] {
+        assert_eq!(run_async(existing_file(&p)), want);
     }
     let (loc, trash) = (
         Location::local("/tmp/a"),
@@ -361,6 +372,45 @@ fn concurrent_windows_generate_distinct_tokens_and_dropped_completion_resets_ope
 
             answer(&mut w1, retry, None);
             answer(&mut w2, req2, None);
+        },
+    );
+}
+
+#[test]
+fn file_picker_asks_for_one_file_and_delivers_it() {
+    hosted(
+        MODULE,
+        "file_picker_asks_for_one_file_and_delivers_it",
+        |mut h| {
+            let temp = tempfile::tempdir().unwrap();
+            let file = temp.path().join("Report.docx");
+            std::fs::write(&file, b"x").unwrap();
+            open_listing(&mut h, temp.path(), "Report.docx");
+            let picked = Rc::new(RefCell::new(None));
+            for answered in [None, Some(file.as_path())] {
+                let seen = Rc::clone(&picked);
+                h.runtime().update(move |a: &mut App, _: &mut Tx| {
+                    pick_file(a, "Choose".into(), "Open".into(), move |_, _, path| {
+                        *seen.borrow_mut() = Some(path);
+                    });
+                });
+                idle(&mut h);
+                let req = take(h.app_mut()).expect("a file chooser request");
+                assert!(matches!(
+                    req.request.kind,
+                    ChooserKind::Open {
+                        directory: false,
+                        multiple: false
+                    }
+                ));
+                assert_eq!(req.request.initial_directory.as_path(), temp.path());
+                assert!(!req.destination.allow_create);
+                answer(&mut h, req, answered);
+                assert_eq!(
+                    picked.borrow_mut().take(),
+                    Some(answered.map(Path::to_path_buf))
+                );
+            }
         },
     );
 }

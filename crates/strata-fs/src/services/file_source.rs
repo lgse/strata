@@ -641,6 +641,8 @@ pub struct WatchRequest {
     pub include_hidden: bool,
     /// The folder's identity from the load that asked for the watch.
     pub began_on: Option<ItemIdentity>,
+    /// The mount that load found the folder on.
+    pub mount: Option<MountToken>,
 }
 
 #[derive(Clone, Debug)]
