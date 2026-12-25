@@ -127,21 +127,25 @@ impl PluginSections {
             .is_some_and(|sec| is_section_visible(sec, local_only))
     }
 
-    /// Whether a row of a `claim_mounted_shares` section stands in for the mounted share `root`.
+    /// Whether a row of a `claim_mounted_shares` section stands in for the share mounted at `root`.
+    /// A local mount point needs a `file://` item for that exact folder.
     /// Only a row the user can see and open does: a collapsed section or a disabled item would
     /// take the mount out of Devices and leave it nowhere.
-    pub(super) fn claims_network_share(&self, root: &Location, local_only: bool) -> bool {
-        let Some(root_uri) = root.uri_value() else {
+    pub(super) fn claims_mount(&self, root: &Location, local_only: bool) -> bool {
+        let mount_origin = root.uri_value().and_then(parse_network_origin);
+        if mount_origin.is_none() && root.native_path().is_none() {
             return false;
-        };
-        let Some(mount_origin) = parse_network_origin(root_uri) else {
-            return false;
-        };
-        let claims = |item: &SidebarItem| {
-            item.all_uris().any(|raw_uri| {
+        }
+        let claims = |item: &SidebarItem| match &mount_origin {
+            Some(mount_origin) => item.all_uris().any(|raw_uri| {
                 parse_network_origin(raw_uri)
-                    .is_some_and(|item_origin| uri_matches_mount(&item_origin, &mount_origin))
-            })
+                    .is_some_and(|item_origin| uri_matches_mount(&item_origin, mount_origin))
+            }),
+            None => item
+                .uri
+                .as_deref()
+                .and_then(|raw_uri| resolve_plugin_uri(raw_uri, local_only))
+                .is_some_and(|location| location == *root),
         };
         self.composed.iter().any(|sec| {
             sec.claim_mounted_shares

@@ -212,7 +212,7 @@ Required whenever `"sidebar"` is declared in `kinds` (and rejected otherwise). R
 | `title` | `string` | *(required)* | Non-empty after trim, `<= 48` bytes, no control characters. Translated from the plugin's [`locales/`](#translation-files), and for bundled plugins from Strata's catalogs. |
 | `default_collapsed` | `boolean` | `false` | Initial collapse state when no override is stored in `plugins.toml`. |
 | `hide_when_empty` | `boolean` | `true` | Hides the section **only** when its visible `items` are empty **and** `error_text` is `nil`. |
-| `claim_mounted_shares` | `boolean` | `false` | When `true`, mounted network shares matching an item's `uri` or `match_uris` in this section are deduplicated out of the built-in **DEVICES** section while listed here (local/removable drives are never affected; shares reappear automatically in **DEVICES** if the item leaves the section or the plugin is disabled). |
+| `claim_mounted_shares` | `boolean` | `false` | When `true`, mounted network shares matching an item's `uri` or `match_uris` in this section are deduplicated out of the built-in **DEVICES** section while listed here. A `file://` `uri` claims a local FUSE mount (`rclone`, `gocryptfs`, a cloud drive) or a kernel NFS/SMB mount when it names the mount point itself, not a folder inside it. Local and removable drives, `fuseblk` ones included, are never affected. A mount reappears automatically in **DEVICES** if its item leaves the section or is `disabled`, the section is collapsed, or the plugin is disabled. |
 
 ### `[unix_http]` policy (`api_version >= 3`)
 

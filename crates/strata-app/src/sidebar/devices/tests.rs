@@ -1019,17 +1019,20 @@ fn follow_highlights_mounted_bracketed_device_across_trailing_slash() {
 }
 
 #[test]
-fn dress_hides_claimed_network_shares_but_preserves_local_drives_and_disconnect_info() {
+fn dress_hides_claimed_shares_and_fuse_mounts_but_never_disks() {
     let ev: Events = Rc::new(RefCell::new(Vec::new()));
+    let table = strata_fs::adapters::MountTable::parse(
+        "\
+10 1 8:1 / / rw - ext4 /dev/sda1 rw
+11 10 8:17 / /mnt/usb rw - fuseblk /dev/sdb1 rw
+12 10 0:60 / /home/alice/Drive rw - fuse.rclone remote: rw
+",
+    );
+    let at = |id, path| dev(id, id, Some(Location::local(path)), None, EJV);
     let mut devices = super::Devices {
         seen: vec![
-            vec![dev(
-                "usb",
-                "USB Drive",
-                Some(Location::local("/mnt/usb")),
-                None,
-                EJV,
-            )],
+            vec![at("usb", "/mnt/usb")],
+            vec![at("drive", "/home/alice/Drive")],
             vec![
                 net_dev("ts-box", "sftp://alice@box.tail1.ts.net/", true, &ev),
                 net_dev("nas", "smb://nas.local/share", true, &ev),
@@ -1039,15 +1042,14 @@ fn dress_hides_claimed_network_shares_but_preserves_local_drives_and_disconnect_
     };
     let labels = HashMap::new();
 
-    devices.dress(&labels, |loc| {
-        loc == &Location::uri("sftp://alice@box.tail1.ts.net/")
-            || loc == &Location::local("/mnt/usb")
+    devices.dress(&labels, &table, |loc| {
+        loc != &Location::uri("smb://nas.local/share")
     });
     let shown_ids: Vec<&str> = devices.shown().iter().map(|d| d.id.as_str()).collect();
     assert_eq!(shown_ids, vec!["usb", "nas"]);
     assert!(
         devices.shown()[1].divider_before,
-        "remaining share in second group still gets its leading divider"
+        "remaining share in its group still gets its leading divider"
     );
     let row_ids: Vec<&str> = devices.rows().iter().map(|r| r.item.id()).collect();
     assert_eq!(row_ids, vec!["usb", "nas"]);
@@ -1059,9 +1061,9 @@ fn dress_hides_claimed_network_shares_but_preserves_local_drives_and_disconnect_
     assert_eq!(disconnectable, vec!["ts-box", "nas"]);
     assert!(devices.menu_info("ts-box").is_some());
 
-    devices.dress(&labels, |_| false);
+    devices.dress(&labels, &table, |_| false);
     let restored_ids: Vec<&str> = devices.shown().iter().map(|d| d.id.as_str()).collect();
-    assert_eq!(restored_ids, vec!["usb", "ts-box", "nas"]);
+    assert_eq!(restored_ids, vec!["usb", "drive", "ts-box", "nas"]);
 }
 
 #[test]

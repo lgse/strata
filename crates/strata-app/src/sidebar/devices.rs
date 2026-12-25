@@ -6,6 +6,7 @@ use gio::prelude::*;
 use rune::Tx;
 use strata_components::sidebar::{Device, ItemId, LockState, Release};
 use strata_core::{i18n::tr, model::Location};
+use strata_fs::adapters::{MountTable, mount_watch};
 use strata_kit::icons::IconName;
 
 use super::places::{self, Navigation};
@@ -212,7 +213,12 @@ impl Devices {
         })
     }
 
-    pub(super) fn dress(&mut self, labels: &Labels, is_claimed: impl Fn(&Location) -> bool) {
+    pub(super) fn dress(
+        &mut self,
+        labels: &Labels,
+        mounts: &MountTable,
+        is_claimed: impl Fn(&Location) -> bool,
+    ) {
         let owner_id = self
             .sidebar_watch
             .as_ref()
@@ -229,7 +235,7 @@ impl Devices {
             let mut emitted_in_group = false;
             for seen in group {
                 live_ids.push(seen.ids.clone());
-                if seen.network && seen.root.as_ref().is_some_and(&is_claimed) {
+                if claimable_root(seen, mounts).is_some_and(&is_claimed) {
                     continue;
                 }
                 let row = device(seen, labels, release::is_pending(&seen.ids))
@@ -262,6 +268,16 @@ impl Devices {
         self.shown = shown;
         self.rows = rows;
     }
+}
+
+/// Where `seen` is mounted, unless it is a disk: a plugin's row must never hide one.
+fn claimable_root<'a>(seen: &'a Seen, mounts: &MountTable) -> Option<&'a Location> {
+    let root = seen.root.as_ref()?;
+    let deviceless = || {
+        root.native_path()
+            .is_some_and(|path| mounts.is_deviceless_mount(path))
+    };
+    (seen.network || deviceless()).then_some(root)
 }
 
 /// The C8 row of what the monitor shows.
@@ -368,9 +384,11 @@ pub(super) fn redress(app: &mut App, mut tx: Option<&mut Tx>) {
     let labels = shell::preferences(app).device_labels.clone();
     let local_only = app.browser.is_chooser_mode();
     let plugins = &app.sidebar.plugins;
-    app.sidebar.devices.dress(&labels, |root| {
-        plugins.claims_network_share(root, local_only)
-    });
+    app.sidebar
+        .devices
+        .dress(&labels, &mount_watch::latest(), |root| {
+            plugins.claims_mount(root, local_only)
+        });
     app.sidebar.follow(&app.browser);
     super::menu::devices_changed(app, tx.as_deref_mut());
     super::menu::custom_changed(app, tx);
