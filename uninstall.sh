@@ -28,13 +28,17 @@ installer_locale() {
       hu*) printf hu; return ;;
       es*) printf es; return ;;
       ja*) printf ja; return ;;
-      pt*) printf pt-BR; return ;;
+      pt[-_]br*) printf pt-BR; return ;;
+      pt*) printf pt-PT; return ;;
       ko*) printf ko; return ;;
       vi*) printf vi; return ;;
       it*) printf it; return ;;
       tr*) printf tr; return ;;
       ru*) printf ru; return ;;
       sv*) printf sv; return ;;
+      cs*) printf cs; return ;;
+      nl*) printf nl; return ;;
+      uk*) printf uk; return ;;
       zh[-_]hant* | zh[-_]tw* | zh[-_]hk* | zh[-_]mo*) printf zh-TW; return ;;
       zh*) printf zh-CN; return ;;
     esac
@@ -541,6 +545,130 @@ case "$(installer_locale)" in
     [shortcuts_ambiguous]='Hoppade över kortkommandoblocket i %{path}: Strata-markeringarna saknas eller förekommer flera gånger.'
     [unknown_option]='Okänd flagga: %{option}'
     [home_missing]='HOME är inte inställt.'
+  ) ;;
+  cs) UNINSTALLER_MESSAGES=(
+    [binary_conflict]='Soubor %{path} se nepodařilo rozpoznat jako správce souborů Strata. Než to zkusíte znovu, zjistěte, komu patří, a přesuňte ho nebo přejmenujte.'
+    [usage_intro]='Odebere instalaci aplikace Strata vytvořenou skriptem install.sh, včetně integrace s prostředím.'
+    [yes_help]='Neptat se na potvrzení'
+    [dry_run_help]='Ukázat, co by se odebralo, a nic neměnit'
+    [purge_help]='Smazat i nastavení, stav a mezipaměti aplikace Strata'
+    [help_help]='Zobrazit tuto nápovědu'
+    [plan]='Plán odinstalace'
+    [will_remove]='Odebrat %{path}'
+    [will_run]='Spustit %{command}'
+    [will_restore_folder]='Obnovit Nautilus jako výchozí aplikaci pro složky'
+    [will_remove_shortcuts]='Odebrat z %{path} klávesové zkratky správce souborů Strata'
+    [will_purge]='Smazat uživatelská data v %{path}'
+    [dry_run_done]='Zkušební běh: nic se nezměnilo.'
+    [nothing]='V %{path} není z aplikace Strata nic nainstalováno.'
+    [package_managed]='Soubor %{path} nainstaloval správce balíčků. Odeberte ho pomocí něj.'
+    [not_root]='Spusťte uninstall.sh pod svým uživatelem, ne přes sudo ani jako root.'
+    [needs_terminal]='K potvrzení není k dispozici terminál; spusťte znovu s --yes.'
+    [read_failed]='Potvrzení se nepodařilo načíst.'
+    [confirm]='Odebrat instalaci aplikace Strata v %{path}?'
+    [cancelled]='Odinstalace byla zrušena. Nic se nezměnilo.'
+    [removed]='Strata byla odinstalována.'
+    [kept_settings]='Nastavení a uživatelská data zůstala zachována; smažete je spuštěním s --purge.'
+    [backups_kept]='Zálohy klávesových zkratek Hyprlandu zůstaly zachovány.'
+    [folder_left]='Výchozí aplikací pro složky je stále Strata; jinou nastavíte příkazem xdg-mime default <app>.desktop inode/directory.'
+    [binary_missing]='Program Strata chybí, takže integraci s prostředím nešlo vrátit zpět.'
+    [integration_failed]='%{task} se nepodařilo vrátit zpět: %{detail}'
+    [shortcuts_ambiguous]='Blok klávesových zkratek v %{path} byl vynechán: značky aplikace Strata chybějí nebo jsou zdvojené.'
+    [unknown_option]='Neznámá volba: %{option}'
+    [home_missing]='Proměnná HOME není nastavena.'
+  ) ;;
+  uk) UNINSTALLER_MESSAGES=(
+    [binary_conflict]='Не вдалося розпізнати %{path} як файловий менеджер Strata. З'"'"'ясуйте, чий це файл, і перемістіть або перейменуйте його, перш ніж спробувати ще раз.'
+    [usage_intro]='Вилучити встановлення Strata, створене install.sh, разом з інтеграцією зі стільницею.'
+    [yes_help]='Не запитувати підтвердження'
+    [dry_run_help]='Показати, що буде вилучено, нічого не змінюючи'
+    [purge_help]='Також вилучити налаштування, стан і кеші Strata'
+    [help_help]='Показати цю довідку'
+    [plan]='План вилучення'
+    [will_remove]='Вилучити %{path}'
+    [will_run]='Виконати %{command}'
+    [will_restore_folder]='Повернути Nautilus як типову програму для тек'
+    [will_remove_shortcuts]='Вилучити сполучення клавіш файлового менеджера Strata з %{path}'
+    [will_purge]='Вилучити дані користувача в %{path}'
+    [dry_run_done]='Пробний запуск: нічого не змінено.'
+    [nothing]='У %{path} нічого зі Strata не встановлено.'
+    [package_managed]='%{path} встановлено менеджером пакунків. Вилучіть його через менеджер пакунків.'
+    [not_root]='Запускайте uninstall.sh від свого імені, а не через sudo чи як root.'
+    [needs_terminal]='Немає термінала для підтвердження; запустіть ще раз із --yes.'
+    [read_failed]='Не вдалося прочитати підтвердження.'
+    [confirm]='Вилучити встановлення Strata в %{path}?'
+    [cancelled]='Вилучення скасовано. Нічого не змінено.'
+    [removed]='Strata вилучено.'
+    [kept_settings]='Налаштування та дані користувача збережено; запустіть ще раз із --purge, щоб вилучити їх.'
+    [backups_kept]='Резервні копії сполучень клавіш Hyprland збережено.'
+    [folder_left]='Типовою програмою для тек лишається Strata; встановіть іншу командою xdg-mime default <app>.desktop inode/directory.'
+    [binary_missing]='Немає виконуваного файлу Strata, тому інтеграцію зі стільницею не вдалося скасувати.'
+    [integration_failed]='Не вдалося скасувати %{task}: %{detail}'
+    [shortcuts_ambiguous]='Блок сполучень клавіш у %{path} пропущено: позначок Strata немає або вони повторюються.'
+    [unknown_option]='Невідомий параметр: %{option}'
+    [home_missing]='Змінну HOME не встановлено.'
+  ) ;;
+  nl) UNINSTALLER_MESSAGES=(
+    [binary_conflict]='Kan %{path} niet herkennen als het bestandsbeheer Strata. Ga na waar het bij hoort en verplaats of hernoem het voordat je het opnieuw probeert.'
+    [usage_intro]='Verwijder de Strata-installatie die met install.sh is gemaakt, inclusief de bureaubladintegratie.'
+    [yes_help]='Niet om bevestiging vragen'
+    [dry_run_help]='Tonen wat zou worden verwijderd zonder iets te wijzigen'
+    [purge_help]='Ook instellingen, status en caches van Strata verwijderen'
+    [help_help]='Deze hulp tonen'
+    [plan]=Verwijderingsplan
+    [will_remove]='%{path} verwijderen'
+    [will_run]='%{command} uitvoeren'
+    [will_restore_folder]='Nautilus weer als standaard voor mappen instellen'
+    [will_remove_shortcuts]='Strata-sneltoetsen voor bestandsbeheer uit %{path} verwijderen'
+    [will_purge]='Gebruikersgegevens in %{path} verwijderen'
+    [dry_run_done]='Proefronde: er is niets gewijzigd.'
+    [nothing]='Er is niets van Strata geïnstalleerd in %{path}.'
+    [package_managed]='%{path} is door een pakketbeheerder geïnstalleerd. Verwijder het via je pakketbeheerder.'
+    [not_root]='Voer uninstall.sh uit als je eigen gebruiker, niet met sudo of als root.'
+    [needs_terminal]='Er is geen terminal beschikbaar voor de bevestiging; voer opnieuw uit met --yes.'
+    [read_failed]='De bevestiging kon niet worden gelezen.'
+    [confirm]='De Strata-installatie in %{path} verwijderen?'
+    [cancelled]='Verwijderen geannuleerd. Er is niets gewijzigd.'
+    [removed]='Strata is verwijderd.'
+    [kept_settings]='Instellingen en gebruikersgegevens zijn bewaard; voer opnieuw uit met --purge om ze te verwijderen.'
+    [backups_kept]='Back-ups van de Hyprland-sneltoetsen zijn bewaard.'
+    [folder_left]='De standaardtoepassing voor mappen is nog Strata; stel een andere in met xdg-mime default <app>.desktop inode/directory.'
+    [binary_missing]='Het programma Strata ontbreekt, dus de bureaubladintegratie kon niet worden teruggedraaid.'
+    [integration_failed]='Kan %{task} niet terugdraaien: %{detail}'
+    [shortcuts_ambiguous]='Het blok met sneltoetsen in %{path} is overgeslagen: de Strata-markeringen ontbreken of zijn dubbel.'
+    [unknown_option]='Onbekende optie: %{option}'
+    [home_missing]='HOME is niet ingesteld.'
+  ) ;;
+  pt-PT) UNINSTALLER_MESSAGES=(
+    [binary_conflict]='Não foi possível identificar %{path} como o gestor de ficheiros Strata. Verifique a que programa pertence o ficheiro e mova-o ou mude-lhe o nome antes de tentar novamente.'
+    [usage_intro]='Remove a instalação do Strata criada pelo install.sh, incluindo a integração com o ambiente de trabalho.'
+    [yes_help]='Não pedir confirmação'
+    [dry_run_help]='Mostrar o que seria removido sem alterar nada'
+    [purge_help]='Eliminar também as definições, o estado e as caches do Strata'
+    [help_help]='Mostrar esta ajuda'
+    [plan]='Plano de desinstalação'
+    [will_remove]='Remover %{path}'
+    [will_run]='Executar %{command}'
+    [will_restore_folder]='Repor o Nautilus como gestor de pastas predefinido'
+    [will_remove_shortcuts]='Remover os atalhos do gestor de ficheiros Strata de %{path}'
+    [will_purge]='Eliminar os dados do utilizador em %{path}'
+    [dry_run_done]='Simulação: nada foi alterado.'
+    [nothing]='Nada do Strata está instalado em %{path}.'
+    [package_managed]='%{path} foi instalado por um gestor de pacotes. Remova-o com esse gestor.'
+    [not_root]='Execute o uninstall.sh com o seu utilizador, não com sudo nem como root.'
+    [needs_terminal]='Não há nenhum terminal disponível para confirmação; execute novamente com --yes.'
+    [read_failed]='Não foi possível ler a confirmação.'
+    [confirm]='Remover a instalação do Strata em %{path}?'
+    [cancelled]='Desinstalação cancelada. Nada foi alterado.'
+    [removed]='O Strata foi desinstalado.'
+    [kept_settings]='As definições e os dados do utilizador foram mantidos; execute novamente com --purge para os eliminar.'
+    [backups_kept]='As cópias de segurança dos atalhos do Hyprland foram mantidas.'
+    [folder_left]='O gestor de pastas predefinido ainda aponta para o Strata; defina outro com xdg-mime default <app>.desktop inode/directory.'
+    [binary_missing]='Falta o binário do Strata, por isso não foi possível reverter a integração com o ambiente de trabalho.'
+    [integration_failed]='Não foi possível reverter %{task}: %{detail}'
+    [shortcuts_ambiguous]='Bloco de atalhos em %{path} ignorado: os marcadores do Strata estão em falta ou duplicados.'
+    [unknown_option]='Opção desconhecida: %{option}'
+    [home_missing]='HOME não está definido.'
   ) ;;
 esac
 # uninstaller-translations:end

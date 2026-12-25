@@ -23,6 +23,8 @@ pub enum Language {
     Japanese,
     #[serde(rename = "pt-BR")]
     BrazilianPortuguese,
+    #[serde(rename = "pt-PT")]
+    EuropeanPortuguese,
     #[serde(rename = "ko")]
     Korean,
     #[serde(rename = "vi")]
@@ -35,6 +37,12 @@ pub enum Language {
     Russian,
     #[serde(rename = "sv")]
     Swedish,
+    #[serde(rename = "cs")]
+    Czech,
+    #[serde(rename = "nl")]
+    Dutch,
+    #[serde(rename = "uk")]
+    Ukrainian,
     #[serde(rename = "zh-CN")]
     SimplifiedChinese,
     #[serde(rename = "zh-TW")]
@@ -45,7 +53,7 @@ pub enum Language {
 }
 
 impl Language {
-    pub const CHOICES: [(&'static str, Self); 17] = [
+    pub const CHOICES: [(&'static str, Self); 21] = [
         ("Auto-detect", Self::Auto),
         ("English", Self::English),
         ("Polski", Self::Polish),
@@ -55,12 +63,16 @@ impl Language {
         ("Español", Self::Spanish),
         ("日本語", Self::Japanese),
         ("Português (Brasil)", Self::BrazilianPortuguese),
+        ("Português (Portugal)", Self::EuropeanPortuguese),
         ("한국어", Self::Korean),
         ("Tiếng Việt", Self::Vietnamese),
         ("Italiano", Self::Italian),
         ("Türkçe", Self::Turkish),
         ("Русский", Self::Russian),
         ("Svenska", Self::Swedish),
+        ("Čeština", Self::Czech),
+        ("Nederlands", Self::Dutch),
+        ("Українська", Self::Ukrainian),
         ("简体中文", Self::SimplifiedChinese),
         ("正體中文", Self::TraditionalChinese),
     ];
@@ -76,12 +88,16 @@ impl Language {
             Self::Spanish => "es",
             Self::Japanese => "ja",
             Self::BrazilianPortuguese => "pt-BR",
+            Self::EuropeanPortuguese => "pt-PT",
             Self::Korean => "ko",
             Self::Vietnamese => "vi",
             Self::Italian => "it",
             Self::Turkish => "tr",
             Self::Russian => "ru",
             Self::Swedish => "sv",
+            Self::Czech => "cs",
+            Self::Dutch => "nl",
+            Self::Ukrainian => "uk",
             Self::SimplifiedChinese => "zh-CN",
             Self::TraditionalChinese => "zh-TW",
         }
@@ -103,13 +119,19 @@ fn supported_locale(value: &str) -> Option<&'static str> {
         "hu" => Some("hu"),
         "es" => Some("es"),
         "ja" => Some("ja"),
-        "pt" => Some("pt-BR"),
+        "pt" => match value.split('-').nth(1) {
+            Some("br") => Some("pt-BR"),
+            _ => Some("pt-PT"),
+        },
         "ko" => Some("ko"),
         "vi" => Some("vi"),
         "it" => Some("it"),
         "tr" => Some("tr"),
         "ru" => Some("ru"),
         "sv" => Some("sv"),
+        "cs" => Some("cs"),
+        "nl" => Some("nl"),
+        "uk" => Some("uk"),
         "zh" => match value.split('-').nth(1) {
             Some("hant" | "tw" | "hk" | "mo") => Some("zh-TW"),
             _ => Some("zh-CN"),
@@ -277,12 +299,15 @@ fn plural_category(locale: &str, count: u64) -> &'static str {
     match locale {
         "ja" | "ko" | "vi" | "zh-CN" | "zh-TW" => "other",
         "fr" | "pt-BR" if count <= 1 => "one",
-        "ru" if count % 10 == 1 && count % 100 != 11 => "one",
-        "ru" if (2..=4).contains(&(count % 10)) && !(12..=14).contains(&(count % 100)) => "few",
-        "ru" => "many",
+        "ru" | "uk" if count % 10 == 1 && count % 100 != 11 => "one",
+        "ru" | "uk" if (2..=4).contains(&(count % 10)) && !(12..=14).contains(&(count % 100)) => {
+            "few"
+        }
+        "ru" | "uk" => "many",
         "pl" if count == 1 => "one",
         "pl" if (2..=4).contains(&(count % 10)) && !(12..=14).contains(&(count % 100)) => "few",
         "pl" => "many",
+        "cs" if (2..=4).contains(&count) => "few",
         _ if count == 1 => "one",
         _ => "other",
     }
@@ -317,14 +342,18 @@ fn group_separator(locale: &str) -> &'static str {
     match locale {
         "en" | "ja" | "ko" | "zh-CN" | "zh-TW" => ",",
         "fr" => "\u{202f}",
-        "hu" | "ru" | "pl" | "sv" => "\u{a0}",
+        "hu" | "ru" | "pl" | "sv" | "cs" | "uk" | "pt-PT" => "\u{a0}",
         _ => ".",
     }
 }
 
 fn group_digits(locale: &str, digits: &str) -> String {
-    // Spanish leaves four-digit numbers ungrouped.
-    let minimum = if locale == "es" { 5 } else { 4 };
+    // Spanish and European Portuguese leave four-digit numbers ungrouped.
+    let minimum = if matches!(locale, "es" | "pt-PT") {
+        5
+    } else {
+        4
+    };
     if digits.len() < minimum {
         return digits.to_owned();
     }

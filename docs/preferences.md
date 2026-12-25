@@ -351,8 +351,8 @@ without resetting other preferences.
 
 **Settings → General → Language** offers **Auto-detect** (the default) and
 English, Polish, French, Hungarian, German, Spanish, Japanese, Brazilian
-Portuguese, Korean, Vietnamese, Italian, Turkish, Russian, Swedish, Simplified
-Chinese, and Traditional Chinese.
+Portuguese, European Portuguese, Korean, Vietnamese, Italian, Turkish, Russian,
+Swedish, Czech, Dutch, Ukrainian, Simplified Chinese, and Traditional Chinese.
 Language names use their native spelling so the selector remains recognizable
 after an accidental choice.
 Save a manual choice as `language = "fr"` or `language = "zh-CN"`, for example,
@@ -369,7 +369,8 @@ Auto-detect reads the colon-separated GNU `LANGUAGE` priority list, then the
 message locale selected by the first nonempty `LC_ALL`, `LC_MESSAGES`, or `LANG`.
 An explicit `C` or `POSIX` message locale means English and suppresses
 `LANGUAGE`. Encoding and modifier suffixes are ignored; regional variants use
-the supported base language (all Portuguese variants use Brazilian Portuguese,
+the supported base language (`pt_BR` uses Brazilian Portuguese and every other
+Portuguese locale, including bare `pt`, uses European Portuguese,
 `zh_TW`, `zh_HK`, `zh_MO`, and any `zh-Hant` variant use Traditional Chinese,
 and every other Chinese locale, including bare `zh`, uses Simplified Chinese).
 Unsupported languages fall back to English. Strata does not modify the desktop
@@ -655,7 +656,7 @@ Luau scripts. When a portal file chooser (`strata --portal`) opens, it reloads
 2. Wire live reading and updates in `crates/strata-app/src/settings/` and its UI control
    in `crates/strata-app/src/settings_dialog/`. Do not add behavior initialization to a
    Settings page.
-3. Add localized strings and `settings_keywords.<id>` entries across all sixteen catalogs
+3. Add localized strings and `settings_keywords.<id>` entries across all twenty catalogs
    under `data/locales/`.
 4. Test the effective behavior with a saved non-default value before opening Settings, a
    live change across windows, and any relevant view rebuild. Test both directions; a
