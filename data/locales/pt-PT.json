@@ -566,6 +566,7 @@
   "Network": "Rede",
   "Never": "Nunca",
   "New File": "Novo ficheiro",
+  "new_file.blank": "Em branco",
   "New Folder": "Nova pasta",
   "New Folder (%{keys})": "Nova pasta (%{keys})",
   "New Folder with Selection": "Nova pasta com a seleção",
@@ -1937,5 +1938,17 @@
   "Search integrations": "Pesquisar integrações",
   "No matching integrations": "Nenhuma integração correspondente",
   "No integrations installed": "Nenhuma integração instalada",
-  "Missing requirements": "Requisitos em falta"
+  "Missing requirements": "Requisitos em falta",
+  "TEMPLATES": "MODELOS",
+  "Document templates": "Modelos de documentos",
+  "Files added here appear under New File in the right-click menu. Strata keeps its own copy, so later changes to the original file do not change the template.": "Os ficheiros adicionados aqui aparecem em Novo ficheiro no menu de contexto. O Strata guarda a sua própria cópia, por isso as alterações posteriores ao ficheiro original não alteram o modelo.",
+  "Choose a template file": "Escolha um ficheiro de modelo",
+  "Enable document templates": "Ativar modelos de documentos",
+  "Offer these templates under New File in the right-click menu.": "Oferecer estes modelos em Novo ficheiro no menu de contexto.",
+  "Template file": "Ficheiro de modelo",
+  "Path to a file, e.g. ~/Documents/Report.docx": "Caminho para um ficheiro, p. ex. ~/Documentos/Relatório.docx",
+  "Remove template": "Remover modelo",
+  "This path is not a file.": "Este caminho não é um ficheiro.",
+  "settings_keywords.document-templates": "modelos novo documento ativar desativar mostrar ocultar botão direito menu de contexto",
+  "settings_keywords.templates": "modelos novo documento ficheiro criar cópia botão direito menu de contexto"
 }

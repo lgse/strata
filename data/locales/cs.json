@@ -566,6 +566,7 @@
   "Network": "Síť",
   "Never": "Nikdy",
   "New File": "Nový soubor",
+  "new_file.blank": "Prázdný",
   "New Folder": "Nová složka",
   "New Folder (%{keys})": "Nová složka (%{keys})",
   "New Folder with Selection": "Nová složka z výběru",
@@ -1937,5 +1938,17 @@
   "Search integrations": "Hledat integrace",
   "No matching integrations": "Žádné odpovídající integrace",
   "No integrations installed": "Nejsou nainstalovány žádné integrace",
-  "Missing requirements": "Chybí požadavky"
+  "Missing requirements": "Chybí požadavky",
+  "TEMPLATES": "ŠABLONY",
+  "Document templates": "Šablony dokumentů",
+  "Files added here appear under New File in the right-click menu. Strata keeps its own copy, so later changes to the original file do not change the template.": "Soubory přidané sem se objeví v nabídce Nový soubor v kontextové nabídce. Strata si uchovává vlastní kopii, takže pozdější změny původního souboru šablonu nezmění.",
+  "Choose a template file": "Vyberte soubor šablony",
+  "Enable document templates": "Povolit šablony dokumentů",
+  "Offer these templates under New File in the right-click menu.": "Nabízet tyto šablony v kontextové nabídce pod položkou Nový soubor.",
+  "Template file": "Soubor šablony",
+  "Path to a file, e.g. ~/Documents/Report.docx": "Cesta k souboru, např. ~/Dokumenty/Zpráva.docx",
+  "Remove template": "Odebrat šablonu",
+  "This path is not a file.": "Tato cesta nevede k souboru.",
+  "settings_keywords.document-templates": "šablony nový dokument povolit zakázat zobrazit skrýt pravé tlačítko kontextová nabídka",
+  "settings_keywords.templates": "šablony nový dokument soubor vytvořit kopie pravé tlačítko kontextová nabídka"
 }

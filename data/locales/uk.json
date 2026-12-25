@@ -566,6 +566,7 @@
   "Network": "Мережа",
   "Never": "Ніколи",
   "New File": "Новий файл",
+  "new_file.blank": "Порожній",
   "New Folder": "Нова тека",
   "New Folder (%{keys})": "Нова тека (%{keys})",
   "New Folder with Selection": "Нова тека з вибраного",
@@ -1937,5 +1938,17 @@
   "Search integrations": "Шукати інтеграції",
   "No matching integrations": "Відповідних інтеграцій немає",
   "No integrations installed": "Інтеграцій не встановлено",
-  "Missing requirements": "Бракує потрібних компонентів"
+  "Missing requirements": "Бракує потрібних компонентів",
+  "TEMPLATES": "ШАБЛОНИ",
+  "Document templates": "Шаблони документів",
+  "Files added here appear under New File in the right-click menu. Strata keeps its own copy, so later changes to the original file do not change the template.": "Додані сюди файли з'являються в пункті «Новий файл» контекстного меню. Strata зберігає власну копію, тож подальші зміни початкового файлу не змінюють шаблон.",
+  "Choose a template file": "Виберіть файл шаблону",
+  "Enable document templates": "Увімкнути шаблони документів",
+  "Offer these templates under New File in the right-click menu.": "Пропонувати ці шаблони в пункті «Новий файл» контекстного меню.",
+  "Template file": "Файл шаблону",
+  "Path to a file, e.g. ~/Documents/Report.docx": "Шлях до файлу, напр. ~/Документи/Звіт.docx",
+  "Remove template": "Прибрати шаблон",
+  "This path is not a file.": "Цей шлях не веде до файлу.",
+  "settings_keywords.document-templates": "шаблони новий документ увімкнути вимкнути показати сховати права кнопка контекстне меню",
+  "settings_keywords.templates": "шаблони новий документ файл створити копія права кнопка контекстне меню"
 }

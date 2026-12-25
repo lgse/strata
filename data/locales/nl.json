@@ -566,6 +566,7 @@
   "Network": "Netwerk",
   "Never": "Nooit",
   "New File": "Nieuw bestand",
+  "new_file.blank": "Leeg",
   "New Folder": "Nieuwe map",
   "New Folder (%{keys})": "Nieuwe map (%{keys})",
   "New Folder with Selection": "Nieuwe map met selectie",
@@ -1937,5 +1938,17 @@
   "Search integrations": "Integraties zoeken",
   "No matching integrations": "Geen overeenkomende integraties",
   "No integrations installed": "Geen integraties geïnstalleerd",
-  "Missing requirements": "Ontbrekende vereisten"
+  "Missing requirements": "Ontbrekende vereisten",
+  "TEMPLATES": "SJABLONEN",
+  "Document templates": "Documentsjablonen",
+  "Files added here appear under New File in the right-click menu. Strata keeps its own copy, so later changes to the original file do not change the template.": "Bestanden die je hier toevoegt, verschijnen onder Nieuw bestand in het contextmenu. Strata bewaart een eigen kopie, dus latere wijzigingen in het oorspronkelijke bestand veranderen het sjabloon niet.",
+  "Choose a template file": "Kies een sjabloonbestand",
+  "Enable document templates": "Documentsjablonen inschakelen",
+  "Offer these templates under New File in the right-click menu.": "Bied deze sjablonen aan onder Nieuw bestand in het contextmenu.",
+  "Template file": "Sjabloonbestand",
+  "Path to a file, e.g. ~/Documents/Report.docx": "Pad naar een bestand, bijv. ~/Documenten/Verslag.docx",
+  "Remove template": "Sjabloon verwijderen",
+  "This path is not a file.": "Dit pad is geen bestand.",
+  "settings_keywords.document-templates": "sjablonen nieuw document inschakelen uitschakelen tonen verbergen rechtermuisknop contextmenu",
+  "settings_keywords.templates": "sjablonen nieuw document bestand maken kopie rechtermuisknop contextmenu"
 }

@@ -1240,5 +1240,8 @@
   "Update to %{version}": "Оновити до %{version}",
   "Go back to %{version}": "Повернутися до %{version}",
   "Go back to the previous version of %{name}": "Повернутися до попередньої версії %{name}",
-  "The update asks for new permissions: %{items}. The plugin stays off until you turn it on again.": "Оновлення потребує нових дозволів: %{items}. Плагін лишатиметься вимкненим, доки ви не ввімкнете його знову."
+  "The update asks for new permissions: %{items}. The plugin stays off until you turn it on again.": "Оновлення потребує нових дозволів: %{items}. Плагін лишатиметься вимкненим, доки ви не ввімкнете його знову.",
+  "Remove template %{name}": "Прибрати шаблон %{name}",
+  "Could not add the template: %{error}": "Не вдалося додати шаблон: %{error}",
+  "Could not remove the template: %{error}": "Не вдалося прибрати шаблон: %{error}"
 }
