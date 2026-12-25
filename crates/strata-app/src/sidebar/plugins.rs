@@ -111,7 +111,6 @@ impl PluginSections {
         self.composed.iter().find(|sec| sec.key == section_key)
     }
 
-    /// Whether `item` is a plugin's row inside a collapsed section.
     pub(super) fn is_folded(&self, item: &ItemId) -> bool {
         match item {
             ItemId::Custom { section, .. } => {
@@ -143,9 +142,6 @@ impl PluginSections {
     /// take the mount out of Devices and leave it nowhere.
     pub(super) fn claims_mount(&self, root: &Location, local_only: bool) -> bool {
         let mount_origin = root.uri_value().and_then(parse_network_origin);
-        if mount_origin.is_none() && root.native_path().is_none() {
-            return false;
-        }
         let claims = |item: &SidebarItem| match &mount_origin {
             Some(mount_origin) => item.all_uris().any(|raw_uri| {
                 parse_network_origin(raw_uri)

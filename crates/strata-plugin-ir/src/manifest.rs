@@ -298,8 +298,8 @@ pub struct SidebarSectionDeclaration {
     #[serde(default = "default_true")]
     pub hide_when_empty: bool,
     /// When `true`, mounted network shares matching an item's `uri` or `match_uris` in this
-    /// section, and FUSE mounts at exactly an item's `file://` `uri`, are deduplicated out of the
-    /// built-in `DEVICES` section while listed here.
+    /// section, and FUSE, NFS or SMB mounts at exactly an item's `file://` `uri`, are deduplicated
+    /// out of the built-in `DEVICES` section while listed here.
     #[serde(default)]
     pub claim_mounted_shares: bool,
 }

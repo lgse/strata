@@ -270,7 +270,7 @@ impl Devices {
     }
 }
 
-/// Where `seen` is mounted, unless it is a disk: a plugin's row must never hide one.
+/// Where `seen` is mounted, if a plugin's row may stand in for it. Disks and phones always stay.
 fn claimable_root<'a>(seen: &'a Seen, mounts: &MountTable) -> Option<&'a Location> {
     let root = seen.root.as_ref()?;
     let deviceless = || {
