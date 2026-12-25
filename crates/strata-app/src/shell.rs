@@ -1277,7 +1277,8 @@ pub(crate) fn settle(app: &mut App, tx: &mut Tx) -> bool {
     let changed = apply_queued(app, tx);
     publish(app);
     sync_freshness_hold(app);
-    changed
+    let view_changed = folder_views::follow_view_mode(app, tx);
+    changed || view_changed
 }
 
 fn apply_queued(app: &mut App, tx: &mut Tx) -> bool {

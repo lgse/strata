@@ -95,13 +95,17 @@ fn local_path(path: &Path) -> Option<PathBuf> {
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct FolderView {
     pub sort: Option<crate::model::SortOptions>,
+    pub view_mode: Option<&'static str>,
     pub icons_size: Option<i32>,
     pub list_size: Option<i32>,
 }
 
 impl FolderView {
     fn is_empty(&self) -> bool {
-        self.sort.is_none() && self.icons_size.is_none() && self.list_size.is_none()
+        self.sort.is_none()
+            && self.view_mode.is_none()
+            && self.icons_size.is_none()
+            && self.list_size.is_none()
     }
 }
 
@@ -138,7 +142,7 @@ impl FolderViews {
     pub fn view(&self, key: &FolderKey) -> FolderView {
         self.entries
             .get(key)
-            .map(|entry| entry.view)
+            .map(|entry| entry.view.clone())
             .unwrap_or_default()
     }
 
@@ -202,7 +206,7 @@ impl FolderViews {
 
     pub fn update(&mut self, key: &FolderKey, change: impl FnOnce(&mut FolderView)) -> bool {
         let previous = self.view(key);
-        let mut view = previous;
+        let mut view = previous.clone();
         change(&mut view);
         if view == previous {
             return false;
@@ -242,10 +246,18 @@ impl FolderViews {
         })
     }
 
+    pub fn prune_default_view_mode(&mut self, mode: &str) -> bool {
+        self.update_all(|view| {
+            if view.view_mode.as_deref() == Some(mode) {
+                view.view_mode = None;
+            }
+        })
+    }
+
     fn update_all(&mut self, mut change: impl FnMut(&mut FolderView)) -> bool {
         let mut changed = Vec::new();
         self.entries.retain(|key, entry| {
-            let previous = entry.view;
+            let previous = entry.view.clone();
             change(&mut entry.view);
             if entry.view != previous {
                 changed.push(key.clone());
@@ -339,7 +351,7 @@ impl FolderViews {
         for key in self.changed.keys() {
             match self.entries.get(key) {
                 Some(entry) => {
-                    merged.entries.insert(key.clone(), *entry);
+                    merged.entries.insert(key.clone(), entry.clone());
                 }
                 None => {
                     merged.entries.remove(key);
@@ -484,6 +496,7 @@ impl FolderViews {
                     direction: sort.map(|(_, direction, _)| direction.stored_name()),
                     natural_sort: sort.map(|(_, _, comparison)| comparison.natural),
                     case_sensitive_sort: sort.map(|(_, _, comparison)| comparison.case_sensitive),
+                    view_mode: entry.view.view_mode.as_deref(),
                     icons_size: entry.view.icons_size,
                     list_size: entry.view.list_size,
                     used: entry.used,
@@ -518,6 +531,8 @@ struct StoredFolder<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     case_sensitive_sort: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    view_mode: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     icons_size: Option<i32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     list_size: Option<i32>,
@@ -550,6 +565,28 @@ fn parse_entry(value: &toml::Value) -> Option<(FolderKey, Entry, bool)> {
             sort.map(|(key, direction)| (key, direction, comparison))
         }
     };
+    let view_mode = match table
+        .get("view_mode")
+        .or_else(|| table.get("view"))
+        .or_else(|| table.get("mode"))
+        .or_else(|| table.get("browser_mode"))
+    {
+        None => None,
+        Some(toml::Value::String(mode))
+            if matches!(mode.as_str(), "columns" | "icons" | "list") =>
+        {
+            Some(match mode.as_str() {
+                "columns" => "columns",
+                "icons" => "icons",
+                "list" => "list",
+                _ => unreachable!(),
+            })
+        }
+        Some(_) => {
+            clean = false;
+            None
+        }
+    };
     let (icons_size, valid) = parse_size(
         table,
         "icons_size",
@@ -572,6 +609,7 @@ fn parse_entry(value: &toml::Value) -> Option<(FolderKey, Entry, bool)> {
     };
     let view = FolderView {
         sort,
+        view_mode,
         icons_size,
         list_size,
     };

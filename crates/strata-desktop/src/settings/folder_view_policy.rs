@@ -103,6 +103,7 @@ pub fn keep_list_size(
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Prune {
     sort: SortOptions,
+    view_mode: Option<&'static str>,
     icons_size: i32,
     list_size: Option<i32>,
 }
@@ -111,6 +112,10 @@ impl Prune {
     /// Drops what equals the default. Says whether anything went.
     pub fn apply(self, views: &mut FolderViews) -> bool {
         views.prune_default_sort(self.sort)
+            | self
+                .view_mode
+                .map(|mode| views.prune_default_view_mode(mode))
+                .unwrap_or(false)
             | views.prune_default_icons_size(self.icons_size)
             | self
                 .list_size
@@ -122,6 +127,12 @@ pub fn set_remember_folder_views(settings: &mut Preferences, enabled: bool) -> O
     settings.remember_folder_views = enabled;
     enabled.then(|| Prune {
         sort: sort_preferences(settings).sort_options(),
+        view_mode: match settings.browser_mode.as_str() {
+            "columns" => Some("columns"),
+            "icons" => Some("icons"),
+            "list" => Some("list"),
+            _ => None,
+        },
         icons_size: settings.icons_thumbnail_size,
         list_size: settings.list_thumbnail_size,
     })

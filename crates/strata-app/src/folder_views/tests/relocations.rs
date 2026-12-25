@@ -52,6 +52,7 @@ fn view_for(tag: Option<Tag>) -> FolderView {
     };
     FolderView {
         sort: Some((k, d, NameComparison::default())),
+        view_mode: None,
         icons_size: Some(sz),
         list_size: Some(list),
     }

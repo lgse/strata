@@ -65,6 +65,7 @@ fn parse_round_trip_repair_prune_lru_and_merge() {
             )),
             icons_size: Some(208),
             list_size: Some(40),
+            view_mode: None,
         },
     );
     set(&mut views, &root, sized(64));

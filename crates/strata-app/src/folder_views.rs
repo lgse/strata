@@ -321,6 +321,37 @@ pub(crate) fn views(app: &App) -> Ref<'_, FolderViews> {
     )
 }
 
+pub(crate) fn follow_view_mode(app: &mut App, tx: &mut Tx) -> bool {
+    if !crate::shell::preferences(app).remember_folder_views {
+        return false;
+    }
+    let Some(location) = app.browser.active_location() else {
+        return false;
+    };
+    let Some(key) = key_for_location(&location) else {
+        return false;
+    };
+    let mode = views(app).view(&key).view_mode.clone();
+    let Some(mode) = mode else {
+        return false;
+    };
+    let current = match crate::shell::shown_view(app) {
+        Some(view) if (view.shows)("columns") => "columns",
+        Some(view) if (view.shows)("icons") => "icons",
+        Some(view) if (view.shows)("list") => "list",
+        _ => return false,
+    };
+    if current == mode {
+        return false;
+    }
+    let mode: &'static str = match mode {
+        "columns" | "icons" | "list" => mode,
+        _ => return false,
+    };
+    let _ = crate::appearance::views::switch(app, mode, tx);
+    true
+}
+
 /// Moves whenever the values change: a view that shows a folder's value reads it again.
 pub(crate) fn revision(app: &App) -> u64 {
     app.window.folder_views().shared.revision.get()
