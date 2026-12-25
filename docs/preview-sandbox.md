@@ -713,8 +713,9 @@ waveform scrubber. Each part is sandboxed or derived from already-validated data
   parser or media framework sees the stream. It keeps one second
   behind the playhead plus everything decoded ahead of it, so it follows the
   sink however far the device delays playback.
-- **The waveform overview** starts only after a track has stayed selected for
-  50 ms, avoiding work for selections replaced within that interval. One `audio-peaks` operation
+- **The waveform overview** uses the media stream's initial 50 ms selection delay.
+  Once the stream confirms audio and a known duration, the overview needs no
+  second delay. Video storyboards still take priority. One `audio-peaks` operation
   runs at a time with niceness 10. It streams `STRPEAK1` records: a header with
   1,024 buckets and the duration, then in-order runs of at most 256 one-byte RMS
   levels and an explicit empty end run. The parent rejects gaps, oversized or
@@ -933,7 +934,7 @@ have separate limits, not a machine-global scheduler.
 
 | State | Bound / behavior |
 | --- | --- |
-| Startup or seek | 22 seconds from request to first frame; includes a 4-second probe, hardware attempts of at most 4 seconds each / 8 seconds combined, and up to 8 seconds for software. Isolated seeks restart at once; bursts within 200 ms coalesce to the settled position. |
+| Startup or seek | 22 seconds from request to first frame; includes a 4-second probe, hardware attempts of at most 4 seconds each / 8 seconds combined, and up to 8 seconds for software. Isolated seeks restart at once. Bursts wait for 60 ms of quiet and at least 200 ms since the last seek decoder started. |
 | Active decoding | 8 seconds for a complete next record, not a deadline restarted by each byte. A stall mid-playback (frozen audio clock, decoder/worker failure, audio-sink error) restarts at the last position up to 3 times, then fails with the last error. |
 | Backpressure | A full queue stops consumption and propagates pressure through bounded pipes; it does not accumulate a whole clip. Audio files read ahead until the audio sink queue is full, video until the presentation queue is, never until the playhead moves. Waiting for the consumer is not charged as decoder progress time. |
 | Audio clock | Until the sink first advances after a start, seek or resume, the playhead and video hold their position instead of leading on wall time, so a start-up or resume delay never snaps the playhead back; the 3-second stuck-clock recovery is armed only once the clock has run, leaving the 8-second progress watchdog as the bound for a sink that never starts. After that, a stalled clock lets video lead on wall time by at most 2 seconds. |

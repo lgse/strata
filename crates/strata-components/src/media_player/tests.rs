@@ -563,6 +563,21 @@ fn stand_in_poster_and_album_art_crossfade_lifecycle() {
 }
 
 #[test]
+fn waveform_rises_promptly_and_clears_without_motion() {
+    let mut levels = super::timeline::levels::Levels::default();
+    levels.set(2, 0, &[1.0, 0.5]);
+    for _ in 0..10 {
+        levels.step(1.0 / 60.0, true);
+    }
+    assert!(levels.bars(2)[0] > 0.95);
+    assert!(levels.moving());
+    levels.clear();
+    levels.step(0.0, false);
+    assert!(!levels.moving());
+    assert!(levels.bars(2).iter().all(|&b| b == 0.0));
+}
+
+#[test]
 fn spectrum_reveals_a_quieter_beat_after_a_loud_one() {
     for fps in [60, 120] {
         let mut levels = super::audio::spectrum::Ballistics::default();
