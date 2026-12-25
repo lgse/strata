@@ -104,7 +104,7 @@ pub(crate) struct Queue {
     pub caps: RenderCaps,
     pub image_budget: usize,
     pub text_budget: usize,
-    image_bytes: usize,
+    pub image_bytes: usize,
     text_bytes: usize,
 }
 
@@ -139,14 +139,6 @@ impl Queue {
 
     pub fn take_cancelled(&mut self) -> Vec<Ticket> {
         std::mem::take(&mut self.cancelled)
-    }
-
-    pub fn image_bytes(&self) -> usize {
-        self.image_bytes
-    }
-
-    pub fn text_bytes(&self) -> usize {
-        self.text_bytes
     }
 
     pub fn is_wanted(&self, ticket: Ticket) -> bool {

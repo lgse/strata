@@ -32,7 +32,8 @@ verify visual appearance or motion with `./scripts/rune-tool.sh` or
 
 ```bash
 mise run test                                 # headless workspace Rust tests (gallery unit tests only)
-mise run test services::operations::tests     # filtered headless Rust test selection
+mise run test services::operations::tests     # filtered selection; still builds every test binary
+mise run test -p strata-fs --lib operations:: # builds and runs only the named crate's unit tests
 mise run test-platform                        # compositor, D-Bus, and window tests in headless sway
 mise run test-platform window::               # windowed binary tests (host, shell, key routing, QA session)
 ./scripts/quality.sh                          # formatting, Clippy, and all Rust tests in pinned container

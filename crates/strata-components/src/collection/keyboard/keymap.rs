@@ -188,12 +188,6 @@ impl KeyMap {
         self
     }
 
-    /// Removes every alias.
-    pub fn clear_aliases(&mut self) -> &mut Self {
-        self.aliases.clear();
-        self
-    }
-
     /// The chords that run `command`, bindings first, then aliases of the keys bound to it.
     pub fn chords_for(&self, command: Command) -> Vec<Chord> {
         let mut chords: Vec<Chord> = self
