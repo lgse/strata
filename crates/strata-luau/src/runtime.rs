@@ -181,12 +181,6 @@ impl PluginManager {
     }
 
     #[must_use]
-    pub fn with_render_budget(mut self, budget: Duration) -> Self {
-        self.render_budget = budget;
-        self
-    }
-
-    #[must_use]
     pub fn with_open_budget(mut self, budget: Duration) -> Self {
         self.open_budget = budget;
         self

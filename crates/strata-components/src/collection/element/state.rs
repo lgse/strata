@@ -206,11 +206,6 @@ impl CollectionState {
         self.scroll.get()
     }
 
-    /// The scroll offset as a live value, which follows a scroll in the same frame with no view commit.
-    pub fn scroll_live(&self) -> Live<f32> {
-        self.scroll.clone()
-    }
-
     /// The entries in the viewport, as last reported: what thumbnails load first.
     pub fn visible_range(&self) -> Range<usize> {
         self.visible.clone()
@@ -269,12 +264,6 @@ impl CollectionState {
     /// Whether the collection draws the keyboard cursor outline.
     pub fn cursor_shown(&self) -> bool {
         self.keyboard && self.active && self.focused
-    }
-
-    /// Whether rows draw hover and attach entry tooltips now: off after keyboard navigation,
-    /// scrolling, or folder entry until the pointer moves.
-    pub fn row_hover(&self) -> bool {
-        self.hover_live
     }
 
     /// How many entries each line holds, as the last build or layout worked it out: 1 for a list, the tiles a row for a grid.

@@ -93,12 +93,6 @@ impl ViewportState {
         }
     }
 
-    pub fn with_steps(mut self, steps: Ladder) -> ViewportState {
-        self.limits = ZoomLimits::of(&steps);
-        self.steps = steps;
-        self
-    }
-
     pub fn with_limits(mut self, limits: ZoomLimits) -> ViewportState {
         self.limits = limits;
         self
