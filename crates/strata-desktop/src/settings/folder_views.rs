@@ -92,6 +92,16 @@ fn local_path(path: &Path) -> Option<PathBuf> {
         .then(|| path.components().collect())
 }
 
+/// The view `name` stands for, by the names `browser_mode` accepts.
+pub fn known_view_mode(name: &str) -> Option<&'static str> {
+    match name {
+        "columns" => Some("columns"),
+        "icons" | "grid" => Some("icons"),
+        "list" | "explorer" => Some("list"),
+        _ => None,
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct FolderView {
     pub sort: Option<crate::model::SortOptions>,
@@ -247,8 +257,9 @@ impl FolderViews {
     }
 
     pub fn prune_default_view_mode(&mut self, mode: &str) -> bool {
+        let default = known_view_mode(mode);
         self.update_all(|view| {
-            if view.view_mode == Some(mode) {
+            if view.view_mode == default {
                 view.view_mode = None;
             }
         })
@@ -565,26 +576,12 @@ fn parse_entry(value: &toml::Value) -> Option<(FolderKey, Entry, bool)> {
             sort.map(|(key, direction)| (key, direction, comparison))
         }
     };
-    let view_mode = match table
-        .get("view_mode")
-        .or_else(|| table.get("view"))
-        .or_else(|| table.get("mode"))
-        .or_else(|| table.get("browser_mode"))
-    {
+    let view_mode = match table.get("view_mode") {
         None => None,
-        Some(toml::Value::String(mode))
-            if matches!(mode.as_str(), "columns" | "icons" | "list") =>
-        {
-            Some(match mode.as_str() {
-                "columns" => "columns",
-                "icons" => "icons",
-                "list" => "list",
-                _ => unreachable!(),
-            })
-        }
-        Some(_) => {
-            clean = false;
-            None
+        Some(value) => {
+            let known = value.as_str().and_then(known_view_mode);
+            clean &= known.is_some();
+            known
         }
     };
     let (icons_size, valid) = parse_size(

@@ -4,7 +4,7 @@ use crate::model::{Location, SortOptions};
 
 use super::{
     MAX_ICONS_THUMBNAIL_SIZE, MIN_ICONS_THUMBNAIL_SIZE, Preferences, clamp_row_thumbnail_size,
-    folder_views::{FolderKey, FolderViews, key_for_location},
+    folder_views::{FolderKey, FolderViews, key_for_location, known_view_mode},
     sort_preferences,
 };
 
@@ -98,12 +98,51 @@ pub fn keep_list_size(
     }
 }
 
+/// The view a folder opens in: its own, else the default.
+pub fn view_mode_for<'a>(
+    settings: &'a Preferences,
+    location: &Location,
+    own: impl FnOnce(&FolderKey) -> Option<&'static str>,
+) -> &'a str {
+    settings
+        .remember_folder_view_modes
+        .then(|| key_for_location(location))
+        .flatten()
+        .and_then(|key| own(&key))
+        .unwrap_or(&settings.browser_mode)
+}
+
+/// Where a chosen view is kept.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ViewModeKept {
+    /// Views are not remembered per folder: the view is the default, in `settings.toml`.
+    Default,
+    /// The folder's own, or `None` where it equals the default.
+    Folder(FolderKey, Option<&'static str>),
+    /// A location with no key keeps a chosen view only while it is shown.
+    Shown,
+}
+
+pub fn keep_view_mode(
+    settings: &Preferences,
+    location: Option<&Location>,
+    mode: &'static str,
+) -> ViewModeKept {
+    if !settings.remember_folder_view_modes {
+        return ViewModeKept::Default;
+    }
+    let own = (known_view_mode(&settings.browser_mode) != Some(mode)).then_some(mode);
+    match location.and_then(key_for_location) {
+        Some(key) => ViewModeKept::Folder(key, own),
+        None => ViewModeKept::Shown,
+    }
+}
+
 /// What remembering folders' views again drops from them: the sorts and sizes that equal the
 /// defaults.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Prune {
     sort: SortOptions,
-    view_mode: Option<&'static str>,
     icons_size: i32,
     list_size: Option<i32>,
 }
@@ -112,10 +151,6 @@ impl Prune {
     /// Drops what equals the default. Says whether anything went.
     pub fn apply(self, views: &mut FolderViews) -> bool {
         views.prune_default_sort(self.sort)
-            | self
-                .view_mode
-                .map(|mode| views.prune_default_view_mode(mode))
-                .unwrap_or(false)
             | views.prune_default_icons_size(self.icons_size)
             | self
                 .list_size
@@ -127,12 +162,6 @@ pub fn set_remember_folder_views(settings: &mut Preferences, enabled: bool) -> O
     settings.remember_folder_views = enabled;
     enabled.then(|| Prune {
         sort: sort_preferences(settings).sort_options(),
-        view_mode: match settings.browser_mode.as_str() {
-            "columns" => Some("columns"),
-            "icons" => Some("icons"),
-            "list" => Some("list"),
-            _ => None,
-        },
         icons_size: settings.icons_thumbnail_size,
         list_size: settings.list_thumbnail_size,
     })

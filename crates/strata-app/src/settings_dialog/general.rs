@@ -357,6 +357,16 @@ fn folder_view_rows(ctx: PageCtx<'_>, menu_layer: &mut Vec<El>) -> Vec<Option<El
             prefs.remember_folder_views,
             folder_views::set_remember,
         ),
+        switch_row(
+            ctx,
+            RowSpec::new(
+                "folder-view-modes",
+                "Remember view per folder",
+                "Each folder opens in the view you last chose there. Other folders keep the view you used when turning this on.",
+            ),
+            prefs.remember_folder_view_modes,
+            shell::view_modes::set_remember,
+        ),
         option_row(
             ctx,
             RowSpec::new(
@@ -371,7 +381,7 @@ fn folder_view_rows(ctx: PageCtx<'_>, menu_layer: &mut Vec<El>) -> Vec<Option<El
             RowSpec::new(
                 "forget-folder-views",
                 "Forget all folder settings",
-                "Return every folder to the default sort and thumbnail size.",
+                "Return every folder to the default view, sort and thumbnail size.",
             ),
             buttons::on_return("settings-forget-folder-views", clear),
         ),

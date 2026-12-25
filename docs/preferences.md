@@ -75,6 +75,7 @@ not from another control that might be midway through synchronization.
 | Default sort key/direction | The sort for folders without their own; see [Per-folder sort and thumbnail size](#per-folder-sort-and-thumbnail-size). Set under **Settings → General → Browsing → Default sort**; open columns that follow the default re-sort live in every window. With per-folder settings off, an explicit field sort updates the default instead and existing columns keep their own sort. Camera Photos libraries open in column-local Device order (see below). |
 | Folders first | Application-wide: toggling it in any pane's sort menu re-sorts every open column in every window and applies to new columns. Recent keeps its fixed order. |
 | Remember sort and icon size per folder | On by default. Browsers and the portal chooser bind at construction, before Settings opens, and resolve each column's folder sort and the Icons or List folder's size live. Off restores the last-sort-wins defaults; saved folder values stay stored but unused. See [Per-folder sort and thumbnail size](#per-folder-sort-and-thumbnail-size). |
+| Remember view per folder | Off by default, so Columns, Icons or List applies to every folder and window. On, choosing a view saves it for that folder only, and a folder takes its own view when it is opened. Turning it off returns every window to the default view; saved views stay stored but unused. See [Per-folder view](#per-folder-view). |
 | Type-to-search, opening search results directly | Keyboard/search actions read the current manager value at dispatch. |
 | Global search exclusions | Each global-search invocation reads the current rules before indexing, including before Settings opens. Existing search snapshots keep their rules until reopened. Exclusion editors synchronize across windows. Pane filters, 10xer path search, folder-history search, and destination pickers retain their explicit browsing scope and ignore these rules. |
 | Search time limit, search entry limit | Global search, pane filters, 10xer path search, and folder pickers read the current limits when they start a query, including before Settings opens. A changed limit restarts the next query's index walk; an open result snapshot keeps its limits until it requeries. See [Search limits](#search-limits). |
@@ -178,7 +179,7 @@ sliders remember the size for the folder they show, separately for each view. Fo
 the default sort and default size; values are exact per folder and are not
 inherited by subfolders. A value equal to the default is not stored, so the folder
 follows later default changes. Every open column, tab, and window showing the same
-folder updates live. View mode, density, hidden files, grouping, folders first,
+folder updates live. Density, hidden files, grouping, folders first,
 List column widths, and the Columns thumbnail size stay application-wide.
 
 The sort menu lists Name, Size, Modified, Type, Extension and Created. Its **Name
@@ -292,6 +293,21 @@ and fields, clamps out-of-range sizes, and drops the rest on the next save; and 
 failed write, or a save refused because the file has become unreadable, invalid
 TOML, or an unknown `version` since startup, keeps changes in memory, retries on
 the next change, and shows "Folder settings can't be saved" once per failure streak.
+
+## Per-folder view
+
+With **Settings → General → Browsing → Remember view per folder** on (it is off by
+default), choosing Columns, Icons or List saves that view for the folder shown and
+leaves the default view and other windows alone. Folders without their own view use the
+default, which is the view in use when the setting was turned on; to change it, turn the
+setting off, choose a view, and turn it on again. A view equal to the default is not
+stored. Views are exact per folder and stored with the values above, so they follow
+renames and moves and are cleared by **Forget all folder settings**.
+
+A folder takes its own view when it is opened, including through Back, Forward and a
+restored tab. Stepping through open columns never leaves Columns. Other tabs and windows
+already showing the folder keep their view until they open it again. A location that is
+not remembered, such as Trash or a server, keeps a chosen view only while it is shown.
 
 ## Thumbnail workers
 

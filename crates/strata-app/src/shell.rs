@@ -39,6 +39,7 @@ mod siblings;
 pub(crate) mod tab_location;
 pub(crate) mod tabs;
 mod thumbnail_budget;
+pub(crate) mod view_modes;
 
 use activity::activity_label;
 pub(crate) use activity::{begin_activity, begin_activity_later};
@@ -1277,8 +1278,7 @@ pub(crate) fn settle(app: &mut App, tx: &mut Tx) -> bool {
     let changed = apply_queued(app, tx);
     publish(app);
     sync_freshness_hold(app);
-    let view_changed = folder_views::follow_view_mode(app, tx);
-    changed || view_changed
+    view_modes::follow(app, tx) || changed
 }
 
 fn apply_queued(app: &mut App, tx: &mut Tx) -> bool {

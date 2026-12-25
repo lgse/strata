@@ -107,6 +107,7 @@ impl Default for Preferences {
             default_directory: None,
             restore_tabs: true,
             remember_folder_views: true,
+            remember_folder_view_modes: false,
             folder_colors: HashMap::new(),
             custom_icons: HashMap::new(),
             send_to_recent_destinations: HashMap::new(),

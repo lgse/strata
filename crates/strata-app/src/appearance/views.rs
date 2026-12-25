@@ -9,7 +9,7 @@ use strata_desktop::keys::{
 use crate::{
     App,
     commands::{Action, Keys, Outcome, Situation, Stage},
-    rename, shell,
+    shell,
 };
 
 pub(super) const COLUMNS: &str = "columns";
@@ -49,24 +49,7 @@ pub(crate) const SHOW_LIST: Action<App> =
         .when(outside_text)]);
 
 pub(crate) fn switch(app: &mut App, mode: &'static str, tx: &mut Tx) -> Outcome {
-    let shown = shell::shown_view(app).is_some_and(|view| (view.shows)(mode));
-    if !shown {
-        if let Some(leaving) = shell::shown_view(app) {
-            (leaving.end_gestures)(app);
-        }
-        rename::cancel(app, tx);
-        shell::show_view(app, mode, tx);
-    }
-    shell::saved(app).change(|settings| settings.browser_mode = mode.to_owned());
-    if shell::preferences(app).remember_folder_views
-        && let Some(location) = app.browser.active_location()
-        && let Some(key) = strata_desktop::settings::folder_views::key_for_location(&location)
-    {
-        crate::folder_views::change(
-            app,
-            |views| views.update(&key, |view| view.view_mode = Some(mode)),
-            tx,
-        );
-    }
+    shell::view_modes::show(app, mode, tx);
+    shell::view_modes::keep(app, mode, tx);
     Outcome::Ran
 }

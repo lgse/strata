@@ -44,15 +44,15 @@ enum Tag {
 }
 
 fn view_for(tag: Option<Tag>) -> FolderView {
-    let (k, d, sz, list) = match tag {
-        Some(Tag::R) => (SortKey::Type, SortDirection::Ascending, 128, 24),
-        Some(Tag::B) => (SortKey::Modified, SortDirection::Ascending, 96, 32),
-        Some(Tag::G) => (SortKey::Name, SortDirection::Descending, 160, 48),
+    let (k, d, mode, sz, list) = match tag {
+        Some(Tag::R) => (SortKey::Type, SortDirection::Ascending, "list", 128, 24),
+        Some(Tag::B) => (SortKey::Modified, SortDirection::Ascending, "icons", 96, 32),
+        Some(Tag::G) => (SortKey::Name, SortDirection::Descending, "columns", 160, 48),
         None => return FolderView::default(),
     };
     FolderView {
         sort: Some((k, d, NameComparison::default())),
-        view_mode: None,
+        view_mode: Some(mode),
         icons_size: Some(sz),
         list_size: Some(list),
     }
