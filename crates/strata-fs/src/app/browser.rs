@@ -20,7 +20,7 @@ use crate::{
     app::navigation::{EntryInsertion, EntrySplice, NavigationState},
     model::{FileEntry, Location, SortDirection, SortKey, ViewPreferences},
     services::{
-        DirectoryChange, FileSource, ItemIdentity, LoadHandle, LocationValidationError,
+        DirectoryChange, FileSource, ItemIdentity, LoadHandle, LocationValidationError, MountToken,
         OperationProvider, OperationRequestId, PasswordFailure, RequestId, TransferReport,
     },
 };
@@ -517,6 +517,7 @@ struct KeptListing {
 #[derive(Default)]
 struct ColumnMonitor {
     requested: bool,
+    mount: Option<MountToken>,
     state: Rc<Cell<MonitorState>>,
     watch: Option<LoadHandle>,
     gap_check: Rc<RefCell<Option<LoadHandle>>>,

@@ -2076,6 +2076,14 @@ read again, and a change since the load re-lists the folder once. Before Linux 6
 the same clock tick as the load's stamp, made after the listing read past it and before the monitor
 went live, stays hidden until the next change or F5.
 
+A monitor belongs to the mount its folder was loaded from. When something is mounted over an open
+folder, or unmounted from it, the monitor stays on the folder it started with and never reports a
+change in the one now at that path. So when a reload finds the folder on another mount, the column's
+monitor is replaced. GLib shares one inotify watch per path in a process, so a new monitor is
+refused while one started on another mount is still held at the path, by another tab for example.
+That column stays unmonitored until its folder is opened again: it is reloaded after Strata's own
+operations and by the [checks](#changes-made-elsewhere).
+
 ## Filesystem notes
 
 Rename and link support decides which placement step runs. "Rejects flags" means

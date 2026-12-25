@@ -218,3 +218,43 @@ fn monitor_lifecycle_live_gating_gap_probes_and_answer_ordering() {
         assert_eq!(source.watches.borrow().len(), exp, "{row}");
     }
 }
+
+#[test]
+fn a_reload_on_another_mount_watches_the_folder_anew() {
+    let _serial = lock_async();
+    let folder = loc("/fixture");
+    for (mount, watches) in [(1, 1), (2, 2)] {
+        let loaded = Rc::new(Cell::new(1));
+        let on = loaded.clone();
+        let source = Rc::new(LateMonitorSource {
+            answer: Rc::new(move |id| {
+                let stamp = DirectoryStamp {
+                    mount: Some(MountToken::Native(on.get())),
+                    ..stamp_at(100, Duration::from_secs(1_000))
+                };
+                vec![
+                    DirectoryEvent::Stamp {
+                        request_id: id,
+                        stamp: Box::new(stamp),
+                    },
+                    fin(id, false),
+                ]
+            }),
+            ..LateMonitorSource::answering(|_| Vec::new(), false)
+        });
+        let browser = Browser::new(source.clone());
+        browser.navigate(folder.clone());
+        let first = source.watch_of(&folder);
+        first.2(Watching::Live);
+
+        loaded.set(mount);
+        browser.refresh_all();
+        first.2(Watching::Live);
+        assert_eq!(source.watches.borrow().len(), watches, "mount {mount}");
+        assert_eq!(browser.column_has_monitor(0), mount == 1, "mount {mount}");
+
+        let latest = source.watches.borrow().last().cloned().expect("ok");
+        latest.2(Watching::Live);
+        assert!(browser.column_has_monitor(0), "mount {mount}");
+    }
+}
