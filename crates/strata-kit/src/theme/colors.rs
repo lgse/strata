@@ -177,6 +177,8 @@ pub struct Theme {
     pub name: String,
     pub colors: Colors,
     pub source: Source,
+    /// Snow falls over the window and gathers along its bottom edge (`snow = true`).
+    pub snow: bool,
 }
 
 impl Theme {
@@ -217,6 +219,8 @@ pub enum ErrorKind {
     Missing(&'static str),
     /// A key holds something other than a string.
     NotAString(&'static str),
+    /// A key holds something other than `true` or `false`.
+    NotABool(&'static str),
     /// A colour key's value isn't a colour.
     BadColor { key: &'static str, value: String },
     /// `name` is empty or only whitespace.
@@ -240,6 +244,7 @@ impl fmt::Display for ThemeError {
             ErrorKind::Syntax(m) => write!(f, "{m}"),
             ErrorKind::Missing(key) => write!(f, "`{key}` is missing"),
             ErrorKind::NotAString(key) => write!(f, "`{key}` must be a string"),
+            ErrorKind::NotABool(key) => write!(f, "`{key}` must be true or false"),
             ErrorKind::BadColor { key, value } => {
                 write!(f, "`{key}` is not a colour: {value:?}")
             }
@@ -325,4 +330,18 @@ pub(crate) fn read_table(src: &str, table: &DeTable<'_>) -> Result<(String, Colo
         }
     }
     Ok((name, colors))
+}
+
+/// The table's `snow` switch, off when it leaves it out.
+pub(crate) fn read_snow(src: &str, table: &DeTable<'_>) -> Result<bool, ThemeError> {
+    let Some(value) = table.get("snow") else {
+        return Ok(false);
+    };
+    match value.get_ref() {
+        DeValue::Boolean(snow) => Ok(*snow),
+        _ => Err(ThemeError {
+            at: Some(Location::of(src, value.span().start)),
+            kind: ErrorKind::NotABool("snow"),
+        }),
+    }
 }

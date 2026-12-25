@@ -12,7 +12,10 @@ mod tests;
 
 impl Theme {
     pub fn look(&self) -> Look {
-        look(&self.colors)
+        Look {
+            snow: self.snow,
+            ..look(&self.colors)
+        }
     }
 
     /// The theme's kit, as [`Theme::look`] holds it.
