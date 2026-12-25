@@ -40,6 +40,8 @@ pub struct Look {
     /// Icon sizes.
     pub icon_size: IconSizes,
     pub tiles: Ladder,
+    /// Icon sizes a zoomed List or Columns row steps through.
+    pub row_icons: Ladder,
     pub thumbnails: ThumbnailSteps,
     pub roundness: f32,
     /// The element glow (Strata's "element glow" setting and its theme colour).
@@ -97,6 +99,7 @@ impl Look {
                 lg: 20.0,
             },
             tiles: Ladder::strata_tiles(),
+            row_icons: Ladder::strata_row_icons(),
             thumbnails: ThumbnailSteps {
                 sizes: vec![32.0, 64.0, 128.0, 256.0],
             },
@@ -414,6 +417,16 @@ impl Ladder {
         Ladder {
             steps: steps.to_vec(),
             default: 64.0,
+        }
+    }
+
+    fn strata_row_icons() -> Ladder {
+        let steps = [
+            16.0, 18.0, 20.0, 24.0, 28.0, 32.0, 36.0, 40.0, 44.0, 48.0, 56.0, 64.0,
+        ];
+        Ladder {
+            steps: steps.to_vec(),
+            default: 18.0,
         }
     }
 

@@ -15,7 +15,7 @@ use strata_components::{
         Direction, EntryId, EntrySource,
         dnd::{DropAction, DropOffer, Dropped},
     },
-    rename::{By, Polled},
+    rename::{By, Polled, RenameEditor},
     scroll::{Autoscroll, AutoscrollSettings},
 };
 use strata_core::{
@@ -147,6 +147,11 @@ pub(crate) trait SinglePane: 'static {
     /// Horizontal text alignment inside the inline rename editor for a pane `viewport_w` points wide.
     fn rename_align(app: &App, viewport_w: f32) -> Align;
 
+    /// The view's own shape for the inline rename `editor`, which fills its slot by default.
+    fn shape_rename(editor: RenameEditor<App>) -> RenameEditor<App> {
+        editor
+    }
+
     fn single(app: &App) -> &Single;
 
     fn single_mut(app: &mut App) -> &mut Single;
@@ -160,6 +165,9 @@ pub(crate) trait SinglePane: 'static {
 
     /// The view's live click-activation modes, read from `settings`.
     fn clicks(settings: &Preferences) -> ClickModes;
+
+    /// Takes the shown folder's own size. Says whether the size changed.
+    fn follow_folder(app: &mut App, tx: &mut Tx) -> bool;
 
     fn layout_key(app: &App) -> u64;
 
@@ -351,7 +359,7 @@ pub(crate) fn collection<V: SinglePane>(app: &App) -> Collection<App> {
     let align = V::rename_align(app, pane::<V>(app).collection().viewport().w);
     collection.rename(
         |app: &App| app.rename.state.renaming_in(V::KEY),
-        rename::editor(app).align(align).slot(),
+        V::shape_rename(rename::editor(app).align(align)).slot(),
     )
 }
 
@@ -401,7 +409,7 @@ pub(crate) fn results<V: SinglePane>(app: &App) -> Collection<App> {
     let align = V::rename_align(app, app.filter.pane.collection().viewport().w);
     let collection = collection.rename(
         |app: &App| app.rename.state.renaming_in(V::KEY),
-        rename::editor(app).align(align).slot(),
+        V::shape_rename(rename::editor(app).align(align)).slot(),
     );
     match filter::status(app) {
         Some(said) => collection.description(said),
@@ -554,6 +562,9 @@ pub(crate) fn listen<V: SinglePane>(setup: &Setup<'_>) -> Option<Listener<App>> 
 /// Applies one change the listener read, or a rebuild's.
 pub(crate) fn apply<V: SinglePane>(app: &mut App, change: Change, tx: &mut Tx) -> bool {
     let shows_hits = app.filter.pane.shows();
+    // A folder can open and list between two polls: its scroll offset is restored only in the
+    // layout of its own size.
+    V::follow_folder(app, tx);
     let layout = V::layout_key(app);
     let memory = shell::restore_memory(app).clone();
     let transient = matches!(

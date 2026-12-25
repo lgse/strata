@@ -654,7 +654,7 @@ fn item<S: 'static>(cfg: &Rc<Config<S>>, frame: &Frame, s: &S, rcx: &RowCx<'_>) 
 
     let icon_el = match &cfg.icon {
         Some(slot) => (slot.build)(s, rcx),
-        None => default_icon(rcx),
+        None => default_icon(rcx, cfg.icon_points_of(s)),
     };
     let label_el = match (&cfg.rename, &cfg.label) {
         (Some((_, slot)), _) if state.renaming => (slot.build)(s, rcx),
@@ -877,23 +877,17 @@ pub fn dim_hidden(el: El, rcx: &RowCx<'_>) -> El {
     }
 }
 
-fn default_icon(rcx: &RowCx<'_>) -> El {
+fn default_icon(rcx: &RowCx<'_>, points: f32) -> El {
     let look = rcx.look;
     let icon = match crate::thumbnails::mark_icon(rcx.state.marks) {
-        Some(mark) => rune::icon(look.icon(mark), look.icon_size.md)
+        Some(mark) => rune::icon(look.icon(mark), points)
             .key(ICON)
             .color(look.kit.c.icon_accent)
             .a11y_hidden(),
-        None => crate::thumbnails::entry_glyph(
-            look,
-            rcx.entry,
-            look.icon_size.md,
-            look.kit.c.icon_accent,
-        )
-        .key(ICON),
+        None => crate::thumbnails::entry_glyph(look, rcx.entry, points, look.kit.c.icon_accent)
+            .key(ICON),
     };
-    let icon =
-        crate::thumbnails::overlay_symlink(icon, rcx.entry, look, (0.0, look.icon_size.md), 1.0);
+    let icon = crate::thumbnails::overlay_symlink(icon, rcx.entry, look, (0.0, points), 1.0);
     dim_hidden(icon, rcx)
 }
 

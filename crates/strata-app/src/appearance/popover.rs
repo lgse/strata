@@ -10,6 +10,7 @@ use strata_kit::{icons::IconName, look::Look, typography};
 
 use super::{
     density::{self, CONTENT, FRAME},
+    thumbnail_section,
     views::{COLUMNS, ICONS, LIST},
 };
 use crate::{
@@ -51,7 +52,8 @@ struct Labels {
     list: String,
     preview: String,
     density: String,
-    text_size: String,
+    size: String,
+    text: String,
     group: String,
     group_description: String,
     customize: String,
@@ -71,7 +73,8 @@ impl State {
                 list: tr("List"),
                 preview: tr("Preview panel"),
                 density: tr("DENSITY"),
-                text_size: tr("TEXT SIZE"),
+                size: tr("SIZE"),
+                text: tr("Text"),
                 group: tr("Group by file type"),
                 group_description: tr("Group List entries under file-type headings"),
                 customize: tr("Customize columns…"),
@@ -94,6 +97,7 @@ fn toggle(app: &mut App, _: &Call<'_>, tx: &mut Tx) -> Outcome {
     state.open = !state.open;
     if state.open {
         density::follow_saved(app);
+        thumbnail_section::follow(app);
         tx.focus(SHOW_COLUMNS, tx.by_keys());
     }
     Outcome::Ran
@@ -133,7 +137,7 @@ pub(super) fn follow(app: &mut App, tx: &Tx) -> bool {
         close(app);
         return true;
     }
-    density::follow_saved(app)
+    density::follow_saved(app) | thumbnail_section::follow(app)
 }
 
 /// Whether the List view is shown: "Customize columns…" is there only.
@@ -157,6 +161,7 @@ fn stops(app: &App) -> Vec<&'static str> {
     stops.extend(FRAME.keys);
     stops.extend(CONTENT.keys);
     stops.extend([SMALLER, RESET, LARGER]);
+    stops.extend(thumbnail_section::stops(app));
     if groups(app) {
         stops.push(GROUP);
     }
@@ -190,8 +195,8 @@ pub(super) fn build(app: &App, frame: &mut Frame<'_, App>) {
         .child(heading(look, &state.labels.density))
         .child(density::sliders(app))
         .child(separator(look))
-        .child(heading(look, &state.labels.text_size))
-        .child(stepper(app))
+        .child(heading(look, &state.labels.size))
+        .child(sizes(app))
         .child(separator(look))
         .child(group_row(app))
         .children(lists(app).then(|| customize_row(app)))
@@ -207,7 +212,7 @@ pub(super) fn build(app: &App, frame: &mut Frame<'_, App>) {
             .into_iter()
             .map(std::borrow::Cow::Borrowed)
             .collect(),
-        own_arrows: &[FRAME.keys[0], CONTENT.keys[0]],
+        own_arrows: &[FRAME.keys[0], CONTENT.keys[0], thumbnail_section::SLIDER],
         listing: shell::view_focus(app),
         viewports: shell::listing_viewports(app),
         close,
@@ -418,6 +423,19 @@ fn preview_row(app: &App) -> El {
     row.description(described)
 }
 
+/// The text size over the shown view's thumbnail size.
+fn sizes(app: &App) -> El {
+    let look = &app.look;
+    col()
+        .w_full()
+        .min_w(0.0)
+        .gap(look.space.md)
+        .px(look.space.md)
+        .py(look.space.xxs)
+        .child(stepper(app))
+        .children(thumbnail_section::section(app))
+}
+
 fn stepper(app: &App) -> El {
     let look = &app.look;
     let kit = &look.kit;
@@ -428,10 +446,6 @@ fn stepper(app: &App) -> El {
         .max(typography::line_of(kit.ty.ui) + 2.0 * look.space.xs)
         .max(26.0);
     let inner_r = kit.radius.sm;
-    let sample_font = TextStyle {
-        weight: 700.0,
-        ..kit.ty.ui
-    };
     let smaller = with_keys(
         "Decrease text size (%{keys})",
         Some("Decrease text size"),
@@ -476,13 +490,14 @@ fn stepper(app: &App) -> El {
         .w_full()
         .min_w(0.0)
         .gap(look.space.md)
-        .px(look.space.md)
-        .py(look.space.xxs)
         .items_center()
         .child(
-            text("Aa")
-                .font(sample_font)
-                .color(kit.c.text_accent)
+            text(app.appearance.popover.labels.text.clone())
+                .font(kit.ty.ui)
+                .color(kit.c.text_base)
+                .shrink()
+                .min_w(0.0)
+                .truncate()
                 .a11y_hidden(),
         )
         .child(spacer().a11y_hidden())

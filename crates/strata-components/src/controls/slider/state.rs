@@ -76,6 +76,14 @@ impl SliderState {
         self.value = self.range.clamp(value);
     }
 
+    /// Takes another value and range, letting go of a drag in progress.
+    pub fn restart(&mut self, value: f64, range: Range) {
+        *self = SliderState {
+            width: self.width,
+            ..SliderState::new(value, range)
+        };
+    }
+
     /// While a drag is in progress.
     pub fn dragging(&self) -> bool {
         self.grab.is_some()

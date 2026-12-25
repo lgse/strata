@@ -3,7 +3,7 @@
 use rune::{Tx, WheelEvent};
 use strata_components::icons_grid::WheelSteps;
 
-use crate::{App, icons, shell};
+use crate::{App, shell};
 
 /// What the window's wheel is part way through.
 #[derive(Debug, Default)]
@@ -22,7 +22,7 @@ impl WheelZoom {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Sizes {
     Text,
-    Tiles,
+    Thumbnails,
 }
 
 fn zooms(m: rune::Mods) -> bool {
@@ -36,8 +36,7 @@ fn claims(app: &App, e: &WheelEvent) -> Option<Sizes> {
     if !e.mods.shift {
         return Some(Sizes::Text);
     }
-    let icons = shell::shown_view(app).is_some_and(|view| (view.shows)("icons"));
-    icons.then_some(Sizes::Tiles)
+    shell::shown_view(app).map(|_| Sizes::Thumbnails)
 }
 
 /// The window's zoom wheel, asked where the wheel lands: true when it took the delta.
@@ -55,8 +54,8 @@ pub(crate) fn heard(app: &mut App, e: WheelEvent, tx: &mut Tx) -> bool {
         return false;
     };
     let zoom = &mut app.appearance.wheel;
-    let tiles = sizes == Sizes::Tiles;
-    if std::mem::replace(&mut zoom.thumbnails, tiles) != tiles {
+    let thumbnails = sizes == Sizes::Thumbnails;
+    if std::mem::replace(&mut zoom.thumbnails, thumbnails) != thumbnails {
         zoom.reset();
     }
     // `WheelSteps` reads `dx` when `dy` is 0, as `delta` above does for Shift.
@@ -64,7 +63,7 @@ pub(crate) fn heard(app: &mut App, e: WheelEvent, tx: &mut Tx) -> bool {
     match (steps, sizes) {
         (0, _) => tx.live_only(),
         (steps, Sizes::Text) => super::text_size::step(app, steps, tx),
-        (steps, Sizes::Tiles) => icons::size::step(app, steps, tx),
+        (steps, Sizes::Thumbnails) => super::thumbnail_size::step(app, steps, tx),
     }
     true
 }

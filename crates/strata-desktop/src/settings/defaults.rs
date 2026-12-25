@@ -92,6 +92,8 @@ impl Default for Preferences {
             show_thumbnails: true,
             stl_thumbnails: false,
             icons_thumbnail_size: default_icons_thumbnail_size(),
+            list_thumbnail_size: None,
+            columns_thumbnail_size: None,
             chooser_column_width: None,
             chooser_size: None,
             window_size: None,
@@ -209,7 +211,7 @@ pub fn default_full_volume() -> f64 {
 }
 
 pub fn default_icons_thumbnail_size() -> i32 {
-    64
+    super::DEFAULT_ICONS_THUMBNAIL_SIZE
 }
 
 pub fn default_date_format() -> String {

@@ -43,7 +43,7 @@ fn poll_sync_decisions_and_held_thumb_deferral_lifecycle() {
 }
 
 #[test]
-fn thumbnail_step_grows_with_text_size() {
+fn thumbnail_step_grows_with_text_size_and_zoom() {
     let look_at = |text_size| {
         Look::fallback(false).with_params(&LookParams {
             text_size,
@@ -52,7 +52,8 @@ fn thumbnail_step_grows_with_text_size() {
     };
     let thumbs = Thumbs::new(Inbox::new().later());
     let (default_look, large_look) = (look_at(13), look_at(48));
-    assert!(thumbs.step(&large_look) > thumbs.step(&default_look));
+    assert!(thumbs.step(&large_look, None) > thumbs.step(&default_look, None));
     thumbs.set_scale(2.0);
-    assert!(thumbs.step(&large_look) > thumbs.step(&default_look));
+    assert!(thumbs.step(&large_look, None) > thumbs.step(&default_look, None));
+    assert!(thumbs.step(&default_look, Some(64.0)) > thumbs.step(&default_look, None));
 }

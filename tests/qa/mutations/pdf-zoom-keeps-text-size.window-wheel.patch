@@ -7,5 +7,5 @@ index 019b5b1ec..6b79ffe6b 100644
          (0, _) => tx.live_only(),
 -        (steps, Sizes::Text) => super::text_size::step(app, steps, tx),
 +        (steps, Sizes::Text) => super::text_size::step(app, steps * 0, tx),
-         (steps, Sizes::Tiles) => icons::size::step(app, steps, tx),
+         (steps, Sizes::Thumbnails) => super::thumbnail_size::step(app, steps, tx),
      }

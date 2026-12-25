@@ -9,7 +9,10 @@ use std::{
 };
 
 use super::*;
-use crate::{settings::lock_saves, storage::writer};
+use crate::{
+    settings::{lock_saves, salvage_preferences},
+    storage::writer,
+};
 
 const COMPLETE: &str = "mode = \"theme\"\ntheme = \"azure-glow\"\n";
 const BROKEN: &str = "show_hidden = [unclosed\n";
@@ -162,6 +165,18 @@ fn commit_lifecycle_delta_retry_supersede_adopt_and_rebase() {
             commit_ok(&mut s, &p);
             assert!(saved_table().get("icons_thumbnail_size").is_none());
 
+            // An optional size saves when chosen, and both committing and adopting its reset work.
+            p.list_thumbnail_size = Some(40);
+            commit_ok(&mut s, &p);
+            assert_eq!(saved_table()["list_thumbnail_size"].as_integer(), Some(40));
+            p.list_thumbnail_size = None;
+            assert!(s.record_adopted(&p, &["list_thumbnail_size"]) && s.commit(&p).save.is_none());
+            p.columns_thumbnail_size = Some(28);
+            commit_ok(&mut s, &p);
+            p.columns_thumbnail_size = None;
+            commit_ok(&mut s, &p);
+            assert!(saved_table().get("columns_thumbnail_size").is_none());
+
             let rev = s.revision();
             p.theme = "nord".into();
             s.rebase(&p);
@@ -200,6 +215,30 @@ fn salvaged_file_saves_every_filled_default_and_keeps_unknown_keys() {
             assert_eq!(saved_str("from_a_later_strata").as_deref(), Some("kept"));
         },
     );
+}
+
+#[test]
+fn invalid_row_thumbnail_sizes_load_repaired() {
+    for (name, saved, want) in [
+        (
+            "out_of_range",
+            "list_thumbnail_size = 4\ncolumns_thumbnail_size = 900\n",
+            (Some(16), Some(64)),
+        ),
+        (
+            "wrong_type",
+            "list_thumbnail_size = \"big\"\ncolumns_thumbnail_size = 28\n",
+            (None, Some(28)),
+        ),
+    ] {
+        let mut p = salvage_preferences(format!("{COMPLETE}{saved}").parse().expect("ok")).0;
+        p.normalize_loaded();
+        assert_eq!(
+            (p.list_thumbnail_size, p.columns_thumbnail_size),
+            want,
+            "{name}"
+        );
+    }
 }
 
 #[test]

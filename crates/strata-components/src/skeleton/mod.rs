@@ -96,6 +96,8 @@ pub struct ColumnsSkeleton<'a> {
     label: &'a str,
     rows: usize,
     show_sizes: bool,
+    row_height: Option<f32>,
+    icon_size: Option<f32>,
 }
 
 impl<'a> ColumnsSkeleton<'a> {
@@ -106,6 +108,8 @@ impl<'a> ColumnsSkeleton<'a> {
             label: "",
             rows: ROW_COUNT,
             show_sizes: true,
+            row_height: None,
+            icon_size: None,
         }
     }
 
@@ -127,13 +131,26 @@ impl<'a> ColumnsSkeleton<'a> {
         self
     }
 
+    /// Overrides each placeholder row's height in points, its 1-point gaps included: `row.columns` by default.
+    pub fn row_height(mut self, height: f32) -> Self {
+        self.row_height = Some(height);
+        self
+    }
+
+    /// Overrides the placeholder icon's side in points: `icon_size.md` by default.
+    pub fn icon_size(mut self, points: f32) -> Self {
+        self.icon_size = Some(points);
+        self
+    }
+
     /// Builds the inert Columns loading skeleton element for `look`.
     pub fn build(self, look: &Look) -> El {
         let fill = bar_fill(look);
         let radius = look.round(BAR_RADIUS_BASE);
         let text_h = bar_height(look);
         let inset = collection_tokens::row_inset(look);
-        let icon_side = look.icon_size.md;
+        let icon_side = self.icon_size.unwrap_or(look.icon_size.md);
+        let row_h = self.row_height.unwrap_or(look.row.columns);
         let mut rows = col().w_full();
         for index in 0..self.rows {
             let mut inner = row()
@@ -158,7 +175,7 @@ impl<'a> ColumnsSkeleton<'a> {
             let item = row()
                 .key(format!("{}-row-{index}", self.key))
                 .w_full()
-                .h(look.row.columns)
+                .h(row_h)
                 .px(inset)
                 .py(ROW_GAP_Y)
                 .child(inner);
@@ -294,6 +311,8 @@ pub struct ListSkeleton<'a> {
     label: &'a str,
     columns: &'a [ListSkeletonColumn],
     rows: usize,
+    row_height: Option<f32>,
+    icon_size: Option<f32>,
 }
 
 impl<'a> ListSkeleton<'a> {
@@ -304,6 +323,8 @@ impl<'a> ListSkeleton<'a> {
             label: "",
             columns,
             rows: ROW_COUNT,
+            row_height: None,
+            icon_size: None,
         }
     }
 
@@ -319,12 +340,27 @@ impl<'a> ListSkeleton<'a> {
         self
     }
 
+    /// Overrides each placeholder row's height in points, its 1-point gaps included: `list::row_height` by default.
+    pub fn row_height(mut self, height: f32) -> Self {
+        self.row_height = Some(height);
+        self
+    }
+
+    /// Overrides the placeholder icon's side in points: `icon_size.md` by default.
+    pub fn icon_size(mut self, points: f32) -> Self {
+        self.icon_size = Some(points);
+        self
+    }
+
     /// Builds the inert List loading skeleton element for `look`.
     pub fn build(self, look: &Look) -> El {
         let fill = bar_fill(look);
         let radius = look.round(BAR_RADIUS_BASE);
         let text_h = bar_height(look);
-        let row_h = list_tokens::row_height(look);
+        let row_h = self
+            .row_height
+            .unwrap_or_else(|| list_tokens::row_height(look));
+        let icon_side = self.icon_size.unwrap_or(look.icon_size.md);
         let inset = collection_tokens::row_inset(look);
         let pad = list_tokens::cell_pad(look);
         let content_w: f32 = self.columns.iter().map(|c| c.width).sum();
@@ -340,6 +376,7 @@ impl<'a> ListSkeleton<'a> {
                     &cell_key,
                     ListCellStyle {
                         look,
+                        icon_side,
                         pad,
                         text_h,
                         radius,
@@ -369,6 +406,7 @@ impl<'a> ListSkeleton<'a> {
 
 struct ListCellStyle<'a> {
     look: &'a Look,
+    icon_side: f32,
     pad: f32,
     text_h: f32,
     radius: f32,
@@ -376,7 +414,7 @@ struct ListCellStyle<'a> {
 }
 
 fn list_cell(column: &ListSkeletonColumn, index: usize, key: &str, style: ListCellStyle<'_>) -> El {
-    let icon_side = style.look.icon_size.md;
+    let icon_side = style.icon_side;
     let gap = style.look.space.sm;
     if column.primary {
         let max_bar = (column.width - icon_side - gap - style.pad).max(0.0);

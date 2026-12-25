@@ -3,6 +3,7 @@
 use std::{
     collections::{BTreeMap, HashMap},
     io,
+    ops::RangeInclusive,
     path::{Component, Components, Path, PathBuf},
 };
 
@@ -10,7 +11,10 @@ use serde::Serialize;
 
 use crate::model::{SortDirection, SortKey, rebase_path};
 
-use super::{MAX_ICONS_THUMBNAIL_SIZE, MIN_ICONS_THUMBNAIL_SIZE};
+use super::{
+    MAX_ICONS_THUMBNAIL_SIZE, MAX_ROW_THUMBNAIL_SIZE, MIN_ICONS_THUMBNAIL_SIZE,
+    MIN_ROW_THUMBNAIL_SIZE,
+};
 
 mod keys;
 pub use keys::key_for_location;
@@ -92,11 +96,12 @@ fn local_path(path: &Path) -> Option<PathBuf> {
 pub struct FolderView {
     pub sort: Option<crate::model::SortOptions>,
     pub icons_size: Option<i32>,
+    pub list_size: Option<i32>,
 }
 
 impl FolderView {
     fn is_empty(&self) -> bool {
-        self.sort.is_none() && self.icons_size.is_none()
+        self.sort.is_none() && self.icons_size.is_none() && self.list_size.is_none()
     }
 }
 
@@ -225,6 +230,14 @@ impl FolderViews {
         self.update_all(|view| {
             if view.icons_size == Some(size) {
                 view.icons_size = None;
+            }
+        })
+    }
+
+    pub fn prune_default_list_size(&mut self, size: i32) -> bool {
+        self.update_all(|view| {
+            if view.list_size == Some(size) {
+                view.list_size = None;
             }
         })
     }
@@ -472,6 +485,7 @@ impl FolderViews {
                     natural_sort: sort.map(|(_, _, comparison)| comparison.natural),
                     case_sensitive_sort: sort.map(|(_, _, comparison)| comparison.case_sensitive),
                     icons_size: entry.view.icons_size,
+                    list_size: entry.view.list_size,
                     used: entry.used,
                 })
             })
@@ -505,6 +519,8 @@ struct StoredFolder<'a> {
     case_sensitive_sort: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     icons_size: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    list_size: Option<i32>,
     used: u64,
 }
 
@@ -534,21 +550,18 @@ fn parse_entry(value: &toml::Value) -> Option<(FolderKey, Entry, bool)> {
             sort.map(|(key, direction)| (key, direction, comparison))
         }
     };
-    let icons_size = match table.get("icons_size") {
-        None => None,
-        Some(toml::Value::Integer(size)) => {
-            let clamped = (*size).clamp(
-                i64::from(MIN_ICONS_THUMBNAIL_SIZE),
-                i64::from(MAX_ICONS_THUMBNAIL_SIZE),
-            );
-            clean &= clamped == *size;
-            i32::try_from(clamped).ok()
-        }
-        Some(_) => {
-            clean = false;
-            None
-        }
-    };
+    let (icons_size, valid) = parse_size(
+        table,
+        "icons_size",
+        MIN_ICONS_THUMBNAIL_SIZE..=MAX_ICONS_THUMBNAIL_SIZE,
+    );
+    clean &= valid;
+    let (list_size, valid) = parse_size(
+        table,
+        "list_size",
+        MIN_ROW_THUMBNAIL_SIZE..=MAX_ROW_THUMBNAIL_SIZE,
+    );
+    clean &= valid;
     let used = match table.get("used") {
         None => 0,
         Some(toml::Value::Integer(used)) if *used >= 0 => *used as u64,
@@ -557,7 +570,11 @@ fn parse_entry(value: &toml::Value) -> Option<(FolderKey, Entry, bool)> {
             0
         }
     };
-    let view = FolderView { sort, icons_size };
+    let view = FolderView {
+        sort,
+        icons_size,
+        list_size,
+    };
     if view.is_empty() {
         return None;
     }
@@ -566,6 +583,18 @@ fn parse_entry(value: &toml::Value) -> Option<(FolderKey, Entry, bool)> {
 
 #[cfg(test)]
 mod tests;
+
+/// The size, kept within `range`, and whether it loaded without repairs.
+fn parse_size(table: &toml::Table, name: &str, range: RangeInclusive<i32>) -> (Option<i32>, bool) {
+    match table.get(name) {
+        None => (None, true),
+        Some(toml::Value::Integer(size)) => {
+            let clamped = (*size).clamp(i64::from(*range.start()), i64::from(*range.end()));
+            (i32::try_from(clamped).ok(), clamped == *size)
+        }
+        Some(_) => (None, false),
+    }
+}
 
 fn parse_comparison(table: &toml::Table) -> (crate::model::NameComparison, bool) {
     let mut comparison = crate::model::NameComparison::default();
