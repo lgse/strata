@@ -1193,8 +1193,11 @@ return M
             *reloaded_cb.borrow_mut() = true;
         }
     }));
+    // One rename, so the watcher reloads the plugin once: `fs::write` truncates and then
+    // writes, the forced polls below can reload once per event, and a reload resets `calls`.
+    let staged = tmp.path().join("init.luau.new");
     fs::write(
-        user_dir.join("acme.ann/init.luau"),
+        &staged,
         r#"
 local M = {}
 local calls = 0
@@ -1209,7 +1212,8 @@ end
 return M
 "#,
     )
-    .expect("overwrite ann script");
+    .expect("stage ann script");
+    fs::rename(&staged, user_dir.join("acme.ann/init.luau")).expect("replace ann script");
 
     assert!(pump_until(Duration::from_secs(4), || {
         svc.poll_watcher_now();
