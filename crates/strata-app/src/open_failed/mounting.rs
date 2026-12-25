@@ -18,7 +18,7 @@ use crate::{
     error_dialog::{self, Error},
     mount_prompts::operation::{
         BoundOperation, MountCredentials, MountOutcome, MountPromptDetails, OperationOptions,
-        RetryDefaults, show_retry_prompt,
+        RetryDefaults, question_kind_for, show_retry_prompt,
     },
     shell,
 };
@@ -191,11 +191,10 @@ fn start_mount(app: &mut App, mount: PendingMount, credentials: Option<MountCred
         .then(|| shell::begin_activity(app, tr("Connecting…")));
     let window_later = shell::window_later(app).downgrade();
     let tab_later = app.open_failed.later.downgrade();
-    let host_key = mount.location.backend_name() == "sftp";
     let bound = BoundOperation::new(
         window_later,
         OperationOptions {
-            host_key,
+            questions: question_kind_for(&mount.location),
             supplied: credentials,
             ..OperationOptions::default()
         },
@@ -208,7 +207,7 @@ fn start_mount(app: &mut App, mount: PendingMount, credentials: Option<MountCred
         runner: app.open_failed.mount_runner.clone(),
     };
     glib::MainContext::default().spawn_local(async move {
-        let (unit_result, target) = match run_mount(&task, bound.operation()).await {
+        let (unit_result, target) = match run_mount(&task, &bound).await {
             Ok(target) => (Ok(()), target),
             Err(error) => (Err(error), None),
         };
@@ -228,9 +227,11 @@ fn start_mount(app: &mut App, mount: PendingMount, credentials: Option<MountCred
 
 async fn run_mount(
     task: &MountTask,
-    operation: &gio::MountOperation,
+    bound: &BoundOperation,
 ) -> Result<Option<Location>, glib::Error> {
     let mount = async {
+        bound.confirm_plaintext(&task.location).await?;
+        let operation = bound.operation();
         #[cfg(test)]
         if let Some(runner) = task.runner.as_ref() {
             return runner(task.location.clone(), task.strategy, operation.clone()).await;

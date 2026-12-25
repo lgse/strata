@@ -940,7 +940,7 @@
   "package repository returned an invalid version": "el repositorio de paquetes devolvió una versión no válida",
   "package repository version has no matching stable release": "la versión del repositorio de paquetes no tiene una versión estable correspondiente",
   "prlimit wasn't found at %{path}, so no thumbnails or previews can be shown.": "No se encontró prlimit en %{path}, así que no se pueden mostrar miniaturas ni vistas previas.",
-  "The preview sandbox runtime path wasn't found at %{path}. Check STRATA_SANDBOX_ROOT.": "No se encontró la ruta de ejecución del entorno aislado de vista previa en %{path}. Compruebe STRATA_SANDBOX_ROOT.",
+  "The preview sandbox runtime path wasn't found at %{path}. Check STRATA_SANDBOX_ROOT.": "No se encontró la ruta de ejecución del entorno aislado de vista previa en %{path}. Comprueba STRATA_SANDBOX_ROOT.",
   "the AUR packaging marker contains an invalid package name": "el marcador de empaquetado de AUR contiene un nombre de paquete no válido",
   "the AUR packaging marker does not name a package": "el marcador de empaquetado de AUR no indica ningún paquete",
   "the AUR response exceeded the size limit": "la respuesta de AUR superó el límite de tamaño",
@@ -1243,5 +1243,15 @@
   "The update asks for new permissions: %{items}. The plugin stays off until you turn it on again.": "La actualización pide nuevos permisos: %{items}. El complemento permanece desactivado hasta que lo actives de nuevo.",
   "Remove template %{name}": "Quitar la plantilla %{name}",
   "Could not add the template: %{error}": "No se pudo añadir la plantilla: %{error}",
-  "Could not remove the template: %{error}": "No se pudo quitar la plantilla: %{error}"
+  "Could not remove the template: %{error}": "No se pudo quitar la plantilla: %{error}",
+  "Verify server certificate": "Verificar el certificado del servidor",
+  "The server’s certificate couldn’t be verified. Someone may be impersonating it.": "No se pudo verificar el certificado del servidor. Es posible que alguien se esté haciendo pasar por él.",
+  "Only continue if the server administrator confirmed this certificate. Strata never accepts it for you.": "Continúa solo si el administrador del servidor ha confirmado este certificado. Strata nunca lo acepta por ti.",
+  "Connect without encryption?": "¿Conectar sin cifrado?",
+  "This connection sends your password and files unencrypted.": "Esta conexión envía tu contraseña y tus archivos sin cifrar.",
+  "Anyone on the network could read or change them. Use ftps:// or davs:// instead if the server supports it.": "Cualquiera en la red podría leerlos o modificarlos. Usa ftps:// o davs:// si el servidor lo admite.",
+  "Connect Anyway": "Conectar de todos modos",
+  "The server’s certificate couldn’t be verified. Ask the server administrator for a valid certificate before trying again.": "No se pudo verificar el certificado del servidor. Pide al administrador del servidor un certificado válido antes de volver a intentarlo.",
+  "The server requires a client certificate, which Strata can’t provide.": "El servidor requiere un certificado de cliente, que Strata no puede proporcionar.",
+  "A secure connection couldn’t be established. Check that the server supports FTPS or HTTPS for WebDAV.": "No se pudo establecer una conexión segura. Comprueba que el servidor admita FTPS, o HTTPS para WebDAV."
 }

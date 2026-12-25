@@ -4,7 +4,7 @@ use rune::{Cx, El, KeyEvent, LiveRegion, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant};
 use strata_components::mount_prompts::{
     BlockingProcess, Choice, MountLabels, MountPromptState, MountPrompts, MountRequest,
-    MountResponse, PasswordRequest, ProcessesRequest, QuestionRequest, Secret,
+    MountResponse, PasswordRequest, ProcessesRequest, QuestionKind, QuestionRequest, Secret,
 };
 
 use crate::{Gallery, Scene};
@@ -87,18 +87,39 @@ pub fn host_key() -> QuestionRequest {
                   administrator."
             .into(),
         choices: vec![Choice::new("Log In Anyway"), Choice::new("Cancel Login")],
-        host_key: true,
+        kind: QuestionKind::HostKey,
     }
 }
 
-/// A question from another backend: no host key.
+/// A question from another backend, titled by its first line.
 pub fn question() -> QuestionRequest {
     QuestionRequest {
-        message: "Insecure connection\nThe server “ftp.example.org” doesn't support encryption. \
-                  Your password and files would be sent in the clear."
+        message: "Replace mount\nAnother location is already mounted at “files.example.org”. \
+                  Replace it?"
             .into(),
+        choices: vec![Choice::new("Replace"), Choice::new("Cancel")],
+        kind: QuestionKind::Plain,
+    }
+}
+
+/// GVfs's WebDAV and FTP backends on a certificate that fails validation.
+pub fn certificate() -> QuestionRequest {
+    QuestionRequest {
+        message: "The site’s identity can’t be verified:\n  — The signing certificate authority \
+                  is not known.\n\nCertificate information:\n  Identity: files.example.org\n  \
+                  Verified by: files.example.org\n  Expires: 01/01/2030"
+            .into(),
+        choices: vec![Choice::new("Yes"), Choice::new("No")],
+        kind: QuestionKind::Certificate,
+    }
+}
+
+/// Strata's own confirmation before an unencrypted FTP or WebDAV connection.
+pub fn plaintext() -> QuestionRequest {
+    QuestionRequest {
+        message: "ftp://files.example.org".into(),
         choices: vec![Choice::new("Connect Anyway"), Choice::new("Cancel")],
-        host_key: false,
+        kind: QuestionKind::PlaintextTransport,
     }
 }
 
@@ -179,6 +200,18 @@ pub const REVIEW: &[Scene] = &[
     }),
     ("c26-key-passphrase-dark", |g| {
         scene(g, true, MountRequest::Password(key_passphrase()))
+    }),
+    ("c26-certificate-light", |g| {
+        scene(g, false, MountRequest::Question(certificate()))
+    }),
+    ("c26-certificate-dark", |g| {
+        scene(g, true, MountRequest::Question(certificate()))
+    }),
+    ("c26-plaintext-light", |g| {
+        scene(g, false, MountRequest::Question(plaintext()))
+    }),
+    ("c26-plaintext-dark", |g| {
+        scene(g, true, MountRequest::Question(plaintext()))
     }),
     ("c26-anonymous-light", |g| anonymous(g, false)),
     ("c26-anonymous-dark", |g| anonymous(g, true)),
@@ -288,6 +321,12 @@ pub fn view(g: &Gallery, cx: &mut Cx<Gallery>) -> El {
         }))
         .child(opener("question", "Question", || {
             MountRequest::Question(question())
+        }))
+        .child(opener("certificate", "Certificate", || {
+            MountRequest::Question(certificate())
+        }))
+        .child(opener("plaintext", "Unencrypted", || {
+            MountRequest::Question(plaintext())
         }))
         .child(opener("processes", "Busy volume", || {
             MountRequest::Processes(processes(&ALL_PIDS))

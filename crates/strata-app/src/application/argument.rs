@@ -17,7 +17,7 @@ use strata_fs::{
 
 use crate::{
     App,
-    mount_prompts::operation::{BoundOperation, OperationOptions},
+    mount_prompts::operation::{BoundOperation, OperationOptions, question_kind_for},
     shell,
     slots::{Frame, Listener, Part, Place, Setup, TabKey, WeakLater},
 };
@@ -653,10 +653,11 @@ async fn mount_enclosing_volume(context: &ProbeContext<'_>) -> Result<(), glib::
     let bound = BoundOperation::new(
         context.window_later.clone(),
         OperationOptions {
-            host_key: context.location.backend_name() == "sftp",
+            questions: question_kind_for(context.location),
             ..OperationOptions::default()
         },
     );
+    bound.confirm_plaintext(context.location).await?;
     context
         .request
         .set_operation(Some(bound.operation().clone()));

@@ -16,8 +16,9 @@ use super::{MountRunner, has_pending_credentials, set_mount_runner, set_pending_
 use crate::{
     App, commands,
     host::offscreen::Offscreen,
-    mount_prompts::operation::{
-        MountPromptDetails, credentials_from_location_input, show_retry_prompt,
+    mount_prompts::{
+        operation::{MountPromptDetails, credentials_from_location_input, show_retry_prompt},
+        tests::{click_key, wait_key},
     },
     shell,
     slots::TabKey,
@@ -290,7 +291,57 @@ fn run_mount_flows(mut host: Offscreen, test_source: RemoteFileSource) {
     assert!(title == "Unable to connect" && labels.iter().any(|l| l.contains("couldn’t be found")));
     close_dialog(&mut host);
 
-    // 4. Navigating away cancels in-flight mount and withdraws prompt.
+    // 4. Unencrypted FTP and WebDAV ask before mounting; declining mounts nothing and stays put,
+    // accepting covers that endpoint for the session, and TLS schemes never ask.
+    let mounted: Rc<RefCell<Vec<String>>> = Rc::default();
+    let (rec, ms) = (Rc::clone(&mounted), test_source.clone());
+    let plain_runner: MountRunner = Rc::new(move |loc, _, _| {
+        let uri = loc.uri_value().unwrap_or_default().to_owned();
+        rec.borrow_mut().push(uri.clone());
+        ms.mark_mounted(&uri);
+        Box::pin(async { Ok(None) })
+    });
+    host.runtime()
+        .update(move |app, _| set_mount_runner(app, Some(plain_runner)));
+    let before = host.app().browser().active_location();
+    let plain = Location::uri("ftp://alice@plain.test/pub");
+    for accept in [false, true] {
+        navigate(&mut host, plain.clone());
+        wait_key(&mut host, "mount-question-dialog", true);
+        idle(&mut host);
+        let (title, labels) = dialog(&host.tree()).expect("warning");
+        assert_eq!(title, "Connect without encryption?");
+        assert!(labels.iter().any(|l| l == "ftp://plain.test"));
+        assert!(!labels.iter().any(|l| l.contains("alice")));
+        assert!(mounted.borrow().is_empty());
+        if accept {
+            click_key(&mut host, "mount-question-primary");
+            wait_active(&mut host, &plain);
+        } else {
+            send_key(&mut host, KeyEvent::from(Key::Escape));
+            wait_key(&mut host, "mount-question-dialog", false);
+            idle(&mut host);
+            assert!(dialog(&host.tree()).is_none() && mounted.borrow().is_empty());
+            assert_eq!(host.app().browser().active_location(), before);
+        }
+    }
+    for uri in [
+        "ftp://plain.test:21/other",
+        "ftps://plain.test/pub",
+        "davs://plain.test/share",
+    ] {
+        let location = Location::uri(uri);
+        navigate(&mut host, location.clone());
+        wait_active(&mut host, &location);
+        assert!(!host.app().mount_prompts.prompt.is_open());
+    }
+    assert_eq!(mounted.borrow().len(), 4);
+    navigate(&mut host, Location::uri("dav://plain.test/share"));
+    wait_key(&mut host, "mount-question-dialog", true);
+    send_key(&mut host, KeyEvent::from(Key::Escape));
+    wait_key(&mut host, "mount-question-dialog", false);
+
+    // 5. Navigating away cancels in-flight mount and withdraws prompt.
     let dropped = Rc::new(Cell::new(false));
     let df = Rc::clone(&dropped);
     let hang_runner: MountRunner = Rc::new(move |_, _, op| {

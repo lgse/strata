@@ -90,7 +90,19 @@ pub fn error_detail(text: String) -> String {
 fn error_detail_in(locale: &str, text: String) -> String {
     if !matches!(
         locale,
-        "fr" | "es" | "it" | "pt-BR" | "hu" | "tr" | "ru" | "vi" | "pl" | "sv"
+        "fr" | "es"
+            | "it"
+            | "pt-BR"
+            | "pt-PT"
+            | "hu"
+            | "tr"
+            | "ru"
+            | "vi"
+            | "pl"
+            | "sv"
+            | "cs"
+            | "nl"
+            | "uk"
     ) {
         return text;
     }

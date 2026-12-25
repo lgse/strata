@@ -9,7 +9,8 @@ use strata_kit::look::Look;
 
 use super::labels::MountLabels;
 use super::request::{
-    Choice, MountResponse, ProcessesRequest, PromptField, QuestionRequest, Remember, Secret,
+    Choice, MountResponse, ProcessesRequest, PromptField, QuestionKind, QuestionRequest, Remember,
+    Secret,
 };
 use super::segmented::{self, SegmentedSpec};
 use super::state::{MountPromptState, PasswordPrompt, Prompt};
@@ -365,19 +366,42 @@ impl<S: 'static, T: 'static> MountPrompts<S, T> {
     fn question(&self, look: &Look, q: &QuestionRequest, layer: &mut Vec<El>) {
         let l = &*self.labels;
         let dk = format!("{}-question", self.key);
-        let mut d = if q.host_key {
-            StrataDialog::new(dk, l.host_key_title.clone(), self.abort())
-                .subtitle(l.host_key_subtitle.clone())
-                .icon(IconName::Warning)
+        let warning = |[title, subtitle, warning]: [&String; 3], icon| {
+            StrataDialog::new(dk.clone(), title.clone(), self.abort())
+                .subtitle(subtitle.clone())
+                .icon(icon)
                 .tone(Tone::Danger)
                 .message(q.message.clone())
-                .message(l.host_key_warning.clone())
-        } else {
-            let (title, rest) = split(&q.message);
-            let d = StrataDialog::new(dk, title, self.abort()).icon(IconName::Help);
-            match rest {
-                Some(rest) => d.message(rest),
-                None => d,
+                .message(warning.clone())
+        };
+        let mut d = match q.kind {
+            QuestionKind::HostKey => warning(
+                [&l.host_key_title, &l.host_key_subtitle, &l.host_key_warning],
+                IconName::Warning,
+            ),
+            QuestionKind::Certificate => warning(
+                [
+                    &l.certificate_title,
+                    &l.certificate_subtitle,
+                    &l.certificate_warning,
+                ],
+                IconName::Warning,
+            ),
+            QuestionKind::PlaintextTransport => warning(
+                [
+                    &l.plaintext_title,
+                    &l.plaintext_subtitle,
+                    &l.plaintext_warning,
+                ],
+                IconName::Unlock,
+            ),
+            QuestionKind::Plain => {
+                let (title, rest) = split(&q.message);
+                let d = StrataDialog::new(dk, title, self.abort()).icon(IconName::Help);
+                match rest {
+                    Some(rest) => d.message(rest),
+                    None => d,
+                }
             }
         };
         d = d.width(MESSAGE_WIDTH);

@@ -1243,5 +1243,15 @@
   "The update asks for new permissions: %{items}. The plugin stays off until you turn it on again.": "Güncelleme yeni izinler istiyor: %{items}. Siz yeniden açana kadar eklenti kapalı kalır.",
   "Remove template %{name}": "%{name} şablonunu kaldır",
   "Could not add the template: %{error}": "Şablon eklenemedi: %{error}",
-  "Could not remove the template: %{error}": "Şablon kaldırılamadı: %{error}"
+  "Could not remove the template: %{error}": "Şablon kaldırılamadı: %{error}",
+  "Verify server certificate": "Sunucu sertifikasını doğrula",
+  "The server’s certificate couldn’t be verified. Someone may be impersonating it.": "Sunucunun sertifikası doğrulanamadı. Birisi sunucunun kimliğine bürünüyor olabilir.",
+  "Only continue if the server administrator confirmed this certificate. Strata never accepts it for you.": "Yalnızca sunucu yöneticisi bu sertifikayı onayladıysa devam edin. Strata onu asla sizin yerinize kabul etmez.",
+  "Connect without encryption?": "Şifreleme olmadan bağlanılsın mı?",
+  "This connection sends your password and files unencrypted.": "Bu bağlantı parolanızı ve dosyalarınızı şifrelemeden gönderir.",
+  "Anyone on the network could read or change them. Use ftps:// or davs:// instead if the server supports it.": "Ağdaki herkes bunları okuyabilir veya değiştirebilir. Sunucu destekliyorsa bunun yerine ftps:// veya davs:// kullanın.",
+  "Connect Anyway": "Yine de bağlan",
+  "The server’s certificate couldn’t be verified. Ask the server administrator for a valid certificate before trying again.": "Sunucunun sertifikası doğrulanamadı. Yeniden denemeden önce sunucu yöneticisinden geçerli bir sertifika isteyin.",
+  "The server requires a client certificate, which Strata can’t provide.": "Sunucu, Strata'nın sağlayamadığı bir istemci sertifikası gerektiriyor.",
+  "A secure connection couldn’t be established. Check that the server supports FTPS or HTTPS for WebDAV.": "Güvenli bir bağlantı kurulamadı. Sunucunun FTPS'yi veya WebDAV için HTTPS'yi desteklediğini denetleyin."
 }

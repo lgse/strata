@@ -9,8 +9,8 @@ use std::{
 use gio::prelude::*;
 use rune::Tx;
 use strata_components::mount_prompts::{
-    Choice, MountRequest, MountResponse, PasswordRequest, QuestionRequest, Remember, Secret,
-    looks_like_rejection,
+    Choice, MountRequest, MountResponse, PasswordRequest, QuestionKind, QuestionRequest, Remember,
+    Secret, looks_like_rejection,
 };
 use strata_core::{
     i18n::{list, tr},
@@ -19,8 +19,8 @@ use strata_core::{
 use strata_fs::{
     app::typed_location_uri,
     services::{
-        LocationValidationError, UriCredentials, sanitize_failure_message,
-        sanitize_uri_credentials, trust_question_result,
+        LocationValidationError, UriCredentials, plaintext_endpoint_to_confirm,
+        sanitize_failure_message, sanitize_uri_credentials, trust_question_result,
     },
 };
 
@@ -228,7 +228,8 @@ type PendingPrompts = Rc<RefCell<Vec<(u64, Rc<Cell<bool>>)>>>;
 #[derive(Default)]
 pub(crate) struct OperationOptions {
     pub(crate) encrypted: bool,
-    pub(crate) host_key: bool,
+    /// What the backend's `ask-question` carries; see [`question_kind_for`].
+    pub(crate) questions: QuestionKind,
     pub(crate) supplied: Option<MountCredentials>,
     pub(crate) on_prompt_open: Option<Rc<dyn Fn()>>,
     pub(crate) on_submitted: Option<Rc<dyn Fn()>>,
@@ -276,7 +277,7 @@ impl BoundOperation {
             &operation,
             later.clone(),
             QuestionState {
-                host_key: options.host_key,
+                kind: options.questions,
                 pending: Rc::clone(&pending),
                 declined: Rc::clone(&question_declined),
             },
@@ -310,6 +311,47 @@ impl BoundOperation {
 
     pub(crate) fn operation(&self) -> &gio::MountOperation {
         &self.operation
+    }
+
+    /// Asks before the first connection this run to an endpoint that sends credentials and
+    /// content unencrypted. Declining, or the operation ending first, fails as `Cancelled` so
+    /// the caller returns quietly to where it was.
+    pub(crate) async fn confirm_plaintext(&self, location: &Location) -> Result<(), glib::Error> {
+        let Some(endpoint) = plaintext_endpoint_to_confirm(location) else {
+            return Ok(());
+        };
+        let request = QuestionRequest {
+            message: endpoint.as_str().to_owned(),
+            choices: vec![
+                Choice {
+                    label: tr("Connect Anyway"),
+                    rejects: false,
+                },
+                Choice {
+                    label: tr("Cancel"),
+                    rejects: true,
+                },
+            ],
+            kind: QuestionKind::PlaintextTransport,
+        };
+        let (sender, receiver) = futures_channel::oneshot::channel();
+        enqueue_prompt(
+            &self.later,
+            &self.pending,
+            MountRequest::Question(request),
+            move |response| {
+                let _ = sender.send(response == MountResponse::Choice(0));
+            },
+        );
+        if receiver.await.unwrap_or(false) {
+            endpoint.acknowledge();
+            Ok(())
+        } else {
+            Err(glib::Error::new(
+                gio::IOErrorEnum::Cancelled,
+                "Unencrypted connection declined",
+            ))
+        }
     }
 
     pub(crate) fn finish(self, result: Result<(), glib::Error>) -> MountOutcome {
@@ -387,8 +429,18 @@ fn connect_ask_password(
     });
 }
 
+/// What a backend's `ask-question` carries for `location`: SFTP's host key, or the certificate
+/// GVfs's FTP and WebDAV backends ask about when it fails validation.
+pub(crate) fn question_kind_for(location: &Location) -> QuestionKind {
+    match location.backend_name().as_str() {
+        "sftp" => QuestionKind::HostKey,
+        "ftp" | "ftps" | "dav" | "davs" => QuestionKind::Certificate,
+        _ => QuestionKind::Plain,
+    }
+}
+
 struct QuestionState {
-    host_key: bool,
+    kind: QuestionKind,
     pending: PendingPrompts,
     declined: Rc<Cell<bool>>,
 }
@@ -415,7 +467,9 @@ fn gvfs_choice_rejects(label: &str) -> bool {
     })
 }
 
-fn mark_default_host_key_rejection(choices: &mut [Choice]) {
+/// A trust question's choice left unmarked by its label still rejects: answering a two-choice
+/// question with the second choice never accepts a key or certificate.
+fn mark_default_trust_rejection(choices: &mut [Choice]) {
     if choices.len() != 2 {
         return;
     }
@@ -424,7 +478,7 @@ fn mark_default_host_key_rejection(choices: &mut [Choice]) {
     }
 }
 
-fn question_choices(raw: &glib::StrV, host_key: bool) -> Vec<Choice> {
+fn question_choices(raw: &glib::StrV, trust: bool) -> Vec<Choice> {
     let mut choices: Vec<Choice> = raw
         .iter()
         .map(|label| Choice {
@@ -432,8 +486,8 @@ fn question_choices(raw: &glib::StrV, host_key: bool) -> Vec<Choice> {
             rejects: gvfs_choice_rejects(label.as_str()),
         })
         .collect();
-    if host_key {
-        mark_default_host_key_rejection(&mut choices);
+    if trust {
+        mark_default_trust_rejection(&mut choices);
     }
     choices
 }
@@ -452,9 +506,10 @@ fn connect_ask_question(
             op.reply(gio::MountOperationResult::Unhandled);
             return None;
         }
-        let choices = question_choices(&choices, state.host_key);
+        let trust = state.kind != QuestionKind::Plain;
+        let choices = question_choices(&choices, trust);
         let rejects: Vec<bool> = choices.iter().map(|choice| choice.rejects).collect();
-        let message = if state.host_key {
+        let message = if trust {
             sanitize_failure_message(&message)
         } else {
             message
@@ -462,9 +517,8 @@ fn connect_ask_question(
         let request = QuestionRequest {
             message,
             choices,
-            host_key: state.host_key,
+            kind: state.kind,
         };
-        let host_key = state.host_key;
         let declined = Rc::clone(&state.declined);
         enqueue_prompt(
             &later,
@@ -472,14 +526,14 @@ fn connect_ask_question(
             MountRequest::Question(request),
             move |response| match response {
                 MountResponse::Choice(index) => {
-                    if host_key && rejects.get(index).copied().unwrap_or(false) {
+                    if trust && rejects.get(index).copied().unwrap_or(false) {
                         declined.set(true);
                     }
                     op.set_choice(i32::try_from(index).unwrap_or(i32::MAX));
                     op.reply(gio::MountOperationResult::Handled);
                 }
                 _ => {
-                    if host_key {
+                    if trust {
                         declined.set(true);
                     }
                     op.reply(gio::MountOperationResult::Aborted);

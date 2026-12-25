@@ -1243,5 +1243,15 @@
   "The update asks for new permissions: %{items}. The plugin stays off until you turn it on again.": "Aktualizacja wymaga nowych uprawnień: %{items}. Wtyczka pozostanie wyłączona, dopóki nie włączysz jej ponownie.",
   "Remove template %{name}": "Usuń szablon %{name}",
   "Could not add the template: %{error}": "Nie można dodać szablonu: %{error}",
-  "Could not remove the template: %{error}": "Nie można usunąć szablonu: %{error}"
+  "Could not remove the template: %{error}": "Nie można usunąć szablonu: %{error}",
+  "Verify server certificate": "Zweryfikuj certyfikat serwera",
+  "The server’s certificate couldn’t be verified. Someone may be impersonating it.": "Nie udało się zweryfikować certyfikatu serwera. Ktoś może się pod niego podszywać.",
+  "Only continue if the server administrator confirmed this certificate. Strata never accepts it for you.": "Kontynuuj tylko wtedy, gdy administrator serwera potwierdził ten certyfikat. Strata nigdy nie akceptuje go za Ciebie.",
+  "Connect without encryption?": "Połączyć bez szyfrowania?",
+  "This connection sends your password and files unencrypted.": "To połączenie przesyła hasło i pliki bez szyfrowania.",
+  "Anyone on the network could read or change them. Use ftps:// or davs:// instead if the server supports it.": "Każdy w sieci mógłby je odczytać lub zmienić. Jeśli serwer to obsługuje, użyj zamiast tego ftps:// lub davs://.",
+  "Connect Anyway": "Połącz mimo to",
+  "The server’s certificate couldn’t be verified. Ask the server administrator for a valid certificate before trying again.": "Nie udało się zweryfikować certyfikatu serwera. Przed ponowną próbą poproś administratora serwera o prawidłowy certyfikat.",
+  "The server requires a client certificate, which Strata can’t provide.": "Serwer wymaga certyfikatu klienta, którego Strata nie może dostarczyć.",
+  "A secure connection couldn’t be established. Check that the server supports FTPS or HTTPS for WebDAV.": "Nie udało się nawiązać bezpiecznego połączenia. Sprawdź, czy serwer obsługuje FTPS lub HTTPS dla WebDAV."
 }

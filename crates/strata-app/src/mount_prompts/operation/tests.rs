@@ -11,10 +11,12 @@ use std::{
 
 use gio::prelude::*;
 use rune::{Key, Mods};
+use strata_core::model::Location;
 
 use super::{
     BoundOperation, MountCredentials, OperationOptions,
     processes::{extract_pids, inspect_process_in},
+    question_kind_for,
 };
 use crate::{
     App,
@@ -206,9 +208,11 @@ fn run_op_lifecycle(mut host: Offscreen) {
     drop(bound);
     wait_key(&mut host, "mount-password-dialog", false);
 
-    // 2. Host-key questions scrub URI secrets, handle localized cancel, and convert decline to Cancelled.
-    for (msg, accept, cancel, btn, want_choice, ok) in [
+    // 2. Host-key and certificate questions scrub URI secrets, handle localized cancel, treat an
+    // unmarked second choice as rejecting, and convert decline to Cancelled.
+    for (uri, msg, accept, cancel, btn, want_choice, ok) in [
         (
+            "sftp://host/home",
             "Identity of sftp://alice:secret@host unknown.",
             "Trotzdem anmelden",
             "Abbrechen",
@@ -217,9 +221,28 @@ fn run_op_lifecycle(mut host: Offscreen) {
             false,
         ),
         (
+            "sftp://host/home",
             "Trust fingerprint SHA256:abc?",
             "Log In Anyway",
             "Cancel",
+            "mount-question-primary",
+            0,
+            true,
+        ),
+        (
+            "davs://host/share",
+            "The site’s identity can’t be verified:\n  davs://alice:secret@host",
+            "Ja",
+            "Nein",
+            "mount-question-secondary",
+            1,
+            false,
+        ),
+        (
+            "ftps://host/pub",
+            "The site’s identity can’t be verified:\n  Identity: host",
+            "Yes",
+            "No",
             "mount-question-primary",
             0,
             true,
@@ -228,7 +251,7 @@ fn run_op_lifecycle(mut host: Offscreen) {
         let bound = BoundOperation::new(
             shell::window_later(host.app()).downgrade(),
             OperationOptions {
-                host_key: true,
+                questions: question_kind_for(&Location::uri(uri)),
                 ..OperationOptions::default()
             },
         );

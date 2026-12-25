@@ -1243,5 +1243,15 @@
   "The update asks for new permissions: %{items}. The plugin stays off until you turn it on again.": "Обновление запрашивает новые разрешения: %{items}. Плагин останется выключенным, пока вы не включите его снова.",
   "Remove template %{name}": "Удалить шаблон %{name}",
   "Could not add the template: %{error}": "Не удалось добавить шаблон: %{error}",
-  "Could not remove the template: %{error}": "Не удалось удалить шаблон: %{error}"
+  "Could not remove the template: %{error}": "Не удалось удалить шаблон: %{error}",
+  "Verify server certificate": "Проверка сертификата сервера",
+  "The server’s certificate couldn’t be verified. Someone may be impersonating it.": "Не удалось проверить сертификат сервера. Возможно, кто-то выдаёт себя за этот сервер.",
+  "Only continue if the server administrator confirmed this certificate. Strata never accepts it for you.": "Продолжайте, только если администратор сервера подтвердил этот сертификат. Strata никогда не принимает его за вас.",
+  "Connect without encryption?": "Подключиться без шифрования?",
+  "This connection sends your password and files unencrypted.": "Это подключение передаёт ваш пароль и файлы без шифрования.",
+  "Anyone on the network could read or change them. Use ftps:// or davs:// instead if the server supports it.": "Любой в сети сможет прочитать или изменить их. Если сервер поддерживает ftps:// или davs://, используйте их.",
+  "Connect Anyway": "Всё равно подключиться",
+  "The server’s certificate couldn’t be verified. Ask the server administrator for a valid certificate before trying again.": "Не удалось проверить сертификат сервера. Прежде чем повторить попытку, запросите действительный сертификат у администратора сервера.",
+  "The server requires a client certificate, which Strata can’t provide.": "Сервер требует клиентский сертификат, который Strata предоставить не может.",
+  "A secure connection couldn’t be established. Check that the server supports FTPS or HTTPS for WebDAV.": "Не удалось установить защищённое подключение. Убедитесь, что сервер поддерживает FTPS или HTTPS для WebDAV."
 }
