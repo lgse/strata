@@ -18,6 +18,12 @@ still come from the system package manager. On Arch Linux:
 sudo pacman -S --needed base-devel cairo fontconfig gdk-pixbuf2 glib2 libxkbcommon
 ```
 
+On NixOS, or anywhere with Nix, `nix develop` gives a shell with the Rust toolchain
+of the flake's nixpkgs, `clippy`, `rustfmt`, `rust-analyzer`, `pkg-config`, the
+libraries Strata links and loads, and the preview helpers, so `cargo run`,
+`cargo fmt --all --check`, and `cargo clippy` work without mise or system
+packages. Format Nix files with `nix fmt`.
+
 Run the application:
 
 ```bash
