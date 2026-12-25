@@ -10,7 +10,7 @@ use rune::{Key, Mods};
 use serde_json::Value;
 use strata_components::mount_prompts::{
     BlockingProcess, Choice, MountRequest, MountResponse, PasswordRequest, ProcessesRequest,
-    QuestionRequest, Remember, Secret,
+    QuestionKind, QuestionRequest, Remember, Secret,
 };
 use strata_kit::icons::IconName;
 
@@ -344,7 +344,7 @@ fn concurrent_prompts_queue_without_aborting_and_advance_on_answer_or_withdraw()
                                 rejects: true,
                             },
                         ],
-                        host_key: false,
+                        kind: QuestionKind::Plain,
                     }),
                     ticket_c,
                 );

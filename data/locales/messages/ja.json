@@ -1243,5 +1243,15 @@
   "The update asks for new permissions: %{items}. The plugin stays off until you turn it on again.": "この更新は新しい権限を求めています: %{items}。もう一度オンにするまで、プラグインはオフのままです。",
   "Remove template %{name}": "テンプレート %{name} を削除",
   "Could not add the template: %{error}": "テンプレートを追加できませんでした: %{error}",
-  "Could not remove the template: %{error}": "テンプレートを削除できませんでした: %{error}"
+  "Could not remove the template: %{error}": "テンプレートを削除できませんでした: %{error}",
+  "Verify server certificate": "サーバー証明書を確認",
+  "The server’s certificate couldn’t be verified. Someone may be impersonating it.": "サーバーの証明書を検証できませんでした。第三者がサーバーになりすましている可能性があります。",
+  "Only continue if the server administrator confirmed this certificate. Strata never accepts it for you.": "サーバー管理者がこの証明書を確認した場合にのみ続行してください。Strata が代わりに受け入れることはありません。",
+  "Connect without encryption?": "暗号化せずに接続しますか？",
+  "This connection sends your password and files unencrypted.": "この接続では、パスワードとファイルが暗号化されずに送信されます。",
+  "Anyone on the network could read or change them. Use ftps:// or davs:// instead if the server supports it.": "ネットワーク上の誰でも内容を読み取ったり変更したりできます。サーバーが対応している場合は ftps:// または davs:// を使用してください。",
+  "Connect Anyway": "このまま接続",
+  "The server’s certificate couldn’t be verified. Ask the server administrator for a valid certificate before trying again.": "サーバーの証明書を検証できませんでした。再試行する前に、サーバー管理者に有効な証明書を依頼してください。",
+  "The server requires a client certificate, which Strata can’t provide.": "サーバーがクライアント証明書を要求していますが、Strata は提供できません。",
+  "A secure connection couldn’t be established. Check that the server supports FTPS or HTTPS for WebDAV.": "安全な接続を確立できませんでした。サーバーが FTPS、または WebDAV の場合は HTTPS に対応しているか確認してください。"
 }

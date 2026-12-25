@@ -75,4 +75,73 @@ fn mount_errors_classify_auth_cancel_host_key_and_localized_guidance() {
         let msg = mount_failure_message(&smb, &glib::Error::new(code, raw)).expect("ok");
         assert!(msg.contains(expected), "{expected:?} not in {msg:?}");
     }
+
+    let davs = Location::uri("davs://alice@dav.example/share");
+    for error in [
+        glib::Error::new(
+            gio::TlsError::BadCertificate,
+            "Unacceptable TLS certificate",
+        ),
+        glib::Error::new(E::Failed, "HTTP Error: Unacceptable TLS certificate"),
+        glib::Error::new(E::PermissionDenied, "Certificate verification failed"),
+        glib::Error::new(gio::TlsError::NotTls, "Not TLS"),
+        glib::Error::new(E::Failed, "TLS handshake failed"),
+        glib::Error::new(gio::TlsError::CertificateRequired, "Certificate required"),
+    ] {
+        assert!(
+            !mount_error_is_authentication_failure(&davs, &error),
+            "{error}"
+        );
+        let msg = mount_failure_message(&davs, &error).expect("never silent");
+        assert!(
+            ["certificate", "secure connection"]
+                .iter()
+                .any(|reason| msg.contains(reason))
+                && !msg.contains("dav.example"),
+            "{msg:?}"
+        );
+    }
+
+    // An address that mentions TLS or certificates is not a TLS failure.
+    for (uri, code, raw, signs_in, expected) in [
+        (
+            "smb://nas/certificates",
+            E::PermissionDenied,
+            "Failed to mount certificates: Permission denied",
+            true,
+            None,
+        ),
+        (
+            "davs://certificates.example/share",
+            E::PermissionDenied,
+            "certificates.example: Permission denied",
+            true,
+            None,
+        ),
+        (
+            "ftps://tls.example/pub",
+            E::HostNotFound,
+            "Error resolving “tls.example”: Name or service not known",
+            false,
+            Some("couldn’t be found"),
+        ),
+        (
+            "ftps://tls.example/pub",
+            E::Failed,
+            "Could not connect to tls.example: Connection refused",
+            false,
+            Some("refused the connection"),
+        ),
+    ] {
+        let (location, error) = (Location::uri(uri), glib::Error::new(code, raw));
+        assert_eq!(
+            mount_error_is_authentication_failure(&location, &error),
+            signs_in,
+            "{raw}"
+        );
+        if let Some(expected) = expected {
+            let msg = mount_failure_message(&location, &error).expect("never silent");
+            assert!(msg.contains(expected), "{expected:?} not in {msg:?}");
+        }
+    }
 }

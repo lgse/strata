@@ -1243,5 +1243,15 @@
   "The update asks for new permissions: %{items}. The plugin stays off until you turn it on again.": "Aktualizace žádá o nová oprávnění: %{items}. Zásuvný modul zůstane vypnutý, dokud ho znovu nezapnete.",
   "Remove template %{name}": "Odebrat šablonu %{name}",
   "Could not add the template: %{error}": "Šablonu se nepodařilo přidat: %{error}",
-  "Could not remove the template: %{error}": "Šablonu se nepodařilo odebrat: %{error}"
+  "Could not remove the template: %{error}": "Šablonu se nepodařilo odebrat: %{error}",
+  "Verify server certificate": "Ověřit certifikát serveru",
+  "The server’s certificate couldn’t be verified. Someone may be impersonating it.": "Certifikát serveru se nepodařilo ověřit. Někdo se za něj může vydávat.",
+  "Only continue if the server administrator confirmed this certificate. Strata never accepts it for you.": "Pokračujte, jen pokud vám tento certifikát potvrdil správce serveru. Strata ho za vás nikdy nepřijme.",
+  "Connect without encryption?": "Připojit se bez šifrování?",
+  "This connection sends your password and files unencrypted.": "Toto připojení posílá vaše heslo a soubory nešifrovaně.",
+  "Anyone on the network could read or change them. Use ftps:// or davs:// instead if the server supports it.": "Kdokoli v síti by je mohl číst nebo měnit. Pokud to server podporuje, použijte místo toho ftps:// nebo davs://.",
+  "Connect Anyway": "Přesto připojit",
+  "The server’s certificate couldn’t be verified. Ask the server administrator for a valid certificate before trying again.": "Certifikát serveru se nepodařilo ověřit. Než to zkusíte znovu, požádejte správce serveru o platný certifikát.",
+  "The server requires a client certificate, which Strata can’t provide.": "Server vyžaduje klientský certifikát, který Strata nemůže poskytnout.",
+  "A secure connection couldn’t be established. Check that the server supports FTPS or HTTPS for WebDAV.": "Zabezpečené připojení se nepodařilo navázat. Zkontrolujte, zda server podporuje FTPS, nebo u WebDAV protokol HTTPS."
 }

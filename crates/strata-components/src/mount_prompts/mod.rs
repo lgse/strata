@@ -12,7 +12,8 @@ mod tests;
 pub use labels::MountLabels;
 pub use request::{
     BlockingProcess, Choice, Credentials, MountRequest, MountResponse, PasswordRequest,
-    ProcessesRequest, PromptField, QuestionRequest, Remember, Secret, looks_like_rejection,
+    ProcessesRequest, PromptField, QuestionKind, QuestionRequest, Remember, Secret,
+    looks_like_rejection,
 };
 pub use state::{MountPromptState, PasswordForm};
 pub use view::{MountPrompts, PASSWORD_WIDTH};
