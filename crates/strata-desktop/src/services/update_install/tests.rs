@@ -11,11 +11,12 @@ use std::{
 };
 
 use super::{
-    APPLICATION_ICON, DESKTOP_ENTRY, InstallCancel, InstallRequest, InstallStop, UpdateMethod,
-    aur_repository_version_from_response, desktop_entry_with_exec, download_to_file_bounded,
-    is_old_instance, package_repository_version_for, parse_package_version,
-    refresh_desktop_metadata, repository_database_version, restore_rollback, retire_old_instances,
-    stage_rollback, update_method_for, verified_download_url, verify_staged_binary,
+    super::Provider, APPLICATION_ICON, DESKTOP_ENTRY, InstallCancel, InstallRequest, InstallStop,
+    UpdateMethod, aur_repository_version_from_response, desktop_entry_with_exec,
+    download_to_file_bounded, is_old_instance, package_repository_version_for,
+    parse_package_version, refresh_desktop_metadata, repository_database_version, restore_rollback,
+    retire_old_instances, stage_rollback, update_method_for, verified_download_url,
+    verify_staged_binary,
 };
 
 const PACKAGED_ENTRY: &str =
@@ -179,6 +180,18 @@ fn old_instance_retirement_versions_and_methods() {
         ),
         UpdateMethod::InPlace
     );
+}
+
+// Only an AUR package is ever looked up in the AUR.
+#[test]
+fn a_marker_provider_picks_the_update_method() {
+    for (provider, method) in [
+        (Provider::Aur, UpdateMethod::Aur),
+        (Provider::Nix, UpdateMethod::Notify),
+        (Provider::Other, UpdateMethod::Notify),
+    ] {
+        assert_eq!(UpdateMethod::for_provider(provider), method);
+    }
 }
 
 #[test]

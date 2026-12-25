@@ -1,11 +1,11 @@
 {
   lib,
   rustPlatform,
+  rustc,
   runCommand,
   pkg-config,
   wrapGAppsNoGuiHook,
   glib,
-  cairo,
   fontconfig,
   gdk-pixbuf,
   gsettings-desktop-schemas,
@@ -35,6 +35,7 @@
 let
   manifest = builtins.fromTOML (builtins.readFile ./Cargo.toml);
   runeVersion = manifest.workspace.dependencies.rune.version;
+  minimumRust = manifest.workspace.package.rust-version;
   helpers = [
     ffmpeg
     ffmpegthumbnailer
@@ -77,6 +78,11 @@ let
       ) files
     );
 in
+assert lib.assertMsg (lib.versionAtLeast rustc.version minimumRust) ''
+  Strata needs Rust ${minimumRust} or newer, and this nixpkgs has ${rustc.version}.
+  Build it against nixos-unstable: drop `inputs.strata.inputs.nixpkgs.follows`, or point it at
+  an input that tracks nixos-unstable.
+'';
 rustPlatform.buildRustPackage (finalAttrs: {
   pname = "strata";
   version = manifest.package.version;
@@ -106,13 +112,9 @@ rustPlatform.buildRustPackage (finalAttrs: {
   ];
   buildInputs = [
     glib
-    cairo
-    fontconfig
     gdk-pixbuf
     gsettings-desktop-schemas
-    librsvg
     libxkbcommon
-    wayland
   ];
 
   # rune-fx includes a shader from its sibling crate by relative path, which holds in Rune's
@@ -124,7 +126,6 @@ rustPlatform.buildRustPackage (finalAttrs: {
 
   STRATA_BUILD_COMMIT = buildCommit;
   STRATA_SANDBOX_ROOT = "/nix/store";
-  STRATA_UPDATER = "disabled";
   STRATA_INTEGRATIONS = "package";
   STRATA_TRUSTED_COMMAND_PATH = lib.makeBinPath (
     helpers
@@ -163,6 +164,12 @@ rustPlatform.buildRustPackage (finalAttrs: {
   doCheck = false;
 
   passthru = {
+    # For the development shell, which runs a cargo-built binary outside this package.
+    runtimeHelpers = helpers ++ [
+      bubblewrap
+      xdg-utils
+    ];
+    runtimeLibraries = loadedLibraries;
     fileChooserPortal = integrationFiles "file-chooser-portal" finalAttrs.finalPackage [
       {
         source = ./data/portal/strata.portal;

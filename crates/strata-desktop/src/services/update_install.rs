@@ -16,7 +16,7 @@ use std::{
 
 use serde::Deserialize;
 
-use crate::services::{InstallSource, ensure_self_managed, installed_executable};
+use crate::services::{InstallSource, Provider, ensure_self_managed, installed_executable};
 
 use super::network_error::NetworkError;
 use super::release_channel::Version;
@@ -51,11 +51,20 @@ pub enum UpdateMethod {
     Aur,
     Omarchy,
     Pacman,
+    /// A package Strata cannot update or start an update for: it only reports a release.
+    Notify,
 }
 
 impl UpdateMethod {
     pub fn is_package_managed(self) -> bool {
         self != Self::InPlace
+    }
+
+    fn for_provider(provider: Provider) -> Self {
+        match provider {
+            Provider::Aur => Self::Aur,
+            Provider::Nix | Provider::Other => Self::Notify,
+        }
     }
 }
 
@@ -170,8 +179,8 @@ fn is_release_token(value: &str) -> bool {
 }
 
 pub fn update_method() -> UpdateMethod {
-    if InstallSource::detect().is_managed() {
-        return UpdateMethod::Aur;
+    if let Some(managed) = InstallSource::detect().managed() {
+        return UpdateMethod::for_provider(managed.provider());
     }
     let Ok(executable) = installed_executable() else {
         return UpdateMethod::InPlace;
@@ -504,7 +513,7 @@ fn perform_install(
     ensure_self_managed(InstallSource::detect())?;
     match update_method() {
         UpdateMethod::InPlace => {}
-        UpdateMethod::Aur => {
+        UpdateMethod::Aur | UpdateMethod::Notify => {
             return Err(InstallStop::Failed(crate::i18n::tr(
                 "This installation is managed by its package manager.",
             )));

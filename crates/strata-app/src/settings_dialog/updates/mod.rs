@@ -829,7 +829,7 @@ fn handle_available_action(app: &mut App, tx: &mut Tx) {
     };
 
     match method {
-        UpdateMethod::Pacman => start_check(app, true, tx),
+        UpdateMethod::Pacman | UpdateMethod::Notify => start_check(app, true, tx),
         UpdateMethod::Aur => {
             if aur_update_action_label(app.settings_dialog.updates.managed()) == "Close" {
                 close_settings(app);

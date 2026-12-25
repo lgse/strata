@@ -3,22 +3,28 @@
 //! Status wording, channel rules, and anchor parsing for the Updates page.
 
 use strata_core::i18n::{join_sentences, tr};
-use strata_desktop::services::{BuildKind, Channel, ManagedInstall, UpdateMethod, Version};
+use strata_desktop::services::{
+    BuildKind, Channel, ManagedInstall, Provider, UpdateMethod, Version,
+};
 
 pub(super) const LATEST_RELEASES_URL: &str = "https://github.com/lgse/strata/releases/latest";
 
 pub(super) fn effective_update_channel(selected: Channel, method: UpdateMethod) -> Channel {
     match method {
         UpdateMethod::InPlace | UpdateMethod::Aur => selected,
-        UpdateMethod::Omarchy | UpdateMethod::Pacman => Channel::Stable,
+        UpdateMethod::Omarchy | UpdateMethod::Pacman | UpdateMethod::Notify => Channel::Stable,
     }
 }
 
+/// A package that only reports releases follows no channel Strata can name or change.
 pub(super) fn show_release_channel(
     method: Option<UpdateMethod>,
     managed: Option<&ManagedInstall>,
 ) -> bool {
-    managed.is_some() || method.is_some_and(|method| !method.is_package_managed())
+    match managed {
+        Some(managed) => managed.provider() == Provider::Aur,
+        None => method.is_some_and(|method| !method.is_package_managed()),
+    }
 }
 
 pub(super) fn offer_still_eligible(channel: Channel, kind: BuildKind) -> bool {
@@ -47,7 +53,7 @@ pub(super) fn installed_version_status(
     };
     match method {
         UpdateMethod::InPlace => version,
-        UpdateMethod::Aur => match managed {
+        UpdateMethod::Aur | UpdateMethod::Notify => match managed {
             Some(managed) => rust_i18n::t!(
                 "%{version} · Managed by %{manager}",
                 version = version,
@@ -70,7 +76,9 @@ pub(super) fn installed_version_status(
 
 pub(super) fn auto_update_description(method: UpdateMethod) -> &'static str {
     match method {
-        UpdateMethod::InPlace => "Look for a new release on GitHub when Strata starts.",
+        UpdateMethod::InPlace | UpdateMethod::Notify => {
+            "Look for a new release on GitHub when Strata starts."
+        }
         UpdateMethod::Aur => "Check the AUR for a newer packaged release when Strata starts.",
         UpdateMethod::Omarchy => {
             "Check the Omarchy package repository for a newer release when Strata starts."
@@ -152,7 +160,7 @@ pub(super) fn available_status_localized(
         .into_owned();
     }
     match method {
-        UpdateMethod::InPlace | UpdateMethod::Aur => rust_i18n::t!(
+        UpdateMethod::InPlace | UpdateMethod::Aur | UpdateMethod::Notify => rust_i18n::t!(
             "Update available: <a href=\"%{value1}\">v%{value2}</a>",
             value1 = url,
             value2 = version
