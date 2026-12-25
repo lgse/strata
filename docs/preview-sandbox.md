@@ -713,8 +713,9 @@ waveform scrubber. Each part is sandboxed or derived from already-validated data
   parser or media framework sees the stream. It keeps one second
   behind the playhead plus everything decoded ahead of it, so it follows the
   sink however far the device delays playback.
-- **The waveform overview** starts only after a track has stayed selected for
-  50 ms, avoiding work for selections replaced within that interval. One `audio-peaks` operation
+- **The waveform overview** uses the media stream's initial 50 ms selection delay.
+  Once the stream confirms audio and a known duration, the overview needs no
+  second delay and does not wait for video thumbnails. One `audio-peaks` operation
   runs at a time with niceness 10. It streams `STRPEAK1` records: a header with
   1,024 buckets and the duration, then in-order runs of at most 256 one-byte RMS
   levels and an explicit empty end run. The parent rejects gaps, oversized or
@@ -767,10 +768,9 @@ stalled are asked again. Reading stops when the preview closes or replaces the
 player with another kind of preview. Answers belong to one preview and last while
 its listing shows the file. Remote (GVfs) locations and route files still go by
 their name. Playback errors remain visible inside the view without disabling
-navigation. The timeline is the audio view's waveform slider: the same overview
-peaks, grown in from nothing the same way once the storyboard has finished with
-the shared decode slot, with the played range, playhead and hover line shared and
-chapter starts added as ticks.
+navigation. The timeline uses the audio view's waveform slider with the same
+played range, playhead and hover line, plus chapter ticks. Peaks appear as
+batches arrive, even while the storyboard is still loading.
 
 Badges under the title summarise the file from the same bounded `media-metadata`
 `ffprobe` operation that File Properties uses: resolution class by the long
@@ -792,12 +792,9 @@ keyframe nearest that time with its timestamp, or an empty cell until one has
 arrived. A seek covers the stale frame with the nearest cell until the new frame
 is decoded, so scrubbing never shows a frozen picture. Cells come from a
 `video-storyboard` operation that starts only after the first frame is on screen
-plus the 50 ms settle, shares the single nice-10 background slot with the
-waveform overviews, and is cancelled when the selection moves on. A video's own
-storyboard and its waveform peaks take that one slot in turn: the storyboard
-goes first, since it is short and bounded by the cell count, and the waveform's
-length-proportional audio decode follows once the storyboard has finished, so
-scrubbing is never blocked behind it. The helper probes once,
+plus the 50 ms settle. Each process can run one storyboard and one waveform
+worker concurrently at niceness 10. Neither waits for the other, and both are
+cancelled when the selection moves on. The helper probes once,
 then runs one software `ffmpeg` decode per cell of the keyframe at or before its
 time (the frame a seek there lands on), with an input seek and `-skip_frame
 nokey`, so the cost scales with the cell count rather than the file
@@ -933,7 +930,7 @@ have separate limits, not a machine-global scheduler.
 
 | State | Bound / behavior |
 | --- | --- |
-| Startup or seek | 22 seconds from request to first frame; includes a 4-second probe, hardware attempts of at most 4 seconds each / 8 seconds combined, and up to 8 seconds for software. Isolated seeks restart at once; bursts within 200 ms coalesce to the settled position. |
+| Startup or seek | 22 seconds from request to first frame; includes a 4-second probe, hardware attempts of at most 4 seconds each / 8 seconds combined, and up to 8 seconds for software. Isolated seeks restart at once. Bursts wait for 60 ms of quiet and at least 200 ms since the last seek decoder started. |
 | Active decoding | 8 seconds for a complete next record, not a deadline restarted by each byte. A stall mid-playback (frozen audio clock, decoder/worker failure, audio-sink error) restarts at the last position up to 3 times, then fails with the last error. |
 | Backpressure | A full queue stops consumption and propagates pressure through bounded pipes; it does not accumulate a whole clip. Audio files read ahead until the audio sink queue is full, video until the presentation queue is, never until the playhead moves. Waiting for the consumer is not charged as decoder progress time. |
 | Audio clock | Until the sink first advances after a start, seek or resume, the playhead and video hold their position instead of leading on wall time, so a start-up or resume delay never snaps the playhead back; the 3-second stuck-clock recovery is armed only once the clock has run, leaving the 8-second progress watchdog as the bound for a sink that never starts. After that, a stalled clock lets video lead on wall time by at most 2 seconds. |

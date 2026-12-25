@@ -589,6 +589,8 @@ pub enum OperationEvent {
     EntryCreated {
         request_id: OperationRequestId,
         location: Location,
+        /// The new item as it would be listed, unless it could not be read back.
+        entry: Option<Box<FileEntry>>,
     },
     Pasted {
         request_id: OperationRequestId,
