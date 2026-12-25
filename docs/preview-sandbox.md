@@ -715,7 +715,7 @@ waveform scrubber. Each part is sandboxed or derived from already-validated data
   sink however far the device delays playback.
 - **The waveform overview** uses the media stream's initial 50 ms selection delay.
   Once the stream confirms audio and a known duration, the overview needs no
-  second delay. Video storyboards still take priority. One `audio-peaks` operation
+  second delay and does not wait for video thumbnails. One `audio-peaks` operation
   runs at a time with niceness 10. It streams `STRPEAK1` records: a header with
   1,024 buckets and the duration, then in-order runs of at most 256 one-byte RMS
   levels and an explicit empty end run. The parent rejects gaps, oversized or
@@ -768,10 +768,9 @@ stalled are asked again. Reading stops when the preview closes or replaces the
 player with another kind of preview. Answers belong to one preview and last while
 its listing shows the file. Remote (GVfs) locations and route files still go by
 their name. Playback errors remain visible inside the view without disabling
-navigation. The timeline is the audio view's waveform slider: the same overview
-peaks, grown in from nothing the same way once the storyboard has finished with
-the shared decode slot, with the played range, playhead and hover line shared and
-chapter starts added as ticks.
+navigation. The timeline uses the audio view's waveform slider with the same
+played range, playhead and hover line, plus chapter ticks. Peaks appear as
+batches arrive, even while the storyboard is still loading.
 
 Badges under the title summarise the file from the same bounded `media-metadata`
 `ffprobe` operation that File Properties uses: resolution class by the long
@@ -793,12 +792,9 @@ keyframe nearest that time with its timestamp, or an empty cell until one has
 arrived. A seek covers the stale frame with the nearest cell until the new frame
 is decoded, so scrubbing never shows a frozen picture. Cells come from a
 `video-storyboard` operation that starts only after the first frame is on screen
-plus the 50 ms settle, shares the single nice-10 background slot with the
-waveform overviews, and is cancelled when the selection moves on. A video's own
-storyboard and its waveform peaks take that one slot in turn: the storyboard
-goes first, since it is short and bounded by the cell count, and the waveform's
-length-proportional audio decode follows once the storyboard has finished, so
-scrubbing is never blocked behind it. The helper probes once,
+plus the 50 ms settle. Each process can run one storyboard and one waveform
+worker concurrently at niceness 10. Neither waits for the other, and both are
+cancelled when the selection moves on. The helper probes once,
 then runs one software `ffmpeg` decode per cell of the keyframe at or before its
 time (the frame a seek there lands on), with an input seek and `-skip_frame
 nokey`, so the cost scales with the cell count rather than the file
