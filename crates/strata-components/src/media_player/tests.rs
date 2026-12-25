@@ -563,6 +563,28 @@ fn stand_in_poster_and_album_art_crossfade_lifecycle() {
 }
 
 #[test]
+fn spectrum_reveals_a_quieter_beat_after_a_loud_one() {
+    for fps in [60, 120] {
+        let mut levels = super::audio::spectrum::Ballistics::default();
+        levels.resize(1);
+        let dt = 1.0 / fps as f32;
+        levels.update(Some(&[1.0]), dt);
+        // Sixteenth notes at 100 BPM are 150 ms apart.
+        for _ in 0..fps * 3 / 20 {
+            levels.update(None, dt);
+        }
+        assert!(levels.bars()[0] < 0.25);
+        levels.update(Some(&[0.25]), dt);
+        assert_eq!(levels.bars(), &[0.25]);
+        assert!(levels.peaks().next().unwrap() > 0.25);
+        for _ in 0..fps * 3 / 5 {
+            levels.update(None, dt);
+        }
+        assert!(levels.is_settled());
+    }
+}
+
+#[test]
 fn a_replaced_audio_state_lays_out_at_the_size_its_elements_kept() {
     // Controls only, then room for the record and spectrum. With controls only nothing
     // moves when the state is replaced, so only the build can size the timeline.
