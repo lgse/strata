@@ -315,10 +315,20 @@ pub(crate) fn right_click_at(host: &mut Offscreen, (x, y): (f32, f32)) -> Option
     open_menu(host)
 }
 
+/// The entries in view. Rune also mounts rows outside it, as many as its idle frames got to.
 pub(crate) fn drawn(host: &Offscreen) -> Vec<String> {
     let tree = host.tree();
+    let edge = |node: &Value, index: usize| node["bounds"][index].as_f64().expect("a bound");
+    let window = edge(&tree, 1)..edge(&tree, 1) + edge(&tree, 3);
     let entries = all(&tree, &keyed_as_entry);
-    entries.iter().map(|entry| text(entry, "name")).collect()
+    entries
+        .iter()
+        .filter(|entry| {
+            let top = edge(entry, 1);
+            top < window.end && top + edge(entry, 3) > window.start
+        })
+        .map(|entry| text(entry, "name"))
+        .collect()
 }
 
 pub(crate) fn top_of_first(host: &Offscreen) -> Option<f64> {
