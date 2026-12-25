@@ -126,7 +126,9 @@ register in `crates/strata-app/src/lib.rs` (see [Workspace crates](workspace.md#
 New File and New Folder allocate real entries through `app::Browser` and the operation provider.
 `crates/strata-fs/src/adapters/local_operations/create_entry.rs` shares atomic conflict retries
 for files and directories and closes an empty file before reporting its creation. `EntryCreated`
-carries the allocated location, which selects the real row and starts a normal inline rename.
+carries the allocated location, which selects the real row and starts a normal inline rename. It
+also carries the item as read back, which the browser lists at once in a monitored column, since a
+monitor may report it late or never.
 A pending request identity prevents late focus after cancellation or navigation. There are no
 temporary creation rows; both new and existing items use the same validation and rename path.
 A document template travels with the same request: `strata_desktop::services::templates` stores the

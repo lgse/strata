@@ -56,6 +56,7 @@ fn created_ev(
     OperationEvent::EntryCreated {
         request_id: id,
         location: crate::adapters::location_for_file(&child).expect("ok"),
+        entry: None,
     }
 }
 
