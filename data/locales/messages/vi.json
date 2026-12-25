@@ -1246,5 +1246,15 @@
   "The update asks for new permissions: %{items}. The plugin stays off until you turn it on again.": "Bản cập nhật yêu cầu quyền mới: %{items}. Tiện ích mở rộng sẽ tắt cho đến khi bạn bật lại.",
   "Remove template %{name}": "Xóa mẫu %{name}",
   "Could not add the template: %{error}": "Không thể thêm mẫu: %{error}",
-  "Could not remove the template: %{error}": "Không thể xóa mẫu: %{error}"
+  "Could not remove the template: %{error}": "Không thể xóa mẫu: %{error}",
+  "Verify server certificate": "Xác minh chứng chỉ máy chủ",
+  "The server’s certificate couldn’t be verified. Someone may be impersonating it.": "Không thể xác minh chứng chỉ của máy chủ. Có thể ai đó đang mạo danh máy chủ này.",
+  "Only continue if the server administrator confirmed this certificate. Strata never accepts it for you.": "Chỉ tiếp tục nếu quản trị viên máy chủ đã xác nhận chứng chỉ này. Strata không bao giờ chấp nhận thay cho bạn.",
+  "Connect without encryption?": "Kết nối không mã hóa?",
+  "This connection sends your password and files unencrypted.": "Kết nối này gửi mật khẩu và tệp của bạn mà không mã hóa.",
+  "Anyone on the network could read or change them. Use ftps:// or davs:// instead if the server supports it.": "Bất kỳ ai trong mạng đều có thể đọc hoặc thay đổi chúng. Hãy dùng ftps:// hoặc davs:// nếu máy chủ hỗ trợ.",
+  "Connect Anyway": "Vẫn kết nối",
+  "The server’s certificate couldn’t be verified. Ask the server administrator for a valid certificate before trying again.": "Không thể xác minh chứng chỉ của máy chủ. Hãy yêu cầu quản trị viên máy chủ cung cấp chứng chỉ hợp lệ trước khi thử lại.",
+  "The server requires a client certificate, which Strata can’t provide.": "Máy chủ yêu cầu chứng chỉ máy khách mà Strata không thể cung cấp.",
+  "A secure connection couldn’t be established. Check that the server supports FTPS or HTTPS for WebDAV.": "Không thể thiết lập kết nối an toàn. Hãy kiểm tra máy chủ có hỗ trợ FTPS, hoặc HTTPS cho WebDAV."
 }

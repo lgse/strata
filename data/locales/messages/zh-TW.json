@@ -1246,5 +1246,15 @@
   "The update asks for new permissions: %{items}. The plugin stays off until you turn it on again.": "此更新要求新的權限：%{items}。在你重新啟用之前，外掛會保持停用。",
   "Remove template %{name}": "移除範本 %{name}",
   "Could not add the template: %{error}": "無法新增範本：%{error}",
-  "Could not remove the template: %{error}": "無法移除範本：%{error}"
+  "Could not remove the template: %{error}": "無法移除範本：%{error}",
+  "Verify server certificate": "驗證伺服器憑證",
+  "The server’s certificate couldn’t be verified. Someone may be impersonating it.": "無法驗證伺服器的憑證。可能有人冒充此伺服器。",
+  "Only continue if the server administrator confirmed this certificate. Strata never accepts it for you.": "僅在伺服器管理員確認此憑證後再繼續。Strata 不會替你接受憑證。",
+  "Connect without encryption?": "不加密連線？",
+  "This connection sends your password and files unencrypted.": "此連線會以未加密方式傳送你的密碼與檔案。",
+  "Anyone on the network could read or change them. Use ftps:// or davs:// instead if the server supports it.": "網路上的任何人都能讀取或竄改這些內容。若伺服器支援，請改用 ftps:// 或 davs://。",
+  "Connect Anyway": "仍要連線",
+  "The server’s certificate couldn’t be verified. Ask the server administrator for a valid certificate before trying again.": "無法驗證伺服器的憑證。重試前，請向伺服器管理員索取有效的憑證。",
+  "The server requires a client certificate, which Strata can’t provide.": "伺服器要求用戶端憑證，但 Strata 無法提供。",
+  "A secure connection couldn’t be established. Check that the server supports FTPS or HTTPS for WebDAV.": "無法建立安全連線。請檢查伺服器是否支援 FTPS，或 WebDAV 所需的 HTTPS。"
 }

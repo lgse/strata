@@ -1246,5 +1246,15 @@
   "The update asks for new permissions: %{items}. The plugin stays off until you turn it on again.": "此更新要求新的权限：%{items}。在你重新启用之前，插件会保持停用。",
   "Remove template %{name}": "移除模板 %{name}",
   "Could not add the template: %{error}": "无法添加模板：%{error}",
-  "Could not remove the template: %{error}": "无法移除模板：%{error}"
+  "Could not remove the template: %{error}": "无法移除模板：%{error}",
+  "Verify server certificate": "验证服务器证书",
+  "The server’s certificate couldn’t be verified. Someone may be impersonating it.": "无法验证服务器证书。可能有人在冒充该服务器。",
+  "Only continue if the server administrator confirmed this certificate. Strata never accepts it for you.": "仅在服务器管理员确认过此证书后再继续。Strata 不会替你接受证书。",
+  "Connect without encryption?": "不加密连接？",
+  "This connection sends your password and files unencrypted.": "此连接会以未加密方式发送你的密码和文件。",
+  "Anyone on the network could read or change them. Use ftps:// or davs:// instead if the server supports it.": "网络上的任何人都能读取或篡改这些内容。如果服务器支持，请改用 ftps:// 或 davs://。",
+  "Connect Anyway": "仍然连接",
+  "The server’s certificate couldn’t be verified. Ask the server administrator for a valid certificate before trying again.": "无法验证服务器证书。重试前，请向服务器管理员索取有效的证书。",
+  "The server requires a client certificate, which Strata can’t provide.": "服务器要求提供客户端证书，但 Strata 无法提供。",
+  "A secure connection couldn’t be established. Check that the server supports FTPS or HTTPS for WebDAV.": "无法建立安全连接。请检查服务器是否支持 FTPS，或 WebDAV 所需的 HTTPS。"
 }

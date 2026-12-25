@@ -35,6 +35,14 @@ pub struct MountLabels {
     pub host_key_title: String,
     pub host_key_subtitle: String,
     pub host_key_warning: String,
+    /// The unverified-certificate prompt's title, subtitle and warning.
+    pub certificate_title: String,
+    pub certificate_subtitle: String,
+    pub certificate_warning: String,
+    /// The unencrypted-connection prompt's title, subtitle and warning.
+    pub plaintext_title: String,
+    pub plaintext_subtitle: String,
+    pub plaintext_warning: String,
     /// The process list's name, the pid's prefix and each row's button.
     pub processes: String,
     pub pid: String,
@@ -74,6 +82,20 @@ impl Default for MountLabels {
             host_key_warning: s(
                 "If the server did not provide a fingerprint, verify it outside Strata before \
                  continuing.",
+            ),
+            certificate_title: s("Verify server certificate"),
+            certificate_subtitle: s(
+                "The server’s certificate couldn’t be verified. Someone may be impersonating it.",
+            ),
+            certificate_warning: s(
+                "Only continue if the server administrator confirmed this certificate. Strata \
+                 never accepts it for you.",
+            ),
+            plaintext_title: s("Connect without encryption?"),
+            plaintext_subtitle: s("This connection sends your password and files unencrypted."),
+            plaintext_warning: s(
+                "Anyone on the network could read or change them. Use ftps:// or davs:// \
+                 instead if the server supports it.",
             ),
             processes: s("Programs using the volume"),
             pid: s("PID"),

@@ -3804,6 +3804,7 @@ dependencies = [
 name = "strata-app"
 version = "0.0.1"
 dependencies = [
+ "futures-channel",
  "futures-lite",
  "gio",
  "gio-unix",

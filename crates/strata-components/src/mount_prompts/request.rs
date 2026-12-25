@@ -7,7 +7,8 @@ use std::fmt;
 pub enum MountRequest {
     /// `ask-password`: sign-in, a key passphrase or a LUKS passphrase.
     Password(PasswordRequest),
-    /// `ask-question`, which also carries an SSH host key to trust.
+    /// `ask-question`, which also carries a host key or certificate to trust, or Strata's own
+    /// confirmation before connecting without encryption.
     Question(QuestionRequest),
     /// `show-processes`: what keeps a volume busy as it unmounts.
     Processes(ProcessesRequest),
@@ -114,7 +115,21 @@ pub fn looks_like_rejection(label: &str) -> bool {
 pub struct QuestionRequest {
     pub message: String,
     pub choices: Vec<Choice>,
-    pub host_key: bool,
+    pub kind: QuestionKind,
+}
+
+/// What a question asks the user to accept, which sets its title and warnings.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum QuestionKind {
+    /// Titled by the message's first line.
+    #[default]
+    Plain,
+    /// An SSH host key the backend has not seen before.
+    HostKey,
+    /// A TLS certificate the backend could not verify.
+    Certificate,
+    /// A connection that sends credentials and content unencrypted.
+    PlaintextTransport,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

@@ -1246,5 +1246,15 @@
   "The update asks for new permissions: %{items}. The plugin stays off until you turn it on again.": "A atualização pede novas permissões: %{items}. O plugin fica desativado até o ativar novamente.",
   "Remove template %{name}": "Remover o modelo %{name}",
   "Could not add the template: %{error}": "Não foi possível adicionar o modelo: %{error}",
-  "Could not remove the template: %{error}": "Não foi possível remover o modelo: %{error}"
+  "Could not remove the template: %{error}": "Não foi possível remover o modelo: %{error}",
+  "Verify server certificate": "Verificar o certificado do servidor",
+  "The server’s certificate couldn’t be verified. Someone may be impersonating it.": "Não foi possível verificar o certificado do servidor. Alguém pode estar a fazer-se passar por ele.",
+  "Only continue if the server administrator confirmed this certificate. Strata never accepts it for you.": "Continue apenas se o administrador do servidor tiver confirmado este certificado. O Strata nunca o aceita por si.",
+  "Connect without encryption?": "Ligar sem encriptação?",
+  "This connection sends your password and files unencrypted.": "Esta ligação envia a sua palavra-passe e os seus ficheiros sem encriptação.",
+  "Anyone on the network could read or change them. Use ftps:// or davs:// instead if the server supports it.": "Qualquer pessoa na rede pode lê-los ou alterá-los. Utilize antes ftps:// ou davs://, se o servidor for compatível.",
+  "Connect Anyway": "Ligar mesmo assim",
+  "The server’s certificate couldn’t be verified. Ask the server administrator for a valid certificate before trying again.": "Não foi possível verificar o certificado do servidor. Peça um certificado válido ao administrador do servidor antes de tentar novamente.",
+  "The server requires a client certificate, which Strata can’t provide.": "O servidor exige um certificado de cliente, que o Strata não pode fornecer.",
+  "A secure connection couldn’t be established. Check that the server supports FTPS or HTTPS for WebDAV.": "Não foi possível estabelecer uma ligação segura. Verifique se o servidor é compatível com FTPS ou, para WebDAV, com HTTPS."
 }

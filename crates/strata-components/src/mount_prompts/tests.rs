@@ -130,7 +130,7 @@ fn host_key() -> QuestionRequest {
     QuestionRequest {
         message: "Identity Verification Failed\nThe identity sent is “SHA256:abc”.".into(),
         choices: vec![Choice::new("Log In Anyway"), Choice::new("Cancel Login")],
-        host_key: true,
+        kind: QuestionKind::HostKey,
     }
 }
 

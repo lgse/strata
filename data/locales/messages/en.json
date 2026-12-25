@@ -1246,5 +1246,15 @@
   "The update asks for new permissions: %{items}. The plugin stays off until you turn it on again.": "The update asks for new permissions: %{items}. The plugin stays off until you turn it on again.",
   "Remove template %{name}": "Remove template %{name}",
   "Could not add the template: %{error}": "Could not add the template: %{error}",
-  "Could not remove the template: %{error}": "Could not remove the template: %{error}"
+  "Could not remove the template: %{error}": "Could not remove the template: %{error}",
+  "Verify server certificate": "Verify server certificate",
+  "The server’s certificate couldn’t be verified. Someone may be impersonating it.": "The server’s certificate couldn’t be verified. Someone may be impersonating it.",
+  "Only continue if the server administrator confirmed this certificate. Strata never accepts it for you.": "Only continue if the server administrator confirmed this certificate. Strata never accepts it for you.",
+  "Connect without encryption?": "Connect without encryption?",
+  "This connection sends your password and files unencrypted.": "This connection sends your password and files unencrypted.",
+  "Anyone on the network could read or change them. Use ftps:// or davs:// instead if the server supports it.": "Anyone on the network could read or change them. Use ftps:// or davs:// instead if the server supports it.",
+  "Connect Anyway": "Connect Anyway",
+  "The server’s certificate couldn’t be verified. Ask the server administrator for a valid certificate before trying again.": "The server’s certificate couldn’t be verified. Ask the server administrator for a valid certificate before trying again.",
+  "The server requires a client certificate, which Strata can’t provide.": "The server requires a client certificate, which Strata can’t provide.",
+  "A secure connection couldn’t be established. Check that the server supports FTPS or HTTPS for WebDAV.": "A secure connection couldn’t be established. Check that the server supports FTPS or HTTPS for WebDAV."
 }

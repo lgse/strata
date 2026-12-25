@@ -1246,5 +1246,15 @@
   "The update asks for new permissions: %{items}. The plugin stays off until you turn it on again.": "Das Update verlangt neue Berechtigungen: %{items}. Das Plugin bleibt aus, bis Sie es wieder einschalten.",
   "Remove template %{name}": "Vorlage %{name} entfernen",
   "Could not add the template: %{error}": "Die Vorlage konnte nicht hinzugefügt werden: %{error}",
-  "Could not remove the template: %{error}": "Die Vorlage konnte nicht entfernt werden: %{error}"
+  "Could not remove the template: %{error}": "Die Vorlage konnte nicht entfernt werden: %{error}",
+  "Verify server certificate": "Serverzertifikat überprüfen",
+  "The server’s certificate couldn’t be verified. Someone may be impersonating it.": "Das Zertifikat des Servers konnte nicht überprüft werden. Möglicherweise gibt sich jemand als dieser Server aus.",
+  "Only continue if the server administrator confirmed this certificate. Strata never accepts it for you.": "Fahren Sie nur fort, wenn der Serveradministrator dieses Zertifikat bestätigt hat. Strata akzeptiert es nie für Sie.",
+  "Connect without encryption?": "Ohne Verschlüsselung verbinden?",
+  "This connection sends your password and files unencrypted.": "Diese Verbindung überträgt Ihr Passwort und Ihre Dateien unverschlüsselt.",
+  "Anyone on the network could read or change them. Use ftps:// or davs:// instead if the server supports it.": "Jeder im Netzwerk könnte sie mitlesen oder verändern. Verwenden Sie stattdessen ftps:// oder davs://, wenn der Server dies unterstützt.",
+  "Connect Anyway": "Trotzdem verbinden",
+  "The server’s certificate couldn’t be verified. Ask the server administrator for a valid certificate before trying again.": "Das Zertifikat des Servers konnte nicht überprüft werden. Bitten Sie den Serveradministrator um ein gültiges Zertifikat, bevor Sie es erneut versuchen.",
+  "The server requires a client certificate, which Strata can’t provide.": "Der Server verlangt ein Client-Zertifikat, das Strata nicht bereitstellen kann.",
+  "A secure connection couldn’t be established. Check that the server supports FTPS or HTTPS for WebDAV.": "Es konnte keine sichere Verbindung hergestellt werden. Prüfen Sie, ob der Server FTPS bzw. HTTPS für WebDAV unterstützt."
 }
