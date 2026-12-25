@@ -104,11 +104,11 @@ impl SinglePane for List {
         crate::clicks::list(settings)
     }
 
-    /// The table's mode and its row height: rows of one height scroll alike at any width.
     fn follow_folder(app: &mut App, tx: &mut Tx) -> bool {
         size::follow_folder(app, tx)
     }
 
+    /// The table's mode and its row height: rows of one height scroll alike at any width.
     fn layout_key(app: &App) -> u64 {
         let mut hasher = DefaultHasher::new();
         VIEW.hash(&mut hasher);
