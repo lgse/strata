@@ -113,6 +113,10 @@ fn headers_frames_long_seeks_and_timed_reader_enforce_protocol_bounds() {
 
     let ticks = (MAX_DURATION_US * u64::from(FPS)).div_ceil(1_000_000) as u32;
     assert_eq!(seek_tick(u64::MAX, MAX_DURATION_US), ticks - 1);
+    for tick in [1, 2, 3, 1799] {
+        assert_eq!(seek_tick(timestamp(tick), 60_000_000), tick);
+        assert_eq!(seek_tick(timestamp(tick) - 1, 60_000_000), tick - 1);
+    }
     let h_raw = hdr_bytes(Header {
         duration_us: MAX_DURATION_US,
         start_tick: ticks - 1,

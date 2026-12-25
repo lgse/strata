@@ -60,14 +60,17 @@ fn slots_backpressure_streams_and_fencing_are_bounded() {
     assert_eq!(ACTIVE_WORKERS.load(Ordering::Acquire), 0);
 
     let s = src("/unused".into());
-    let slot = BackgroundSlot::acquire().expect("slot");
+    let peaks = BackgroundSlot::acquire(&PEAKS_BUSY).expect("peaks slot");
+    let storyboard = BackgroundSlot::acquire(&STORYBOARD_BUSY).expect("storyboard slot");
     assert!(
         StoryboardSession::start(s.clone(), 128).is_none()
             && PeaksSession::start(s.clone()).is_none()
     );
-    drop(slot);
-    wait_for(|| ACTIVE_BACKGROUND.load(Ordering::Acquire) == 0);
-    assert!(BackgroundSlot::acquire().is_some());
+    drop(peaks);
+    assert!(BackgroundSlot::acquire(&PEAKS_BUSY).is_some());
+    assert!(StoryboardSession::start(s.clone(), 128).is_none());
+    drop(storyboard);
+    assert!(BackgroundSlot::acquire(&STORYBOARD_BUSY).is_some());
 
     let mut raw = Vec::new();
     let h1 = Header {
