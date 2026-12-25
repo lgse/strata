@@ -139,7 +139,8 @@ fn dissolve_trash_flight_undo_suppression_and_cancellation() {
             let alpha = Location::local(&ap);
             select(&mut host, 0, &alpha);
             press(&mut host, Key::Delete, Mods::default());
-            assert!(host.run_until(PATIENCE, |_| !ap.exists()));
+            assert!(host.run_until(PATIENCE, |h| !ap.exists()
+                && h.app().browser().pending_undo_trash().is_some()));
             finish(&mut host);
             press(
                 &mut host,
