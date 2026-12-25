@@ -92,16 +92,30 @@ fn local_path(path: &Path) -> Option<PathBuf> {
         .then(|| path.components().collect())
 }
 
+/// The view `name` stands for, by the names `browser_mode` accepts.
+pub fn known_view_mode(name: &str) -> Option<&'static str> {
+    match name {
+        "columns" => Some("columns"),
+        "icons" | "grid" => Some("icons"),
+        "list" | "explorer" => Some("list"),
+        _ => None,
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct FolderView {
     pub sort: Option<crate::model::SortOptions>,
+    pub view_mode: Option<&'static str>,
     pub icons_size: Option<i32>,
     pub list_size: Option<i32>,
 }
 
 impl FolderView {
     fn is_empty(&self) -> bool {
-        self.sort.is_none() && self.icons_size.is_none() && self.list_size.is_none()
+        self.sort.is_none()
+            && self.view_mode.is_none()
+            && self.icons_size.is_none()
+            && self.list_size.is_none()
     }
 }
 
@@ -238,6 +252,15 @@ impl FolderViews {
         self.update_all(|view| {
             if view.list_size == Some(size) {
                 view.list_size = None;
+            }
+        })
+    }
+
+    pub fn prune_default_view_mode(&mut self, mode: &str) -> bool {
+        let default = known_view_mode(mode);
+        self.update_all(|view| {
+            if view.view_mode == default {
+                view.view_mode = None;
             }
         })
     }
@@ -484,6 +507,7 @@ impl FolderViews {
                     direction: sort.map(|(_, direction, _)| direction.stored_name()),
                     natural_sort: sort.map(|(_, _, comparison)| comparison.natural),
                     case_sensitive_sort: sort.map(|(_, _, comparison)| comparison.case_sensitive),
+                    view_mode: entry.view.view_mode,
                     icons_size: entry.view.icons_size,
                     list_size: entry.view.list_size,
                     used: entry.used,
@@ -518,6 +542,8 @@ struct StoredFolder<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     case_sensitive_sort: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    view_mode: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     icons_size: Option<i32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     list_size: Option<i32>,
@@ -550,6 +576,14 @@ fn parse_entry(value: &toml::Value) -> Option<(FolderKey, Entry, bool)> {
             sort.map(|(key, direction)| (key, direction, comparison))
         }
     };
+    let view_mode = match table.get("view_mode") {
+        None => None,
+        Some(value) => {
+            let known = value.as_str().and_then(known_view_mode);
+            clean &= known.is_some();
+            known
+        }
+    };
     let (icons_size, valid) = parse_size(
         table,
         "icons_size",
@@ -572,6 +606,7 @@ fn parse_entry(value: &toml::Value) -> Option<(FolderKey, Entry, bool)> {
     };
     let view = FolderView {
         sort,
+        view_mode,
         icons_size,
         list_size,
     };

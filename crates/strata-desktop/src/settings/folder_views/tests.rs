@@ -63,6 +63,7 @@ fn parse_round_trip_repair_prune_lru_and_merge() {
                     case_sensitive: true,
                 },
             )),
+            view_mode: Some("icons"),
             icons_size: Some(208),
             list_size: Some(40),
         },
@@ -84,15 +85,17 @@ fn parse_round_trip_repair_prune_lru_and_merge() {
          [[folder]]\npath = \"/escapes/../p\"\nicons_size = 64\n\
          [[folder]]\nvolume = \"1234-ABCD\"\npath = \"/abs\"\nicons_size = 64\n\
          [[folder]]\npath = \"/bad-sort\"\nsort = \"recency\"\ndirection = \"descending\"\nicons_size = 128\n\
+         [[folder]]\npath = \"/bad-view\"\nview_mode = \"tree\"\nicons_size = 128\n\
          [[folder]]\npath = \"/clamped\"\nicons_size = 9000\n\
          [[folder]]\npath = \"/kept\"\nsort = \"name\"\ndirection = \"ascending\"\nused = 1\n",
     )
     .expect("ok");
     assert!(
         repaired
-            && rv.len() == 3
+            && rv.len() == 4
             && rv.view(&local("/kept")) == sorted(SortKey::Size, SortDirection::Descending)
             && rv.view(&local("/bad-sort")) == sized(128)
+            && rv.view(&local("/bad-view")) == sized(128)
             && rv.view(&local("/clamped")).icons_size == Some(MAX_ICONS_THUMBNAIL_SIZE)
     );
     for bad in [

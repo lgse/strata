@@ -363,6 +363,8 @@ pub struct Preferences {
     pub restore_tabs: bool,
     #[serde(default = "default_enabled")]
     pub remember_folder_views: bool,
+    #[serde(default)]
+    pub remember_folder_view_modes: bool,
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub folder_colors: HashMap<String, String>,
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]

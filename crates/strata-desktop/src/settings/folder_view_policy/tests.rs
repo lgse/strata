@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 
 use super::{
-    IconsSizeKept, ListSizeKept, icons_size_for, keep_icons_size, keep_list_size, list_size_for,
-    remembered_key, set_remember_folder_views,
+    IconsSizeKept, ListSizeKept, ViewModeKept, icons_size_for, keep_icons_size, keep_list_size,
+    keep_view_mode, list_size_for, remembered_key, set_remember_folder_views, view_mode_for,
 };
 use crate::{
     model::{Location, SortDirection, SortKey},
@@ -154,4 +154,36 @@ fn list_size_resolution_keep_and_prune_policies() {
     assert_eq!(remembered(None), (false, Some(40)));
     assert_eq!(remembered(Some(40)), (true, None));
     assert_eq!(views.view(&key).icons_size, Some(128));
+}
+
+#[test]
+fn view_mode_resolution_and_keep_policies() {
+    let local = Location::local("/home/someone/pictures");
+    let remote = Location::uri("sftp://host/pictures");
+    let key = key_for_location(&local).expect("ok");
+    let view_prefs = |remember| Preferences {
+        remember_folder_view_modes: remember,
+        browser_mode: "list".into(),
+        ..Preferences::default()
+    };
+
+    for (remember, loc, own, want) in [
+        (true, &local, Some("icons"), "icons"),
+        (true, &local, None, "list"),
+        (false, &local, Some("icons"), "list"),
+        (true, &remote, Some("icons"), "list"),
+    ] {
+        assert_eq!(view_mode_for(&view_prefs(remember), loc, |_| own), want);
+    }
+
+    let folder = |own| ViewModeKept::Folder(key.clone(), own);
+    for (remember, loc, mode, want) in [
+        (false, Some(&local), "icons", ViewModeKept::Default),
+        (true, Some(&local), "icons", folder(Some("icons"))),
+        (true, Some(&local), "list", folder(None)),
+        (true, Some(&remote), "icons", ViewModeKept::Shown),
+        (true, None, "icons", ViewModeKept::Shown),
+    ] {
+        assert_eq!(keep_view_mode(&view_prefs(remember), loc, mode), want);
+    }
 }

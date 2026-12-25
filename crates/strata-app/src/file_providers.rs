@@ -373,13 +373,16 @@ fn apply_effects(app: &mut App, effects: Vec<Effect>, tx: &mut Tx) -> bool {
 }
 
 fn visible_native_entries(app: &App) -> Vec<(EntryId, String)> {
-    let rows = match shell::preferences(app).browser_mode.as_str() {
-        "list" | "explorer" => pane_visible_rows(&app.list.single.pane, app),
-        "icons" | "grid" => pane_visible_rows(&app.icons.single.pane, app),
-        _ => app.columns.visible_rows(),
-    };
-    let Some(view_rows) = shell::shown_view(app).map(|v| &v.rows) else {
+    let Some(view) = shell::shown_view(app) else {
         return Vec::new();
+    };
+    let view_rows = &view.rows;
+    let rows = if (view.shows)("list") {
+        pane_visible_rows(&app.list.single.pane, app)
+    } else if (view.shows)("icons") {
+        pane_visible_rows(&app.icons.single.pane, app)
+    } else {
+        app.columns.visible_rows()
     };
     let mut out = Vec::with_capacity(rows.len().min(MAX_VISIBLE_SLOTS));
     for (depth, id) in rows {

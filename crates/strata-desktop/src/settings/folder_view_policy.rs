@@ -4,7 +4,7 @@ use crate::model::{Location, SortOptions};
 
 use super::{
     MAX_ICONS_THUMBNAIL_SIZE, MIN_ICONS_THUMBNAIL_SIZE, Preferences, clamp_row_thumbnail_size,
-    folder_views::{FolderKey, FolderViews, key_for_location},
+    folder_views::{FolderKey, FolderViews, key_for_location, known_view_mode},
     sort_preferences,
 };
 
@@ -95,6 +95,46 @@ pub fn keep_list_size(
             ListSizeKept::Folder(key, size.filter(|_| size != settings.list_thumbnail_size))
         }
         None => ListSizeKept::Shown,
+    }
+}
+
+/// The view a folder opens in: its own, else the default.
+pub fn view_mode_for<'a>(
+    settings: &'a Preferences,
+    location: &Location,
+    own: impl FnOnce(&FolderKey) -> Option<&'static str>,
+) -> &'a str {
+    settings
+        .remember_folder_view_modes
+        .then(|| key_for_location(location))
+        .flatten()
+        .and_then(|key| own(&key))
+        .unwrap_or(&settings.browser_mode)
+}
+
+/// Where a chosen view is kept.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ViewModeKept {
+    /// Views are not remembered per folder: the view is the default, in `settings.toml`.
+    Default,
+    /// The folder's own, or `None` where it equals the default.
+    Folder(FolderKey, Option<&'static str>),
+    /// A location with no key keeps a chosen view only while it is shown.
+    Shown,
+}
+
+pub fn keep_view_mode(
+    settings: &Preferences,
+    location: Option<&Location>,
+    mode: &'static str,
+) -> ViewModeKept {
+    if !settings.remember_folder_view_modes {
+        return ViewModeKept::Default;
+    }
+    let own = (known_view_mode(&settings.browser_mode) != Some(mode)).then_some(mode);
+    match location.and_then(key_for_location) {
+        Some(key) => ViewModeKept::Folder(key, own),
+        None => ViewModeKept::Shown,
     }
 }
 

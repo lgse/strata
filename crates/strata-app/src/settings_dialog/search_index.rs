@@ -143,6 +143,13 @@ const TARGETS: &[TargetDef] = &[
         "browsing per folder sort order thumbnail size view state",
     ),
     row!(
+        "folder-view-modes",
+        "general",
+        "browsing",
+        "Remember view per folder",
+        "browsing per folder view mode columns icons list remember",
+    ),
+    row!(
         "default-sort",
         "general",
         "browsing",
