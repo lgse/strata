@@ -16,7 +16,11 @@
     "zh-CN": "1月",
     "zh-TW": "1月",
     "pl": "stycznia",
-    "sv": "januari"
+    "sv": "januari",
+    "cs": "ledna",
+    "uk": "січня",
+    "nl": "januari",
+    "pt-PT": "janeiro"
   },
   "dates.month.2": {
     "en": "February",
@@ -34,7 +38,11 @@
     "zh-CN": "2月",
     "zh-TW": "2月",
     "pl": "lutego",
-    "sv": "februari"
+    "sv": "februari",
+    "cs": "února",
+    "uk": "лютого",
+    "nl": "februari",
+    "pt-PT": "fevereiro"
   },
   "dates.month.3": {
     "en": "March",
@@ -52,7 +60,11 @@
     "zh-CN": "3月",
     "zh-TW": "3月",
     "pl": "marca",
-    "sv": "mars"
+    "sv": "mars",
+    "cs": "března",
+    "uk": "березня",
+    "nl": "maart",
+    "pt-PT": "março"
   },
   "dates.month.4": {
     "en": "April",
@@ -70,7 +82,11 @@
     "zh-CN": "4月",
     "zh-TW": "4月",
     "pl": "kwietnia",
-    "sv": "april"
+    "sv": "april",
+    "cs": "dubna",
+    "uk": "квітня",
+    "nl": "april",
+    "pt-PT": "abril"
   },
   "dates.month.5": {
     "en": "May",
@@ -88,7 +104,11 @@
     "zh-CN": "5月",
     "zh-TW": "5月",
     "pl": "maja",
-    "sv": "maj"
+    "sv": "maj",
+    "cs": "května",
+    "uk": "травня",
+    "nl": "mei",
+    "pt-PT": "maio"
   },
   "dates.month.6": {
     "en": "June",
@@ -106,7 +126,11 @@
     "zh-CN": "6月",
     "zh-TW": "6月",
     "pl": "czerwca",
-    "sv": "juni"
+    "sv": "juni",
+    "cs": "června",
+    "uk": "червня",
+    "nl": "juni",
+    "pt-PT": "junho"
   },
   "dates.month.7": {
     "en": "July",
@@ -124,7 +148,11 @@
     "zh-CN": "7月",
     "zh-TW": "7月",
     "pl": "lipca",
-    "sv": "juli"
+    "sv": "juli",
+    "cs": "července",
+    "uk": "липня",
+    "nl": "juli",
+    "pt-PT": "julho"
   },
   "dates.month.8": {
     "en": "August",
@@ -142,7 +170,11 @@
     "zh-CN": "8月",
     "zh-TW": "8月",
     "pl": "sierpnia",
-    "sv": "augusti"
+    "sv": "augusti",
+    "cs": "srpna",
+    "uk": "серпня",
+    "nl": "augustus",
+    "pt-PT": "agosto"
   },
   "dates.month.9": {
     "en": "September",
@@ -160,7 +192,11 @@
     "zh-CN": "9月",
     "zh-TW": "9月",
     "pl": "września",
-    "sv": "september"
+    "sv": "september",
+    "cs": "září",
+    "uk": "вересня",
+    "nl": "september",
+    "pt-PT": "setembro"
   },
   "dates.month.10": {
     "en": "October",
@@ -178,7 +214,11 @@
     "zh-CN": "10月",
     "zh-TW": "10月",
     "pl": "października",
-    "sv": "oktober"
+    "sv": "oktober",
+    "cs": "října",
+    "uk": "жовтня",
+    "nl": "oktober",
+    "pt-PT": "outubro"
   },
   "dates.month.11": {
     "en": "November",
@@ -196,7 +236,11 @@
     "zh-CN": "11月",
     "zh-TW": "11月",
     "pl": "listopada",
-    "sv": "november"
+    "sv": "november",
+    "cs": "listopadu",
+    "uk": "листопада",
+    "nl": "november",
+    "pt-PT": "novembro"
   },
   "dates.month.12": {
     "en": "December",
@@ -214,7 +258,11 @@
     "zh-CN": "12月",
     "zh-TW": "12月",
     "pl": "grudnia",
-    "sv": "december"
+    "sv": "december",
+    "cs": "prosince",
+    "uk": "грудня",
+    "nl": "december",
+    "pt-PT": "dezembro"
   },
   "dates.short_month.1": {
     "en": "Jan",
@@ -232,7 +280,11 @@
     "zh-CN": "1月",
     "zh-TW": "1月",
     "pl": "sty",
-    "sv": "jan"
+    "sv": "jan",
+    "cs": "led",
+    "uk": "січ.",
+    "nl": "jan",
+    "pt-PT": "jan."
   },
   "dates.short_month.2": {
     "en": "Feb",
@@ -250,7 +302,11 @@
     "zh-CN": "2月",
     "zh-TW": "2月",
     "pl": "lut",
-    "sv": "feb"
+    "sv": "feb",
+    "cs": "úno",
+    "uk": "лют.",
+    "nl": "feb",
+    "pt-PT": "fev."
   },
   "dates.short_month.3": {
     "en": "Mar",
@@ -268,7 +324,11 @@
     "zh-CN": "3月",
     "zh-TW": "3月",
     "pl": "mar",
-    "sv": "mar"
+    "sv": "mar",
+    "cs": "bře",
+    "uk": "бер.",
+    "nl": "mrt",
+    "pt-PT": "mar."
   },
   "dates.short_month.4": {
     "en": "Apr",
@@ -286,7 +346,11 @@
     "zh-CN": "4月",
     "zh-TW": "4月",
     "pl": "kwi",
-    "sv": "apr"
+    "sv": "apr",
+    "cs": "dub",
+    "uk": "квіт.",
+    "nl": "apr",
+    "pt-PT": "abr."
   },
   "dates.short_month.5": {
     "en": "May",
@@ -304,7 +368,11 @@
     "zh-CN": "5月",
     "zh-TW": "5月",
     "pl": "maj",
-    "sv": "maj"
+    "sv": "maj",
+    "cs": "kvě",
+    "uk": "трав.",
+    "nl": "mei",
+    "pt-PT": "mai."
   },
   "dates.short_month.6": {
     "en": "Jun",
@@ -322,7 +390,11 @@
     "zh-CN": "6月",
     "zh-TW": "6月",
     "pl": "cze",
-    "sv": "jun"
+    "sv": "jun",
+    "cs": "čvn",
+    "uk": "черв.",
+    "nl": "jun",
+    "pt-PT": "jun."
   },
   "dates.short_month.7": {
     "en": "Jul",
@@ -340,7 +412,11 @@
     "zh-CN": "7月",
     "zh-TW": "7月",
     "pl": "lip",
-    "sv": "jul"
+    "sv": "jul",
+    "cs": "čvc",
+    "uk": "лип.",
+    "nl": "jul",
+    "pt-PT": "jul."
   },
   "dates.short_month.8": {
     "en": "Aug",
@@ -358,7 +434,11 @@
     "zh-CN": "8月",
     "zh-TW": "8月",
     "pl": "sie",
-    "sv": "aug"
+    "sv": "aug",
+    "cs": "srp",
+    "uk": "серп.",
+    "nl": "aug",
+    "pt-PT": "ago."
   },
   "dates.short_month.9": {
     "en": "Sep",
@@ -376,7 +456,11 @@
     "zh-CN": "9月",
     "zh-TW": "9月",
     "pl": "wrz",
-    "sv": "sep"
+    "sv": "sep",
+    "cs": "zář",
+    "uk": "вер.",
+    "nl": "sep",
+    "pt-PT": "set."
   },
   "dates.short_month.10": {
     "en": "Oct",
@@ -394,7 +478,11 @@
     "zh-CN": "10月",
     "zh-TW": "10月",
     "pl": "paź",
-    "sv": "okt"
+    "sv": "okt",
+    "cs": "říj",
+    "uk": "жовт.",
+    "nl": "okt",
+    "pt-PT": "out."
   },
   "dates.short_month.11": {
     "en": "Nov",
@@ -412,7 +500,11 @@
     "zh-CN": "11月",
     "zh-TW": "11月",
     "pl": "lis",
-    "sv": "nov"
+    "sv": "nov",
+    "cs": "lis",
+    "uk": "лист.",
+    "nl": "nov",
+    "pt-PT": "nov."
   },
   "dates.short_month.12": {
     "en": "Dec",
@@ -430,7 +522,11 @@
     "zh-CN": "12月",
     "zh-TW": "12月",
     "pl": "gru",
-    "sv": "dec"
+    "sv": "dec",
+    "cs": "pro",
+    "uk": "груд.",
+    "nl": "dec",
+    "pt-PT": "dez."
   },
   "dates.weekday.1": {
     "en": "Monday",
@@ -448,7 +544,11 @@
     "zh-CN": "星期一",
     "zh-TW": "星期一",
     "pl": "poniedziałek",
-    "sv": "måndag"
+    "sv": "måndag",
+    "cs": "pondělí",
+    "uk": "понеділок",
+    "nl": "maandag",
+    "pt-PT": "segunda-feira"
   },
   "dates.weekday.2": {
     "en": "Tuesday",
@@ -466,7 +566,11 @@
     "zh-CN": "星期二",
     "zh-TW": "星期二",
     "pl": "wtorek",
-    "sv": "tisdag"
+    "sv": "tisdag",
+    "cs": "úterý",
+    "uk": "вівторок",
+    "nl": "dinsdag",
+    "pt-PT": "terça-feira"
   },
   "dates.weekday.3": {
     "en": "Wednesday",
@@ -484,7 +588,11 @@
     "zh-CN": "星期三",
     "zh-TW": "星期三",
     "pl": "środa",
-    "sv": "onsdag"
+    "sv": "onsdag",
+    "cs": "středa",
+    "uk": "середа",
+    "nl": "woensdag",
+    "pt-PT": "quarta-feira"
   },
   "dates.weekday.4": {
     "en": "Thursday",
@@ -502,7 +610,11 @@
     "zh-CN": "星期四",
     "zh-TW": "星期四",
     "pl": "czwartek",
-    "sv": "torsdag"
+    "sv": "torsdag",
+    "cs": "čtvrtek",
+    "uk": "четвер",
+    "nl": "donderdag",
+    "pt-PT": "quinta-feira"
   },
   "dates.weekday.5": {
     "en": "Friday",
@@ -520,7 +632,11 @@
     "zh-CN": "星期五",
     "zh-TW": "星期五",
     "pl": "piątek",
-    "sv": "fredag"
+    "sv": "fredag",
+    "cs": "pátek",
+    "uk": "п'ятниця",
+    "nl": "vrijdag",
+    "pt-PT": "sexta-feira"
   },
   "dates.weekday.6": {
     "en": "Saturday",
@@ -538,7 +654,11 @@
     "zh-CN": "星期六",
     "zh-TW": "星期六",
     "pl": "sobota",
-    "sv": "lördag"
+    "sv": "lördag",
+    "cs": "sobota",
+    "uk": "субота",
+    "nl": "zaterdag",
+    "pt-PT": "sábado"
   },
   "dates.weekday.7": {
     "en": "Sunday",
@@ -556,7 +676,11 @@
     "zh-CN": "星期日",
     "zh-TW": "星期日",
     "pl": "niedziela",
-    "sv": "söndag"
+    "sv": "söndag",
+    "cs": "neděle",
+    "uk": "неділя",
+    "nl": "zondag",
+    "pt-PT": "domingo"
   },
   "dates.long": {
     "en": "%B %-d, %Y, %H:%M",
@@ -574,7 +698,11 @@
     "zh-CN": "%Y年%-m月%-d日 %H:%M",
     "zh-TW": "%Y年%-m月%-d日 %H:%M",
     "pl": "%-d %B %Y, %H:%M",
-    "sv": "%-d %B %Y, %H:%M"
+    "sv": "%-d %B %Y, %H:%M",
+    "cs": "%-d. %B %Y %H:%M",
+    "uk": "%-d %B %Y р., %H:%M",
+    "nl": "%-d %B %Y, %H:%M",
+    "pt-PT": "%-d de %B de %Y, %H:%M"
   },
   "dates.recent": {
     "en": "%b %-d, %H:%M",
@@ -592,7 +720,11 @@
     "zh-CN": "%-m月%-d日 %H:%M",
     "zh-TW": "%-m月%-d日 %H:%M",
     "pl": "%-d %b, %H:%M",
-    "sv": "%-d %b, %H:%M"
+    "sv": "%-d %b, %H:%M",
+    "cs": "%-d. %b %H:%M",
+    "uk": "%-d %b, %H:%M",
+    "nl": "%-d %b, %H:%M",
+    "pt-PT": "%-d %b, %H:%M"
   },
   "dates.older": {
     "en": "%b %-d, %Y",
@@ -610,7 +742,11 @@
     "zh-CN": "%Y年%-m月%-d日",
     "zh-TW": "%Y年%-m月%-d日",
     "pl": "%-d %b %Y",
-    "sv": "%-d %b %Y"
+    "sv": "%-d %b %Y",
+    "cs": "%-d. %b %Y",
+    "uk": "%-d %b %Y р.",
+    "nl": "%-d %b %Y",
+    "pt-PT": "%-d %b %Y"
   },
   "dates.full": {
     "en": "%b %-d, %Y, %-I:%M %p",
@@ -628,6 +764,10 @@
     "zh-CN": "%Y年%-m月%-d日 %H:%M",
     "zh-TW": "%Y年%-m月%-d日 %H:%M",
     "pl": "%-d %b %Y, %H:%M",
-    "sv": "%-d %b %Y, %H:%M"
+    "sv": "%-d %b %Y, %H:%M",
+    "cs": "%-d. %b %Y %H:%M",
+    "uk": "%-d %b %Y р., %H:%M",
+    "nl": "%-d %b %Y, %H:%M",
+    "pt-PT": "%-d %b %Y, %H:%M"
   }
 }

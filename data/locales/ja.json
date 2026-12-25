@@ -477,7 +477,7 @@
   "Invalid image URL encoding": "画像 URL のエンコードが無効です",
   "Invalid or unsupported LaTeX equation": "LaTeX 数式が無効か、対応していません",
   "Invalid password": "パスワードが正しくありません",
-  "Invoking": "呼び出し元",
+  "Invoking": "現在のフォルダー",
   "It was kept, as it may have changed since it was copied": "コピー後に変更された可能性があるため、残されました",
   "Items in Trash cannot be opened": "ゴミ箱内の項目は開けません",
   "Items shown in sidebar": "サイドバーに表示する項目",

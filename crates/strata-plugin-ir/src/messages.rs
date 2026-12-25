@@ -44,10 +44,16 @@ impl ExtraMessages {
         Ok(())
     }
 
-    /// The extra's own text for `key` in `locale`, or else in its English file.
+    /// The extra's own text for `key` in `locale`, or else in the other Portuguese when `locale`
+    /// is one of the two, or else in its English file.
     #[must_use]
     pub fn get(&self, locale: &str, key: &str) -> Option<&str> {
-        [locale, SOURCE_LOCALE]
+        let sibling = match locale {
+            "pt-PT" => "pt-BR",
+            "pt-BR" => "pt-PT",
+            _ => locale,
+        };
+        [locale, sibling, SOURCE_LOCALE]
             .into_iter()
             .find_map(|locale| self.0.get(locale)?.get(key))
             .map(String::as_str)

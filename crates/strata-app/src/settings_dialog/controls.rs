@@ -591,9 +591,13 @@ pub(super) fn choice_face(
         .font(fonts::text(look))
         .color(ink)
         .a11y_hidden();
-    if width == ChoiceWidth::Stretched {
+    // A growing box measures as empty, so only a stretched face can hold its value in one.
+    let value = if width == ChoiceWidth::Stretched {
         label = label.truncate();
-    }
+        vec![el().grow(1.0).min_w(0.0).center().child(label)]
+    } else {
+        vec![el().grow(1.0), label, el().grow(1.0)]
+    };
     let face = row()
         .role("button")
         .label(title.to_owned())
@@ -610,7 +614,7 @@ pub(super) fn choice_face(
         .focus_ring(2.0, -2.0, c.border_focus)
         .focusable(!disabled)
         .disabled(disabled)
-        .child(el().grow(1.0).min_w(0.0).center().child(label))
+        .children(value)
         .child(
             icon(
                 look.icon(IconName::ChevronDown),
