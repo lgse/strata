@@ -566,6 +566,7 @@
   "Network": "Netzwerk",
   "Never": "Nie",
   "New File": "Neue Datei",
+  "new_file.blank": "Leer",
   "New Folder": "Neuer Ordner",
   "New Folder (%{keys})": "Neuer Ordner (%{keys})",
   "New Folder with Selection": "Neuer Ordner mit Auswahl",
@@ -1937,5 +1938,17 @@
   "Search integrations": "Integrationen suchen",
   "No matching integrations": "Keine passenden Integrationen",
   "No integrations installed": "Keine Integrationen installiert",
-  "Missing requirements": "Voraussetzungen fehlen"
+  "Missing requirements": "Voraussetzungen fehlen",
+  "TEMPLATES": "VORLAGEN",
+  "Document templates": "Dokumentvorlagen",
+  "Files added here appear under New File in the right-click menu. Strata keeps its own copy, so later changes to the original file do not change the template.": "Hier hinzugefügte Dateien erscheinen im Rechtsklickmenü unter Neue Datei. Strata speichert eine eigene Kopie, daher ändern spätere Änderungen an der Originaldatei die Vorlage nicht.",
+  "Choose a template file": "Vorlagendatei auswählen",
+  "Enable document templates": "Dokumentvorlagen aktivieren",
+  "Offer these templates under New File in the right-click menu.": "Diese Vorlagen im Kontextmenü unter „Neue Datei“ anbieten.",
+  "Template file": "Vorlagendatei",
+  "Path to a file, e.g. ~/Documents/Report.docx": "Pfad zu einer Datei, z. B. ~/Dokumente/Bericht.docx",
+  "Remove template": "Vorlage entfernen",
+  "This path is not a file.": "Dieser Pfad ist keine Datei.",
+  "settings_keywords.document-templates": "Vorlagen neues Dokument aktivieren deaktivieren ein aus anzeigen ausblenden Rechtsklick Kontextmenü",
+  "settings_keywords.templates": "Vorlagen neues Dokument Datei erstellen Kopie Rechtsklick Kontextmenü"
 }

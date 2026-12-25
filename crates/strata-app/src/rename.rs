@@ -357,6 +357,7 @@ pub(crate) fn begin_new_item(
     depth: usize,
     entry: FileEntry,
     naming: Naming,
+    initial: Initial,
     tx: &mut Tx,
 ) -> bool {
     !app.rename.pending()
@@ -366,7 +367,7 @@ pub(crate) fn begin_new_item(
                 depth,
                 entry,
                 naming,
-                initial: Initial::All,
+                initial,
             },
             tx,
         )
