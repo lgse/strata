@@ -188,13 +188,13 @@ fn plugin_sections_filters_remote_rows_in_chooser_and_tracks_focus_keys() {
 }
 
 #[derive(Clone, Copy)]
-struct Shown {
-    claim: bool,
-    collapsed: bool,
-    disabled: bool,
+pub(in crate::sidebar) struct Shown {
+    pub(in crate::sidebar) claim: bool,
+    pub(in crate::sidebar) collapsed: bool,
+    pub(in crate::sidebar) disabled: bool,
 }
 
-const SHOWN: Shown = Shown {
+pub(in crate::sidebar) const SHOWN: Shown = Shown {
     claim: true,
     collapsed: false,
     disabled: false,
@@ -215,7 +215,7 @@ const NOT_CLAIMING: [Shown; 3] = [
     },
 ];
 
-fn one_item_section(
+pub(in crate::sidebar) fn one_item_section(
     shown: Shown,
     uri: &str,
     match_uris: &[&str],

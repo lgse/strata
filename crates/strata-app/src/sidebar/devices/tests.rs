@@ -54,6 +54,7 @@ use crate::{
             DISCONNECT, EJECT, FORMAT, HIDE_DRIVE, LOCK, MOUNT, OPEN_IN_TAB, PROPERTIES, SET_LABEL,
             UNLOCK, UNMOUNT, device_rows,
         },
+        plugins::tests::{SHOWN, Shown, one_item_section},
         tests::{click_key, hide_all_places, keyed, open_local},
     },
     slots::Inbox,
@@ -1014,6 +1015,48 @@ fn follow_highlights_mounted_bracketed_device_across_trailing_slash() {
                 host.app().sidebar.current,
                 Some(ItemId::Device("phone".into()))
             );
+        },
+    );
+}
+
+#[test]
+fn a_claimed_mount_keeps_the_open_folder_highlighted_as_its_section_folds() {
+    hosted(
+        MODULE,
+        "a_claimed_mount_keeps_the_open_folder_highlighted_as_its_section_folds",
+        |mut host| {
+            let root = fixture();
+            let folder = root.path().to_path_buf();
+            let uri = glib::filename_to_uri(&folder, None).unwrap();
+            strata_fs::adapters::mount_watch::publish_for_isolated_test(Some(
+                strata_fs::adapters::MountTable::parse(format!(
+                    "10 1 8:1 / / rw - ext4 /dev/sda1 rw\n11 10 0:60 / {} rw - fuse.rclone remote: rw\n",
+                    folder.display()
+                )),
+            ));
+            let mounted = Some(Location::local(&folder));
+            seed(
+                &mut host,
+                vec![vec![dev("drive", "Drive", mounted, None, EJV)]],
+            );
+            open_local(&mut host, &folder);
+            let device = Some(ItemId::Device("drive".into()));
+            let plugin = Some(ItemId::Custom {
+                section: "you.shares:shares".into(),
+                id: "share".into(),
+            });
+            assert_eq!(host.app().sidebar.current, device);
+
+            for (collapsed, current) in [(false, &plugin), (true, &device), (false, &plugin)] {
+                let sections = one_item_section(Shown { collapsed, ..SHOWN }, &uri, &[]);
+                let marked = act(&mut host, move |app, tx| {
+                    let sidebar = &mut app.sidebar;
+                    sidebar.plugins.sync(sections, false, &mut sidebar.state);
+                    super::redress(app, Some(tx));
+                    app.sidebar.current.clone()
+                });
+                assert_eq!(&marked, current, "collapsed: {collapsed}");
+            }
         },
     );
 }

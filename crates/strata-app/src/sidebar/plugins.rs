@@ -24,7 +24,7 @@ use crate::plugins::ComposedSidebarSection;
 use crate::plugins::annotations::ui::{chip_fill, parse_hex_color, tone_fg};
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
 
 #[derive(Default)]
 pub(super) struct PluginSections {
@@ -109,6 +109,16 @@ impl PluginSections {
 
     pub(super) fn find_section(&self, section_key: &str) -> Option<&ComposedSidebarSection> {
         self.composed.iter().find(|sec| sec.key == section_key)
+    }
+
+    /// Whether `item` is a plugin's row inside a collapsed section.
+    pub(super) fn is_folded(&self, item: &ItemId) -> bool {
+        match item {
+            ItemId::Custom { section, .. } => {
+                self.find_section(section).is_some_and(|sec| sec.collapsed)
+            }
+            _ => false,
+        }
     }
 
     pub(super) fn find_item(

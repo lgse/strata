@@ -666,7 +666,11 @@ impl Sidebar {
             .as_ref()
             .and_then(|item| self.location_of(item))
             .filter(|row| at(row));
+        let unfolded = |row: &places::Row| !self.plugins.is_folded(&row.item);
         let current = kept
+            .filter(|row| unfolded(row))
+            .or_else(|| self.rows().find(|row| at(row) && unfolded(row)))
+            .or(kept)
             .or_else(|| self.rows().find(|row| at(row)))
             .map(|row| row.item.clone())
             .or_else(|| {
