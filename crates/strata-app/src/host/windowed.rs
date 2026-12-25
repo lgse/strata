@@ -38,6 +38,16 @@ mod tests;
 
 const SIZE: (f32, f32) = (1200.0, 760.0);
 
+/// A browser window's opening size: the last size the user gave one, when usable.
+pub(crate) fn opening_size(saved: Option<(i32, i32)>) -> (f32, f32) {
+    saved
+        .filter(|(width, height)| *width > 0 && *height > 0)
+        .map_or(SIZE, |(width, height)| {
+            #[expect(clippy::cast_precision_loss, reason = "window dimensions fit f32")]
+            (width as f32, height as f32)
+        })
+}
+
 thread_local! {
     /// The interface thread's GLib context in Rune's loop, from before the first frame.
     static GLIB: OnceCell<GlibLoop> = const { OnceCell::new() };
@@ -364,7 +374,16 @@ fn finish_last_window_close(app: &App) {
     });
 }
 
+/// Saves the size a browser window was resized to, for the next window. A maximized, fullscreen
+/// or tiled window's size is the compositor's, so it saves nothing.
+fn remember_size(app: &mut App) {
+    if let Some(size) = shell::resized_to(app) {
+        shell::saved(app).change(|settings| settings.window_size = Some(size));
+    }
+}
+
 fn detach_window(app: &mut App) -> bool {
+    remember_size(app);
     let id = shell::window_id(app);
     super::queues::forget(id);
     super::floating::close_with_browser(id);
@@ -419,6 +438,7 @@ fn init_window(
 }
 
 fn window(mut launch: WindowLaunch) -> rune::App<App> {
+    let size = opening_size(launch.settings.preferences().window_size);
     let rune_args = std::mem::take(&mut launch.rune_args);
     let activation_token = launch.activation_token.take();
     let clip =
@@ -431,7 +451,7 @@ fn window(mut launch: WindowLaunch) -> rune::App<App> {
         on_key: Some(commands::on_key),
         fonts: FONTS,
         families: FAMILIES,
-        ..AppSpec::new("Strata", SIZE, unused, shell::view)
+        ..AppSpec::new("Strata", size, unused, shell::view)
     })
     .compositor(crate::fx::FxCompositor::with_look(|app: &App| &app.look))
     .on_close_request(on_close_request)

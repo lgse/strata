@@ -64,6 +64,7 @@ pub(super) fn connect_monitor(
         location: watched,
         include_hidden,
         began_on,
+        mount: _,
     } = request;
     let batches = MonitorBatches::new(watched.clone(), began_on, notify);
     let numbered = Rc::new(RefCell::new(NumberedNames::default()));

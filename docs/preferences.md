@@ -98,6 +98,7 @@ not from another control that might be midway through synchronization.
 | List column order and visibility | Browser windows and the portal chooser share column order and visibility, including newly opened List panes. Dragging a heading previews its destination with an accent-colored line; column order changes only on release. Cancelling or releasing outside the headings leaves the order unchanged. The Columns menu, heading context menu, and Appearance → Customize columns edit the same saved choices. Name cannot be hidden. Hiding, showing, reordering, or resetting columns changes only their presentation, never the sort key or direction. A hidden sort column remains active, including for saved folder sorts, newly opened folders, and view switches; showing it again restores its sort indicator. Widths retain their independent browser and chooser scopes below. |
 | Browser and chooser column widths | A Columns resize or a List heading resize, including double-click autofit, saves the unscaled width. A Columns drag or autofit stops at the visible browser area: the window minus the preview divider and the sidebar at its full width, so while a narrow window rails the sidebar, columns stop short of the window edge by the width the rail gives up. Columns opened later, including a saved width from before, are narrowed to the current area, and so are open columns when the window first lays out and after a text-size change; returning to the earlier text size restores the dragged width. Resizing the window does not narrow open columns; dragging the edge of one that is wider than the area snaps it to the area. New columns and rebuilt List panes read the latest saved defaults before Settings opens. Dragging a Columns edge resizes that column as the pointer moves, with a **Column width** caption that appears once the pointer rests on the edge and follows it through the drag, and when the drag ends the window's other open columns ease to the same width; double-click autofit changes only its own column. Other windows keep their widths. Browser defaults (`browser_column_width`, `browser_list_columns`) and chooser defaults (`chooser_column_width`, `chooser_list_columns`) are independent. The Name column keeps expanding until it is resized itself. Not exposed in Settings. |
 | Chooser window size | Closing a portal or floating chooser that the user resized saves its size (`chooser_size`). The next chooser reads it before its window opens, capped to the monitor when that is known and ahead of the size its parent window would give it. Maximized, fullscreen and tiled choosers save nothing. Not exposed in Settings. |
+| Main window size | Closing a browser window that the user resized saves its size (`window_size`). The next browser window reads it before opening, and when several windows are open the last resized one closed wins. Maximized, fullscreen and tiled windows save nothing. Removing `window_size` from `settings.toml` restores the default 1200 × 760 opening size. Not exposed in Settings. |
 | Icons view thumbnail size | The default size for folders without their own; see [Per-folder sort and thumbnail size](#per-folder-sort-and-thumbnail-size). Every browser binds at construction, and an Icons pane resolves its folder's size before it is built, so it opens at that size. The **Thumbnails** slider in the **Appearance** popover sets it for the folder shown, or the default with per-folder settings off. Visible Icons panes in other windows resize when their folder's size or the default changes. Clamped to 32–256 px; not exposed in Settings. |
 | List view thumbnail size | The default size for folders without their own; see [Per-folder sort and thumbnail size](#per-folder-sort-and-thumbnail-size). Unset by default, which is 18 px. Sizes are at the default 13 px text and scale with the text size, chosen or not. Every browser binds at construction, and visible List panes in other windows resize when their folder's size or the default changes. Rows grow to fit a larger icon. The **Thumbnails** slider in the **Appearance** popover sets it for the folder shown, or the default with per-folder settings off. With per-folder settings off, its **Default** unsets a chosen default. Saved as `list_thumbnail_size`, clamped to 16–64 px; not exposed in Settings. |
 | Columns view thumbnail size | One size for every column of every folder, never stored per folder. Unset by default, which is 17 px. Sizes are at the default 13 px text and scale with the text size, chosen or not. The **Thumbnails** slider in the **Appearance** popover, while Columns shows, and the size keys and wheel change it; open columns in every window resize live. **Default** under the slider unsets it. Saved as `columns_thumbnail_size`, clamped to 16–64 px; not exposed in Settings. |
@@ -380,8 +381,8 @@ without resetting other preferences.
 
 **Settings → General → Language** offers **Auto-detect** (the default) and
 English, Polish, French, Hungarian, German, Spanish, Japanese, Brazilian
-Portuguese, Korean, Vietnamese, Italian, Turkish, Russian, Swedish, Simplified
-Chinese, and Traditional Chinese.
+Portuguese, European Portuguese, Korean, Vietnamese, Italian, Turkish, Russian,
+Swedish, Czech, Dutch, Ukrainian, Simplified Chinese, and Traditional Chinese.
 Language names use their native spelling so the selector remains recognizable
 after an accidental choice.
 Save a manual choice as `language = "fr"` or `language = "zh-CN"`, for example,
@@ -398,7 +399,8 @@ Auto-detect reads the colon-separated GNU `LANGUAGE` priority list, then the
 message locale selected by the first nonempty `LC_ALL`, `LC_MESSAGES`, or `LANG`.
 An explicit `C` or `POSIX` message locale means English and suppresses
 `LANGUAGE`. Encoding and modifier suffixes are ignored; regional variants use
-the supported base language (all Portuguese variants use Brazilian Portuguese,
+the supported base language (`pt_BR` uses Brazilian Portuguese and every other
+Portuguese locale, including bare `pt`, uses European Portuguese,
 `zh_TW`, `zh_HK`, `zh_MO`, and any `zh-Hant` variant use Traditional Chinese,
 and every other Chinese locale, including bare `zh`, uses Simplified Chinese).
 Unsupported languages fall back to English. Strata does not modify the desktop
@@ -684,7 +686,7 @@ Luau scripts. When a portal file chooser (`strata --portal`) opens, it reloads
 2. Wire live reading and updates in `crates/strata-app/src/settings/` and its UI control
    in `crates/strata-app/src/settings_dialog/`. Do not add behavior initialization to a
    Settings page.
-3. Add localized strings and `settings_keywords.<id>` entries across all sixteen catalogs
+3. Add localized strings and `settings_keywords.<id>` entries across all twenty catalogs
    under `data/locales/`.
 4. Test the effective behavior with a saved non-default value before opening Settings, a
    live change across windows, and any relevant view rebuild. Test both directions; a

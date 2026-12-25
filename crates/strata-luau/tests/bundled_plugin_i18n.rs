@@ -13,9 +13,9 @@ use strata_plugin_ir::{
     SettingFieldKind, SettingFieldSchema,
 };
 
-const LOCALES: [&str; 16] = [
-    "en", "pl", "fr", "hu", "de", "es", "ja", "pt-BR", "ko", "vi", "it", "tr", "ru", "sv", "zh-CN",
-    "zh-TW",
+const LOCALES: [&str; 20] = [
+    "en", "pl", "fr", "hu", "de", "es", "ja", "pt-BR", "pt-PT", "ko", "vi", "it", "tr", "ru", "sv",
+    "cs", "nl", "uk", "zh-CN", "zh-TW",
 ];
 
 /// Luau source text that is followed by a catalog key written as a string literal.

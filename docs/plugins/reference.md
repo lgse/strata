@@ -832,7 +832,7 @@ Missing capabilities raise a Luau runtime error:
 }
 ```
 
-- Name each file by language tag, as in `de.json` or `pt-BR.json`. Strata's languages are listed in [Internationalization](../internationalization.md#catalogs); files for others are not used.
+- Name each file by language tag, as in `de.json` or `pt-BR.json`. Strata's languages are listed in [Internationalization](../internationalization.md#catalogs); files for others are not used. A plugin with only one of `pt-BR` and `pt-PT` uses it for both.
 - `locales/en.json` is optional. It is needed only for keys that are not themselves the English text.
 - The same files translate what Strata shows from `manifest.toml`: `name`, `description`, column and sidebar section titles, and the labels, descriptions, sections, options, units and placeholders of `[[settings_schema]]`.
 - `tr` does not fill placeholders. Replace them in the returned text.

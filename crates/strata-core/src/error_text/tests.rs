@@ -13,6 +13,10 @@ fn error_details_continue_in_lower_case_only_where_the_language_does() {
         ("pt-BR", "HTTP 404", "HTTP 404"),
         ("pl", "Odmowa dostępu", "odmowa dostępu"),
         ("sv", "Åtkomst nekad", "åtkomst nekad"),
+        ("cs", "Úložiště není dostupné", "úložiště není dostupné"),
+        ("nl", "Geen toegang", "geen toegang"),
+        ("pt-PT", "Permissão negada", "permissão negada"),
+        ("uk", "Доступ заборонено", "доступ заборонено"),
         ("de", "Zugriff verweigert", "Zugriff verweigert"),
         ("en", "Permission denied", "Permission denied"),
     ] {

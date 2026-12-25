@@ -96,6 +96,7 @@ impl Default for Preferences {
             columns_thumbnail_size: None,
             chooser_column_width: None,
             chooser_size: None,
+            window_size: None,
             browser_column_width: None,
             cross_volume_drop_strategy: default_cross_volume_drop_strategy(),
             open_folder_after_drop: false,
