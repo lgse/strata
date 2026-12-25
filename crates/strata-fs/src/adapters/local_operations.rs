@@ -554,14 +554,15 @@ impl OperationProvider for LocalOperationProvider {
         request: CreateDirectoryRequest,
         emit: Rc<dyn Fn(OperationEvent)>,
     ) -> LoadHandle {
-        create_entry::start(
-            request.id,
-            request.parent,
-            request.name,
-            request.unique_name,
-            true,
-            emit,
-        )
+        let entry = create_entry::NewEntry {
+            id: request.id,
+            parent: request.parent,
+            name: request.name,
+            unique_name: request.unique_name,
+            is_directory: true,
+            template: None,
+        };
+        create_entry::start(entry, emit)
     }
 
     fn create_file(
@@ -569,14 +570,15 @@ impl OperationProvider for LocalOperationProvider {
         request: CreateFileRequest,
         emit: Rc<dyn Fn(OperationEvent)>,
     ) -> LoadHandle {
-        create_entry::start(
-            request.id,
-            request.parent,
-            request.name,
-            request.unique_name,
-            false,
-            emit,
-        )
+        let entry = create_entry::NewEntry {
+            id: request.id,
+            parent: request.parent,
+            name: request.name,
+            unique_name: request.unique_name,
+            is_directory: false,
+            template: request.template,
+        };
+        create_entry::start(entry, emit)
     }
 
     fn paste(&self, request: PasteRequest, emit: Rc<dyn Fn(OperationEvent)>) -> LoadHandle {

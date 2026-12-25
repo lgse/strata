@@ -1240,5 +1240,8 @@
   "Update to %{version}": "Actualizar a %{version}",
   "Go back to %{version}": "Volver a %{version}",
   "Go back to the previous version of %{name}": "Volver a la versión anterior de «%{name}»",
-  "The update asks for new permissions: %{items}. The plugin stays off until you turn it on again.": "La actualización pide nuevos permisos: %{items}. El complemento permanece desactivado hasta que lo actives de nuevo."
+  "The update asks for new permissions: %{items}. The plugin stays off until you turn it on again.": "La actualización pide nuevos permisos: %{items}. El complemento permanece desactivado hasta que lo actives de nuevo.",
+  "Remove template %{name}": "Quitar la plantilla %{name}",
+  "Could not add the template: %{error}": "No se pudo añadir la plantilla: %{error}",
+  "Could not remove the template: %{error}": "No se pudo quitar la plantilla: %{error}"
 }

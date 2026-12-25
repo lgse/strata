@@ -566,6 +566,7 @@
   "Network": "ネットワーク",
   "Never": "表示しない",
   "New File": "新しいファイル",
+  "new_file.blank": "空のファイル",
   "New Folder": "新しいフォルダー",
   "New Folder (%{keys})": "新しいフォルダー（%{keys}）",
   "New Folder with Selection": "選択項目を含む新しいフォルダー",
@@ -1937,5 +1938,17 @@
   "Search integrations": "連携を検索",
   "No matching integrations": "一致する連携はありません",
   "No integrations installed": "連携がインストールされていません",
-  "Missing requirements": "必要条件が不足"
+  "Missing requirements": "必要条件が不足",
+  "TEMPLATES": "テンプレート",
+  "Document templates": "ドキュメントテンプレート",
+  "Files added here appear under New File in the right-click menu. Strata keeps its own copy, so later changes to the original file do not change the template.": "ここで追加したファイルは、右クリックメニューの「新しいファイル」に表示されます。Strata は独自のコピーを保持するため、元のファイルを後で変更してもテンプレートは変わりません。",
+  "Choose a template file": "テンプレートファイルを選択",
+  "Enable document templates": "ドキュメントテンプレートを有効にする",
+  "Offer these templates under New File in the right-click menu.": "右クリックメニューの「新しいファイル」にこれらのテンプレートを表示します。",
+  "Template file": "テンプレートファイル",
+  "Path to a file, e.g. ~/Documents/Report.docx": "ファイルのパス（例: ~/Documents/Report.docx）",
+  "Remove template": "テンプレートを削除",
+  "This path is not a file.": "このパスはファイルではありません。",
+  "settings_keywords.document-templates": "テンプレート 新しいドキュメント 有効 無効 オン オフ 表示 非表示 右クリック コンテキストメニュー",
+  "settings_keywords.templates": "テンプレート 新しいドキュメント ファイル 作成 コピー 右クリック コンテキストメニュー"
 }

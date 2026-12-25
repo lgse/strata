@@ -227,6 +227,20 @@ const TARGETS: &[TargetDef] = &[
         "terminal emulator console shell command prompt custom auto detect xdg-terminal-exec",
     ),
     row!(
+        "templates",
+        "general",
+        "templates",
+        "Document templates",
+        "templates new document file create copy right click context menu",
+    ),
+    row!(
+        "document-templates",
+        "general",
+        "templates",
+        "Enable document templates",
+        "templates new document enable disable turn on off show hide right click context menu",
+    ),
+    row!(
         "transfers",
         "general",
         "transfers",
@@ -607,6 +621,7 @@ pub(super) fn section_heading(section: &str) -> Option<&'static str> {
         "sidebar" => Some("SIDEBAR"),
         "opening" => Some("OPENING ITEMS"),
         "terminal" => Some("TERMINAL"),
+        "templates" => Some("TEMPLATES"),
         "transfers" => Some("FILE TRANSFERS"),
         "date-time" => Some("DATE & TIME"),
         "performance" => Some("PERFORMANCE"),

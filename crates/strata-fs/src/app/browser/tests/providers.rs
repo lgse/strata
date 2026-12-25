@@ -13,6 +13,7 @@ thread_local! {
     pub(super) static UNDO_MOVE_REQUESTS: RefCell<Vec<Vec<MoveRecord>>> = const { RefCell::new(Vec::new()) };
     pub(super) static UNDO_MOVE_CLEANUPS: RefCell<Vec<Vec<Location>>> = const { RefCell::new(Vec::new()) };
     pub(super) static UNDO_MOVE_NAMES: RefCell<Vec<NameMode>> = const { RefCell::new(Vec::new()) };
+    pub(super) static CREATE_FILE_TEMPLATES: RefCell<Vec<Option<Location>>> = const { RefCell::new(Vec::new()) };
     pub(super) static UNDO_COPY_REQUESTS: RefCell<Vec<Vec<Location>>> = const { RefCell::new(Vec::new()) };
     pub(super) static UNDO_MERGE_REQUESTS: RefCell<Vec<UndoMergeRecord>> = const { RefCell::new(Vec::new()) };
     pub(super) static UNDO_RENAME_REQUESTS: RefCell<Vec<(Location, Location)>> = const { RefCell::new(Vec::new()) };
@@ -93,6 +94,7 @@ impl OperationProvider for ImmediateOperationProvider {
     }
 
     fn create_file(&self, req: CreateFileRequest, emit: OperationEmit) -> LoadHandle {
+        CREATE_FILE_TEMPLATES.with(|t| t.borrow_mut().push(req.template.clone()));
         emit(created_ev(req.id, &req.parent, &req.name, req.unique_name));
         ok()
     }
