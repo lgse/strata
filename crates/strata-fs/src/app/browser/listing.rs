@@ -10,8 +10,8 @@ use std::{
 use crate::{
     model::{FileEntry, Location},
     services::{
-        DirectoryRequest, DirectoryStamp, LoadHandle, RequestId, StampAnswer, WatchRequest,
-        Watching,
+        DirectoryRequest, DirectoryStamp, LoadHandle, MountToken, RequestId, StampAnswer,
+        WatchRequest, Watching,
     },
 };
 
@@ -20,6 +20,8 @@ use super::{
     MonitorState, NATIVE_DIRECTORY_BATCH_SIZE, REMOTE_DIRECTORY_BATCH_SIZE, SelectionUpdate,
     StagingLoad,
 };
+
+type ClaimedMonitor = (Rc<Cell<MonitorState>>, Rc<RefCell<Option<LoadHandle>>>);
 
 impl Browser {
     pub(super) fn start_load(
@@ -71,13 +73,9 @@ impl Browser {
         let Some(location) = self.location_at(depth) else {
             return;
         };
-        let (state, gap_check) = {
-            let mut monitors = self.monitors.borrow_mut();
-            let Some(monitor) = monitors.get_mut(depth).filter(|monitor| !monitor.requested) else {
-                return;
-            };
-            monitor.requested = true;
-            (monitor.state.clone(), monitor.gap_check.clone())
+        let mount = baseline.and_then(|baseline| baseline.mount.clone());
+        let Some((state, gap_check)) = self.claim_monitor(depth, mount.as_ref()) else {
+            return;
         };
         let weak: Weak<Self> = Rc::downgrade(self);
         let watched = location.clone();
@@ -99,6 +97,7 @@ impl Browser {
             location,
             include_hidden: true,
             began_on: baseline.as_ref().and_then(|baseline| baseline.identity),
+            mount,
         };
         let report = Rc::new(move |watching| {
             let browser = weak.upgrade();
@@ -122,6 +121,32 @@ impl Browser {
         {
             monitor.watch = Some(watch);
         }
+    }
+
+    /// Hands out the column's monitor to start, once for each mount its folder is loaded from: a
+    /// watch stays on the folder that a later mount covers.
+    fn claim_monitor(&self, depth: usize, mount: Option<&MountToken>) -> Option<ClaimedMonitor> {
+        let mut monitors = self.monitors.borrow_mut();
+        let monitor = monitors.get_mut(depth)?;
+        let moved = monitor
+            .mount
+            .as_ref()
+            .zip(mount)
+            .is_some_and(|(watched, loaded)| watched != loaded);
+        if monitor.requested && !moved {
+            return None;
+        }
+        let renewed = ColumnMonitor {
+            requested: true,
+            mount: mount.cloned(),
+            freshness: monitor.freshness.clone(),
+            ..ColumnMonitor::default()
+        };
+        let claimed = (renewed.state.clone(), renewed.gap_check.clone());
+        let covered = std::mem::replace(monitor, renewed);
+        drop(monitors);
+        drop(covered);
+        Some(claimed)
     }
 
     fn check_monitor_gap(self: &Rc<Self>, gap: &MonitorGap, baseline: &DirectoryStamp) {

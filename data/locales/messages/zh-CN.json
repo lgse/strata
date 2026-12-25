@@ -1240,5 +1240,8 @@
   "Update to %{version}": "更新到 %{version}",
   "Go back to %{version}": "恢复到 %{version}",
   "Go back to the previous version of %{name}": "将“%{name}”恢复到上一版本",
-  "The update asks for new permissions: %{items}. The plugin stays off until you turn it on again.": "此更新要求新的权限：%{items}。在你重新启用之前，插件会保持停用。"
+  "The update asks for new permissions: %{items}. The plugin stays off until you turn it on again.": "此更新要求新的权限：%{items}。在你重新启用之前，插件会保持停用。",
+  "Remove template %{name}": "移除模板 %{name}",
+  "Could not add the template: %{error}": "无法添加模板：%{error}",
+  "Could not remove the template: %{error}": "无法移除模板：%{error}"
 }

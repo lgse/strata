@@ -1240,5 +1240,8 @@
   "Update to %{version}": "Auf %{version} aktualisieren",
   "Go back to %{version}": "Zurück zu %{version}",
   "Go back to the previous version of %{name}": "Zurück zur vorherigen Version von „%{name}“",
-  "The update asks for new permissions: %{items}. The plugin stays off until you turn it on again.": "Das Update verlangt neue Berechtigungen: %{items}. Das Plugin bleibt aus, bis Sie es wieder einschalten."
+  "The update asks for new permissions: %{items}. The plugin stays off until you turn it on again.": "Das Update verlangt neue Berechtigungen: %{items}. Das Plugin bleibt aus, bis Sie es wieder einschalten.",
+  "Remove template %{name}": "Vorlage %{name} entfernen",
+  "Could not add the template: %{error}": "Die Vorlage konnte nicht hinzugefügt werden: %{error}",
+  "Could not remove the template: %{error}": "Die Vorlage konnte nicht entfernt werden: %{error}"
 }

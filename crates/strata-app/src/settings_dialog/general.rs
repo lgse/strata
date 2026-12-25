@@ -65,6 +65,8 @@ pub(super) fn build(ctx: PageCtx<'_>, menu_layer: &mut Vec<El>) -> Vec<El> {
         opening_section(ctx),
         section_heading(ctx, "terminal", "TERMINAL"),
         super::terminal_section::build_section(ctx, menu_layer),
+        section_heading(ctx, "templates", "TEMPLATES"),
+        super::templates::build_section(ctx),
     ];
     blocks.extend(general_more::build(ctx, menu_layer));
     blocks.into_iter().flatten().collect()

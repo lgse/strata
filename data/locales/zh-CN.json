@@ -566,6 +566,7 @@
   "Network": "网络",
   "Never": "从不",
   "New File": "新建文件",
+  "new_file.blank": "空白文件",
   "New Folder": "新建文件夹",
   "New Folder (%{keys})": "新建文件夹（%{keys}）",
   "New Folder with Selection": "用所选项目新建文件夹",
@@ -1937,5 +1938,17 @@
   "Search integrations": "搜索集成",
   "No matching integrations": "没有匹配的集成",
   "No integrations installed": "尚未安装集成",
-  "Missing requirements": "缺少依赖项"
+  "Missing requirements": "缺少依赖项",
+  "TEMPLATES": "模板",
+  "Document templates": "文档模板",
+  "Files added here appear under New File in the right-click menu. Strata keeps its own copy, so later changes to the original file do not change the template.": "在此添加的文件会出现在右键菜单的“新建文件”下。Strata 会保留自己的副本，因此之后修改原始文件不会改变模板。",
+  "Choose a template file": "选择模板文件",
+  "Enable document templates": "启用文档模板",
+  "Offer these templates under New File in the right-click menu.": "在右键菜单的“新建文件”下提供这些模板。",
+  "Template file": "模板文件",
+  "Path to a file, e.g. ~/Documents/Report.docx": "文件路径，例如 ~/Documents/Report.docx",
+  "Remove template": "移除模板",
+  "This path is not a file.": "此路径不是文件。",
+  "settings_keywords.document-templates": "模板 新建文档 启用 禁用 打开 关闭 显示 隐藏 右键 上下文菜单",
+  "settings_keywords.templates": "模板 新建文档 文件 创建 副本 右键 上下文菜单"
 }

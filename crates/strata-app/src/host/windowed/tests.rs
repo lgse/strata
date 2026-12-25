@@ -14,10 +14,12 @@ use strata_platform::glib_loop::GlibLoop;
 
 use super::{
     GLIB, LastWindowCloseHooks, SIZE, WindowLaunch, drain_glib, finish_last_window_close_with,
-    pump, window,
+    opening_size, pump, remember_size, window,
 };
 use crate::{
-    App, application, filter, launch, shell,
+    App, application, filter,
+    host::offscreen::Offscreen,
+    launch, shell,
     startup::{self, UiThread},
     test_support::{PATIENCE, in_own_process, view},
 };
@@ -64,6 +66,50 @@ fn fresh_normal_launch_does_not_open_portal_offer_popup() {
                     .is_empty()
                     && !marker.exists()
             );
+        },
+    );
+}
+
+#[test]
+fn browser_window_remembers_only_an_unarranged_resized_size() {
+    in_own_process(
+        "host::windowed::tests::browser_window_remembers_only_an_unarranged_resized_size",
+        &[],
+        || {
+            assert_eq!(opening_size(None), SIZE);
+            assert_eq!(opening_size(Some((900, 620))), (900.0, 620.0));
+            assert_eq!(opening_size(Some((0, 620))), SIZE);
+
+            let ui = UiThread::claim().unwrap();
+            let mut host = Offscreen::new(ui, startup::load_settings());
+            host.turn();
+            for (resized, maximized, kept) in [
+                (None, false, None),
+                (Some((900.0, 620.0)), true, None),
+                (Some((900.0, 620.0)), false, Some((900, 620))),
+                (None, false, Some((900, 620))),
+            ] {
+                if let Some(size) = resized {
+                    host.runtime().set_viewport(size, 1.0);
+                    host.runtime().set_maximized(maximized);
+                }
+                strata_core::storage::writer::settle();
+                for _ in 0..4 {
+                    let mut moved = false;
+                    while host.turn() {
+                        moved = true;
+                    }
+                    if !moved {
+                        break;
+                    }
+                }
+                host.runtime().update(|app, _| remember_size(app));
+                assert_eq!(
+                    shell::preferences(host.app()).window_size,
+                    kept,
+                    "resized={resized:?} maximized={maximized}"
+                );
+            }
         },
     );
 }

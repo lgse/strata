@@ -4,12 +4,11 @@ use super::fs_quirks::Preset;
 use super::*;
 use crate::services::{CreateDirectoryRequest, CreateFileRequest};
 
-fn create(
-    parent: &Path,
-    name: &str,
-    unique_name: bool,
+type Emit = Rc<dyn Fn(OperationEvent)>;
+
+fn run_creations(
     count: usize,
-    dir: bool,
+    start: impl Fn(OperationRequestId, Emit) -> crate::services::LoadHandle,
 ) -> Vec<OperationEvent> {
     let _guard = ASYNC_MAIN_CONTEXT_DEFAULT.lock();
     let ctx = glib::MainContext::default();
@@ -18,33 +17,10 @@ fn create(
     let _loads: Vec<_> = (0..count)
         .map(|id| {
             let rec = events.clone();
-            let emit: Rc<dyn Fn(OperationEvent)> = Rc::new(move |e| rec.borrow_mut().push(e));
-            let (id, parent, name) = (
+            start(
                 OperationRequestId(id as u64),
-                Location::local(parent),
-                name.into(),
-            );
-            if dir {
-                LocalOperationProvider.create_directory(
-                    CreateDirectoryRequest {
-                        id,
-                        parent,
-                        name,
-                        unique_name,
-                    },
-                    emit,
-                )
-            } else {
-                LocalOperationProvider.create_file(
-                    CreateFileRequest {
-                        id,
-                        parent,
-                        name,
-                        unique_name,
-                    },
-                    emit,
-                )
-            }
+                Rc::new(move |e| rec.borrow_mut().push(e)),
+            )
         })
         .collect();
     let dl = Instant::now() + Duration::from_secs(5);
@@ -54,6 +30,56 @@ fn create(
         thread::sleep(Duration::from_millis(1));
     }
     events.take()
+}
+
+fn create(
+    parent: &Path,
+    name: &str,
+    unique_name: bool,
+    count: usize,
+    dir: bool,
+) -> Vec<OperationEvent> {
+    run_creations(count, |id, emit| {
+        let (parent, name) = (Location::local(parent), name.into());
+        if dir {
+            LocalOperationProvider.create_directory(
+                CreateDirectoryRequest {
+                    id,
+                    parent,
+                    name,
+                    unique_name,
+                },
+                emit,
+            )
+        } else {
+            LocalOperationProvider.create_file(
+                CreateFileRequest {
+                    id,
+                    parent,
+                    name,
+                    unique_name,
+                    template: None,
+                },
+                emit,
+            )
+        }
+    })
+}
+
+fn create_from(parent: &Path, template: &Path) -> Vec<OperationEvent> {
+    run_creations(1, |id, emit| {
+        let name = template.file_name().expect("name").to_string_lossy();
+        LocalOperationProvider.create_file(
+            CreateFileRequest {
+                id,
+                parent: Location::local(parent),
+                name: name.into_owned(),
+                unique_name: true,
+                template: Some(Location::local(template)),
+            },
+            emit,
+        )
+    })
 }
 
 #[test]
@@ -125,6 +151,46 @@ fn entry_creation_collisions_length_and_mount_refusals() -> Result<(), Box<dyn E
             refused
         );
         assert_eq!(names(r.path())?.is_empty(), refused);
+    }
+    Ok(())
+}
+
+#[test]
+fn template_copies_content_numbers_with_extension_and_leaves_no_partial_file()
+-> Result<(), Box<dyn Error>> {
+    let templates = tempfile::tempdir()?;
+    let content: Vec<u8> = (0..=255u8).cycle().take(300_000).collect();
+    let template = templates.path().join("Report.docx");
+    fs::write(&template, &content)?;
+    let linked = templates.path().join("Linked.docx");
+    std::os::unix::fs::symlink(&template, &linked)?;
+    fs::create_dir(templates.path().join("Folder.docx"))?;
+
+    let fx = tempfile::tempdir()?;
+    fs::write(fx.path().join("Report.docx"), b"keep")?;
+    for (source, created) in [
+        (&template, "Report (1).docx"),
+        (&template, "Report (2).docx"),
+        (&linked, "Linked.docx"),
+    ] {
+        let expected = fx.path().join(created);
+        assert!(matches!(
+            create_from(fx.path(), source).as_slice(),
+            [OperationEvent::EntryCreated { location, .. }] if *location == Location::local(&expected)
+        ));
+        assert_eq!(fs::read(&expected)?, content, "{created}");
+        assert!(!expected.is_symlink());
+    }
+    assert_eq!(fs::read(fx.path().join("Report.docx"))?, b"keep");
+
+    let before = names(fx.path())?;
+    for missing in ["Folder.docx", "Missing.docx"] {
+        let events = create_from(fx.path(), &templates.path().join(missing));
+        assert!(
+            matches!(events.as_slice(), [OperationEvent::Failed { message, .. }] if message.contains(missing)),
+            "{events:?}"
+        );
+        assert_eq!(names(fx.path())?, before, "{missing}");
     }
     Ok(())
 }

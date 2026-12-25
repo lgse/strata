@@ -1240,5 +1240,8 @@
   "Update to %{version}": "Zaktualizuj do %{version}",
   "Go back to %{version}": "Wróć do %{version}",
   "Go back to the previous version of %{name}": "Wróć do poprzedniej wersji „%{name}”",
-  "The update asks for new permissions: %{items}. The plugin stays off until you turn it on again.": "Aktualizacja wymaga nowych uprawnień: %{items}. Wtyczka pozostanie wyłączona, dopóki nie włączysz jej ponownie."
+  "The update asks for new permissions: %{items}. The plugin stays off until you turn it on again.": "Aktualizacja wymaga nowych uprawnień: %{items}. Wtyczka pozostanie wyłączona, dopóki nie włączysz jej ponownie.",
+  "Remove template %{name}": "Usuń szablon %{name}",
+  "Could not add the template: %{error}": "Nie można dodać szablonu: %{error}",
+  "Could not remove the template: %{error}": "Nie można usunąć szablonu: %{error}"
 }
