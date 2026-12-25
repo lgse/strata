@@ -101,4 +101,47 @@ fn mount_errors_classify_auth_cancel_host_key_and_localized_guidance() {
             "{msg:?}"
         );
     }
+
+    // An address that mentions TLS or certificates is not a TLS failure.
+    for (uri, code, raw, signs_in, expected) in [
+        (
+            "smb://nas/certificates",
+            E::PermissionDenied,
+            "Failed to mount certificates: Permission denied",
+            true,
+            None,
+        ),
+        (
+            "davs://certificates.example/share",
+            E::PermissionDenied,
+            "certificates.example: Permission denied",
+            true,
+            None,
+        ),
+        (
+            "ftps://tls.example/pub",
+            E::HostNotFound,
+            "Error resolving “tls.example”: Name or service not known",
+            false,
+            Some("couldn’t be found"),
+        ),
+        (
+            "ftps://tls.example/pub",
+            E::Failed,
+            "Could not connect to tls.example: Connection refused",
+            false,
+            Some("refused the connection"),
+        ),
+    ] {
+        let (location, error) = (Location::uri(uri), glib::Error::new(code, raw));
+        assert_eq!(
+            mount_error_is_authentication_failure(&location, &error),
+            signs_in,
+            "{raw}"
+        );
+        if let Some(expected) = expected {
+            let msg = mount_failure_message(&location, &error).expect("never silent");
+            assert!(msg.contains(expected), "{expected:?} not in {msg:?}");
+        }
+    }
 }

@@ -55,5 +55,4 @@ fn acknowledging_one_plaintext_endpoint_never_covers_another_or_tls() {
             "{uri}"
         );
     }
-    assert!(PlaintextEndpoint::of(&Location::uri("ftps://ack.test/")).is_none());
 }

@@ -3,7 +3,10 @@
 #[cfg(test)]
 mod tests;
 
-use strata_core::{i18n::tr, model::Location};
+use strata_core::{
+    i18n::tr,
+    model::{Location, authority_host_span},
+};
 
 use super::file_source::{
     backend_unavailable_message, describes_refused_credentials, gio_backend_error_message,
@@ -81,7 +84,7 @@ pub fn mount_error_is_authentication_failure(location: &Location, error: &glib::
     if location.uri_value().is_none() || location.is_administrator() {
         return false;
     }
-    if mount_error_is_host_key_rejection(error) || TlsFailure::of(error).is_some() {
+    if mount_error_is_host_key_rejection(error) || TlsFailure::of(location, error).is_some() {
         return false;
     }
     error.matches(gio::IOErrorEnum::PermissionDenied)
@@ -122,7 +125,7 @@ pub fn mount_failure_message(location: &Location, error: &glib::Error) -> Option
             "The remote computer’s host key could not be verified. Confirm its fingerprint with the server administrator before trying again.",
         ));
     }
-    if let Some(failure) = TlsFailure::of(error) {
+    if let Some(failure) = TlsFailure::of(location, error) {
         return Some(tr(failure.guidance()));
     }
     if let Some(message) = transport_failure_message(error) {
@@ -145,17 +148,30 @@ enum TlsFailure {
 }
 
 impl TlsFailure {
-    fn of(error: &glib::Error) -> Option<Self> {
+    fn of(location: &Location, error: &glib::Error) -> Option<Self> {
+        Self::from_code(error).or_else(|| Self::from_backend_text(location, error))
+    }
+
+    fn from_code(error: &glib::Error) -> Option<Self> {
         use gio::TlsError;
-        if let Some(code) = error.kind::<TlsError>() {
-            return Some(match code {
-                TlsError::BadCertificate => Self::UntrustedCertificate,
-                TlsError::CertificateRequired => Self::ClientCertificate,
-                _ => Self::Handshake,
-            });
+        Some(match error.kind::<TlsError>()? {
+            TlsError::BadCertificate => Self::UntrustedCertificate,
+            TlsError::CertificateRequired => Self::ClientCertificate,
+            _ => Self::Handshake,
+        })
+    }
+
+    /// GVfs's WebDAV backend reports libsoup's TLS failures as `G_IO_ERROR_FAILED` text. Other
+    /// failures quote the address, so a host named `tls.example.org` must not count as one.
+    fn from_backend_text(location: &Location, error: &glib::Error) -> Option<Self> {
+        if !matches!(location.backend_name().as_str(), "ftps" | "davs")
+            || TransportFailure::from_code(error).is_some()
+        {
+            return None;
         }
-        // GVfs's WebDAV backend reports libsoup's TLS failures as `G_IO_ERROR_FAILED` text.
-        let message = error.message().to_ascii_lowercase();
+        let uri = location.uri_value()?;
+        let host = uri[authority_host_span(uri)?].to_ascii_lowercase();
+        let message = error.message().to_ascii_lowercase().replace(&host, "");
         if message.contains("certificate") {
             Some(Self::UntrustedCertificate)
         } else if message
