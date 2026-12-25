@@ -180,7 +180,11 @@ fn old_instance_retirement_versions_and_methods() {
         ),
         UpdateMethod::InPlace
     );
-    // Only an AUR package is ever looked up in the AUR.
+}
+
+// Only an AUR package is ever looked up in the AUR.
+#[test]
+fn a_marker_provider_picks_the_update_method() {
     for (provider, method) in [
         (Provider::Aur, UpdateMethod::Aur),
         (Provider::Nix, UpdateMethod::Notify),

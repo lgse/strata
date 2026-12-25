@@ -168,7 +168,6 @@ fn channel_and_status_helpers_match_expected_rules() {
         (Channel::Preview, UpdateMethod::Aur, Channel::Preview),
         (Channel::Nightly, UpdateMethod::Omarchy, Channel::Stable),
         (Channel::Preview, UpdateMethod::Pacman, Channel::Stable),
-        (Channel::Nightly, UpdateMethod::Notify, Channel::Stable),
     ] {
         assert_eq!(effective_update_channel(ch, m), want);
     }
@@ -189,13 +188,6 @@ fn channel_and_status_helpers_match_expected_rules() {
     assert!(
         installed_version_status(&v, BuildKind::Rc, UpdateMethod::Pacman, None)
             .contains("Managed by pacman")
-    );
-    let nix = nix_managed();
-    assert!(
-        installed_version_status(&v, BuildKind::Stable, UpdateMethod::Notify, Some(&nix))
-            .contains("Managed by Nix")
-            && !show_release_channel(None, Some(&nix))
-            && !show_release_channel(Some(UpdateMethod::Notify), Some(&nix))
     );
     assert_eq!(
         split_anchor(
@@ -219,6 +211,24 @@ fn channel_and_status_helpers_match_expected_rules() {
             !show_release_channel(Some(m), None) && show_release_channel(Some(m), Some(&managed))
         );
     }
+}
+
+#[test]
+fn a_nix_install_stays_on_stable_and_hides_the_channel() {
+    let (v, nix) = (Version::parse("2.0.0").unwrap(), nix_managed());
+    assert_eq!(
+        effective_update_channel(Channel::Nightly, UpdateMethod::Notify),
+        Channel::Stable
+    );
+    assert!(
+        installed_version_status(&v, BuildKind::Stable, UpdateMethod::Notify, Some(&nix))
+            .contains("Managed by Nix")
+    );
+    assert!(!show_release_channel(None, Some(&nix)));
+    assert!(!show_release_channel(
+        Some(UpdateMethod::Notify),
+        Some(&nix)
+    ));
 }
 
 #[test]
@@ -480,32 +490,7 @@ fn run_channel_and_managed(mut host: Offscreen) {
     idle(&mut host);
     assert!(host.app().settings_dialog.open_choice.is_none() && !has(&host, CHANNEL_KEY));
 
-    host.runtime().update(|a, _| {
-        let updates = &mut a.settings_dialog.updates;
-        updates.set_test_install(UpdateMethod::Notify, Some(nix_managed()));
-        updates.phase = UpdatePhase::Idle;
-    });
-    idle(&mut host);
-    assert!(
-        !has(&host, CHANNEL_KEY)
-            && all_text(find(&host.tree(), MANAGED_BANNER_KEY).unwrap())
-                .contains(&tr("Update the Strata flake input and rebuild."))
-    );
-    offer(&mut host, &checks, "9.3.0", BuildKind::Stable, "");
-    assert_eq!(label(&host, ACTION_BUTTON_KEY), tr("Check again"));
-    let asked = checks.borrow().len();
-    click(&mut host, ACTION_BUTTON_KEY);
-    {
-        let c = checks.borrow();
-        let again = c.last().unwrap();
-        assert_eq!(
-            (c.len(), again.0, again.1, again.2),
-            (asked + 1, Channel::Stable, UpdateMethod::Notify, true)
-        );
-        again.3.send(UpdateCheck::UpToDate).unwrap();
-    }
-    wait(&mut host, |h| matches!(ups(h).phase, UpdatePhase::UpToDate));
-    assert!(launches.borrow().is_empty());
+    run_notify_only(&mut host, &checks, &launches);
 
     ups_mut(&mut host).set_test_install(UpdateMethod::Omarchy, Some(omarchy_managed()));
     idle(&mut host);
@@ -531,6 +516,35 @@ fn run_channel_and_managed(mut host: Offscreen) {
             |h| matches!(&ups(h).phase, UpdatePhase::Available { managed_launching: false, managed_status: Some(s), .. } if s == want),
         );
     }
+}
+
+fn run_notify_only(host: &mut Offscreen, checks: &CheckCalls, launches: &ManagedLaunches) {
+    host.runtime().update(|a, _| {
+        let updates = &mut a.settings_dialog.updates;
+        updates.set_test_install(UpdateMethod::Notify, Some(nix_managed()));
+        updates.phase = UpdatePhase::Idle;
+    });
+    idle(host);
+    assert!(
+        !has(host, CHANNEL_KEY)
+            && all_text(find(&host.tree(), MANAGED_BANNER_KEY).unwrap())
+                .contains(&tr("Update the Strata flake input and rebuild."))
+    );
+    offer(host, checks, "9.3.0", BuildKind::Stable, "");
+    assert_eq!(label(host, ACTION_BUTTON_KEY), tr("Check again"));
+    let asked = checks.borrow().len();
+    click(host, ACTION_BUTTON_KEY);
+    {
+        let c = checks.borrow();
+        let again = c.last().unwrap();
+        assert_eq!(
+            (c.len(), again.0, again.1, again.2),
+            (asked + 1, Channel::Stable, UpdateMethod::Notify, true)
+        );
+        again.3.send(UpdateCheck::UpToDate).unwrap();
+    }
+    wait(host, |h| matches!(ups(h).phase, UpdatePhase::UpToDate));
+    assert!(launches.borrow().is_empty());
 }
 
 #[test]

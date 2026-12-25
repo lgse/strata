@@ -447,21 +447,21 @@ fn download_dismissers_guard_rejection_failures_and_finalizing_lock_lifecycle() 
     );
 }
 
+fn closes_without_installing(host: &mut Offscreen, method: UpdateMethod, status: &str) {
+    open_simple(host, "9.5.0", method);
+    assert_eq!(label(host, PRIMARY_KEY), tr("Close"));
+    assert!(label(host, STATUS_KEY).contains(status));
+    click(host, PRIMARY_KEY);
+    assert!(!host.app().settings_dialog.updates.dialog_open());
+}
+
 #[test]
 fn package_managed_methods_and_channel_withdrawal_update_actions_live() {
     run(
         "package_managed_methods_and_channel_withdrawal_update_actions_live",
         |mut host| {
-            for (method, status) in [
-                (UpdateMethod::Pacman, "pacman"),
-                (UpdateMethod::Notify, "package manager"),
-            ] {
-                open_simple(&mut host, "9.5.0", method);
-                assert_eq!(label(&host, PRIMARY_KEY), tr("Close"));
-                assert!(label(&host, STATUS_KEY).contains(status));
-                click(&mut host, PRIMARY_KEY);
-                assert!(!host.app().settings_dialog.updates.dialog_open());
-            }
+            closes_without_installing(&mut host, UpdateMethod::Pacman, "pacman");
+            closes_without_installing(&mut host, UpdateMethod::Notify, "package manager");
 
             let attempts = Arc::new(AtomicUsize::new(0));
             let ah = Arc::clone(&attempts);
