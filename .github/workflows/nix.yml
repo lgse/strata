@@ -1,0 +1,108 @@
+name: Nix
+
+on:
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      ref:
+        description: Commit, tag, or branch to build and push to the binary cache
+        required: true
+        type: string
+    secrets:
+      CACHIX_AUTH_TOKEN:
+        required: false
+  push:
+    branches: [main]
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - 'flake.nix'
+      - 'flake.lock'
+      - 'package.nix'
+      - 'nix/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'crates/**/Cargo.toml'
+      - 'crates/*/build.rs'
+      - 'data/portal/**'
+      - 'data/io.github.lgse.Strata.*'
+      - '.github/workflows/nix.yml'
+
+permissions:
+  contents: read
+
+# A push to main waits for the build before it instead of cancelling it: every commit is a new
+# derivation, so a cancelled build caches nothing, and only the newest waiting one is kept.
+concurrency:
+  group: nix-${{ inputs.ref || github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  flake:
+    name: Check the flake (${{ matrix.system }})
+    # The Release workflow builds its own version commit, so the push of it is skipped here.
+    if: >-
+      ${{
+        (github.event_name != 'pull_request' || !github.event.pull_request.draft)
+        && !(github.event_name == 'push' && startsWith(github.event.head_commit.message, 'chore: release v'))
+      }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # A pull request builds one system; the cache needs both.
+        system: ${{ fromJSON(github.event_name == 'pull_request' && '["x86_64-linux"]' || '["x86_64-linux", "aarch64-linux"]') }}
+    runs-on: ${{ matrix.system == 'aarch64-linux' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    timeout-minutes: 240
+    env:
+      CACHIX_CACHE: ${{ vars.CACHIX_CACHE }}
+      CACHIX_AUTH_TOKEN: ${{ secrets.CACHIX_AUTH_TOKEN }}
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+
+      - name: Install Nix
+        uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+
+      # Pulls only: the step below pushes the package and nothing else it took to build it.
+      - name: Use the binary cache
+        if: env.CACHIX_CACHE != ''
+        uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
+        with:
+          name: ${{ env.CACHIX_CACHE }}
+          authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
+          skipPush: true
+
+      # A pull request is checked as its merge commit. Anything else is checked the way a
+      # user's lock file names it, so what lands in the cache is what their Nix asks for.
+      - name: Resolve the flake reference
+        id: flake
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          if [[ "$EVENT" == pull_request ]]; then
+            echo "ref=." >> "$GITHUB_OUTPUT"
+          else
+            echo "ref=github:$GITHUB_REPOSITORY/$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Check formatting
+        if: matrix.system == 'x86_64-linux'
+        run: nix fmt -- --check flake.nix package.nix nix/*.nix
+
+      - name: Build the package, its integrations, and the module checks
+        env:
+          FLAKE: ${{ steps.flake.outputs.ref }}
+        run: nix flake check --print-build-logs "$FLAKE"
+
+      - name: Push the package to the binary cache
+        if: github.event_name != 'pull_request' && env.CACHIX_CACHE != '' && env.CACHIX_AUTH_TOKEN != ''
+        env:
+          FLAKE: ${{ steps.flake.outputs.ref }}
+        run: |
+          nix build --no-link --print-out-paths \
+            "$FLAKE#strata" "$FLAKE#strata.fileChooserPortal" "$FLAKE#strata.fileManagerService" \
+            | cachix push "$CACHIX_CACHE"
