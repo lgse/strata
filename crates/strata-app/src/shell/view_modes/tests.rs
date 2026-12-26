@@ -113,6 +113,55 @@ fn a_folder_reopens_in_its_view_and_leaves_the_default_and_other_windows_alone()
     });
 }
 
+fn set_default(host: &mut Offscreen, mode: &'static str) {
+    host.runtime()
+        .update(|app, tx| super::set_default(app, mode, tx));
+    idle(host);
+}
+
+#[test]
+fn a_new_default_reaches_every_tab_and_window_but_not_folders_with_their_own_view() {
+    let name = "a_new_default_reaches_every_tab_and_window_but_not_folders_with_their_own_view";
+    hosted_with(MODULE, "columns", ON.into(), name, |mut host| {
+        let folder = fixture();
+        let (root, documents) = (folder.path(), folder.path().join("documents"));
+        let pictures = folder.path().join("pictures");
+        let mut second = Offscreen::new(host.ui(), shell::share_settings(host.app()));
+        visit(&mut second, &pictures);
+        choose(&mut second, "2");
+        visit(&mut host, root);
+        let first = tabs::shown_tab(host.app());
+        let place = Location::local(root);
+        host.runtime().update(|app, tx| {
+            tabs::open(app, Some(place), 1, tx);
+        });
+        at(&mut host, root);
+        press(&mut host, Key::Down, Mods::default());
+        press(&mut host, Key::Right, Mods::default());
+        at(&mut host, &documents);
+
+        set_default(&mut second, "list");
+        idle(&mut host);
+        assert_eq!((shown(&host), shown(&second)), ("list", "icons"));
+        host.runtime().update(|app, tx| {
+            tabs::show(app, first, tx);
+        });
+        at(&mut host, root);
+        assert_eq!(shown(&host), "list", "a tab hidden during the change");
+
+        set_default(&mut second, "icons");
+        idle(&mut host);
+        assert_eq!((shown(&host), shown(&second)), ("icons", "icons"));
+        assert_eq!(saved_view(&host, &pictures), None, "equal to the default");
+
+        host.runtime()
+            .update(|app, tx| super::set_remember(app, false, tx));
+        set_default(&mut second, "columns");
+        idle(&mut host);
+        assert_eq!((shown(&host), shown(&second)), ("columns", "columns"));
+    });
+}
+
 #[test]
 fn stepping_through_columns_stays_in_columns() {
     let name = "stepping_through_columns_stays_in_columns";

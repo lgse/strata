@@ -150,6 +150,13 @@ const TARGETS: &[TargetDef] = &[
         "browsing per folder view mode columns icons list remember",
     ),
     row!(
+        "default-view",
+        "general",
+        "browsing",
+        "Default view",
+        "browsing view mode columns icons list per folder",
+    ),
+    row!(
         "default-sort",
         "general",
         "browsing",

@@ -76,6 +76,7 @@ not from another control that might be midway through synchronization.
 | Folders first | Application-wide: toggling it in any pane's sort menu re-sorts every open column in every window and applies to new columns. Recent keeps its fixed order. |
 | Remember sort and icon size per folder | On by default. Browsers and the portal chooser bind at construction, before Settings opens, and resolve each column's folder sort and the Icons or List folder's size live. Off restores the last-sort-wins defaults; saved folder values stay stored but unused. See [Per-folder sort and thumbnail size](#per-folder-sort-and-thumbnail-size). |
 | Remember view per folder | Off by default, so Columns, Icons or List applies to every folder and window. On, choosing a view saves it for that folder only, and a folder takes its own view when it is opened. Turning it off returns every window to the default view; saved views stay stored but unused. See [Per-folder view](#per-folder-view). |
+| Default view | Columns by default. The view for folders without their own; with **Remember view per folder** off, the view every window shows. Changing it applies live across windows. See [Per-folder view](#per-folder-view). |
 | Type-to-search, opening search results directly | Keyboard/search actions read the current manager value at dispatch. |
 | Global search exclusions | Each global-search invocation reads the current rules before indexing, including before Settings opens. Existing search snapshots keep their rules until reopened. Exclusion editors synchronize across windows. Pane filters, 10xer path search, folder-history search, and destination pickers retain their explicit browsing scope and ignore these rules. |
 | Search time limit, search entry limit | Global search, pane filters, 10xer path search, and folder pickers read the current limits when they start a query, including before Settings opens. A changed limit restarts the next query's index walk; an open result snapshot keeps its limits until it requeries. See [Search limits](#search-limits). |
@@ -298,11 +299,14 @@ the next change, and shows "Folder settings can't be saved" once per failure str
 
 With **Settings → General → Browsing → Remember view per folder** on (it is off by
 default), choosing Columns, Icons or List saves that view for the folder shown and
-leaves the default view and other windows alone. Folders without their own view use the
-default, which is the view in use when the setting was turned on; to change it, turn the
-setting off, choose a view, and turn it on again. A view equal to the default is not
-stored. Views are exact per folder and stored with the values above, so they follow
-renames and moves and are cleared by **Forget all folder settings**.
+leaves the default view and other windows alone. Folders without their own view use
+**Default view**, just below that setting. A view equal to the default is not stored.
+Views are exact per folder and stored with the values above, so they follow renames and
+moves and are cleared by **Forget all folder settings**.
+
+Changing **Default view** applies at once to every tab and window that shows the old
+default in a folder without its own view. With **Remember view per folder** off, the
+default is the one view every window shows, and choosing a view anywhere changes it.
 
 A folder takes its own view when it is opened, including through Back, Forward and a
 restored tab. Stepping through open columns never leaves Columns. Other tabs and windows

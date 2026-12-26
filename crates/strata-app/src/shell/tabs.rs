@@ -55,7 +55,7 @@ pub(crate) struct Here {
     /// The browser's active location last seen by [`session::observe_locations`].
     observed: Option<Location>,
     /// The folder this tab last took a view for ([`super::view_modes::follow`]).
-    pub(super) followed_view: Option<Location>,
+    pub(super) followed_view: Option<super::view_modes::Followed>,
     /// Per-tab published location hold state across Columns folder presses and remote validation.
     pub(super) tab_location: TabLocation,
     /// Shared with this tab's [`Browser::set_freshness_hold`] callback.
