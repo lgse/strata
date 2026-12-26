@@ -495,6 +495,11 @@ impl MountTable {
         })
     }
 
+    pub fn is_gvfs_share(&self, path: &Path) -> bool {
+        self.innermost(path)
+            .is_some_and(|entry| entry.mount_type.is_gvfs_bridge())
+    }
+
     pub fn network_share_mounts(&self) -> impl Iterator<Item = &Path> {
         self.entries
             .iter()

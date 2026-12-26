@@ -12,7 +12,8 @@ use super::{FolderKey, local_path};
 pub fn key_for_location(location: &Location) -> Option<FolderKey> {
     let path = location.native_path()?;
     with_mount_snapshot(|snapshot| {
-        if snapshot.table.is_remote_share(path) {
+        // GVfs mounts come and go with the session, and Strata opens them by URI.
+        if snapshot.table.is_gvfs_share(path) {
             return None;
         }
         key_for_path(path, snapshot.removable)

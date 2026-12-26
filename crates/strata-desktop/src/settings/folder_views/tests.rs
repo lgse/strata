@@ -7,7 +7,11 @@ use std::{
 };
 
 use super::*;
-use crate::adapters::RemovableRoot;
+use crate::{
+    adapters::{MountTable, RemovableRoot, mount_watch},
+    model::Location,
+    test_support::in_own_process,
+};
 
 fn local(path: &str) -> FolderKey {
     FolderKey::local(Path::new(path)).expect("ok")
@@ -372,6 +376,32 @@ fn relocate_trash_drive_roots_and_removable_path_keys() {
     assert_eq!(
         key_for_path(Path::new(OsStr::from_bytes(b"/home/me/\xff")), &roots),
         None
+    );
+}
+
+#[test]
+fn mounted_network_folders_are_keyed_by_path_and_gvfs_ones_are_not() {
+    in_own_process(
+        "settings::folder_views::tests::mounted_network_folders_are_keyed_by_path_and_gvfs_ones_are_not",
+        || {
+            for (fs_type, point, remembered) in [
+                ("cifs", "/mnt/Books", true),
+                ("nfs4", "/mnt/Books", true),
+                ("fuse.sshfs", "/home/me/server", true),
+                ("fuse.rclone", "/home/me/cloud", true),
+                ("fuse.gvfsd-fuse", "/run/user/1000/gvfs", false),
+            ] {
+                mount_watch::publish_for_isolated_test(Some(MountTable::parse(format!(
+                    "1 0 8:1 / / rw - ext4 /dev/root rw\n900 1 0:90 / {point} rw - {fs_type} src rw\n"
+                ))));
+                let folder = format!("{point}/Comics");
+                assert_eq!(
+                    key_for_location(&Location::local(&folder)),
+                    remembered.then(|| local(&folder)),
+                    "{fs_type}"
+                );
+            }
+        },
     );
 }
 
