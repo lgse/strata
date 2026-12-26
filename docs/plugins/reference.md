@@ -86,7 +86,8 @@ When Strata opens an XDG Desktop Portal file chooser window:
 
 Strata runs a recursive filesystem watcher (`notify`) on the **user plugins directory** (`$XDG_CONFIG_HOME/strata/plugins`) only (bundled plugin directories are not watched):
 
-- **Watched files & events:** `Create`, `Modify`, and `Remove` events on exact filename `manifest.toml` or any `*.luau` file (case-insensitive `.luau` extension).
+- **Watched files & events:** `Create`, `Modify`, and `Remove` events on exact filename `manifest.toml`, any `*.luau` file (case-insensitive `.luau` extension), or a translation file in a plugin's `locales/` folder.
+- **Whole folders:** A folder directly inside the plugins directory that is moved in, moved out (including to the Trash), renamed, or copied in is picked up as well, although its files raise no events of their own. A new folder with no `manifest.toml` is ignored until the manifest arrives.
 - **Polling & debounce:** Polled at most every **120 ms** (`WATCHER_POLL_INTERVAL`, sooner if a debounce or timer expires) with a **40 ms** debounce window (`WATCHER_DEBOUNCE`) to coalesce atomic editor saves.
 - **Directory reattachment:** Tracks the `(dev, ino)` identity of the user plugins directory on each poll; if the folder is created after startup, deleted, or replaced, the watcher reattaches automatically and runs a full rediscovery.
 - **Hot-reload lifecycle:**
