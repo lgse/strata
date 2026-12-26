@@ -358,7 +358,6 @@ const PORTAL_NAME: &str = "org.freedesktop.portal.Desktop";
 const SECRETS_NAME: &str = "org.freedesktop.secrets";
 const LOW_WATCH_LIMIT: u64 = 8192;
 
-/// What starts the preview sandbox.
 #[derive(Clone, Copy, Debug)]
 pub(super) enum SandboxLauncher {
     Bubblewrap { installed: bool },

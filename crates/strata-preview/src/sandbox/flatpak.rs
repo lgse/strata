@@ -59,7 +59,7 @@ pub(super) struct Request {
 }
 
 impl Request {
-    /// Strata's own preview helper. Everything under `/app` is in the sub-sandbox too.
+    /// Everything under `/app`, Strata included, is in the sub-sandbox too.
     pub(super) fn helper(
         limits: &[String],
         arguments: impl IntoIterator<Item = OsString>,
@@ -323,7 +323,6 @@ fn portal_error(error: glib::Error) -> io::Error {
     io::Error::other(error)
 }
 
-/// A process the portal started, killed with everything it started by [`Self::kill`].
 pub(super) struct Instance {
     portal: Arc<Portal>,
     pid: u32,
@@ -352,7 +351,6 @@ impl Instance {
         Ok(status)
     }
 
-    /// Returns early once the process exits.
     pub(super) fn wait_step(&self, timeout: Duration) {
         self.portal.exits.wait(self.pid, timeout);
     }

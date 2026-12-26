@@ -85,7 +85,6 @@ impl Drop for Bus {
     }
 }
 
-/// What the portal was asked to expose, by the paths its descriptors name.
 #[derive(Debug, PartialEq)]
 struct Exposed {
     flags: u32,
@@ -94,7 +93,7 @@ struct Exposed {
     writable: Vec<PathBuf>,
 }
 
-/// Starts the requested command unsandboxed, with the descriptors and environment it was given.
+/// Runs the command for real, but unsandboxed.
 fn serve_spawn(
     connection: &gio::DBusConnection,
     parameters: &glib::Variant,

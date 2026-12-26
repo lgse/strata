@@ -134,7 +134,6 @@ pub(super) fn runtime_command(bwrap: &Path, needs_media_libraries: bool) -> Comm
     command
 }
 
-/// One preview helper run, whichever sandbox it gets.
 pub(super) struct SandboxCommand<'a> {
     pub(super) input: &'a Path,
     pub(super) output: &'a Path,
@@ -142,7 +141,6 @@ pub(super) struct SandboxCommand<'a> {
     pub(super) value: i32,
     pub(super) media_backend: MediaPreviewBackend,
     pub(super) devices: &'a [PathBuf],
-    /// Arguments only some operations take, after the ones they all do.
     pub(super) trailing: Vec<String>,
 }
 
