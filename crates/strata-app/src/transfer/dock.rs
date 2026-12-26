@@ -607,7 +607,12 @@ pub(super) fn on_transfer_started(app: &mut App, tab: TabKey, start: StartedTran
         })
     });
     app.progress_dock.ops.set_just_docked(tab, docked);
-    if docked.is_some() {
+    let placement = if docked.is_some() || start.moving {
+        Placement::Dock
+    } else {
+        Placement::Dialog
+    };
+    if placement == Placement::Dock {
         super::chosen::forget_navigation(app, tab);
     }
     let request_id = docked.or(start.request_id);
@@ -621,11 +626,6 @@ pub(super) fn on_transfer_started(app: &mut App, tab: TabKey, start: StartedTran
             .is_some_and(|op| op.revealed())
     });
     let op_id = handoff.unwrap_or_else(|| app.progress_dock.ops.allocate_id());
-    let placement = if docked.is_some() || start.moving {
-        Placement::Dock
-    } else {
-        Placement::Dialog
-    };
     let reveal_after = if handoff_revealed {
         0.0
     } else {

@@ -22,8 +22,8 @@ use strata_fs::{
 };
 
 use super::{
-    super::{begin_transfer, dialog_open, send_to},
-    a11y_node, click_key, dock_op, last_op,
+    super::{begin_transfer, dialog_open, send_to, transfer_to_chosen},
+    a11y_node, click_key, dock_op, last_op, wait_listed,
 };
 use crate::{
     conflict_dialog, error_dialog,
@@ -386,6 +386,48 @@ fn copies_overlap_and_moves_queue_cancellable_transfers() {
                 Some("later")
             );
             assert_eq!(last_op(&host), moving);
+        },
+    );
+}
+
+#[test]
+fn a_finished_move_to_leaves_a_tab_that_browsed_away_where_it_is() {
+    hosted(
+        MODULE,
+        "a_finished_move_to_leaves_a_tab_that_browsed_away_where_it_is",
+        |mut host| {
+            let root = tempfile::tempdir().unwrap();
+            let folder = |name: &str| {
+                let path = root.path().join(name);
+                std::fs::create_dir(&path).unwrap();
+                Location::local(path)
+            };
+            let (from, to, elsewhere) = (folder("from"), folder("to"), folder("elsewhere"));
+            let source = Location::local(root.path().join("from/notes.txt"));
+            std::fs::write(source.native_path().unwrap(), "notes").unwrap();
+            host.app().open(from.clone());
+            wait_listed(&mut host, &from);
+            let held = Rc::new(HeldOperations::default());
+            host.app().browser().set_operation_provider(held.clone());
+
+            let (dst, moved) = (to, source.clone());
+            host.runtime()
+                .update(move |app, _| transfer_to_chosen(app, dst, vec![moved], true));
+            assert!(host.run_until(PATIENCE, |h| h.app().browser().has_foreground_operation()));
+            let request_id = last_op(&host);
+            host.step_virtual(0.0);
+            host.app().open(elsewhere.clone());
+            wait_listed(&mut host, &elsewhere);
+            held.emit(
+                request_id,
+                OperationEvent::Pasted {
+                    request_id,
+                    locations: vec![source],
+                },
+            );
+            assert!(host.run_until(PATIENCE, |h| !h.app().browser().has_foreground_operation()));
+            while host.turn() {}
+            assert_eq!(host.app().browser().active_location(), Some(elsewhere));
         },
     );
 }
