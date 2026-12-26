@@ -117,6 +117,19 @@ pub const ACTION_EXAMPLES: &[ActionExample] = &[
         )),
     },
     ActionExample {
+        name: "Extract and trash archives",
+        category: "Files",
+        description: "Extract each zip or tar archive into a new folder beside it, then move the archive to Trash. Failed extracts keep the archive.",
+        requirements: "Python 3 + gio (GLib) for Trash",
+        inputs: "Zip and tar archives · Per item",
+        extensions: &["zip", "tar", "gz", "tgz", "bz2", "tbz2", "xz", "txz"],
+        folders: false,
+        mode: ExecutionMode::PerItem,
+        source: ExampleSource::Python(include_str!(
+            "../../../../../data/actions/examples/extract-trash.py"
+        )),
+    },
+    ActionExample {
         name: "Convert images to WebP",
         category: "Media",
         description: "Convert the first frame to WebP at quality 85 in a new folder beside each original.",
