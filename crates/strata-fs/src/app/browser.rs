@@ -304,6 +304,7 @@ pub enum BrowserEvent {
     },
     FlushingToDevice,
     TransferCancellationPending,
+    MoveInProgress,
     TransferFinished {
         moved_locations: Vec<Location>,
     },

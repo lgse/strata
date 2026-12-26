@@ -2,6 +2,7 @@
 
 use rune::{El, Tx, el};
 use rune_kit::{Menu, MenuItem};
+use strata_kit::icons::IconName;
 
 use super::build::Ctx;
 use super::data::{CRUMB_CHARS, elide_middle};
@@ -19,6 +20,36 @@ pub(super) fn view<S: 'static>(cx: &Ctx<'_, S>, layer: &mut Vec<El>) -> El {
         .modal_wheel_outside(true)
         .modal_secondary_repost(true)
         .on_close(move |s: &mut S| access(s).close_menu());
+    if cx.open_in_new
+        && !cx.labels.new_tab.is_empty()
+        && let Some(index) = cx.state.menu_crumb()
+        && let Some(crumb) = cx.trail.crumbs.get(index)
+    {
+        let id = crumb.id.clone();
+        for (label, icon, intent) in [
+            (
+                &cx.labels.new_tab,
+                IconName::Plus,
+                LocationIntent::OpenInNewTab { id: id.clone() },
+            ),
+            (
+                &cx.labels.new_window,
+                IconName::AppWindow,
+                LocationIntent::OpenInNewWindow { id },
+            ),
+        ] {
+            let emit = cx.emit.clone();
+            menu = menu.item(
+                MenuItem::new(label.clone())
+                    .icon(cx.look.icon(icon))
+                    .on_select_tx(move |s: &mut S, tx: &mut Tx| {
+                        access(s).close_menu();
+                        emit(s, intent.clone(), tx);
+                    }),
+            );
+        }
+        menu = menu.separator();
+    }
     for (i, crumb) in cx.trail.crumbs.iter().rev().enumerate() {
         let (id, emit) = (crumb.id.clone(), cx.emit.clone());
         menu = menu.item(
