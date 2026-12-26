@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
 
+use std::sync::Arc;
+
 use super::*;
 
 #[test]
@@ -150,7 +152,10 @@ fn staging_remote_flush_refresh_close_deltas_large_stream_and_sort_keys() {
                 },
             },
         },
-        vec![batch_entry("b.txt"), batch_entry("a.txt")],
+        vec![
+            Arc::new(batch_entry("b.txt")),
+            Arc::new(batch_entry("a.txt")),
+        ],
     );
     assert_eq!(column_names(&browser, 0), ["a.txt", "b.txt"]);
     assert!(has_ev!(events, BrowserEvent::LoadFinished { .. }));

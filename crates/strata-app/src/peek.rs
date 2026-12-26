@@ -410,7 +410,10 @@ fn event_is_stale(app: &App, event: &Heard) -> bool {
 fn append(app: &mut App, entries: &[FileEntry]) {
     let peek = &mut app.peek;
     peek.entries.extend_from_slice(entries);
-    let rows = peek.entries.iter().map(|entry| Row::of(entry, &peek.ids));
+    let rows = peek
+        .entries
+        .iter()
+        .map(|entry| Row::of(entry.clone(), &peek.ids));
     peek.rows.apply(Edit::Replace(rows.collect()));
 }
 

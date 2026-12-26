@@ -239,7 +239,7 @@ fn extra_description_text(app: &App, id: EntryId) -> Option<String> {
             app.plugins
                 .annotation_for(loc)?
                 .items
-                .get(row.native_name())?
+                .get(row.native_name().as_ref())?
                 .a11y_label
                 .as_deref()
         });

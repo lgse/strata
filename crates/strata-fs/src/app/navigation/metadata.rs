@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-use std::collections::HashMap;
+use std::{collections::HashMap, sync::Arc};
 
 use crate::{
     model::{FileEntry, Location, MetadataValue, SortKey},
@@ -58,7 +58,7 @@ impl NavigationState {
             let current = column.entries.get(*position);
             if current.is_some_and(|entry| entry.location == update.location) {
                 let entry = column.entries.get_mut(*position).expect("position checked");
-                if apply_metadata_update(entry, update) {
+                if apply_shared_metadata_update(entry, update) {
                     positions.push(*position);
                 }
             } else {
@@ -76,7 +76,7 @@ impl NavigationState {
         depth: usize,
         position: usize,
         location: &Location,
-    ) -> Option<(usize, FileEntry)> {
+    ) -> Option<(usize, Arc<FileEntry>)> {
         let column = self.columns.get_mut(depth)?;
         let position = if column
             .entries
@@ -155,14 +155,14 @@ impl ColumnState {
 type MetadataUpdates<'a> = HashMap<&'a Location, &'a MetadataUpdate>;
 
 fn update_indexed_entries(
-    entries: &mut [FileEntry],
+    entries: &mut [Arc<FileEntry>],
     index: &HashMap<Location, usize>,
     updates: MetadataUpdates<'_>,
 ) -> Vec<usize> {
     let mut positions = Vec::with_capacity(updates.len());
     for (location, update) in updates {
         if let Some(&position) = index.get(location)
-            && apply_metadata_update(&mut entries[position], update)
+            && apply_shared_metadata_update(&mut entries[position], update)
         {
             positions.push(position);
         }
@@ -171,13 +171,13 @@ fn update_indexed_entries(
 }
 
 fn update_every_matching_entry(
-    entries: &mut [FileEntry],
+    entries: &mut [Arc<FileEntry>],
     updates: &MetadataUpdates<'_>,
 ) -> Vec<usize> {
     let mut positions = Vec::with_capacity(updates.len());
     for (position, entry) in entries.iter_mut().enumerate() {
         if let Some(update) = updates.get(&entry.location)
-            && apply_metadata_update(entry, update)
+            && apply_shared_metadata_update(entry, update)
         {
             positions.push(position);
         }
@@ -195,6 +195,19 @@ fn merge_known<T: Clone + PartialEq>(
     }
     *current = update.clone();
     true
+}
+
+/// Views may still hold the entry: copy it only when the update changes something.
+fn apply_shared_metadata_update(entry: &mut Arc<FileEntry>, update: &MetadataUpdate) -> bool {
+    if let Some(entry) = Arc::get_mut(entry) {
+        return apply_metadata_update(entry, update);
+    }
+    let mut updated = FileEntry::clone(entry);
+    let changed = apply_metadata_update(&mut updated, update);
+    if changed {
+        *entry = Arc::new(updated);
+    }
+    changed
 }
 
 fn apply_metadata_update(entry: &mut FileEntry, update: &MetadataUpdate) -> bool {

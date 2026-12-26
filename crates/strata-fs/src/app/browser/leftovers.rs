@@ -140,7 +140,9 @@ impl Browser {
         };
         positions
             .into_iter()
-            .filter_map(|(position, kind)| Some((column.entries.get(position)?.clone(), kind)))
+            .filter_map(|(position, kind)| {
+                Some((FileEntry::clone(column.entries.get(position)?), kind))
+            })
             .collect()
     }
 

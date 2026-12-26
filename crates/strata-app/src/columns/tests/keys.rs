@@ -303,7 +303,7 @@ fn key_sequences_pointer_override_promotion_and_loading_return() {
             press(&mut host, "Return");
             assert_eq!(host.app().columns.active_depth(), 1);
             host.runtime().update(|a: &mut App, tx| {
-                let row = Row::of(&notes, &a.columns.ids);
+                let row = Row::of(notes.clone(), &a.columns.ids);
                 apply_changes(
                     a,
                     tx,

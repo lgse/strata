@@ -6,6 +6,8 @@ pub(crate) mod members;
 mod tests;
 mod view;
 
+use std::sync::Arc;
+
 use rune::{TextEdit, Tx};
 use strata_core::{
     i18n::tr,
@@ -592,7 +594,7 @@ fn show_archive_result(
 /// A batch's results arrive one listing change at a time; selecting waits for the last.
 fn pending_listed_at(app: &App, depth: usize) -> bool {
     let pending = &app.archive.pending_select;
-    let all_listed = |entries: &[FileEntry]| {
+    let all_listed = |entries: &[Arc<FileEntry>]| {
         pending
             .iter()
             .all(|name| entries.iter().any(|entry| entry.display_name == *name))

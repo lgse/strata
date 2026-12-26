@@ -112,11 +112,17 @@ fn desc() -> ViewPreferences {
 fn names<'a>(es: impl IntoIterator<Item = &'a FileEntry>) -> Vec<String> {
     es.into_iter().map(|e| e.display_name.clone()).collect()
 }
+fn shared(es: &[FileEntry]) -> Vec<Arc<FileEntry>> {
+    es.iter().cloned().map(Arc::new).collect()
+}
+fn unshared(es: Vec<Arc<FileEntry>>) -> Vec<FileEntry> {
+    es.into_iter().map(Arc::unwrap_or_clone).collect()
+}
 fn owned(ns: &[&str]) -> Vec<String> {
     ns.iter().map(|s| (*s).into()).collect()
 }
 fn col_names(s: &NavigationState, d: usize) -> Vec<String> {
-    names(&s.columns[d].entries)
+    names(s.columns[d].entries.iter().map(|e| &**e))
 }
 fn sel_names(s: &NavigationState) -> Vec<String> {
     names(&s.selected_entries())

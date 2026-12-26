@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-use std::rc::Rc;
+use std::{rc::Rc, sync::Arc};
 
 use crate::{
     app::navigation::sort_entries,
@@ -85,7 +85,7 @@ impl Browser {
             .unwrap_or_else(|| self.preferences.get())
     }
 
-    fn run_sort_task(self: &Rc<Self>, task: SortTask, entries: Vec<FileEntry>) {
+    fn run_sort_task(self: &Rc<Self>, task: SortTask, entries: Vec<Arc<FileEntry>>) {
         if entries.len() <= SORT_INLINE_LIMIT {
             let sorted = sort_entries(entries, task.plan.ordering_preferences);
             let unique = prove_unique_locations(&sorted, task.plan.ordering_preferences);
@@ -121,14 +121,14 @@ impl Browser {
     }
 
     #[cfg(test)]
-    pub(super) fn finish_staged_sort(self: &Rc<Self>, task: SortTask, sorted: Vec<FileEntry>) {
+    pub(super) fn finish_staged_sort(self: &Rc<Self>, task: SortTask, sorted: Vec<Arc<FileEntry>>) {
         self.finish_staged_sort_with_uniqueness(task, sorted, None);
     }
 
     fn finish_staged_sort_with_uniqueness(
         self: &Rc<Self>,
         task: SortTask,
-        sorted: Vec<FileEntry>,
+        sorted: Vec<Arc<FileEntry>>,
         unique_locations: Option<bool>,
     ) {
         let Some(sorting) = self.take_sorting_load(task) else {
@@ -292,11 +292,14 @@ impl Browser {
 }
 
 struct SortedSnapshot {
-    entries: Vec<FileEntry>,
+    entries: Vec<Arc<FileEntry>>,
     unique_locations: Option<bool>,
 }
 
-fn prove_unique_locations(entries: &[FileEntry], preferences: ViewPreferences) -> Option<bool> {
+fn prove_unique_locations(
+    entries: &[Arc<FileEntry>],
+    preferences: ViewPreferences,
+) -> Option<bool> {
     if entries.len() <= 1 {
         return Some(true);
     }
@@ -313,8 +316,8 @@ fn prove_unique_locations(entries: &[FileEntry], preferences: ViewPreferences) -
     prove_partitioned_unique(entries)
 }
 
-fn prove_partitioned_unique(entries: &[FileEntry]) -> Option<bool> {
-    let dirs = entries.partition_point(FileEntry::is_directory);
+fn prove_partitioned_unique(entries: &[Arc<FileEntry>]) -> Option<bool> {
+    let dirs = entries.partition_point(|entry| entry.is_directory());
     let (dir_slice, file_slice) = entries.split_at(dirs);
     if !(no_adjacent_duplicate_locations(dir_slice) && no_adjacent_duplicate_locations(file_slice))
     {
@@ -326,7 +329,7 @@ fn prove_partitioned_unique(entries: &[FileEntry]) -> Option<bool> {
     disjoint_locations(dir_slice, file_slice)
 }
 
-fn disjoint_locations(left: &[FileEntry], right: &[FileEntry]) -> Option<bool> {
+fn disjoint_locations(left: &[Arc<FileEntry>], right: &[Arc<FileEntry>]) -> Option<bool> {
     let (smaller, larger) = if left.len() <= right.len() {
         (left, right)
     } else {
@@ -344,7 +347,7 @@ fn disjoint_locations(left: &[FileEntry], right: &[FileEntry]) -> Option<bool> {
     )
 }
 
-fn all_native_children_named_by_leaf(entries: &[FileEntry], parent: &std::path::Path) -> bool {
+fn all_native_children_named_by_leaf(entries: &[Arc<FileEntry>], parent: &std::path::Path) -> bool {
     entries.iter().all(|entry| {
         let Some(path) = entry.location.native_path() else {
             return false;
@@ -355,7 +358,7 @@ fn all_native_children_named_by_leaf(entries: &[FileEntry], parent: &std::path::
     })
 }
 
-fn no_adjacent_duplicate_locations(entries: &[FileEntry]) -> bool {
+fn no_adjacent_duplicate_locations(entries: &[Arc<FileEntry>]) -> bool {
     entries
         .windows(2)
         .all(|pair| pair[0].location != pair[1].location)

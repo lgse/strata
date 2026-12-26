@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
 
+use std::sync::Arc;
+
 use std::{cell::OnceCell, cmp::Ordering, collections::HashSet};
 
 use super::{ColumnState, LocationSet};
@@ -54,7 +56,7 @@ impl ColumnState {
 }
 
 impl SelectedLocations {
-    pub(super) fn all_visible(entries: &[FileEntry], show_hidden: bool) -> Self {
+    pub(super) fn all_visible(entries: &[Arc<FileEntry>], show_hidden: bool) -> Self {
         Self {
             set: LocationSet::all_visible(entries, show_hidden),
             positions: OnceCell::new(),
@@ -73,14 +75,14 @@ impl SelectedLocations {
         self.set.contains(location)
     }
 
-    pub(super) fn materialize(&self, entries: &[FileEntry]) -> HashSet<Location> {
+    pub(super) fn materialize(&self, entries: &[Arc<FileEntry>]) -> HashSet<Location> {
         self.set.materialize(entries)
     }
 
     pub(super) fn equals_explicit(
         &self,
         locations: &HashSet<Location>,
-        entries: &[FileEntry],
+        entries: &[Arc<FileEntry>],
     ) -> bool {
         self.set.equals_explicit(locations, entries)
     }
@@ -115,7 +117,7 @@ impl SelectedLocations {
         self.set.relocate(from, to);
     }
 
-    pub(super) fn retain(&mut self, entries: &[FileEntry], hide_hidden: bool) {
+    pub(super) fn retain(&mut self, entries: &[Arc<FileEntry>], hide_hidden: bool) {
         self.forget_positions();
         self.set.retain(entries, hide_hidden);
     }
@@ -126,7 +128,7 @@ impl SelectedLocations {
 
     pub(super) fn positions(
         &self,
-        entries: &[FileEntry],
+        entries: &[Arc<FileEntry>],
         cursor: Option<usize>,
         known_unique: Option<bool>,
     ) -> &[usize] {
@@ -166,7 +168,7 @@ impl SelectedLocations {
         })
     }
 
-    pub(super) fn scan(&self, entries: &[FileEntry]) -> Vec<usize> {
+    pub(super) fn scan(&self, entries: &[Arc<FileEntry>]) -> Vec<usize> {
         if self.set.is_empty() {
             return Vec::new();
         }
@@ -206,7 +208,7 @@ impl SelectedLocations {
 
     pub(super) fn select_positions(
         &mut self,
-        entries: &[FileEntry],
+        entries: &[Arc<FileEntry>],
         positions: Vec<usize>,
         each_location_once: impl Fn() -> bool,
     ) {

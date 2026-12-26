@@ -72,7 +72,11 @@ impl Filler for Recorder {
 fn listing(b: &Recorder, ids: &Ids) -> Column {
     let mut c = Column::new(Location::local("/photos"), false, None);
     c.apply(Edit::Replace(
-        b.entries.borrow().iter().map(|e| Row::of(e, ids)).collect(),
+        b.entries
+            .borrow()
+            .iter()
+            .map(|e| Row::of(e.clone(), ids))
+            .collect(),
     ));
     c
 }
@@ -115,7 +119,7 @@ fn scroll_batching_refill_invalidate_details_and_settle() {
         e[1].image_dimensions = MV::Known((320, 180));
     }
     let refilled = (0..2)
-        .map(|p| (p, Row::of(&b.entries.borrow()[p], &ids)))
+        .map(|p| (p, Row::of(b.entries.borrow()[p].clone(), &ids)))
         .collect();
     col.apply(Edit::Refill(refilled));
     fills.request(&b, 0, &col);
@@ -123,7 +127,7 @@ fn scroll_batching_refill_invalidate_details_and_settle() {
 
     let extra = photo(3);
     b.entries.borrow_mut().push(extra.clone());
-    col.apply(Edit::Insert(vec![(3, vec![Row::of(&extra, &ids)])]));
+    col.apply(Edit::Insert(vec![(3, vec![Row::of(extra.clone(), &ids)])]));
     fills.request(&b, 0, &col);
     assert_eq!(b.take(), [0, 3]);
     fills.invalidate();

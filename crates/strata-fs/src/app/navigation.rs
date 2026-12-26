@@ -4,6 +4,7 @@ use std::{
     cell::{Cell, OnceCell},
     collections::{HashMap, HashSet},
     rc::Rc,
+    sync::Arc,
 };
 
 #[cfg(test)]
@@ -63,14 +64,14 @@ pub enum LoadState {
 #[derive(Clone, Debug)]
 pub struct EntryInsertion {
     pub position: usize,
-    pub entries: Vec<FileEntry>,
+    pub entries: Vec<Arc<FileEntry>>,
 }
 
 #[derive(Clone, Debug)]
 pub struct EntrySplice {
     pub position: usize,
     pub removed: usize,
-    pub entries: Vec<FileEntry>,
+    pub entries: Vec<Arc<FileEntry>>,
 }
 
 pub(crate) type EntrySpliceApplication = Option<(Vec<EntrySplice>, Option<usize>)>;
@@ -85,7 +86,7 @@ pub struct ColumnEntryCounts {
 #[derive(Clone, Debug)]
 pub struct ColumnState {
     pub location: Location,
-    pub entries: Vec<FileEntry>,
+    pub entries: Vec<Arc<FileEntry>>,
     entry_counts: Cell<Option<(bool, ColumnEntryCounts)>>,
     leftovers: OnceCell<Rc<[(usize, Leftover)]>>,
     pub(crate) surfaced_leftovers: Cell<usize>,
@@ -267,7 +268,11 @@ impl NavigationState {
     }
 
     pub fn entry_at(&self, depth: usize, position: usize) -> Option<FileEntry> {
-        self.columns.get(depth)?.entries.get(position).cloned()
+        self.columns
+            .get(depth)?
+            .entries
+            .get(position)
+            .map(|entry| FileEntry::clone(entry))
     }
 
     pub fn column_entry_counts(&self, depth: usize) -> Option<ColumnEntryCounts> {
@@ -334,14 +339,14 @@ impl NavigationState {
             .selected
             .and_then(|position| column.entries.get(position))
             .filter(|entry| column.preferences.show_hidden || !entry.is_hidden)
-            .cloned()
+            .map(|entry| FileEntry::clone(entry))
     }
 
     pub fn focused_entry(&self) -> Option<(usize, usize, FileEntry)> {
         let depth = self.active_column?;
         let column = self.columns.get(depth)?;
         let position = column.selected?;
-        let entry = column.entries.get(position)?.clone();
+        let entry = FileEntry::clone(column.entries.get(position)?);
         Some((depth, position, entry))
     }
 
@@ -477,7 +482,10 @@ impl ColumnState {
     }
 }
 
-fn lists_each_location_once(entries: &[FileEntry], each_location_once: &OnceCell<bool>) -> bool {
+fn lists_each_location_once(
+    entries: &[Arc<FileEntry>],
+    each_location_once: &OnceCell<bool>,
+) -> bool {
     *each_location_once.get_or_init(|| {
         let mut listed = HashSet::with_capacity(entries.len());
         entries.iter().all(|entry| listed.insert(&entry.location))

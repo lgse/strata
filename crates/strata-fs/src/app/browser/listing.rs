@@ -4,6 +4,7 @@ use std::{
     cell::{Cell, RefCell},
     collections::HashSet,
     rc::{Rc, Weak},
+    sync::Arc,
     time::Duration,
 };
 
@@ -187,7 +188,7 @@ impl Browser {
     pub(super) fn apply_owned_batch(
         self: &Rc<Self>,
         request_id: RequestId,
-        entries: Vec<FileEntry>,
+        entries: Vec<Arc<FileEntry>>,
     ) {
         let install_started = std::time::Instant::now();
         let mut state = self.state.borrow_mut();
@@ -235,7 +236,12 @@ impl Browser {
         }
     }
 
-    pub(super) fn stage_batch(&self, request_id: RequestId, depth: usize, entries: Vec<FileEntry>) {
+    pub(super) fn stage_batch(
+        &self,
+        request_id: RequestId,
+        depth: usize,
+        entries: Vec<Arc<FileEntry>>,
+    ) {
         let mut staging = self.staging.borrow_mut();
         let slot = staging.entry(depth).or_insert_with(|| StagingLoad {
             request_id,

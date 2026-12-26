@@ -128,7 +128,7 @@ fn results_label(app: &App, rcx: &RowCx<'_>) -> El {
     let date_tip = can_tip
         .then(|| {
             let row = app.filter.pane.hits()?.row_at(rcx.index)?;
-            let date = details::modified_tooltip_date(row.facts())?;
+            let date = details::modified_tooltip_date(&row.facts())?;
             details::entry_tooltip_text(shown_name, false, Some(&date))
         })
         .flatten();

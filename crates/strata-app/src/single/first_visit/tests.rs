@@ -56,11 +56,7 @@ fn run_visit(steps: &[Step]) -> Option<String> {
     };
     let rows = |depth, dir: &Location, ns: &[&str]| Change::Rows {
         depth,
-        edit: Edit::Replace(
-            ns.iter()
-                .map(|n| Row::of(&entry_in(dir, n), &ids))
-                .collect(),
-        ),
+        edit: Edit::Replace(ns.iter().map(|n| Row::of(entry_in(dir, n), &ids)).collect()),
         marks: Some(Marks::default()),
         grouping: None,
     };
@@ -137,7 +133,7 @@ fn run_visit(steps: &[Step]) -> Option<String> {
                         location: renamed.clone(),
                         rows: NAMES
                             .iter()
-                            .map(|n| Row::of(&entry_in(&renamed, n), &ids))
+                            .map(|n| Row::of(entry_in(&renamed, n), &ids))
                             .collect(),
                         marks: Marks::default(),
                         grouping: None,

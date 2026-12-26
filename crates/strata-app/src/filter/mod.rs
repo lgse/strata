@@ -613,7 +613,7 @@ fn build_hits(
         if existing.is_some_and(Row::is_hidden) {
             entry.is_hidden = true;
         }
-        let mut row = Row::of_with_id(&entry, id);
+        let mut row = Row::of_with_id(entry.clone(), id);
         if let Some(existing) = existing {
             row.keep_key_of(existing);
         }
