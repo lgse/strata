@@ -157,12 +157,14 @@ fn location_chooser_preview_open_location_and_recent_gating() {
         sections(&folder(&folder_at(&Location::uri("recent:///")))),
         [vec!["Select All", "Refresh", "Show Hidden Files"]]
     );
-    let (abg, rbg) = (
+    let (abg, rbg, sbg) = (
         folder(&folder_at(&Location::uri("admin:///etc"))),
         folder(&folder_at(&Location::uri("sftp://s/share"))),
+        folder(&folder_at(&Location::uri("smb://s/share"))),
     );
-    assert!(
-        !item_of(&abg, "Open in Terminal").enabled && !item_of(&rbg, "Open in Terminal").enabled
+    assert_eq!(
+        [&abg, &rbg, &sbg].map(|menu| item_of(menu, "Open in Terminal").enabled),
+        [false, true, false]
     );
     assert_eq!(
         (&sections(&abg)[1][..], &sections(&rbg)[1][..]),

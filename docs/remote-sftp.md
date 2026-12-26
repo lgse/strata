@@ -57,6 +57,24 @@ Logs never carry a host, path, username, or secret at the default level. `INFO`
 records only the backend name and outcome; the location is logged at `DEBUG`,
 already redacted of user-info, query and fragment.
 
+## Remote terminal
+
+**Open in Terminal** (`Ctrl+Alt+T`, the context menu, or `;` then `t` in 10xer
+mode) on an SFTP folder opens your terminal running `ssh` to the same host,
+user and port, starting a login shell in that folder:
+
+```sh
+ssh -t [-p PORT] -- [user@]host "cd '/remote/path' && exec \"\$SHELL\" -l"
+```
+
+The address's password is never passed on; `ssh` authenticates with your keys,
+agent, `~/.ssh/config`, or a prompt inside the terminal. A user or host that
+starts with `-`, or that contains whitespace or control characters, and a path
+with control characters are refused, so the address cannot inject `ssh`
+options. Without `ssh` on `PATH`, Strata reports the missing client instead of
+opening a terminal. An SFTP-only account without shell access shows the
+server's refusal in the terminal.
+
 ## Disconnecting
 
 A mounted share appears under Devices as a network row, like SMB, FTP and

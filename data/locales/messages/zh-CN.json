@@ -727,6 +727,7 @@
   "Switch to Columns, Icons, or List": "切换到分栏、图标或列表视图",
   "Terminal “%{program}” could not be started: %{error}": "无法启动终端“%{program}”：%{error}",
   "Terminal “%{program}” was not found on your PATH": "在 PATH 中找不到终端“%{program}”",
+  "SSH client “%{program}” was not found on your PATH": "在 PATH 中找不到 SSH 客户端“%{program}”",
   "Compact · %{px} px": "紧凑 · %{px}px",
   "Airy · %{px} px": "宽松 · %{px}px",
   "Custom · %{px} px": "自定义 · %{px}px",

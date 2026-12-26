@@ -3,6 +3,7 @@
 use std::{
     ffi::OsStr,
     fs,
+    os::unix::ffi::OsStrExt,
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     process::{Command, Stdio},
@@ -20,6 +21,7 @@ use super::{
     Emulator, OMARCHY_PRESENTATION_LAUNCHER,
     launcher::{PREFERRED_LAUNCHER, preferred_command, spawn_reaped_receiver},
     omarchy_presentation_command, open_focused_folder,
+    ssh::RemoteShell,
 };
 use crate::{
     App,
@@ -389,13 +391,119 @@ fn missing_emulator_and_virtual_locations_report_terminal_errors() {
                 ("recent:///", "This location is not a local folder"),
                 (
                     "sftp://example.com/work",
-                    "This location is not a local folder",
+                    "SSH client “ssh” was not found on your PATH",
                 ),
             ] {
                 open_and_list(&mut host, Location::uri(uri), 0);
                 ctrl_alt_t(&mut host);
+                host.run_until(PATIENCE, |h| error_dialog::shown_details(h.app()).is_some());
                 assert_err(&mut host, exp);
             }
+        },
+    );
+}
+
+#[test]
+fn sftp_locations_open_validated_ssh_commands() {
+    const LOGIN: &[u8] = br#"exec "$SHELL" -l"#;
+    let cd = |directory: &[u8]| [b"cd ", directory, b" && ", LOGIN].concat();
+    type SshCase<'a> = (&'a str, Option<(&'a [&'a str], Vec<u8>)>);
+    let cases: &[SshCase] = &[
+        (
+            "sftp://example.com",
+            Some((&["--", "example.com"], LOGIN.to_vec())),
+        ),
+        (
+            "SFTP://bob:secret@example.com/home/bob",
+            Some((&["--", "bob@example.com"], cd(b"'/home/bob'"))),
+        ),
+        (
+            "sftp://host:2222/srv/it's%20here",
+            Some((&["-p", "2222", "--", "host"], cd(br"'/srv/it'\''s here'"))),
+        ),
+        (
+            "sftp://host/caf%E9",
+            Some((&["--", "host"], cd(b"'/caf\xe9'"))),
+        ),
+        ("sftp://-oProxyCommand=x/srv", None),
+        ("sftp://-l@host/srv", None),
+        ("sftp://user%20x@host/srv", None),
+        ("sftp://host/bad%0Apath", None),
+        ("smb://host/share", None),
+        ("trash:///", None),
+    ];
+    let ssh = OsStr::new("/usr/bin/ssh");
+    for (uri, expected) in cases {
+        let shell = RemoteShell::of(&Location::uri(*uri));
+        let Some((target_args, command)) = expected else {
+            assert_eq!(shell, None, "{uri}");
+            continue;
+        };
+        let argv = shell
+            .unwrap_or_else(|| panic!("{uri} opens over SSH"))
+            .argv(ssh);
+        let (head, tail) = argv.split_at(2);
+        assert_eq!(head, ["/usr/bin/ssh", "-t"], "{uri}");
+        let (target, remote) = tail.split_at(tail.len() - 1);
+        assert_eq!(target, *target_args, "{uri}");
+        assert_eq!(remote[0].as_bytes(), command.as_slice(), "{uri}");
+        assert!(
+            !argv
+                .iter()
+                .any(|arg| arg.to_string_lossy().contains("secret")),
+            "{uri} keeps its password off the command line"
+        );
+    }
+    assert!(!super::can_open(&Location::uri("smb://host/share")));
+    assert!(super::can_open(&Location::uri("sftp://host/srv")));
+}
+
+#[test]
+fn open_in_terminal_on_sftp_runs_ssh_in_the_terminal() {
+    let bin = tempfile::tempdir().unwrap();
+    let argv_log = bin.path().join("argv.log");
+    write_script(
+        bin.path(),
+        "kitty",
+        &format!("printf '%s\\n' \"$@\" >> '{}'", argv_log.display()),
+    );
+    write_script(bin.path(), "ssh", "exit 0");
+    in_own_process(
+        &format!("{MODULE}::open_in_terminal_on_sftp_runs_ssh_in_the_terminal"),
+        &[
+            ("PATH", bin.path().as_os_str()),
+            ("TERMINAL", OsStr::new("")),
+        ],
+        || {
+            let bin = PathBuf::from(std::env::var_os("PATH").unwrap());
+            let uri = "sftp://alice@example.com:2222/srv/www";
+            let src = RemoteFileSource::new();
+            src.mark_mounted(uri);
+            src.set_listing(uri, Vec::new());
+            let mut host = Offscreen::with_source(
+                Rc::new(src),
+                UiThread::claim().unwrap(),
+                startup::load_settings(),
+            );
+            open_and_list(&mut host, Location::uri(uri), 0);
+            ctrl_alt_t(&mut host);
+            let ssh = bin.join("ssh");
+            let expected = [
+                "--",
+                ssh.to_str().unwrap(),
+                "-t",
+                "-p",
+                "2222",
+                "--",
+                "alice@example.com",
+                r#"cd '/srv/www' && exec "$SHELL" -l"#,
+            ]
+            .join("\n")
+                + "\n";
+            let log = bin.join("argv.log");
+            host.run_until(PATIENCE, |_| log.exists());
+            assert_eq!(fs::read_to_string(&log).unwrap_or_default(), expected);
+            assert!(error_dialog::shown_details(host.app()).is_none());
         },
     );
 }

@@ -1,15 +1,19 @@
 // SPDX-License-Identifier: MIT
 
 mod launcher;
+mod ssh;
 #[cfg(test)]
 mod tests;
 
 #[cfg(test)]
 pub(crate) use launcher::OMARCHY_PRESENTATION_LAUNCHER;
+use launcher::find_on_path;
 pub(crate) use launcher::{
     Emulator, installed_known, no_terminal_message, omarchy_presentation_command,
     preferred_command, spawn_reaped,
 };
+
+use std::{ffi::OsStr, path::PathBuf, process::Child};
 
 use rune::{El, Tx};
 use strata_core::{
@@ -29,6 +33,7 @@ use crate::{
     menus, shell,
     slots::{Frame, Later, Part, Place, Setup},
 };
+use ssh::{RemoteShell, SSH};
 
 pub(crate) struct Terminal {
     later: Later<App>,
@@ -71,7 +76,8 @@ fn reaches_window_actions(app: &App) -> bool {
 }
 
 pub(crate) fn can_open(location: &Location) -> bool {
-    location.native_path().is_some() && !paths::is_trash(location)
+    (location.native_path().is_some() && !paths::is_trash(location))
+        || RemoteShell::of(location).is_some()
 }
 
 /// The terminal preference's command line, read on the interface thread so a
@@ -183,39 +189,76 @@ fn focus_terminal_location(app: &App) -> Option<Location> {
     })
 }
 
-pub(crate) fn launch_at(app: &mut App, location: &Location) {
-    if paths::is_trash(location) {
-        failed(app, tr("Terminal cannot be opened in Trash"));
-        return;
+enum Target {
+    Directory(PathBuf),
+    Remote(RemoteShell),
+}
+
+impl Target {
+    fn of(location: &Location) -> Result<Self, String> {
+        if paths::is_trash(location) {
+            return Err(tr("Terminal cannot be opened in Trash"));
+        }
+        if let Some(path) = location.native_path() {
+            return Ok(Self::Directory(path.to_path_buf()));
+        }
+        RemoteShell::of(location)
+            .map(Self::Remote)
+            .ok_or_else(|| tr("This location is not a local folder"))
     }
-    let Some(path) = location.native_path() else {
-        failed(app, tr("This location is not a local folder"));
-        return;
+
+    /// The remote shell's `ssh` is found before the terminal, so a missing
+    /// client is reported instead of a terminal that closes at once.
+    fn spawn(self, preferred: Option<&OsStr>) -> Result<Child, String> {
+        let ssh_argv = match &self {
+            Self::Directory(_) => Vec::new(),
+            Self::Remote(shell) => shell.argv(
+                &find_on_path(std::env::var_os("PATH").as_deref(), SSH)
+                    .ok_or_else(ssh_missing_message)?,
+            ),
+        };
+        let Some(mut terminal) = Emulator::resolve(preferred) else {
+            tracing::warn!("no terminal emulator found on PATH");
+            return Err(no_terminal_message());
+        };
+        let mut command = match self {
+            Self::Directory(path) => {
+                terminal = terminal.for_directories();
+                terminal.directory_command(&path)
+            }
+            Self::Remote(_) => terminal.exec_command(&ssh_argv),
+        };
+        command.spawn().map_err(|error| {
+            let program = terminal.program().to_string_lossy();
+            tracing::warn!(%error, %program, "unable to launch terminal");
+            terminal.launch_failure(&error)
+        })
+    }
+}
+
+fn ssh_missing_message() -> String {
+    rust_i18n::t!(
+        "SSH client “%{program}” was not found on your PATH",
+        program = SSH
+    )
+    .into_owned()
+}
+
+pub(crate) fn launch_at(app: &mut App, location: &Location) {
+    let target = match Target::of(location) {
+        Ok(target) => target,
+        Err(detail) => {
+            failed(app, detail);
+            return;
+        }
     };
-    let path = path.to_path_buf();
     tracing::debug!(
         location = %location.diagnostic_path(),
         "opening terminal"
     );
     let later = app.terminal.later.clone();
     let preferred = preference_snapshot(app);
-    spawn_reaped(
-        later,
-        move || {
-            let Some(terminal) =
-                Emulator::resolve(preferred.as_deref()).map(Emulator::for_directories)
-            else {
-                tracing::warn!("no terminal emulator found on PATH");
-                return Err(no_terminal_message());
-            };
-            terminal.directory_command(&path).spawn().map_err(|error| {
-                let program = terminal.program().to_string_lossy();
-                tracing::warn!(%error, %program, "unable to launch terminal");
-                terminal.launch_failure(&error)
-            })
-        },
-        failed,
-    );
+    spawn_reaped(later, move || target.spawn(preferred.as_deref()), failed);
 }
 
 fn failed(app: &mut App, detail: String) {
