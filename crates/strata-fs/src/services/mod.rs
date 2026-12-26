@@ -21,6 +21,7 @@ mod path_match;
 mod remote_download;
 mod search;
 mod transfer_action;
+mod transport_security;
 
 pub use strata_core::file_activity;
 pub use strata_preview::services::*;
@@ -87,9 +88,10 @@ pub use search::{
 pub use search::{
     RefusedFolders, SearchCoverage, SearchEvent, SearchExclusions, SearchHandle, SearchItem,
     SearchLimits, filter_name_matches, filter_query_allows_typos, fold_for_search, index_filter,
-    index_folder_paths, index_paths, index_trees_with_exclusions,
+    index_folder_paths, index_paths, index_trees_with_exclusions, is_uri_path,
 };
 pub use transfer_action::{
     CrossVolumeDropStrategy, DropActionInput, DropCommit, DropOverride, TransferKind,
     VolumeIdentity, VolumeRelation, drop_commit, transferable_drop_sources, volume_relation,
 };
+pub use transport_security::{PlaintextEndpoint, plaintext_endpoint_to_confirm};

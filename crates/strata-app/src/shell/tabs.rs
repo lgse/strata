@@ -54,6 +54,8 @@ pub(crate) struct Here {
     restored_remote: Option<u64>,
     /// The browser's active location last seen by [`session::observe_locations`].
     observed: Option<Location>,
+    /// The folder this tab last took a view for ([`super::view_modes::follow`]).
+    pub(super) followed_view: Option<super::view_modes::Followed>,
     /// Per-tab published location hold state across Columns folder presses and remote validation.
     pub(super) tab_location: TabLocation,
     /// Shared with this tab's [`Browser::set_freshness_hold`] callback.
@@ -72,6 +74,7 @@ impl Here {
             awaited: None,
             restored_remote: None,
             observed: None,
+            followed_view: None,
             tab_location: TabLocation::default(),
             freshness_hold: Rc::new(Cell::new(false)),
         }
@@ -836,10 +839,8 @@ fn leave(app: &mut App, tx: &mut Tx) {
 /// Returns `false` if a held update switched or closed `key` re-entrantly.
 fn catch_up(app: &mut App, key: TabKey, held: Held, tx: &mut Tx) -> bool {
     let saved = preferences(app);
-    let (sort, mode) = (
-        strata_desktop::settings::sort_preferences(saved),
-        saved.browser_mode.clone(),
-    );
+    let sort = strata_desktop::settings::sort_preferences(saved);
+    let mode = super::view_modes::shared(app);
     let outran = held.outran;
     for (_, update) in held.updates {
         update(app, tx);
@@ -852,11 +853,8 @@ fn catch_up(app: &mut App, key: TabKey, held: Held, tx: &mut Tx) -> bool {
         (part.caught_up)(app);
     }
     app.browser.apply_default_preferences(sort);
-    let shows_mode = super::shown_view(app).is_some_and(|view| (view.shows)(&mode));
-    if !shows_mode {
-        crate::rename::cancel(app, tx);
-        super::show_view(app, &mode, tx);
-    } else if outran || super::grouping_changed(app) {
+    let switched = mode.is_some_and(|mode| super::view_modes::show(app, &mode, tx));
+    if !switched && (outran || super::grouping_changed(app)) {
         super::regroup(app, tx);
     }
     true

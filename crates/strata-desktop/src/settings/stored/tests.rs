@@ -2,7 +2,29 @@
 
 use std::path::{Path, PathBuf};
 
-use super::{Preferences, SEND_TO_RECENT_DESTINATIONS_LIMIT, is_valid_send_to_relative_path};
+use super::{Preferences, is_valid_send_to_relative_path};
+use crate::settings::parse_preferences;
+
+#[test]
+fn window_size_round_trips_and_drops_non_positive_extents() {
+    let saved = Preferences {
+        window_size: Some((900, 620)),
+        ..Preferences::default()
+    };
+    let text = toml::to_string(&saved).expect("serializes");
+    assert!(text.contains("window_size"), "{text}");
+    assert_eq!(
+        parse_preferences(&text).expect("parses").window_size,
+        Some((900, 620))
+    );
+
+    let mut prefs = Preferences {
+        window_size: Some((0, 620)),
+        ..Preferences::default()
+    };
+    prefs.normalize_loaded();
+    assert_eq!(prefs.window_size, None);
+}
 
 #[test]
 fn send_to_path_validation_and_recent_destinations() {
@@ -28,7 +50,6 @@ fn send_to_path_validation_and_recent_destinations() {
         None
     ));
 
-    assert_eq!(SEND_TO_RECENT_DESTINATIONS_LIMIT, 3);
     assert_eq!(
         prefs.send_to_recent_destinations("volume:kingston"),
         [PathBuf::from("D"), PathBuf::from("B"), PathBuf::from("C")]

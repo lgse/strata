@@ -563,6 +563,43 @@ fn stand_in_poster_and_album_art_crossfade_lifecycle() {
 }
 
 #[test]
+fn waveform_rises_promptly_and_clears_without_motion() {
+    let mut levels = super::timeline::levels::Levels::default();
+    levels.set(2, 0, &[1.0, 0.5]);
+    for _ in 0..10 {
+        levels.step(1.0 / 60.0, true);
+    }
+    assert!(levels.bars(2)[0] > 0.95);
+    assert!(levels.moving());
+    levels.clear();
+    levels.step(0.0, false);
+    assert!(!levels.moving());
+    assert!(levels.bars(2).iter().all(|&b| b == 0.0));
+}
+
+#[test]
+fn spectrum_reveals_a_quieter_beat_after_a_loud_one() {
+    for fps in [60, 120] {
+        let mut levels = super::audio::spectrum::Ballistics::default();
+        levels.resize(1);
+        let dt = 1.0 / fps as f32;
+        levels.update(Some(&[1.0]), dt);
+        // Sixteenth notes at 100 BPM are 150 ms apart.
+        for _ in 0..fps * 3 / 20 {
+            levels.update(None, dt);
+        }
+        assert!(levels.bars()[0] < 0.25);
+        levels.update(Some(&[0.25]), dt);
+        assert_eq!(levels.bars(), &[0.25]);
+        assert!(levels.peaks().next().unwrap() > 0.25);
+        for _ in 0..fps * 3 / 5 {
+            levels.update(None, dt);
+        }
+        assert!(levels.is_settled());
+    }
+}
+
+#[test]
 fn a_replaced_audio_state_lays_out_at_the_size_its_elements_kept() {
     // Controls only, then room for the record and spectrum. With controls only nothing
     // moves when the state is replaced, so only the build can size the timeline.
@@ -625,4 +662,33 @@ fn a_replaced_video_state_still_places_its_hover_bubble() {
         "bubble did not follow the pointer: x {bubble_x} in frame width {}",
         frame[2]
     );
+}
+
+#[test]
+fn the_hover_bubble_stays_over_the_pointer_at_any_pane_width() {
+    // Narrow, the pane's width limits the picture; wide, its height does.
+    for (viewport, picture) in [
+        ((480.0, 700.0), [640, 360]),
+        ((1000.0, 480.0), [640, 360]),
+        ((1000.0, 700.0), [360, 640]),
+    ] {
+        let mut p = Rig::new();
+        p.0.set_viewport((480.0, 700.0), 1.0);
+        p.clip(MediaKind::Video, "a.mp4");
+        p.m().set_frame(Some(picture));
+        p.f(10);
+        p.0.set_viewport(viewport, 1.0);
+        p.f(10);
+        for at in [0.3, 0.5, 0.75] {
+            let (x, y) = p.pt("media-timeline", at, 0.5);
+            p.0.pointer_move(x, y);
+            p.f(2);
+            let [left, _, width, _] = p.rect("media-bubble");
+            let center = left + width / 2.0;
+            assert!(
+                (center - x).abs() < 2.0,
+                "{viewport:?} {picture:?} at {at}: bubble at {center}, pointer at {x}"
+            );
+        }
+    }
 }

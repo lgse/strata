@@ -11,12 +11,18 @@ Install [mise](https://mise.jdx.dev), then install the pinned toolchain (Rust
 mise install
 ```
 
-Fontconfig, Poppler GLib, GDK Pixbuf, Pango, Cairo, libxkbcommon, a C toolchain, and `pkg-config`
+Fontconfig, GDK Pixbuf, Cairo, libxkbcommon, a C toolchain, and `pkg-config`
 still come from the system package manager. On Arch Linux:
 
 ```bash
-sudo pacman -S --needed base-devel cairo fontconfig gdk-pixbuf2 glib2 libxkbcommon pango poppler-glib
+sudo pacman -S --needed base-devel cairo fontconfig gdk-pixbuf2 glib2 libxkbcommon
 ```
+
+On NixOS, or anywhere with Nix, `nix develop` gives a shell with the Rust toolchain
+of the flake's nixpkgs, `clippy`, `rustfmt`, `rust-analyzer`, `pkg-config`, the
+libraries Strata links and loads, and the preview helpers, so `cargo run`,
+`cargo fmt --all --check`, and `cargo clippy` work without mise or system
+packages. Format Nix files with `nix fmt`.
 
 Run the application:
 
@@ -153,11 +159,10 @@ See the [architecture principles](docs/architecture.md) before making structural
 Track planned work in GitHub issues rather than committed task checklists.
 
 For user-visible PRs, upload sanitized before/after screenshots or a short video
-through GitHub's description/comment editor and include the generated attachment
-links in the Visual evidence section. Keep review captures and reports out of Git;
-use local scratch or ignored `target/` paths while preparing them. The GitHub CLI
-can embed existing URLs, but `gh pr create`/`gh pr edit` do not upload local media.
-If an owner must complete the upload, explicitly mark the evidence as pending.
+to the Visual evidence section, through GitHub's description editor or with
+`gh pr create`/`gh pr edit --attach <file>`. Keep review captures and reports out
+of Git; use local scratch or ignored `target/` paths while preparing them.
+`./scripts/qa-drive.sh screenshot` captures the app without a display.
 Maintained README media and visual-regression test baselines remain versioned.
 
 ## Asset policy

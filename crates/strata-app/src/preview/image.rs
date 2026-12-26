@@ -59,7 +59,7 @@ impl ImageViewer {
         } else {
             decoded
         };
-        let rgba = uploaded.to_rgba8();
+        let rgba = uploaded.into_rgba8();
         let has_alpha = decoded_has_alpha && rgba.pixels().any(|p| p.0[3] < 255);
         let (tex_w, tex_h) = (rgba.width(), rgba.height());
         let pixels = Pixels::new();
@@ -87,6 +87,11 @@ impl ImageViewer {
             rotatable: false,
             sharpen,
         })
+    }
+
+    #[cfg(test)]
+    pub(super) fn sharpening(&self) -> bool {
+        self.sharpen.as_ref().is_some_and(Sharpen::rendering)
     }
 
     pub(super) fn reset(&mut self) {

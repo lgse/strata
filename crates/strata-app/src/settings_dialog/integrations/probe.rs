@@ -8,16 +8,21 @@ use std::sync::{
 use rune::{Pixels, Tx};
 use strata_core::i18n::tr;
 use strata_desktop::services::{
+    extras::integrations as installed_extras,
     integration_catalog::{self, Entry, Installation, RequirementResult, Status},
     package_manager::PackageManager,
 };
 
 use super::{
-    CatalogRow, IntegrationsState, ManualRow, MutationFocus, MutationOutcomeFocus, PendingFocus,
-    REFRESH_KEY, confirm_key, enabled_key, install_key, installed, reload_providers, remove_key,
-    update_key,
+    CatalogRow, ExtraRow, ManualRow, MutationFocus, MutationOutcomeFocus, PendingFocus,
+    REFRESH_KEY, confirm_key, enabled_key, install_key, library, list, reload_providers,
+    remove_key, restore_key, update_key,
 };
-use crate::{App, settings_dialog::PageId, slots::WeakLater};
+use crate::{
+    App,
+    settings_dialog::{PageId, extras},
+    slots::WeakLater,
+};
 
 struct DecodedIcon {
     width: u32,
@@ -50,6 +55,7 @@ struct ScannedCatalogRow {
     status: Status,
     enabled: bool,
     icon: Option<DecodedIcon>,
+    extra: Option<ExtraRow>,
 }
 
 struct ScannedManualRow {
@@ -88,6 +94,7 @@ pub(super) fn start_scan(app: &mut App) -> u64 {
         };
         later.then(move |app, tx| apply_scan(app, generation, payload, tx));
     });
+    extras::refresh_installed(app);
     generation
 }
 
@@ -97,7 +104,7 @@ fn scan_blocking(
     root: Option<&std::path::Path>,
 ) -> ScanPayload {
     let entries = catalog_loader();
-    let rows: Vec<ScannedCatalogRow> = entries
+    let mut rows: Vec<ScannedCatalogRow> = entries
         .into_iter()
         .map(|entry| {
             let status = root.map_or(Status::NotInstalled, |dir| {
@@ -110,9 +117,11 @@ fn scan_blocking(
                 status,
                 enabled,
                 icon,
+                extra: None,
             }
         })
         .collect();
+    rows.extend(root.map_or_else(Vec::new, |dir| scan_extras(dir, &rows)));
     let manual: Vec<ScannedManualRow> = root
         .map(|dir| {
             let catalog: Vec<Entry> = rows.iter().map(|row| row.entry.clone()).collect();
@@ -133,6 +142,28 @@ fn scan_blocking(
     }
 }
 
+/// The integrations installed from the community list. One that Strata now bundles is updated
+/// from the bundled copy instead.
+fn scan_extras(root: &std::path::Path, bundled: &[ScannedCatalogRow]) -> Vec<ScannedCatalogRow> {
+    installed_extras::installed(root)
+        .into_iter()
+        .filter(|found| !bundled.iter().any(|row| row.entry.id == found.entry.id))
+        .map(|found| ScannedCatalogRow {
+            status: Status::Installed {
+                update: false,
+                modified: found.modified,
+            },
+            enabled: integration_catalog::enabled(root, &found.entry.id),
+            icon: found.entry.icon_bytes().and_then(DecodedIcon::decode),
+            entry: found.entry,
+            extra: Some(ExtraRow {
+                fingerprint: found.fingerprint,
+                has_previous: found.has_previous,
+            }),
+        })
+        .collect()
+}
+
 fn apply_scan(app: &mut App, generation: u64, payload: ScanPayload, tx: &mut Tx) -> bool {
     if !app.settings_dialog.is_open() {
         return false;
@@ -150,6 +181,7 @@ fn apply_scan(app: &mut App, generation: u64, payload: ScanPayload, tx: &mut Tx)
             status: row.status,
             enabled: row.enabled,
             logo: row.icon.map(DecodedIcon::into_pixels),
+            extra: row.extra,
         })
         .collect();
     state.manual = payload
@@ -161,12 +193,13 @@ fn apply_scan(app: &mut App, generation: u64, payload: ScanPayload, tx: &mut Tx)
         })
         .collect();
     state.loaded = true;
-    if state
-        .category
-        .is_some_and(|selected| state.rows.iter().all(|row| row.entry.category != selected))
-    {
-        state.category = None;
-    }
+    let installed = state
+        .rows
+        .iter()
+        .filter(|row| row.status != Status::NotInstalled)
+        .map(|row| row.entry.id.as_str());
+    let by_hand = state.manual.iter().map(|row| row.installation.id.as_str());
+    state.library.lead_with(installed.chain(by_hand));
     let unchecked: Vec<Entry> = state
         .rows
         .iter()
@@ -292,6 +325,7 @@ fn finish_mutation(app: &mut App, result: MutationResult, tx: &mut Tx) -> bool {
                 pending.await_scan = Some(scan_gen);
             }
         } else {
+            extras::refresh_installed(app);
             clear_pending_for_token(app, token);
         }
         return owned || show_in_page || reloaded;
@@ -329,12 +363,16 @@ fn should_restore_focus(app: &App, id: &str, tx: &Tx) -> bool {
     let Some(focused) = tx.focused() else {
         return true;
     };
-    focused == PageId::Integrations.nav_key()
-        || focused == enabled_key(id)
-        || focused == install_key(id)
-        || focused == update_key(id)
-        || focused == remove_key(id)
-        || focused == confirm_key(id)
+    let own = [
+        list::trigger_key(id),
+        enabled_key(id),
+        install_key(id),
+        update_key(id),
+        restore_key(id),
+        remove_key(id),
+        confirm_key(id),
+    ];
+    focused == PageId::Integrations.nav_key() || own.iter().any(|key| key == focused)
 }
 
 fn restore_focus_after_error(app: &mut App, token: u64, tx: &mut Tx) {
@@ -367,58 +405,16 @@ fn restore_focus_after_scan(app: &mut App, generation: u64, tx: &mut Tx) {
     if !should_restore_focus(app, pending.target.id(), tx) {
         return;
     }
-    let key = resolve_post_scan_focus(&app.settings_dialog.integrations, &pending.target);
+    let key = resolve_post_scan_focus(app, &pending.target);
     tx.focus_when_shown(key, pending.ring);
 }
 
-fn resolve_post_scan_focus(state: &IntegrationsState, target: &MutationOutcomeFocus) -> String {
-    match target {
-        MutationOutcomeFocus::RowEnabled { id, .. } => {
-            if is_installed_unlocked(state, id) {
-                enabled_key(id)
-            } else {
-                visible_install_key(state, id).unwrap_or_else(|| REFRESH_KEY.to_owned())
-            }
-        }
-        MutationOutcomeFocus::AfterRemove { id, index } => {
-            nearest_unlocked_installed(state, index.unwrap_or(0))
-                .or_else(|| visible_install_key(state, id))
-                .unwrap_or_else(|| REFRESH_KEY.to_owned())
-        }
-    }
-}
-
-fn is_installed_unlocked(state: &IntegrationsState, id: &str) -> bool {
-    if state.busy.contains_key(id) || state.confirmations.contains_key(id) {
-        return false;
-    }
-    state
-        .rows
-        .iter()
-        .any(|row| row.entry.id == id && row.status != Status::NotInstalled)
-        || state.manual.iter().any(|row| row.installation.id == id)
-}
-
-fn nearest_unlocked_installed(state: &IntegrationsState, preferred: usize) -> Option<String> {
-    let ordered = installed::ordered_ids(state);
-    let unlocked =
-        |id: &String| !state.busy.contains_key(id) && !state.confirmations.contains_key(id);
-    let start = preferred.min(ordered.len());
-    ordered[start..]
-        .iter()
-        .find(|id| unlocked(id))
-        .or_else(|| ordered[..start].iter().rev().find(|id| unlocked(id)))
-        .map(|id| enabled_key(id))
-}
-
-fn visible_install_key(state: &IntegrationsState, id: &str) -> Option<String> {
-    if state.busy.contains_key(id) {
-        return None;
-    }
-    let visible = state.rows.iter().any(|row| {
-        row.entry.id == id
-            && row.status == Status::NotInstalled
-            && state.category.is_none_or(|cat| row.entry.category == cat)
-    });
-    visible.then(|| install_key(id))
+/// The row the change was to, or after a removal that took the row away, the one that stands
+/// in its place.
+fn resolve_post_scan_focus(app: &App, target: &MutationOutcomeFocus) -> String {
+    let (id, index) = match target {
+        MutationOutcomeFocus::RowEnabled { id, .. } => (id, None),
+        MutationOutcomeFocus::AfterRemove { id, index } => (id, Some(index.unwrap_or(0))),
+    };
+    library::focus_after_change(app, id, index).unwrap_or_else(|| REFRESH_KEY.to_owned())
 }

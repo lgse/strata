@@ -280,3 +280,112 @@ fn mount_classification_inodes_handles_smb_timeouts_and_name_profiles() {
     check(86, None, 10, posix(Some(64), true), None, None);
     check(86, None, 10_000, posix(Some(4095), true), None, None);
 }
+
+#[test]
+fn local_block_mounts_filters_virtual_remote_loops_and_deduplicates_subvolumes() {
+    let table = MountTable::parse(
+        "\
+10 1 0:28 /@ / rw - btrfs /dev/mapper/root rw,subvol=/@
+11 10 0:29 /@home /home rw - btrfs /dev/mapper/root rw,subvol=/@home
+12 10 0:30 /@pkg /var/cache/pacman/pkg rw - btrfs /dev/mapper/root rw,subvol=/@pkg
+13 10 259:1 / /boot rw - vfat /dev/nvme0n1p1 rw
+14 10 259:1 /sub /mnt/boot-bind rw - vfat /dev/nvme0n1p1 rw
+15 10 254:2 / /mnt/data rw - ext4 /dev/mapper/vg-data rw
+16 10 8:17 / /media/usb rw - fuseblk /dev/sdb1 rw
+17 10 0:40 / /tmp rw - tmpfs tmpfs rw
+18 10 0:41 / /proc rw - proc proc rw
+19 10 0:42 / /mnt/nfs rw - nfs4 nas:/export rw
+20 10 0:43 / /mnt/smb rw - cifs //nas/share rw
+21 10 0:44 / /mnt/ssh rw - fuse.sshfs host:/path rw
+22 10 0:45 / /run/user/1000/gvfs rw - fuse.gvfsd-fuse gvfsd-fuse rw
+23 10 7:0 / /snap/core/1 ro - squashfs /dev/loop0 ro
+24 10 253:0 / /mnt/zram rw - ext4 /dev/zram0 rw
+25 10 259:5 / /var/lib/docker/overlay2 rw - ext4 /dev/nvme0n1p5 rw
+26 10 259:6 / /mnt/overmounted rw - ext4 /dev/nvme0n1p6 rw
+27 10 0:46 / /mnt/overmounted rw - tmpfs tmpfs rw
+28 10 0:47 / /mnt/auto rw - autofs systemd-1 rw
+29 10 0:48 / /mnt/pool rw - fuse.mergerfs /a:/b rw
+",
+    );
+    let found: Vec<(String, String)> = table
+        .local_block_mounts()
+        .into_iter()
+        .map(|m| {
+            (
+                m.mount_point.to_string_lossy().into_owned(),
+                m.source.to_string_lossy().into_owned(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        found,
+        vec![
+            ("/".into(), "/dev/mapper/root".into()),
+            ("/boot".into(), "/dev/nvme0n1p1".into()),
+            ("/mnt/data".into(), "/dev/mapper/vg-data".into()),
+            ("/media/usb".into(), "/dev/sdb1".into()),
+        ]
+    );
+    for (path, safe) in [
+        ("/", true),
+        ("/boot", true),
+        ("/mnt/data", true),
+        ("/media/usb", true),
+        ("/tmp", false),
+        ("/proc", false),
+        ("/mnt/nfs", false),
+        ("/mnt/smb", false),
+        ("/mnt/ssh", false),
+        ("/mnt/auto", false),
+        ("/mnt/pool", false),
+        ("/run/user/1000/gvfs", false),
+    ] {
+        assert_eq!(
+            table.is_safe_local_usage_mount(Path::new(path)),
+            safe,
+            "{path}"
+        );
+    }
+    assert_eq!(
+        table.block_device_at(Path::new("/mnt/data")),
+        Some(((254, 2), Path::new("/dev/mapper/vg-data")))
+    );
+}
+
+#[test]
+fn deviceless_mounts_are_shares_and_fuse_at_their_own_mount_point() {
+    let table = MountTable::parse(
+        "\
+10 1 8:1 / / rw - ext4 /dev/sda1 rw
+11 10 0:40 / /home/a/Drive rw - fuse.rclone remote: rw
+12 10 0:41 / /home/a/Vault rw - fuse.gocryptfs /home/a/.vault rw
+13 10 0:42 / /home/a/Unnamed rw - fuse /dev/fuse rw
+14 10 0:43 / /mnt/nfs rw - nfs4 nas:/export rw
+15 10 0:44 / /mnt/smb rw - cifs //nas/share rw
+16 10 8:17 / /media/usb rw - fuseblk /dev/sdb1 rw
+17 10 0:45 / /media/mac rw - fuse.apfs /dev/sdc2 ro
+18 10 0:46 / /tmp rw - tmpfs tmpfs rw
+19 10 0:47 / /mnt/covered rw - fuse.rclone remote: rw
+20 19 8:33 / /mnt/covered rw - ext4 /dev/sdd1 rw
+",
+    );
+    for (path, deviceless) in [
+        ("/home/a/Drive", true),
+        ("/home/a/Vault", true),
+        ("/home/a/Unnamed", true),
+        ("/mnt/nfs", true),
+        ("/mnt/smb", true),
+        ("/home/a/Drive/Team", false),
+        ("/", false),
+        ("/media/usb", false),
+        ("/media/mac", false),
+        ("/tmp", false),
+        ("/mnt/covered", false),
+    ] {
+        assert_eq!(
+            table.is_deviceless_mount(Path::new(path)),
+            deviceless,
+            "{path}"
+        );
+    }
+}

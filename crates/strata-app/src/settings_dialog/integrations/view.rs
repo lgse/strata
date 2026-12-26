@@ -5,34 +5,34 @@ use std::rc::Rc;
 
 use rune::{Color, Cursor, El, Icon, Pixels, SurfaceFit, Tx, col, el, icon, row, text};
 use strata_components::dialog::keep_words_whole;
-use strata_core::i18n::{integer, tr};
+use strata_core::i18n::tr;
 use strata_desktop::services::integration_catalog::Category;
 use strata_kit::{icons::IconName, look::Look};
 
-use super::{REFRESH_KEY, catalog, installed, open_folder, refresh};
+use super::{REFRESH_KEY, library, list, open_folder, refresh, toolbar};
 use crate::{
     App, buttons,
-    settings_dialog::controls::{
-        PageCtx, PickHandler, action_states, group_card, panel_border, row_pad,
+    settings_dialog::{
+        controls::{PageCtx, PickHandler, action_states, group_card, panel_border, row_pad},
+        library::LOGO_TILE,
     },
 };
 
-const HEADER_DESCRIPTION: &str = "Optional integrations bundled with Strata connect the context menu to other apps and services, such as sending files to a phone. They run with your permissions, like any program you install.";
+const HEADER_DESCRIPTION: &str = "Integrations connect the context menu to other apps and services, such as sending files to a phone. They run with your permissions, like any program you install.";
 
 pub(in crate::settings_dialog) fn build(ctx: PageCtx<'_>) -> Vec<El> {
     let app = ctx.app;
     if !ctx.search.shows_row(app, "integrations") {
         return Vec::new();
     }
-    let state = &app.settings_dialog.integrations;
-    let mut items = Vec::new();
-    if let Some(header) = header_card(ctx) {
-        items.push(header);
+    // A search of all of Settings lists what is installed, without the page's own filters.
+    let searching = app.settings_dialog.search.searching();
+    let shown = library::shown(app, searching);
+    let mut items: Vec<El> = header_card(ctx).into_iter().collect();
+    if !searching {
+        items.push(toolbar::build(ctx, &shown));
     }
-    if let Some(section) = installed::section(app, state) {
-        items.push(section);
-    }
-    items.extend(catalog::section(app, state, ctx.layout));
+    items.extend(list::build_list(ctx, &shown));
     items
 }
 
@@ -100,34 +100,6 @@ fn header_card(ctx: PageCtx<'_>) -> Option<El> {
     group_card(look, vec![wrapped])
 }
 
-pub(super) fn counted_heading(look: &Look, heading: &str, count: usize) -> El {
-    let kit = &look.kit;
-    let c = &kit.c;
-    row()
-        .w_full()
-        .pt(24.0)
-        .pb(10.0)
-        .px(4.0)
-        .gap(8.0)
-        .items_center()
-        .child(
-            text(tr(heading))
-                .font(fonts::heading(look))
-                .color(c.text_muted),
-        )
-        .child(
-            el().px(7.0)
-                .py(1.0)
-                .radius(look.round(8.0))
-                .fill(kit.alpha(c.std_border, c.std_border.a * 0.35))
-                .child(
-                    text(integer(count as u64))
-                        .font(fonts::badge(look))
-                        .color(c.text_muted),
-                ),
-        )
-}
-
 pub(super) fn logo_tile(look: &Look, pixels: Option<&Pixels>, category: Category) -> El {
     let kit = &look.kit;
     let c = &kit.c;
@@ -140,7 +112,7 @@ pub(super) fn logo_tile(look: &Look, pixels: Option<&Pixels>, category: Category
             .color(c.icon_accent)
             .a11y_hidden(),
     };
-    el().size(36.0, 36.0)
+    el().size(LOGO_TILE, LOGO_TILE)
         .center()
         .radius(look.round(8.0))
         .fill(kit.alpha(c.bg_base, 0.55))
@@ -152,16 +124,16 @@ pub(super) fn category_icon(look: &Look, category: Category) -> &'static Icon {
     look.icon(crate::file_providers::category_icon(Some(category)))
 }
 
-pub(super) struct IconLabelButton {
-    pub(super) key: String,
-    pub(super) icon: IconName,
-    pub(super) label: String,
-    pub(super) accessible: String,
-    pub(super) disabled: bool,
-    pub(super) on_press: PickHandler,
+pub(in crate::settings_dialog) struct IconLabelButton {
+    pub(in crate::settings_dialog) key: String,
+    pub(in crate::settings_dialog) icon: IconName,
+    pub(in crate::settings_dialog) label: String,
+    pub(in crate::settings_dialog) accessible: String,
+    pub(in crate::settings_dialog) disabled: bool,
+    pub(in crate::settings_dialog) on_press: PickHandler,
 }
 
-pub(super) fn icon_label_button(look: &Look, spec: IconLabelButton) -> El {
+pub(in crate::settings_dialog) fn icon_label_button(look: &Look, spec: IconLabelButton) -> El {
     let kit = &look.kit;
     let c = &kit.c;
     let (fill, border, ink) = if spec.disabled {
@@ -207,7 +179,7 @@ pub(super) fn icon_label_button(look: &Look, spec: IconLabelButton) -> El {
     buttons::on_return(spec.key, btn)
 }
 
-pub(super) fn note_text(look: &Look, message: String, error: bool) -> El {
+pub(in crate::settings_dialog) fn note_text(look: &Look, message: String, error: bool) -> El {
     let color = if error {
         look.kit.c.danger.fg
     } else {

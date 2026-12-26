@@ -137,7 +137,7 @@ fn primary_button_spec(active: &ActiveDialog, managed: Option<&ManagedInstall>) 
             (UpdateMethod::InPlace, UpdateOffer::Chosen) => "Install release",
             (UpdateMethod::Aur, _) => aur_update_action_label(managed),
             (UpdateMethod::Omarchy, _) => "Open Omarchy Update",
-            (UpdateMethod::Pacman, _) => "Close",
+            (UpdateMethod::Pacman | UpdateMethod::Notify, _) => "Close",
         })
     };
     match &active.phase {
@@ -296,7 +296,7 @@ fn initial_status_message(
             UpdateOffer::Available => "Review the release notes before downloading the update.",
             UpdateOffer::Chosen => "Review the release notes before installing this release.",
         }),
-        UpdateMethod::Aur => managed
+        UpdateMethod::Aur | UpdateMethod::Notify => managed
             .map(managed_dialog_status)
             .unwrap_or_else(|| tr("This installation is managed by its package manager.")),
         UpdateMethod::Omarchy => {

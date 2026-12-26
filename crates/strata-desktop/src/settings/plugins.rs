@@ -22,7 +22,7 @@ use crate::storage::{
 
 mod embedded;
 
-pub use embedded::restore_missing_bundled_plugins;
+pub use embedded::{bundled_plugin_ids, restore_missing_bundled_plugins};
 
 const PLUGINS_DIR_NAME: &str = "plugins";
 const PLUGINS_CONFIG_FILE: &str = "plugins.toml";
@@ -195,13 +195,6 @@ impl PluginsConfig {
             if entry.is_empty() {
                 self.plugins.remove(id);
             }
-        }
-    }
-
-    pub fn clear_all_column_overrides(&mut self) {
-        let ids: Vec<String> = self.plugins.keys().cloned().collect();
-        for id in ids {
-            self.clear_column_overrides(&id);
         }
     }
 

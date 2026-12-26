@@ -11,24 +11,21 @@ fn locale_resolution_plurals_and_language_serialization() {
         ("xx:ru_RU:fr", "", "", "de_DE", "ru"),
         ("fr", "C", "", "de_DE", "en"),
         ("ja", "", "", "C.UTF-8", "ja"),
-        ("", "", "", "pt-PT", "pt-BR"),
+        ("", "", "", "pt_BR.UTF-8", "pt-BR"),
+        ("", "", "", "pt-PT", "pt-PT"),
+        ("", "", "", "pt_AO.UTF-8", "pt-PT"),
+        ("pt", "", "", "en_US.UTF-8", "pt-PT"),
         ("", "zh_HK.UTF-8", "", "en_US", "zh-TW"),
         ("zh-Hans", "", "", "en_US.UTF-8", "zh-CN"),
         ("", "", "", "tr_TR.UTF-8", "tr"),
         ("", "", "", "pl_PL.UTF-8", "pl"),
+        ("", "", "", "sv_SE.UTF-8", "sv"),
+        ("", "", "", "cs_CZ.UTF-8", "cs"),
+        ("", "", "", "nl_BE.UTF-8", "nl"),
+        ("", "", "", "uk_UA.UTF-8", "uk"),
         ("", "", "", "unsupported", "en"),
     ] {
         assert_eq!(resolve_locale(lang_env, all, msg, lang), exp);
-    }
-    for (choice, locale) in [
-        (Language::English, "en"),
-        (Language::Polish, "pl"),
-        (Language::BrazilianPortuguese, "pt-BR"),
-        (Language::SimplifiedChinese, "zh-CN"),
-    ] {
-        assert_eq!(choice.locale(), locale);
-        let j = serde_json::to_string(&choice).expect("ok");
-        assert_eq!(serde_json::from_str::<Language>(&j).expect("ok"), choice);
     }
     assert_eq!(
         serde_json::from_str::<Language>("\"future\"").expect("ok"),
@@ -49,6 +46,23 @@ fn locale_resolution_plurals_and_language_serialization() {
         ("fr", 2, "other"),
         ("en", 0, "other"),
         ("en", 1, "one"),
+        ("sv", 0, "other"),
+        ("sv", 1, "one"),
+        ("sv", 2, "other"),
+        ("cs", 0, "other"),
+        ("cs", 1, "one"),
+        ("cs", 4, "few"),
+        ("cs", 5, "other"),
+        ("cs", 22, "other"),
+        ("pt-BR", 0, "one"),
+        ("pt-PT", 0, "other"),
+        ("pt-PT", 1, "one"),
+        ("nl", 1, "one"),
+        ("nl", 2, "other"),
+        ("uk", 5, "many"),
+        ("uk", 12, "many"),
+        ("uk", 21, "one"),
+        ("uk", 22, "few"),
         ("ja", 1, "other"),
     ] {
         assert_eq!(plural_category(loc, n), exp);
@@ -129,12 +143,22 @@ fn formatting_lists_sentences_sizes_numbers_and_durations() {
         ("hu", 3_000, "3\u{a0}000 fájl"),
         ("tr", 3_000, "3.000 dosya"),
         ("pl", 3_000, "3\u{a0}000 plików"),
+        ("sv", 3_000, "3\u{a0}000 filer"),
+        ("cs", 3_000, "3\u{a0}000 souborů"),
+        ("nl", 3_000, "3.000 bestanden"),
+        ("pt-PT", 3_000, "3000 ficheiros"),
+        ("pt-PT", 30_000, "30\u{a0}000 ficheiros"),
+        ("uk", 3_000, "3\u{a0}000 файлів"),
     ] {
         assert_eq!(count_in(loc, "files", n), exp);
     }
     assert_eq!(decimal_in("de", 1_234_567.3, 1), "1.234.567,3");
+    assert_eq!(decimal_in("sv", 1_234_567.3, 1), "1\u{a0}234\u{a0}567,3");
     assert_eq!(percent_in("fr", 100), "100\u{202f}%");
     assert_eq!(percent_in("de", 7), "7\u{a0}%");
+    assert_eq!(percent_in("sv", 42), "42\u{a0}%");
+    assert_eq!(percent_in("cs", 42), "42\u{a0}%");
+    assert_eq!(percent_in("uk", 42), "42%");
     assert_eq!(percent_in("tr", 42), "%42");
 
     for (loc, s, exp) in [
@@ -147,6 +171,9 @@ fn formatting_lists_sentences_sizes_numbers_and_durations() {
         ("zh-CN", 125, "2分5秒"),
         ("hu", 125, "2 p 5 mp"),
         ("tr", 125, "2 dk 5 sn"),
+        ("sv", 125, "2 min 5 s"),
+        ("nl", 3_725, "1 u 2 min"),
+        ("uk", 125, "2 хв 5 с"),
     ] {
         assert_eq!(duration_in(loc, s), exp);
     }

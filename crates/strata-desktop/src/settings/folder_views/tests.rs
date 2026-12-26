@@ -18,13 +18,13 @@ fn volume(uuid: &str, rel: &str) -> FolderKey {
 fn sorted(key: SortKey, dir: SortDirection) -> FolderView {
     FolderView {
         sort: Some((key, dir, crate::model::NameComparison::default())),
-        icons_size: None,
+        ..FolderView::default()
     }
 }
 fn sized(px: i32) -> FolderView {
     FolderView {
-        sort: None,
         icons_size: Some(px),
+        ..FolderView::default()
     }
 }
 fn set(views: &mut FolderViews, key: &FolderKey, view: FolderView) {
@@ -63,7 +63,9 @@ fn parse_round_trip_repair_prune_lru_and_merge() {
                     case_sensitive: true,
                 },
             )),
+            view_mode: Some("icons"),
             icons_size: Some(208),
+            list_size: Some(40),
         },
     );
     set(&mut views, &root, sized(64));
@@ -83,15 +85,17 @@ fn parse_round_trip_repair_prune_lru_and_merge() {
          [[folder]]\npath = \"/escapes/../p\"\nicons_size = 64\n\
          [[folder]]\nvolume = \"1234-ABCD\"\npath = \"/abs\"\nicons_size = 64\n\
          [[folder]]\npath = \"/bad-sort\"\nsort = \"recency\"\ndirection = \"descending\"\nicons_size = 128\n\
+         [[folder]]\npath = \"/bad-view\"\nview_mode = \"tree\"\nicons_size = 128\n\
          [[folder]]\npath = \"/clamped\"\nicons_size = 9000\n\
          [[folder]]\npath = \"/kept\"\nsort = \"name\"\ndirection = \"ascending\"\nused = 1\n",
     )
     .expect("ok");
     assert!(
         repaired
-            && rv.len() == 3
+            && rv.len() == 4
             && rv.view(&local("/kept")) == sorted(SortKey::Size, SortDirection::Descending)
             && rv.view(&local("/bad-sort")) == sized(128)
+            && rv.view(&local("/bad-view")) == sized(128)
             && rv.view(&local("/clamped")).icons_size == Some(MAX_ICONS_THUMBNAIL_SIZE)
     );
     for bad in [
@@ -151,6 +155,7 @@ fn parse_round_trip_repair_prune_lru_and_merge() {
     let mk = |sort, icons_size| FolderView {
         sort: Some(sort),
         icons_size,
+        ..FolderView::default()
     };
     set(&mut views, &local("/a"), mk(def, None));
     set(&mut views, &local("/b"), mk(def, Some(160)));
@@ -233,6 +238,39 @@ fn parse_round_trip_repair_prune_lru_and_merge() {
     set(&mut cleared, &local("/kept"), view);
     let cm = cleared.merged_over(later());
     assert!(cm.view(&local("/later")) == FolderView::default() && cm.view(&local("/kept")) == view);
+}
+
+#[test]
+fn list_sizes_round_trip_repair_and_prune_apart_from_icons_sizes() {
+    let list = |px| FolderView {
+        list_size: Some(px),
+        ..FolderView::default()
+    };
+    let both = FolderView {
+        icons_size: Some(64),
+        ..list(64)
+    };
+    let mut views = FolderViews::default();
+    set(&mut views, &local("/list"), list(64));
+    set(&mut views, &local("/both"), both);
+    let (loaded, repaired) = FolderViews::parse(&views.to_toml().expect("ok")).expect("ok");
+    assert!(!repaired && loaded.same_views(&views));
+
+    for (stored, want) in [
+        ("list_size = 4", list(16)),
+        ("list_size = 900", list(64)),
+        ("list_size = \"big\"\nicons_size = 96", sized(96)),
+        ("list_size = \"big\"", FolderView::default()),
+    ] {
+        let (views, repaired) =
+            FolderViews::parse(&format!("[[folder]]\npath = \"/a\"\n{stored}\n")).expect("ok");
+        assert!(repaired, "{stored}");
+        assert_eq!(views.view(&local("/a")), want, "{stored}");
+    }
+
+    assert!(views.prune_default_list_size(64) && !views.prune_default_list_size(64));
+    assert_eq!(views.len(), 1);
+    assert_eq!(views.view(&local("/both")), sized(64));
 }
 
 #[test]

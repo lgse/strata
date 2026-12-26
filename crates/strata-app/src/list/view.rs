@@ -7,13 +7,17 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use rune::{El, col, text};
 use strata_components::{
     collection::element::{Collection, LABEL, Roles, RowCx, Slot, dim_hidden},
-    list_table::{ListParts, ListTable},
+    list_table::{ListParts, ListTable, ROW_GAP_Y},
     scroll::WheelHandoff,
 };
 use strata_kit::look::Look;
 
-use super::{List, VIEW, columns};
+use super::{List, VIEW, columns, size};
 use crate::{App, details, single, slots::Frame};
+
+fn row_icon_points(app: &App, look: &Look) -> f32 {
+    size::icon_points(look, app.list.size.chosen)
+}
 
 pub(super) fn table(app: &App) -> ListTable<App> {
     ListTable::new(
@@ -31,6 +35,8 @@ pub(super) fn table(app: &App) -> ListTable<App> {
         |app: &mut App| &mut app.list.table,
     )
     .labels(app.list.menu_labels.clone())
+    .row_icon_size(row_icon_points)
+    .row_height(|app: &App, look: &Look| size::row_height(look, app.list.size.chosen))
     .cells_version(columns::cells_version)
     .tooltip(columns::row_tooltip)
     .follow_sideways(crate::peek::follow_sideways)
@@ -43,7 +49,7 @@ pub(super) fn table(app: &App) -> ListTable<App> {
 /// The pane's collection, with the rows the viewport shows recorded for the fills.
 fn base(app: &App) -> Collection<App> {
     crate::peek::rows(single::collection::<List>(app))
-        .icon(app.list.thumbs.icon(&app.look))
+        .icon(app.list.thumbs.icon(&app.look, app.list.size.chosen))
         .on_visible(|app: &mut App, range| {
             // Recorded only: the part asks for the fills and syncs the thumbnails once a poll.
             app.list.fills.see(range.clone());
@@ -62,16 +68,16 @@ pub(crate) fn results(app: &App) -> Collection<App> {
     let feed = app.filter.pane.list_feed().clone();
     crate::peek::rows(single::results::<List>(app))
         .roles(Roles::LIST)
-        .icon(app.list.thumbs.icon(&app.look))
+        .icon(app.list.thumbs.icon(&app.look, app.list.size.chosen))
         .on_visible(|app: &mut App, range| {
             app.list.thumbs.see(range);
             false
         })
-        .row_height(move |_: &App, look: &Look| match paths {
-            true => (look.row.list + look.kit.ty.small.line_height + 2.0).round(),
-            false => look.row.list,
+        .icon_points(row_icon_points)
+        .row_height(move |app: &App, look: &Look| {
+            size::result_height(look, app.list.size.chosen, paths)
         })
-        .row_gap_y(1.0)
+        .row_gap_y(ROW_GAP_Y)
         .on_scroll(move |pos| feed.set(pos))
         .label(Slot::new(results_label_version, results_label))
 }

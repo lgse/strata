@@ -99,10 +99,6 @@ fn resolve_action_icon_matches_catalog_and_falls_back_by_kind() {
         IconName::Copy
     );
     assert_eq!(
-        resolve_action_icon(Some("symlink"), &SidebarActionKind::Refresh),
-        IconName::Symlink
-    );
-    assert_eq!(
         resolve_action_icon(Some("unknown-icon-xyz"), &SidebarActionKind::Refresh),
         IconName::Refresh
     );
@@ -191,98 +187,103 @@ fn plugin_sections_filters_remote_rows_in_chooser_and_tracks_focus_keys() {
     assert!(sections.first_visible_heading_key(true).is_none());
 }
 
+#[derive(Clone, Copy)]
+pub(in crate::sidebar) struct Shown {
+    pub(in crate::sidebar) claim: bool,
+    pub(in crate::sidebar) collapsed: bool,
+    pub(in crate::sidebar) disabled: bool,
+}
+
+pub(in crate::sidebar) const SHOWN: Shown = Shown {
+    claim: true,
+    collapsed: false,
+    disabled: false,
+};
+
+const NOT_CLAIMING: [Shown; 3] = [
+    Shown {
+        claim: false,
+        ..SHOWN
+    },
+    Shown {
+        collapsed: true,
+        ..SHOWN
+    },
+    Shown {
+        disabled: true,
+        ..SHOWN
+    },
+];
+
+pub(in crate::sidebar) fn one_item_section(
+    shown: Shown,
+    uri: &str,
+    match_uris: &[&str],
+) -> Arc<Vec<ComposedSidebarSection>> {
+    Arc::new(vec![ComposedSidebarSection {
+        key: "you.shares:shares".to_owned(),
+        plugin_id: "you.shares".to_owned(),
+        section_id: "shares".to_owned(),
+        title: "SHARES".to_owned(),
+        priority: 50,
+        default_collapsed: false,
+        collapsed: shown.collapsed,
+        hide_when_empty: true,
+        claim_mounted_shares: shown.claim,
+        has_clipboard_cap: true,
+        items: vec![SidebarItem {
+            id: "share".to_owned(),
+            label: "share".to_owned(),
+            subtitle: None,
+            icon: None,
+            uri: Some(uri.to_owned()),
+            match_uris: match_uris.iter().map(|&uri| uri.to_owned()).collect(),
+            badge: None,
+            disabled: shown.disabled,
+            actions: Vec::new(),
+        }],
+        empty_text: None,
+        error_text: None,
+    }])
+}
+
 #[test]
 fn claiming_section_matches_primary_and_alias_uris_and_respects_flag_and_chooser() {
-    #[derive(Clone, Copy)]
-    struct Shown {
-        claim: bool,
-        collapsed: bool,
-        disabled: bool,
-    }
     let mut sections = PluginSections::default();
     let mut state = SidebarState::default();
-    let shown = Shown {
-        claim: true,
-        collapsed: false,
-        disabled: false,
-    };
-    let make_composed = |shown: Shown| {
-        Arc::new(vec![ComposedSidebarSection {
-            key: "strata.tailscale-sftp:tailscale".to_owned(),
-            plugin_id: "strata.tailscale-sftp".to_owned(),
-            section_id: "tailscale".to_owned(),
-            title: "TAILSCALE".to_owned(),
-            priority: 50,
-            default_collapsed: false,
-            collapsed: shown.collapsed,
-            hide_when_empty: true,
-            claim_mounted_shares: shown.claim,
-            has_clipboard_cap: true,
-            items: vec![SidebarItem {
-                id: "peer1".to_owned(),
-                label: "peer1".to_owned(),
-                subtitle: None,
-                icon: Some("terminal".to_owned()),
-                uri: Some("sftp://peer1.ts.net/".to_owned()),
-                match_uris: vec![
-                    "sftp://100.64.0.10/".to_owned(),
-                    "sftp://[fd7a:115c:a1e0::10]/".to_owned(),
-                ],
-                badge: None,
-                disabled: shown.disabled,
-                actions: Vec::new(),
-            }],
-            empty_text: None,
-            error_text: None,
-        }])
+    let peer = |shown| {
+        one_item_section(
+            shown,
+            "sftp://peer1.ts.net/",
+            &["sftp://100.64.0.10/", "sftp://[fd7a:115c:a1e0::10]/"],
+        )
     };
 
-    let unclaimed = [
-        Shown {
-            claim: false,
-            ..shown
-        },
-        Shown {
-            collapsed: true,
-            ..shown
-        },
-        Shown {
-            disabled: true,
-            ..shown
-        },
-    ];
-    for (case, hidden_row) in unclaimed.into_iter().enumerate() {
-        sections.sync(make_composed(hidden_row), false, &mut state);
+    for (case, hidden_row) in NOT_CLAIMING.into_iter().enumerate() {
+        sections.sync(peer(hidden_row), false, &mut state);
         assert!(
-            !sections.claims_network_share(&Location::uri("sftp://peer1.ts.net/"), false),
+            !sections.claims_mount(&Location::uri("sftp://peer1.ts.net/"), false),
             "case {case}: the mount would show nowhere"
         );
     }
 
-    sections.sync(
-        make_composed(Shown {
-            claim: false,
-            ..shown
-        }),
-        false,
-        &mut state,
-    );
+    sections.sync(peer(NOT_CLAIMING[0]), false, &mut state);
     assert_eq!(
         sections.match_claimed_location(&Location::uri("sftp://alice@peer1.ts.net/"), false),
         None
     );
 
-    sections.sync(make_composed(shown), false, &mut state);
-    assert!(sections.claims_network_share(&Location::uri("sftp://peer1.ts.net/"), false));
-    assert!(sections.claims_network_share(&Location::uri("sftp://alice@peer1.ts.net/"), false));
-    assert!(sections.claims_network_share(&Location::uri("sftp://100.64.0.10/"), false));
-    assert!(sections.claims_network_share(&Location::uri("sftp://[fd7a:115c:a1e0::10]/"), false));
-    assert!(!sections.claims_network_share(&Location::uri("sftp://other.ts.net/"), false));
-    assert!(!sections.claims_network_share(&Location::local("/mnt/usb"), false));
+    sections.sync(peer(SHOWN), false, &mut state);
+    assert!(sections.claims_mount(&Location::uri("sftp://peer1.ts.net/"), false));
+    assert!(sections.claims_mount(&Location::uri("sftp://alice@peer1.ts.net/"), false));
+    assert!(sections.claims_mount(&Location::uri("sftp://100.64.0.10/"), false));
+    assert!(sections.claims_mount(&Location::uri("sftp://[fd7a:115c:a1e0::10]/"), false));
+    assert!(!sections.claims_mount(&Location::uri("sftp://other.ts.net/"), false));
+    assert!(!sections.claims_mount(&Location::local("/mnt/usb"), false));
 
     let expected = Some(ItemId::Custom {
-        section: "strata.tailscale-sftp:tailscale".to_owned(),
-        id: "peer1".to_owned(),
+        section: "you.shares:shares".to_owned(),
+        id: "share".to_owned(),
     });
     assert_eq!(
         sections.match_claimed_location(&Location::uri("sftp://alice@100.64.0.10/"), false),
@@ -293,5 +294,39 @@ fn claiming_section_matches_primary_and_alias_uris_and_respects_flag_and_chooser
         None
     );
 
-    assert!(!sections.claims_network_share(&Location::uri("sftp://peer1.ts.net/"), true));
+    assert!(!sections.claims_mount(&Location::uri("sftp://peer1.ts.net/"), true));
+}
+
+#[test]
+fn claiming_section_takes_a_local_mount_only_at_its_items_exact_folder() {
+    let mut sections = PluginSections::default();
+    let mut state = SidebarState::default();
+    let drive = Location::local("/home/alice/Cloud Drive");
+
+    for uri in [
+        "file:///home/alice/Cloud%20Drive",
+        "file:///home/alice/Cloud%20Drive/",
+    ] {
+        sections.sync(one_item_section(SHOWN, uri, &[]), false, &mut state);
+        for chooser in [false, true] {
+            assert!(sections.claims_mount(&drive, chooser), "{uri} {chooser}");
+        }
+        for other in [
+            "/home/alice",
+            "/home/alice/Cloud Drive/Team",
+            "/home/alice/Cloud",
+        ] {
+            assert!(
+                !sections.claims_mount(&Location::local(other), false),
+                "{uri} must not hide the mount at {other}"
+            );
+        }
+        for (case, hidden_row) in NOT_CLAIMING.into_iter().enumerate() {
+            sections.sync(one_item_section(hidden_row, uri, &[]), false, &mut state);
+            assert!(
+                !sections.claims_mount(&drive, false),
+                "case {case}: the mount would show nowhere"
+            );
+        }
+    }
 }

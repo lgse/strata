@@ -29,7 +29,6 @@ mod tests;
 pub(crate) use facts::{
     DriveFacts, DriveFactsRequest, DriveTarget, FormatFacts, PropertiesRelease,
 };
-pub(crate) use properties::capacity_meter;
 
 enum ActiveDialog {
     Properties(properties::PropertiesState),

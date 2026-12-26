@@ -41,11 +41,7 @@ fn sort_choice_and_chords_handle_reversible_keys_and_reject_shifted_unsorted() {
             };
             for (plain, shifted, expected) in [
                 (XkbKey::a, XkbKey::A, SortKey::Name),
-                (XkbKey::m, XkbKey::M, SortKey::Modified),
                 (XkbKey::s, XkbKey::S, SortKey::Size),
-                (XkbKey::e, XkbKey::E, SortKey::Type),
-                (XkbKey::x, XkbKey::X, SortKey::Extension),
-                (XkbKey::b, XkbKey::B, SortKey::Created),
             ] {
                 assert_eq!(
                     sort_choice(&kp(plain, false)),

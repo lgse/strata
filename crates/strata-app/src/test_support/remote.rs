@@ -20,6 +20,8 @@ use strata_fs::{
     },
 };
 
+type HeldListings = Vec<Box<dyn FnOnce()>>;
+
 /// Test `FileSource` that delegates local paths to [`LocalFileSource`] and simulates
 /// unmounted or mountable remote URIs until marked mounted.
 #[derive(Clone, Default)]
@@ -29,6 +31,7 @@ pub(crate) struct RemoteFileSource {
     validation_errors: Rc<RefCell<HashMap<String, LocationValidationError>>>,
     listings: Rc<RefCell<HashMap<String, Vec<FileEntry>>>>,
     stalled: Rc<Cell<bool>>,
+    held: Rc<RefCell<Option<HeldListings>>>,
 }
 
 impl RemoteFileSource {
@@ -62,6 +65,50 @@ impl RemoteFileSource {
     /// A stalled remote stops answering: reads fail, and not as a dropped mount.
     pub(crate) fn set_stalled(&self, stalled: bool) {
         self.stalled.set(stalled);
+    }
+
+    /// A listing asked for while held is answered on release, with what it found when asked.
+    pub(crate) fn hold_listings(&self, hold: bool) {
+        let released = self.held.replace(hold.then(Vec::new));
+        for answer in released.into_iter().flatten() {
+            answer();
+        }
+    }
+
+    fn listed(&self, request: &DirectoryRequest) -> Vec<DirectoryEvent> {
+        let failed = |message: String, not_mounted| {
+            vec![DirectoryEvent::Failed {
+                request_id: request.id,
+                message,
+                refused: false,
+                denied: false,
+                not_mounted,
+            }]
+        };
+        let key = normalize(request.location.uri_value().unwrap_or_default());
+        if self.stalled.get() {
+            return failed("Timed out".into(), false);
+        }
+        if !self.mounted.borrow().contains(&key) {
+            return failed(strata_core::i18n::tr("The location is not mounted"), true);
+        }
+        let entries = self
+            .listings
+            .borrow()
+            .get(&key)
+            .cloned()
+            .unwrap_or_default();
+        let batch = (!entries.is_empty()).then_some(DirectoryEvent::Batch {
+            request_id: request.id,
+            entries,
+        });
+        let finished = DirectoryEvent::Finished {
+            request_id: request.id,
+            truncated: false,
+            can_trash: Some(false),
+            can_delete: Some(false),
+        };
+        batch.into_iter().chain([finished]).collect()
     }
 }
 
@@ -131,45 +178,16 @@ impl FileSource for RemoteFileSource {
         if request.location.native_path().is_some() {
             return LocalFileSource.enumerate(request, emit);
         }
-        let key = normalize(request.location.uri_value().unwrap_or_default());
-        if self.stalled.get() {
-            emit(DirectoryEvent::Failed {
-                request_id: request.id,
-                message: "Timed out".into(),
-                refused: false,
-                denied: false,
-                not_mounted: false,
-            });
-            return LoadHandle::new(|| {});
+        let events = self.listed(&request);
+        let answer = move || events.into_iter().for_each(|event| emit(event));
+        let mut held = self.held.borrow_mut();
+        match held.as_mut() {
+            Some(held) => held.push(Box::new(answer)),
+            None => {
+                drop(held);
+                answer();
+            }
         }
-        if !self.mounted.borrow().contains(&key) {
-            emit(DirectoryEvent::Failed {
-                request_id: request.id,
-                message: strata_core::i18n::tr("The location is not mounted"),
-                refused: false,
-                denied: false,
-                not_mounted: true,
-            });
-            return LoadHandle::new(|| {});
-        }
-        let entries = self
-            .listings
-            .borrow()
-            .get(&key)
-            .cloned()
-            .unwrap_or_default();
-        if !entries.is_empty() {
-            emit(DirectoryEvent::Batch {
-                request_id: request.id,
-                entries,
-            });
-        }
-        emit(DirectoryEvent::Finished {
-            request_id: request.id,
-            truncated: false,
-            can_trash: Some(false),
-            can_delete: Some(false),
-        });
         LoadHandle::new(|| {})
     }
 

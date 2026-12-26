@@ -361,6 +361,7 @@ pub(super) fn fit<S: 'static>(shared: &Shared<S>, resolved: &Resolved, s: &S, de
         + 2.0 * tokens::heading_pad(look)
         + look.icon_size.sm
         + look.space.xs;
+    let icon = shared.row_size(s).icon;
     let pad = tokens::cell_pad(look);
     let mono = rune_kit::TableStyle::from_kit(kit).mono;
     let drawn = resolved.cols.iter().find(|p| p.def == def).map(|p| p.w);
@@ -373,7 +374,7 @@ pub(super) fn fit<S: 'static>(shared: &Shared<S>, resolved: &Resolved, s: &S, de
         let w = match &column.cell {
             None => {
                 tokens::NAME_PAD
-                    + tokens::icon_size(look)
+                    + icon
                     + tokens::NAME_GAP
                     + measure(entry.shown_name(), kit.ty.ui_compact)
             }

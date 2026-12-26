@@ -29,7 +29,7 @@ use crate::{
     host::offscreen::Offscreen,
     settings_dialog::{
         PageId,
-        tests::{click, press, resize_window},
+        tests::{click, has_state, press},
     },
     test_support::{
         PATIENCE, hosted,
@@ -80,13 +80,6 @@ fn entry_with_description(
 }
 fn entry(id: &str, name: &str, category: &str, script: &[u8]) -> Entry {
     entry_with_description(id, name, name, category, script)
-}
-fn rect(h: &Offscreen, key: &str) -> [f32; 4] {
-    h.elements()
-        .into_iter()
-        .find(|e| !e.exiting && e.key.as_deref() == Some(key))
-        .unwrap_or_else(|| panic!("missing element {key}"))
-        .rect
 }
 fn example(script: &[u8]) -> Entry {
     entry("example", "Example Cloud", "cloud", script)
@@ -221,7 +214,7 @@ fn run_catalog_and_stale(mut host: Offscreen) {
     assert_eq!(ig(&host).busy.get("example").copied(), Some(tok));
     itx.send(()).unwrap();
     wait(&mut host, |h| {
-        has(h, "integration-example") && !ig(h).busy.contains_key("example")
+        has(h, "integration-example-enabled") && !ig(h).busy.contains_key("example")
     });
     esc(&mut host);
 
@@ -271,10 +264,18 @@ fn run_catalog_and_stale(mut host: Offscreen) {
     });
 
     click(&mut host, "integration-filter-devices");
-    assert!(has(&host, "integration-phone-card") && !has(&host, "integration-example-card"));
+    assert!(has(&host, "integration-phone") && !has(&host, "integration-example"));
     click(&mut host, "integration-filter-all");
 
-    click(&mut host, "integration-example-requirements");
+    assert_eq!(
+        label(&host, "integration-example-select"),
+        tr("Select %{name}").replace("%{name}", "Example Cloud")
+    );
+    assert!(
+        !view::all(&host.tree(), &|n| n["name"] == tr("Missing requirements")).is_empty(),
+        "a closed row says that something it needs is missing"
+    );
+    click(&mut host, "integration-example-select");
     click(&mut host, "integration-example-copy-cmd-0");
     assert_eq!(
         clipboard::fallback_text(host.app()),
@@ -282,7 +283,7 @@ fn run_catalog_and_stale(mut host: Offscreen) {
     );
 
     click(&mut host, "integration-example-install");
-    wait(&mut host, |h| has(h, "integration-example"));
+    wait(&mut host, |h| has(h, "integration-example-enabled"));
     assert!(
         root.join("example/provider.json").exists()
             && reloads.get() == 1
@@ -318,6 +319,7 @@ fn run_catalog_and_stale(mut host: Offscreen) {
     wait(&mut host, |h| {
         has(h, "integration-handmade") && checks.load(Ordering::SeqCst) == 3
     });
+    click(&mut host, "integration-handmade-select");
     assert_eq!(
         label(&host, "integration-handmade-origin"),
         tr("Manually installed")
@@ -330,7 +332,6 @@ fn run_catalog_and_stale(mut host: Offscreen) {
     cat.lock().unwrap().clear();
     click(&mut host, "integrations-refresh");
     wait(&mut host, |h| has(h, "integrations-empty"));
-    assert!(!has(&host, "integrations-filters"));
     click(&mut host, "integrations-open-folder");
     assert!(!host.app().settings_dialog.is_open() && *opened.lock().unwrap() == Some(root));
 }
@@ -443,10 +444,13 @@ fn run_focus_menu_and_security(mut host: Offscreen) {
             && focus_key(&host).as_deref() == Some("settings-search-field")
     );
 
+    // A removed one that can be installed again keeps its row, and the keyboard with it.
     click(&mut host, "integration-alpha-remove");
-    wait_focus(&mut host, "integration-beta-enabled");
+    wait_focus(&mut host, "integration-alpha-install");
+    click(&mut host, "integrations-status-1");
     click(&mut host, "integration-beta-remove");
-    wait_focus(&mut host, "integration-beta-install");
+    wait(&mut host, |h| has(h, "integrations-no-match"));
+    wait_focus(&mut host, "integrations-refresh");
     esc(&mut host);
 
     let cfg2 = tempfile::tempdir().unwrap();
@@ -481,17 +485,17 @@ fn run_focus_menu_and_security(mut host: Offscreen) {
     );
     open_integrations(&mut host);
     wait(&mut host, |h| {
-        has(h, "integration-handmade") && has(h, "integration-example-install")
+        has(h, "integration-handmade-enabled") && has(h, "integration-example-install")
     });
     assert!(
         ["strayfile", "linkfile", "linkdir", "example", "linked"]
             .iter()
-            .all(|id| !has(&host, &format!("integration-{id}")))
+            .all(|id| !has(&host, &format!("integration-{id}-enabled")))
     );
     for id in ["example", "linked"] {
         click(&mut host, &format!("integration-{id}-install"));
         wait(&mut host, |h| {
-            has(h, &format!("integration-{id}-card-message"))
+            has(h, &format!("integration-{id}-message-0"))
         });
         assert!(has(&host, &format!("integration-{id}-install")));
     }
@@ -508,135 +512,37 @@ fn run_focus_menu_and_security(mut host: Offscreen) {
     );
 }
 
-fn assert_independent_row_expansion(
-    host: &mut Offscreen,
-    (left, right): (&str, &str),
-    stacked: bool,
-) {
-    let context = if stacked {
-        "stacked 2-column row"
-    } else {
-        "wide 2-column row"
-    };
-    let left_card = format!("integration-{left}-card");
-    let right_card = format!("integration-{right}-card");
-    let left_req = format!("integration-{left}-requirements");
-    let right_req = format!("integration-{right}-requirements");
-    let left_details = format!("integration-{left}-requirements-details");
-
-    let before_left = rect(host, &left_card);
-    let before_right = rect(host, &right_card);
-    let left_desc = rect(host, &format!("integration-{left}-description"));
-    let left_install = rect(host, &format!("integration-{left}-install"));
-    assert_eq!(
-        left_install[1] >= left_desc[1] + left_desc[3],
-        stacked,
-        "{context}: action placement mismatch (desc={left_desc:?}, install={left_install:?})"
-    );
-    assert!(
-        (before_left[1] - before_right[1]).abs() < 1.0 && before_right[0] > before_left[0],
-        "{context}: cards must share a row ({before_left:?} vs {before_right:?})"
-    );
-    assert!(
-        (before_left[3] - before_right[3]).abs() < 1.0,
-        "{context}: collapsed sibling cards must stay balanced ({:.1} vs {:.1})",
-        before_left[3],
-        before_right[3]
-    );
-
-    click(host, &left_req);
-    wait(host, |h| has(h, &left_details));
-    idle(host);
-
-    let after_left = rect(host, &left_card);
-    let after_right = rect(host, &right_card);
-    let right_footer = rect(host, &right_req);
-    assert!(
-        after_left[3] > before_left[3] + 20.0,
-        "{context}: expanding requirements must grow the toggled card ({:.1} -> {:.1})",
-        before_left[3],
-        after_left[3]
-    );
-    assert!(
-        (after_right[3] - before_right[3]).abs() < 1.0,
-        "{context}: collapsed sibling card must not stretch ({:.1} -> {:.1})",
-        before_right[3],
-        after_right[3]
-    );
-    let right_bottom = after_right[1] + after_right[3];
-    let footer_bottom = right_footer[1] + right_footer[3];
-    assert!(
-        (right_bottom - footer_bottom).abs() <= 2.0,
-        "{context}: sibling footer ({footer_bottom:.1}) must stay flush at card bottom ({right_bottom:.1})"
-    );
-
-    click(host, &left_req);
-    wait(host, |h| !has(h, &left_details));
-    idle(host);
-    let recollapsed_left = rect(host, &left_card);
-    assert!(
-        (recollapsed_left[3] - before_left[3]).abs() < 1.0,
-        "{context}: collapsing must restore card height ({:.1} vs {:.1})",
-        recollapsed_left[3],
-        before_left[3]
-    );
-}
-
 #[test]
-fn expanding_catalog_requirements_does_not_stretch_collapsed_sibling_card() {
+fn an_entry_for_a_newer_strata_cannot_be_installed() {
     hosted(
         MODULE,
-        "expanding_catalog_requirements_does_not_stretch_collapsed_sibling_card",
-        |mut host| {
-            let cfg = tempfile::tempdir().unwrap();
-            let root = cfg.path().join("strata/providers");
-            let short = entry_with_description(
-                "short",
-                "Short Sync",
-                "Send files to a phone.",
-                "devices",
-                b"#!/bin/sh\n",
-            );
-            let long = entry_with_description(
-                "long",
-                "Long Sync",
-                "Open selected files and folders from the Send to menu to share them with nearby devices over the local network.",
-                "devices",
-                b"#!/bin/sh\n",
-            );
-            strata_desktop::services::integration_catalog::install(&long, &root).unwrap();
-            let entries = vec![short, long];
-            host.app_mut().settings_dialog.integrations.source = make_source(
-                Arc::new(move || entries.clone()),
-                Some(root),
-                Arc::new(|e| {
-                    e.requirements()
-                        .into_iter()
-                        .map(|r| RequirementResult {
-                            satisfied: e.id == "long",
-                            requirement: r,
-                        })
-                        .collect()
-                }),
-                Some(PackageManager::Pacman),
-                None,
-            );
-
-            resize_window(&mut host, (1200.0, 760.0));
-            open_integrations(&mut host);
-            wait(&mut host, |h| {
-                has(h, "integration-short-card")
-                    && has(h, "integration-long-card")
-                    && ig(h).requirements.contains_key("short")
-                    && ig(h).requirements.contains_key("long")
-            });
-            idle(&mut host);
-
-            assert_independent_row_expansion(&mut host, ("short", "long"), false);
-
-            resize_window(&mut host, (1040.0, 760.0));
-            idle(&mut host);
-            assert_independent_row_expansion(&mut host, ("short", "long"), true);
-        },
+        "an_entry_for_a_newer_strata_cannot_be_installed",
+        run_unsupported,
     );
+}
+fn run_unsupported(mut host: Offscreen) {
+    let config = tempfile::tempdir().unwrap();
+    let root = config.path().join("strata/providers");
+    let newer = Entry {
+        supported: false,
+        ..example(b"#!/bin/sh\ncat\n")
+    };
+    host.app_mut().settings_dialog.integrations.source = make_source(
+        Arc::new(move || vec![newer.clone()]),
+        Some(root),
+        Arc::new(|_| Vec::new()),
+        None,
+        None,
+    );
+
+    open_integrations(&mut host);
+    wait(&mut host, |h| has(h, "integration-example-install"));
+    assert_eq!(
+        label(&host, "integration-example-unsupported"),
+        tr("Update Strata to install this integration.")
+    );
+    assert!(has_state(
+        find(&host.tree(), "integration-example-install").unwrap(),
+        "disabled"
+    ));
 }

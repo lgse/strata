@@ -33,11 +33,16 @@ use strata_fs::services::UNEXPECTED_SYSTEM_ERROR;
 pub(crate) use coordinator::{
     AvailableUpdate, available_update, register_window, schedule_startup_check, shutdown,
 };
+pub(in crate::settings_dialog) use coordinator::{for_each_window, qa_mode_active};
 pub(in crate::settings_dialog) use release_picker::close_open_popover as close_release_picker;
 pub(crate) use restart::schedule_rollback_cleanup;
 pub(in crate::settings_dialog) use view::build;
 
-use crate::{App, settings_dialog::close_settings, shell};
+use crate::{
+    App,
+    settings_dialog::{close_settings, extras},
+    shell,
+};
 use install::{
     InstallLock, InstallProgressState, aur_update_action_label, launch_managed_update,
     restart_after_install, spawn_install,
@@ -711,6 +716,7 @@ pub(super) fn start_check(app: &mut App, force: bool, tx: &mut Tx) {
     let (check_for_updates_on, selected) = shell::live_update_preferences(app);
     coordinator::record_observed_preferences((check_for_updates_on, selected));
     let generation = coordinator::begin_row_check(selected);
+    extras::updates::check(app);
     let method = app
         .settings_dialog
         .updates
@@ -823,7 +829,7 @@ fn handle_available_action(app: &mut App, tx: &mut Tx) {
     };
 
     match method {
-        UpdateMethod::Pacman => start_check(app, true, tx),
+        UpdateMethod::Pacman | UpdateMethod::Notify => start_check(app, true, tx),
         UpdateMethod::Aur => {
             if aur_update_action_label(app.settings_dialog.updates.managed()) == "Close" {
                 close_settings(app);

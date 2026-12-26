@@ -454,6 +454,15 @@ impl Transfer {
     }
 }
 
+#[cfg(feature = "clipboard")]
+impl Transfer {
+    /// Sends a `wl_display.sync` barrier on winit's shared Wayland display while focused,
+    /// invoking `on_done` on the UI thread once the compositor has processed earlier requests.
+    pub(crate) fn sync_on_focused(&self, on_done: Box<dyn FnOnce() + Send>) -> bool {
+        self.shared().is_some_and(|c| c.sync_on_focused(on_done))
+    }
+}
+
 #[cfg(any(feature = "dnd", feature = "clipboard", feature = "foreign-parent"))]
 impl Transfer {
     /// Runs `f` at [`Transfer::shutdown`], on the UI thread, before the substrate tears down.

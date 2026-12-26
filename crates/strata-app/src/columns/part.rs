@@ -6,7 +6,7 @@ use strata_fs::app::VisibleDepths;
 
 #[cfg(feature = "qa")]
 use super::Load;
-use super::{Columns, Hands, VIEW, fills, intents, thumbs, view, width};
+use super::{Columns, Hands, VIEW, fills, intents, size, thumbs, view, width};
 #[cfg(feature = "qa")]
 use crate::slots::Probe;
 use crate::{
@@ -28,9 +28,9 @@ fn apply(app: &mut App, change: Change, tx: &mut Tx) -> bool {
         focus_on_enter: !app.chooser.name_focused(),
     };
     app.columns.apply(change, hands);
-    for (from, to) in app.columns.take_relocated_thumbnails() {
-        app.window.thumbnails_mut().relocate(from, to);
-    }
+    let relocated = app.columns.take_relocated_thumbnails();
+    let outdated = app.columns.take_outdated_thumbnails();
+    crate::thumbnails::rekey(app, relocated, outdated);
     true
 }
 
@@ -167,9 +167,10 @@ impl Part for Columns {
 
     fn poll(app: &mut App, clock: f64, tx: &mut Tx) -> bool {
         let said = app.columns.watch_surface(clock, tx);
+        let resized = size::follow(app, tx);
         let pruned = thumbs::poll(app, clock, tx);
         fills::poll(app, clock, tx);
-        view(app).tick(app, clock, tx) | said | pruned | redate(app, clock, tx)
+        view(app).tick(app, clock, tx) | said | resized | pruned | redate(app, clock, tx)
     }
 }
 

@@ -384,7 +384,7 @@ fn empty_space_middle_secondary_and_chooser_settings() {
     r.wait(1.0).click(3, Spot::Content, shift);
     assert!(r.sel() == [3] && r.f.sel.anchor().is_none());
 
-    // ctrl_shift Replace vs Add, multiple(false), drag_selected_rows(false).
+    // ctrl_shift Replace vs Add, multiple(false), drags(false).
     for (mode, want) in [
         (Extend::Replace, vec![3, 4, 5]),
         (Extend::Add, vec![3, 4, 5, 8]),
@@ -415,17 +415,20 @@ fn empty_space_middle_secondary_and_chooser_settings() {
     r.to(0.0, 30.0);
     assert!(r.out().iter().any(drag(&[7])));
 
-    let mut r = Rig::new(PointerSettings::default().drag_selected_rows(false));
+    // Where entries cannot be dragged, a selected entry's blank space still starts a band.
+    let mut r = Rig::new(PointerSettings::default().drags(false));
     r.select(&[2, 4]);
     r.down(4, Spot::Gutter, PLAIN);
     r.to(0.0, -30.0);
     r.up_at(Point::new(0.0, -30.0), PLAIN, false);
-    assert!(r.out().iter().any(is_marquee));
+    let o = r.out();
+    assert!(o.iter().any(is_marquee) && !o.iter().any(drag(&[2, 4])));
     r.wait(1.0).select(&[2, 4]);
     r.down(4, Spot::Content, PLAIN);
     r.to(0.0, -30.0);
     r.up_at(Point::new(0.0, -30.0), PLAIN, false);
-    assert!(r.out().iter().any(drag(&[2, 4])));
+    let o = r.out();
+    assert!(!o.iter().any(is_marquee) && !o.iter().any(drag(&[2, 4])));
 }
 
 #[test]

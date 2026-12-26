@@ -7,7 +7,7 @@ use serde_json::Value;
 use strata_fs::app::VisibleDepths;
 
 use crate::{
-    App,
+    App, columns,
     host::offscreen::Offscreen,
     shell,
     test_support::{
@@ -17,7 +17,7 @@ use crate::{
 };
 
 const MODULE: &str = "appearance::tests";
-const NONE_OPENS: Duration = Duration::from_millis(500);
+const NONE_OPENS: Duration = columns::MIRROR_WAIT.saturating_mul(3);
 const BUTTON: &str = "header-appearance";
 
 const ICONS: Shape = Shape {
@@ -340,4 +340,5 @@ mod density;
 mod first_visit;
 mod popover;
 mod text_size;
+mod thumbnails;
 mod wheel;

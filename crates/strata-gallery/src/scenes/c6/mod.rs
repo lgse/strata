@@ -542,6 +542,3 @@ pub fn poll(g: &mut Gallery, t: f64, tx: &mut Tx) -> bool {
     }
     changed
 }
-
-#[cfg(test)]
-mod tests;

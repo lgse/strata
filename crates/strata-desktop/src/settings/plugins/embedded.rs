@@ -18,6 +18,11 @@ mod bundle {
     include!(concat!(env!("OUT_DIR"), "/bundled_plugins.rs"));
 }
 
+/// The plugins that ship with this build, wherever it finds them.
+pub fn bundled_plugin_ids() -> impl Iterator<Item = &'static str> {
+    bundle::BUNDLED.iter().map(|(id, _)| *id)
+}
+
 /// Does nothing in a build that never updates itself, when `STRATA_BUNDLED_PLUGINS_DIR` names
 /// the plugins to use, or when any bundled plugin directory exists. A failure only leaves the
 /// plugins missing.
@@ -58,6 +63,11 @@ fn write_plugins(target: &Path) -> io::Result<()> {
         create_directory(&directory)?;
         for (name, contents) in *files {
             let file = directory.join(name);
+            if let Some(parent) = file.parent()
+                && !parent.is_dir()
+            {
+                create_directory(parent)?;
+            }
             fs::write(&file, contents)?;
             fs::set_permissions(&file, fs::Permissions::from_mode(0o644))?;
         }

@@ -39,7 +39,7 @@ use super::probe::{
 };
 use crate::plugins::bridge::StrataHostBridge;
 use crate::plugins::worker::load_options_from_config;
-use crate::plugins::{DescriptorStore, PluginChange};
+use crate::plugins::{DescriptorStore, PluginChange, PluginText};
 
 const NAV_COALESCE: Duration = Duration::from_millis(30);
 const DIR_CHANGE_DEBOUNCE: Duration = Duration::from_millis(150);
@@ -965,7 +965,8 @@ impl AnnotatorWorker {
             PluginEvalOutcome::Produced { annotation, ran_vm } => {
                 acc.any_metrics_updated |= ran_vm;
                 if let Some(ann) = annotation {
-                    acc.results.push((desc.manifest.clone(), desc.source, ann));
+                    acc.results
+                        .push((desc.manifest.clone(), PluginText::of(desc), ann));
                 }
                 true
             }
@@ -984,9 +985,9 @@ impl AnnotatorWorker {
         let inputs: Vec<PluginAnnotationInput<'_>> = acc
             .results
             .iter()
-            .map(|(manifest, source, annotation)| PluginAnnotationInput {
+            .map(|(manifest, text, annotation)| PluginAnnotationInput {
                 manifest,
-                source: *source,
+                text: text.clone(),
                 annotation,
             })
             .collect();
@@ -1178,7 +1179,7 @@ struct PluginEvalCtx<'a> {
 struct DirRunAccumulator {
     scope_roots: Vec<PathBuf>,
     primary_scope_root: Option<PathBuf>,
-    results: Vec<(PluginManifest, PluginSource, DirectoryAnnotation)>,
+    results: Vec<(PluginManifest, PluginText, DirectoryAnnotation)>,
     any_metrics_updated: bool,
 }
 

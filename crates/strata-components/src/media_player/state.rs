@@ -62,7 +62,7 @@ pub(crate) struct Lives {
     /// The pointer's line, and whether it shows.
     pub(crate) pointer: Live<[f32; 2]>,
     pub(crate) pointer_shown: Live<f32>,
-    /// The hover bubble's offset along the frame.
+    /// The hover bubble's offset from the frame's left edge.
     pub(crate) bubble: Live<[f32; 2]>,
     /// The stand-in's opacity.
     pub(crate) stand_in: Live<f32>,
@@ -394,11 +394,6 @@ impl MediaState {
         self.levels_shown = self.levels.generation();
     }
 
-    /// The levels lower to the plain line.
-    pub fn clear_levels(&mut self) {
-        self.levels.clear();
-    }
-
     pub fn levels(&self) -> &Levels {
         &self.levels
     }
@@ -542,14 +537,6 @@ impl MediaState {
     /// Whether an album-art crossfade is currently active.
     pub fn art_fading(&self) -> bool {
         self.motion.get() && self.art_fade.is_some()
-    }
-
-    /// Current album-art crossfade progress in `0.0..=1.0` (`1.0` when idle).
-    pub fn art_fade_progress(&self) -> f32 {
-        if !self.motion.get() {
-            return 1.0;
-        }
-        self.art_fade.as_ref().map_or(1.0, |f| f.progress)
     }
 
     /// The peeking vinyl disc's current offset behind the album cover, as a fraction of cover side.
@@ -1123,9 +1110,11 @@ impl MediaState {
             }
         }
         if let Some(f) = pointer {
-            let fw = self.frame_box.get()[0];
             let bw = self.bubble_w.get();
-            let x = (f * fw - bw / 2.0).clamp(0.0, (fw - bw).max(0.0));
+            let along = (f * w - bw / 2.0).clamp(0.0, (w - bw).max(0.0));
+            // The bubble is laid out from the frame, which is centred over the timeline and
+            // can be narrower than it.
+            let x = along + (self.frame_box.get()[0] - w) / 2.0;
             self.live.bubble.set([x, 0.0]);
         }
         let side = self.plan.get().art.unwrap_or(0.0);

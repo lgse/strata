@@ -148,12 +148,10 @@ impl PluginHostBridge for FixtureHost {
 fn enable_all_options() -> BTreeMap<String, PluginLoadOptions> {
     [
         "strata.font-preview",
-        "strata.farbfeld-preview",
         "strata.cert-preview",
         "strata.git-status",
         "strata.hex-inspector",
         "strata.sqlite-preview",
-        "strata.tailscale-sftp",
     ]
     .into_iter()
     .map(|id| {
@@ -486,7 +484,7 @@ fn discovers_and_validates_all_bundled_plugins() {
     );
     assert!(errs.is_empty(), "unexpected manifest errors: {errs:?}");
     let default_descs = default_mgr.descriptors();
-    assert_eq!(default_descs.len(), 7);
+    assert_eq!(default_descs.len(), 5);
     for desc in &default_descs {
         assert_eq!(desc.source, PluginSource::Bundled);
         assert!(!desc.override_builtin);
@@ -498,13 +496,6 @@ fn discovers_and_validates_all_bundled_plugins() {
             assert_eq!(desc.manifest.api_version, 2);
             assert_eq!(desc.manifest.kinds, vec![PluginKind::Annotations]);
             assert_eq!(desc.manifest.capabilities, vec![Capability::Process]);
-        } else if desc.manifest.id == "strata.tailscale-sftp" {
-            assert_eq!(desc.manifest.api_version, 3);
-            assert_eq!(desc.manifest.kinds, vec![PluginKind::Sidebar]);
-            assert_eq!(
-                desc.manifest.capabilities,
-                vec![Capability::UnixHttp, Capability::Clipboard]
-            );
         } else {
             assert_eq!(desc.manifest.api_version, 1);
             assert_eq!(desc.manifest.kinds, vec![PluginKind::Preview]);
@@ -530,18 +521,11 @@ fn discovers_and_validates_all_bundled_plugins() {
         loaded_ids,
         [
             "strata.cert-preview",
-            "strata.farbfeld-preview",
             "strata.font-preview",
             "strata.git-status",
             "strata.hex-inspector",
             "strata.sqlite-preview",
-            "strata.tailscale-sftp",
         ]
-    );
-
-    assert_eq!(
-        active_mgr.matching_plugins(&file_info("sprite.ff", "image/x-farbfeld", 1024)),
-        vec!["strata.farbfeld-preview"]
     );
 
     assert_eq!(

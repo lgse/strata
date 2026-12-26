@@ -22,8 +22,8 @@ use crate::contract::dnd::{DropAction, DropOffer};
 
 pub use build::PlacesSidebar;
 pub use data::{
-    CustomBadge, CustomItem, CustomSection, Device, DeviceLabels, ItemId, LockState, Pin,
-    PinSection, Place, PlaceKind, Release, RowIcon, SidebarData, SidebarLabels,
+    CustomBadge, CustomItem, CustomSection, Device, DeviceLabels, DeviceUsage, ItemId, LockState,
+    Pin, PinSection, Place, PlaceKind, Release, RowIcon, SidebarData, SidebarLabels,
 };
 pub use drag::{Landing, RowDrag, Rows, landing};
 pub use drops::pin_action;

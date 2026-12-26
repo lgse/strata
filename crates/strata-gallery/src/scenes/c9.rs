@@ -117,13 +117,6 @@ impl HostedPreview for FakeView {
     }
 }
 
-impl Demo {
-    /// Where find stands in the fake view.
-    pub fn view_status(&self) -> Option<FindStatus> {
-        self.view.find_status()
-    }
-}
-
 struct Setup {
     dark: bool,
     mode: Mode,

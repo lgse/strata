@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 
-use std::{path::Path, time::Duration};
+use std::path::Path;
 
-use rune::{Key, KeyEvent, Mods, Tx};
+use rune::{Key, KeyEvent, Mods, TitlebarAction, Tx};
 use strata_components::tabs::TabIcon;
 use strata_core::model::{FolderColor, FolderColorValue, Location};
 use strata_desktop::settings::Preferences;
@@ -10,7 +10,7 @@ use strata_kit::icons::IconName;
 
 use super::{named, select, tab_icon};
 use crate::{
-    App,
+    App, columns,
     commands::{On, Outcome, run},
     host::offscreen::Offscreen,
     shell::{
@@ -67,14 +67,16 @@ pub(super) fn dialog(host: &Offscreen) -> Option<String> {
         .first()
         .map(|d| text(d, "name"))
 }
-pub(super) fn click_key(host: &mut Offscreen, key: &str) {
-    let [x, y, w, h] = host
-        .runtime()
+fn bounds(host: &mut Offscreen, key: &str) -> [f32; 4] {
+    host.runtime()
         .elements()
         .iter()
         .find(|e| !e.exiting && e.key.as_deref() == Some(key))
         .expect("mounted")
-        .visible;
+        .visible
+}
+pub(super) fn click_key(host: &mut Offscreen, key: &str) {
+    let [x, y, w, h] = bounds(host, key);
     let (cx, cy) = (x + w / 2.0, y + h / 2.0);
     let rt = host.runtime();
     rt.pointer_move(cx, cy);
@@ -104,6 +106,55 @@ fn drawn_in_shown_tab(host: &mut Offscreen, key: &str) -> bool {
                 .find(|&i| els[i].key.as_deref() == Some(tab.as_str()))
                 .is_some_and(|i| !els[i].exiting)
         })
+}
+
+#[test]
+fn empty_strip_drags_and_zooms_the_window_but_tabs_and_buttons_keep_their_presses() {
+    hosted(
+        MODULE,
+        "empty_strip_drags_and_zooms_the_window_but_tabs_and_buttons_keep_their_presses",
+        |mut host| {
+            let folder = fixture();
+            opened(&mut host, folder.path());
+            press(&mut host, Key::Text("t".into()), ctrl());
+            located(&mut host, 2);
+            let order = tabs(host.app()).to_vec();
+            let key = strata_components::tabs::tab_key("tabs", super::id(order[0]));
+            let [x, y, w, h] = bounds(&mut host, &key);
+            let (x, y) = (x + w / 2.0, y + h / 2.0);
+            let rt = host.runtime();
+            rt.pointer_move(x, y);
+            rt.pointer_down(x, y);
+            rt.pointer_move(x + w, y);
+            assert_eq!(rt.take_titlebar_action(), None);
+            rt.pointer_up(x + w, y);
+            idle(&mut host);
+            assert_eq!(tabs(host.app()), [order[1], order[0]]);
+
+            click_key(&mut host, "tabs-new");
+            located(&mut host, 3);
+
+            let [x, y, w, h] = bounds(&mut host, "tabs");
+            let (x, y) = (x + w - 10.0, y + h / 2.0);
+            let rt = host.runtime();
+            rt.pointer_move(x, y);
+            rt.pointer_down(x, y);
+            rt.pointer_move(x - 16.0, y);
+            assert_eq!(rt.take_titlebar_action(), Some(TitlebarAction::Drag));
+            rt.pointer_up(x - 16.0, y);
+            idle(&mut host);
+
+            let interval = host.runtime_ref().double_click_interval;
+            let _ = host.step_virtual(interval + 0.05);
+            let rt = host.runtime();
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            assert_eq!(rt.take_titlebar_action(), None);
+            rt.pointer_down(x, y);
+            assert_eq!(rt.take_titlebar_action(), Some(TitlebarAction::DoubleClick));
+            rt.pointer_up(x, y);
+        },
+    );
 }
 
 #[test]
@@ -150,7 +201,7 @@ fn tab_switching_sidebar_focus_rename_mirror_and_busy_close_guards() {
                 Some((0, 1))
             );
             assert!(act(&mut host, |app, tx| select(app, first, tx)));
-            host.run_until(Duration::from_millis(400), |_| false);
+            host.run_until(columns::MIRROR_WAIT.saturating_mul(3), |_| false);
             assert_eq!(host.app().browser().location_at(1), None);
             assert!(act(&mut host, |app, tx| select(app, second, tx)));
             assert!(

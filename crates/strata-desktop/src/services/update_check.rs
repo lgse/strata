@@ -14,7 +14,7 @@ use super::update_install::{
     omarchy_repository_version, package_repository_version,
 };
 use super::{
-    DocumentBlock,
+    DocumentBlock, InstallSource, ManagedInstall, Provider,
     network_error::NetworkError,
     parse_markdown,
     release_channel::{
@@ -22,6 +22,8 @@ use super::{
         rollback_target,
     },
 };
+
+mod flake;
 
 const API_ROOT: &str = "https://api.github.com/repos/lgse/strata/releases";
 const COMMITS_ROOT: &str = "https://api.github.com/repos/lgse/strata/commits";
@@ -615,6 +617,23 @@ fn fetch_package_update(
     }
 }
 
+/// A Nix install hears of a release once the flake's `stable` branch holds it, which is when
+/// updating the input fetches it. Any other package that cannot be updated from here hears of
+/// it when GitHub publishes it.
+fn fetch_notified_update(
+    provider: Option<Provider>,
+    channel: Channel,
+    installed: &Version,
+    force: bool,
+) -> UpdateCheck {
+    if provider == Some(Provider::Nix) {
+        return fetch_package_update(installed, || {
+            Ok(flake::stable_version()?.unwrap_or_else(|| installed.clone()))
+        });
+    }
+    fetch_update(channel, installed, force)
+}
+
 fn package_update_from_response(available: &Version, response: &ReleaseResponse) -> UpdateCheck {
     // Prerelease packages (strata-rc-bin) legitimately point at prerelease tags.
     let accepts_prerelease = available.build_kind() != BuildKind::Stable;
@@ -737,6 +756,14 @@ pub fn check_for_updates(
                 UpdateMethod::Pacman => {
                     fetch_package_update(&installed, package_repository_version)
                 }
+                UpdateMethod::Notify => fetch_notified_update(
+                    InstallSource::detect()
+                        .managed()
+                        .map(ManagedInstall::provider),
+                    channel,
+                    &installed,
+                    force,
+                ),
             };
             let _sent = sender.send(result);
         });

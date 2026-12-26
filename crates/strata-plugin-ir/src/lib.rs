@@ -8,7 +8,9 @@
 
 pub mod annotations;
 pub mod health;
+pub mod listing;
 pub mod manifest;
+pub mod messages;
 pub mod preview;
 pub mod sidebar;
 pub mod view_node;
@@ -26,6 +28,7 @@ pub use annotations::{
     MIN_ANNOTATION_TTL_MS, MIN_COLUMN_WIDTH, is_valid_hex_color, normalize_hex_color,
 };
 pub use health::{PluginDescriptor, PluginHealth, PluginMetrics};
+pub use listing::{MAX_TOPIC_BYTES, MAX_TOPICS, PluginCategory, is_valid_topic, shown_topics};
 pub use manifest::{
     AnnotationMatcher, AnnotationsManifest, CURRENT_PLUGIN_API_VERSION, Capability, ColumnAlign,
     ColumnDeclaration, ColumnSortDir, EnumOption, MAX_SCHEMA_DEPTH,
@@ -33,6 +36,9 @@ pub use manifest::{
     PreviewMatcher, ProcessPolicy, ProcessScope, SettingFieldKind, SettingFieldSchema,
     SidebarManifest, SidebarSectionDeclaration, UnixHttpPolicy, validate_unix_http_host,
     validate_unix_http_path, validate_unix_http_socket_path,
+};
+pub use messages::{
+    ExtraMessages, LOCALES_DIR, MAX_LOCALE_FILE_BYTES, MAX_LOCALE_FILES, locale_of_file,
 };
 pub use preview::{
     InfoEntry, PanelCtx, PanelPreview, PluginFindStatus, PluginKeyEvent, PluginPreviewOutput,

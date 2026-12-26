@@ -27,6 +27,7 @@ use crate::contract::{
     Rect,
 };
 use crate::preview_drawer::{ColumnsFit, DrawerRules};
+use crate::row_size::{RowSize, RowSizing};
 use crate::scroll::{AutoscrollSettings, BarLook, overlay};
 
 /// What the view reads from the host's state, in one accessor.
@@ -147,6 +148,7 @@ pub(super) struct Shared<S> {
     drop_action: Option<DropActionFn<S>>,
     on_intent: Option<IntentFn<S>>,
     pub(super) labels: ColumnsLabels,
+    sizing: RowSizing<S>,
 }
 
 impl<S> Clone for Shared<S> {
@@ -172,11 +174,22 @@ impl<S> Clone for Shared<S> {
             drop_action: self.drop_action.clone(),
             on_intent: self.on_intent.clone(),
             labels: self.labels.clone(),
+            sizing: self.sizing.clone(),
         }
     }
 }
 
 impl<S> Shared<S> {
+    /// The size a row without details is drawn, hit and measured at.
+    pub(super) fn row_size(&self, s: &S) -> RowSize {
+        let look = (self.parts)(s).look;
+        let default = RowSize {
+            height: look.row.columns,
+            icon: look.icon_size.md,
+        };
+        self.sizing.resolve(s, look, default)
+    }
+
     pub(super) fn emit(&self, s: &mut S, intent: ColumnsIntent, tx: &mut Tx) {
         if let Some(f) = &self.on_intent {
             f(s, intent, tx);
@@ -245,6 +258,7 @@ impl<S: 'static> ColumnsView<S> {
                 drop_action: None,
                 on_intent: None,
                 labels: ColumnsLabels::default(),
+                sizing: RowSizing::default(),
             }),
         }
     }
@@ -324,6 +338,16 @@ impl<S: 'static> ColumnsView<S> {
     /// Whether rows show their size badge (`ColumnSources::badge`): Strata's "Show sizes in Columns view", on by default.
     pub fn show_sizes(self, f: impl Fn(&S) -> bool + 'static) -> Self {
         self.with(|sh| sh.show_sizes = Rc::new(f))
+    }
+
+    /// The side of the icon the host's icon slot draws, in points: `icon_size.md` by default.
+    pub fn row_icon_size(self, f: impl Fn(&S, &Look) -> f32 + 'static) -> Self {
+        self.with(|sh| sh.sizing.icon = Some(Rc::new(f)))
+    }
+
+    /// Each row's height in points, without its gaps and before any detail lines: `row.columns` by default.
+    pub fn row_height(self, f: impl Fn(&S, &Look) -> f32 + 'static) -> Self {
+        self.with(|sh| sh.sizing.height = Some(Rc::new(f)))
     }
 
     /// Whether the rightmost column draws its trailing vertical divider line: on by default.
@@ -494,8 +518,8 @@ fn clears_selection_on_press(phase: Phase, clears: bool, m: Mods) -> bool {
     phase == Phase::Down && clears && is_plain_mods(m)
 }
 
-/// Vertical gap on each side of a column row, around its `look.row.columns` height.
-pub(super) const ROW_GAP_Y: f32 = 1.0;
+/// Vertical gap on each side of a column row, around its height.
+pub const ROW_GAP_Y: f32 = 1.0;
 
 /// The blank space above a column's first row: GTK's list padding.
 const TOP_PAD: f32 = 4.0;
@@ -507,9 +531,10 @@ fn row_height<S: 'static>(sh: &Shared<S>, s: &S, serial: u64, look: &Look) -> f3
         .depth_of(serial)
         .filter(|d| *d < p.sources.len())
         .is_some_and(|d| p.sources.has_details(d));
+    let base = sh.row_size(s).height;
     let row = match details {
-        true => super::badge::detailed_height(look),
-        false => look.row.columns,
+        true => super::badge::detailed_height(look, base),
+        false => base,
     };
     row + 2.0 * ROW_GAP_Y
 }
@@ -588,6 +613,10 @@ pub(super) fn collection<S: 'static>(sh: &Rc<Shared<S>>, s: &S, serial: u64) -> 
         ))
     } else {
         c
+    };
+    let c = match sh.sizing.icon.clone() {
+        Some(icon) => c.icon_points(move |s: &S, look: &Look| icon(s, look)),
+        None => c,
     };
     let c = attach_column_dnd(sh, serial, c);
     attach_column_scroll(sh, column, &key, c)

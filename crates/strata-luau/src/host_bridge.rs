@@ -170,9 +170,15 @@ pub trait PluginHostBridge: Send + Sync {
         ThemeInfo::default()
     }
 
-    // --- Localization (bundled plugins only; enforced in `api.rs`) ---
+    // --- Localization ---
+
+    /// The language Strata is shown in, such as `pt-BR`.
+    fn locale(&self) -> String {
+        "en".to_owned()
+    }
 
     /// Translates `key` using the host's active locale catalog, falling back to `key` verbatim.
+    /// For bundled plugins only, which `api.rs` enforces.
     fn i18n_tr(&self, key: &str) -> String {
         key.to_owned()
     }

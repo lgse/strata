@@ -86,4 +86,17 @@ fn theme_repair_omarchy_migration_and_preference_edits() {
     tiny.icons_thumbnail_size = MIN_ICONS_THUMBNAIL_SIZE - 10;
     assert!(p.adopt_defaults(tiny));
     assert_eq!(p.icons_thumbnail_size, MIN_ICONS_THUMBNAIL_SIZE);
+
+    for (list, columns, want) in [
+        (Some(40), None, (Some(40), None)),
+        (Some(40), Some(28), (Some(40), Some(28))),
+        (Some(900), Some(1), (Some(64), Some(16))),
+        (None, None, (None, None)),
+    ] {
+        let mut saved = p.clone();
+        (saved.list_thumbnail_size, saved.columns_thumbnail_size) = (list, columns);
+        assert!(p.adopt_defaults(saved.clone()));
+        assert_eq!((p.list_thumbnail_size, p.columns_thumbnail_size), want);
+        assert!(!p.adopt_defaults(saved));
+    }
 }

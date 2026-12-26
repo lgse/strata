@@ -562,6 +562,7 @@ impl FileSource for LocalFileSource {
             &request.location,
             super::local_operations::Watched::Folder,
             gio::FileMonitorFlags::WATCH_MOVES,
+            request.mount.clone(),
         );
         let connected = Rc::new(RefCell::new(None));
         let slot = connected.clone();

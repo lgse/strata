@@ -198,14 +198,6 @@ const ICONS_NAVIGATION: &[Shortcut] = &[
         "Focus the visible sidebar",
     ),
     row(One(BACKSPACE.shown()), "Go to the parent folder"),
-    row(
-        Any(shown![
-            THUMBNAILS_LARGER.alternate(0),
-            THUMBNAILS_SMALLER,
-            THUMBNAILS_RESET
-        ]),
-        "Increase / decrease / reset thumbnail size",
-    ),
 ];
 
 const LIST_NAVIGATION: &[Shortcut] = &[
@@ -304,8 +296,24 @@ fn default_navigation(mode: Mode) -> Vec<Shortcut> {
         Mode::Icons => (ICONS_NAVIGATION, &[BACK_BUTTON_HISTORY]),
         Mode::List => (LIST_NAVIGATION, &[BACK_BUTTON_HISTORY]),
     };
-    [own, DEFAULT_NAVIGATION, back_button, DEFAULT_GO_TO].concat()
+    [
+        own,
+        &[THUMBNAIL_SIZE],
+        DEFAULT_NAVIGATION,
+        back_button,
+        DEFAULT_GO_TO,
+    ]
+    .concat()
 }
+
+const THUMBNAIL_SIZE: Shortcut = row(
+    Any(shown![
+        THUMBNAILS_LARGER.alternate(0),
+        THUMBNAILS_SMALLER,
+        THUMBNAILS_RESET
+    ]),
+    "Increase / decrease / reset thumbnail size",
+);
 
 const DEFAULT_FILES: &[Shortcut] = &[
     row(One(ENTER.shown()), "Open the current item"),

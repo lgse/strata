@@ -165,6 +165,12 @@ class UninstallerTests(unittest.TestCase):
         for locale, expected in (
             ("fr_FR.UTF-8", "Ne pas demander de confirmation"),
             ("pl_PL.UTF-8", "Nie pytaj o potwierdzenie"),
+            ("sv_SE.UTF-8", "Fråga inte om bekräftelse"),
+            ("cs_CZ.UTF-8", "Neptat se na potvrzení"),
+            ("pt_BR.UTF-8", "Excluir também configurações, estado e caches do Strata"),
+            ("pt_PT.UTF-8", "Eliminar também as definições, o estado e as caches do Strata"),
+            ("nl_NL.UTF-8", "Niet om bevestiging vragen"),
+            ("uk_UA.UTF-8", "Не запитувати підтвердження"),
         ):
             with self.subTest(locale=locale), UninstallerFixture() as fixture:
                 environment = dict(fixture.environment, LANG=locale)

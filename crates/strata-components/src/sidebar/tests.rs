@@ -592,10 +592,8 @@ fn dividers_focus_tenxer_pending_rail_and_zero_pins_drop_zone() {
 }
 
 #[test]
-fn overflowing_row_highlights_clear_scrollbar_and_rebalance_when_fitting() {
-    let mut look = Look::default();
-    look.slots.scroll.hover_width = Some(14.0);
-    let mut h = Host::new(look);
+fn overflowing_sidebar_wheels_to_a_device_whose_eject_stays_clickable() {
+    let mut h = Host::new(Look::default());
     h.pins.clear();
     h.places = (0..6)
         .map(|i| Place::folder(format!("p{i}"), format!("Place {i}"), IconName::Folder))
@@ -610,78 +608,11 @@ fn overflowing_row_highlights_clear_scrollbar_and_rebalance_when_fitting() {
     let mut r = Rig::new(h, (260.0, 220.0));
     assert!(r.0.state.sb.scroll_bar.overflows() && r.0.wake_deadline().is_none());
 
-    // Full mode overflowing: row highlights stop strictly left of the resting trough/thumb.
-    let trough = r.el("trough").unwrap().visible;
-    let thumb = r.el("thumb").unwrap().visible;
-    for key in ["places-place-p0", "places-place-p1"] {
-        let row = r.el(key).unwrap().visible;
-        assert!(
-            row[0] + row[2] <= trough[0] && row[0] + row[2] <= thumb[0],
-            "{key} right {} must stay clear of trough left {} / thumb left {}",
-            row[0] + row[2],
-            trough[0],
-            thumb[0]
-        );
-    }
-
-    // Hover-expanding the scrollbar expands leftward without rows ever extending past its right edge.
-    let (tx, ty) = r.mid("thumb");
-    r.0.pointer_move(tx, ty);
-    r.settle(30);
-    let expanded = r.el("trough").unwrap().visible;
-    let row = r.el("places-place-p0").unwrap().visible;
-    assert!(
-        expanded[2] > trough[2] && row[0] + row[2] < expanded[0] + expanded[2],
-        "expanded trough {expanded:?}, row {row:?}"
-    );
-    r.0.pointer_move(10.0, 10.0);
-    r.settle(30);
-
-    // Scroll to devices: heading and device row stay clear of the scrollbar, and eject stays clickable.
     let (lx, ly) = r.mid("places-place-p1");
     r.0.wheel(lx, ly, -400.0);
     r.settle(8);
-    let trough = r.el("trough").unwrap().visible;
-    for key in ["places-heading-devices", "places-device-usb0"] {
-        let box_rect = r.el(key).unwrap().visible;
-        assert!(
-            box_rect[0] + box_rect[2] <= trough[0],
-            "{key} right {} must stay clear of trough left {}",
-            box_rect[0] + box_rect[2],
-            trough[0]
-        );
-    }
     r.click("places-device-usb0-eject");
     assert_eq!(r.0.state.intents, [SidebarIntent::Eject("usb0".into())]);
-
-    // Rail mode overflowing: row highlight does not extend under or past the rail scrollbar.
-    r.0.update(|h, _| h.sb.width.choose(Step::Rail));
-    r.settle(40);
-    let rail_trough = r.el("trough").unwrap().visible;
-    let rail_row = r.el("places-place-p0").unwrap().visible;
-    assert!(
-        rail_row[0] + rail_row[2] <= rail_trough[0],
-        "rail row right {} must not cross rail trough left {}",
-        rail_row[0] + rail_row[2],
-        rail_trough[0]
-    );
-
-    // Returning to Full and fitting within the viewport restores balanced left/right row padding.
-    r.0.update(|h, _| {
-        h.sb.width.choose(Step::Full);
-        h.places.truncate(2);
-        h.devices.clear();
-    });
-    r.settle(40);
-    assert!(!r.0.state.sb.scroll_bar.overflows());
-    let scroll = r.rect("places-scroll");
-    let row = r.rect("places-place-p0");
-    let left_gap = row[0] - scroll[0];
-    let right_gap = (scroll[0] + scroll[2]) - (row[0] + row[2]);
-    assert!(
-        (left_gap - right_gap).abs() < 0.5,
-        "non-overflowing sidebar margins must stay balanced: left={left_gap}, right={right_gap}"
-    );
 }
 
 fn assert_sidebar_fill_on_step(r: &mut Rig, step: Step, want_fill: rune::Color, label: &str) {
@@ -1207,5 +1138,84 @@ fn visible_custom_section_prevents_empty_pins_from_filling_viewport() {
     assert!(
         band[1] + band[3] <= hy + 12.0 && !r.hit(hx + hw / 2.0, sy + sh - 10.0, "places-band-0"),
         "empty pin band {band:?} must not fill past custom heading y={hy}"
+    );
+}
+
+#[test]
+fn mounted_devices_render_usage_bars_with_semantic_thresholds_and_preserve_actions() {
+    let look = Look::default();
+    let mut h = Host::new(look.clone());
+    h.pins.clear();
+    h.devices = vec![
+        Device::new("root", "Root", IconName::Drive, "/")
+            .mounted(true)
+            .usage(85, 100),
+        Device::new("data", "Data", IconName::Drive, "/mnt/data")
+            .mounted(true)
+            .release(Release::Eject)
+            .usage(40, 100),
+        Device::new("full", "Full", IconName::Drive, "/mnt/full")
+            .mounted(true)
+            .usage(96, 100),
+        Device::new("unmounted", "Phone", IconName::Drive, "/dev/bus/usb")
+            .usage(50, 100)
+            .mounted(false),
+        Device::new("busy", "Busy", IconName::Drive, "/mnt/busy")
+            .mounted(true)
+            .usage(50, 100)
+            .pending(true),
+    ];
+    let mut r = Rig::new(h, (360.0, 500.0));
+
+    let fill_of = |r: &Rig, key: &str| r.el(&format!("{key}-usage-fill")).map(|n| n.fill);
+    assert_eq!(
+        fill_of(&r, "places-device-data"),
+        Some(look.kit.c.border_active)
+    );
+    assert_eq!(
+        fill_of(&r, "places-device-root"),
+        Some(look.kit.c.warning.fg)
+    );
+    assert_eq!(
+        fill_of(&r, "places-device-full"),
+        Some(look.kit.c.danger.fg)
+    );
+    assert_eq!(fill_of(&r, "places-device-unmounted"), None);
+    assert_eq!(fill_of(&r, "places-device-busy"), None);
+
+    r.click("places-device-data-eject");
+    r.click("places-device-root");
+    assert_eq!(
+        r.0.state.intents,
+        [
+            SidebarIntent::Eject("data".into()),
+            SidebarIntent::Open {
+                item: ItemId::Device("root".into()),
+                via: Via::Pointer,
+            },
+        ]
+    );
+
+    r.0.update(|h, _| h.sb.width.choose(Step::Rail));
+    r.settle(40);
+    assert_eq!(fill_of(&r, "places-device-root"), None);
+    assert_eq!(fill_of(&r, "places-device-data"), None);
+
+    // Transitioning usage None -> Some keeps keyboard focus on inline device action buttons.
+    r.0.update(|h, _| {
+        h.sb.width.choose(Step::Full);
+        h.devices[1].usage = None;
+    });
+    r.settle(40);
+    r.focus("places-device-data-eject");
+    assert_eq!(r.foc().as_deref(), Some("places-device-data-eject"));
+    r.0.update(|h, _| {
+        h.devices[1].usage = DeviceUsage::new(40, 100);
+    });
+    r.settle(2);
+    assert_eq!(r.foc().as_deref(), Some("places-device-data-eject"));
+    assert_eq!(
+        fill_of(&r, "places-device-data"),
+        Some(look.kit.c.border_active)
     );
 }

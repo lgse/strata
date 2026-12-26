@@ -40,11 +40,17 @@ fn main() {
     println!("cargo::rerun-if-env-changed=STRATA_RELEASE_TAG");
     println!("cargo::rerun-if-env-changed=STRATA_BUILD_KIND");
 
-    let release_tag = env::var("STRATA_RELEASE_TAG")
+    println!("cargo::rustc-check-cfg=cfg(strata_release_stamped)");
+    let stamped_tag = env::var("STRATA_RELEASE_TAG")
         .ok()
         .and_then(|value| value.lines().next().map(str::trim).map(str::to_owned))
-        .filter(|value| !value.is_empty())
-        .unwrap_or_else(|| format!("v{version}"));
+        .filter(|value| !value.is_empty());
+    // A stable release and a later build of the same checkout share the Cargo version, so only
+    // the tag a release is built with tells them apart.
+    if stamped_tag.is_some() {
+        println!("cargo::rustc-cfg=strata_release_stamped");
+    }
+    let release_tag = stamped_tag.unwrap_or_else(|| format!("v{version}"));
     println!("cargo::rustc-env=STRATA_RELEASE_TAG={release_tag}");
 
     let build_kind = env::var("STRATA_BUILD_KIND")
@@ -104,7 +110,8 @@ fn configure_integrations() {
     }
 }
 
-/// Embeds each directory under `directory` with its files, as `BUNDLED` in `output`.
+/// Embeds each directory under `directory` with its files and those in its `locales`, as
+/// `BUNDLED` in `output`.
 fn write_bundle(directory: &str, output: &str) {
     let root = workspace_root().join(directory);
     let mut directories: Vec<PathBuf> = fs::read_dir(&root)
@@ -126,8 +133,10 @@ fn write_bundle(directory: &str, output: &str) {
         if id.starts_with(['.', '_']) {
             continue;
         }
-        let mut files: Vec<PathBuf> = fs::read_dir(&directory)
-            .expect("read bundled directory")
+        let mut files: Vec<PathBuf> = [directory.clone(), directory.join("locales")]
+            .iter()
+            .filter(|directory| directory.is_dir())
+            .flat_map(|directory| fs::read_dir(directory).expect("read bundled directory"))
             .filter_map(Result::ok)
             .map(|entry| entry.path())
             .filter(|path| path.is_file())
@@ -136,10 +145,12 @@ fn write_bundle(directory: &str, output: &str) {
         writeln!(source, "({id:?}, &[").expect("format bundle");
         for file in files {
             let name = file
-                .file_name()
-                .and_then(|name| name.to_str())
+                .strip_prefix(&directory)
+                .ok()
+                .and_then(Path::to_str)
                 .expect("bundled file name");
-            if name.starts_with('.') || name == "README.md" {
+            let base = name.rsplit('/').next().expect("bundled file name");
+            if base.starts_with('.') || base == "README.md" {
                 continue;
             }
             writeln!(

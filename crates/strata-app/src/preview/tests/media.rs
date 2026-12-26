@@ -155,9 +155,18 @@ fn run_video_gif_audio(mut h: Offscreen) {
     });
     assert!(ms(&h).clip().kind == MediaKind::Video && !ms(&h).playing());
 
-    assert!(h.run_until(PATIENCE, |_| SB_PROBES.with_borrow(Vec::len) == 1));
-    assert_eq!(PEAKS_PROBES.with_borrow(Vec::len), 0);
-    let sb_tx = SB_PROBES.with_borrow(|v| v[0].0.clone());
+    assert!(h.run_until(PATIENCE, |_| {
+        SB_PROBES.with_borrow(Vec::len) == 1 && PEAKS_PROBES.with_borrow(Vec::len) == 1
+    }));
+    let (sb_tx, sb_done) = SB_PROBES.with_borrow(|v| v[0].clone());
+    let pk_tx = PEAKS_PROBES.with_borrow(|v| v[0].0.clone());
+    pk_tx
+        .send(PeaksEvent::Levels {
+            start: 0,
+            levels: vec![255; 256],
+        })
+        .unwrap();
+    wm(&mut h, |s| s.levels().bars(4)[0] > 0.9);
     let sheet = preview_storyboard::Sheet {
         width: 4,
         height: 4,
@@ -173,8 +182,9 @@ fn run_video_gif_audio(mut h: Offscreen) {
         .unwrap();
     wm(&mut h, |s| s.storyboard().is_some_and(|b| b.loaded() == 1));
     sb_tx.send(StoryboardEvent::Finished).unwrap();
+    assert!(h.run_until(PATIENCE, |_| sb_done.load(Ordering::Acquire)));
+    assert_eq!(PEAKS_PROBES.with_borrow(Vec::len), 1);
 
-    assert!(h.run_until(PATIENCE, |_| PEAKS_PROBES.with_borrow(Vec::len) == 1));
     let old_cancel = PEAKS_PROBES.with_borrow(|v| v[0].1.clone());
     let Viewer::Media(ref m) = h.app().preview.viewer else {
         panic!("media")
@@ -183,7 +193,7 @@ fn run_video_gif_audio(mut h: Offscreen) {
 
     play_pause(&mut h);
     wm(&mut h, |s| {
-        s.playing() && s.position() >= Duration::from_secs(1)
+        s.playing() && s.position() >= Duration::from_millis(150)
     });
     decode_with(video_10s);
     press(&mut h, Key::Text(">".into()), STEP_MODS);

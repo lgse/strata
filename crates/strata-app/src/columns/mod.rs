@@ -24,6 +24,7 @@ use strata_fs::app::Browser;
 use strata_kit::look::Look;
 
 use crate::{
+    appearance::thumbnail_size::{self, points},
     commands,
     events::{Added, Change, Marks, Moved},
     handover::{self, Held, Kept, Moving},
@@ -41,11 +42,14 @@ mod listings;
 mod mirror;
 mod part;
 mod selection;
+pub(crate) mod size;
 pub(crate) mod thumbs;
 mod view;
 mod width;
 
 pub(crate) use intents::spring_open;
+#[cfg(test)]
+pub(crate) use mirror::WAIT as MIRROR_WAIT;
 pub(crate) use selection::Input;
 #[cfg(test)]
 pub(crate) use view::row_marks;
@@ -109,6 +113,8 @@ pub(crate) struct Columns {
     surface: Surface,
     /// The rows' thumbnails: a store viewer for each open column.
     thumbs: Thumbs,
+    /// The chosen icon size the columns were last laid out at.
+    size: Option<f32>,
     /// The rows' metadata fills: one for each open column.
     fills: ColumnFills,
     pub(super) rebuilding: Cell<bool>,
@@ -178,6 +184,7 @@ impl Columns {
             labels: view::Labels::translated(),
             surface: Surface::translated(Page::Column),
             thumbs: Thumbs::new(setup.later.clone()),
+            size: settings.columns_thumbnail_size.map(points),
             fills: ColumnFills::new(settings.columns_show_sizes),
             rebuilding: Cell::new(true),
             scale: Cell::new(1.0),
@@ -658,7 +665,12 @@ impl Columns {
             return;
         };
         let before = column.key_version();
-        column.apply(edit);
+        let outdated = column.apply(edit);
+        // Results draw these files by the keys they were found with.
+        if !self.listings.hits_at(depth) {
+            self.moving.changed(outdated);
+        }
+        let column = &self.listings.columns[depth];
         if marks.is_none() && before == column.key_version() {
             return;
         }
@@ -753,6 +765,18 @@ impl Columns {
             self.state.set_active(active, look, tx);
         }
         self.published_active = Some(active);
+    }
+
+    /// Keeps the active column's cursor in view across an icon size change.
+    fn keep_cursor_shown(&self, tx: &mut Tx) {
+        let depth = self.state.active();
+        if let (Some(source), Some(column), Some(key)) = (
+            self.listings.shown(depth),
+            self.state.column(depth),
+            self.state.column_key(depth),
+        ) {
+            thumbnail_size::keep_cursor_shown(&key, source, &column.collection, tx);
+        }
     }
 
     fn reveal_cursor(&self, depth: usize, tx: &mut Tx) {

@@ -6,6 +6,7 @@ use gio::prelude::*;
 use rune::Tx;
 use strata_components::sidebar::{Device, ItemId, LockState, Release};
 use strata_core::{i18n::tr, model::Location};
+use strata_fs::adapters::{MountTable, mount_watch};
 use strata_kit::icons::IconName;
 
 use super::places::{self, Navigation};
@@ -17,8 +18,10 @@ mod lock;
 mod order;
 mod probes;
 mod release;
+mod system_mounts;
 mod unlock;
 pub(crate) mod unlock_argument;
+mod usage;
 
 #[cfg(test)]
 mod tests;
@@ -27,6 +30,9 @@ use listing::{Seen, Source};
 use release::{
     ReleaseTarget, key_for_mount, key_for_volume, release_kind, release_unplug, unmatched_pending,
 };
+pub(crate) use system_mounts::SystemMountEntry;
+pub(super) use system_mounts::{SystemMounts, hide as hide_system_mount};
+pub(super) use usage::recheck_all as recheck_usage;
 
 /// The labels the user gave devices, by `label_identity`.
 type Labels = HashMap<String, String>;
@@ -60,6 +66,7 @@ pub(super) struct DeviceMenuInfo {
     pub(super) can_mount: bool,
     pub(super) can_format: bool,
     pub(super) can_label: bool,
+    pub(super) can_hide: bool,
     pub(super) has_properties: bool,
     pub(super) network: bool,
     pub(super) can_disconnect: bool,
@@ -88,7 +95,7 @@ pub(super) fn release_action(
 }
 
 #[cfg(test)]
-type TestListing = Rc<dyn Fn(bool) -> Vec<Vec<Seen>>>;
+type TestListing = Rc<dyn Fn(bool, bool, &[String]) -> (Vec<Vec<Seen>>, Vec<SystemMountEntry>)>;
 
 thread_local! {
     /// Monotonic counter bumped whenever global device state (`VolumeMonitor`, async probe caches,
@@ -109,22 +116,38 @@ fn current_generation() -> u64 {
     GENERATION.with(Cell::get)
 }
 
-fn read_listing(local_only: bool) -> Option<Vec<Vec<Seen>>> {
+fn read_listing(
+    local_only: bool,
+    show_system_mounts: bool,
+    hidden_system_mounts: &[String],
+) -> Option<(Vec<Vec<Seen>>, Vec<SystemMountEntry>)> {
     if cfg!(test) {
-        test_listing(local_only)
+        test_listing(local_only, show_system_mounts, hidden_system_mounts)
     } else {
-        Some(listing::read(local_only))
+        Some(listing::read(
+            local_only,
+            show_system_mounts,
+            hidden_system_mounts,
+        ))
     }
 }
 
 #[cfg(test)]
-fn test_listing(local_only: bool) -> Option<Vec<Vec<Seen>>> {
+fn test_listing(
+    local_only: bool,
+    show_system_mounts: bool,
+    hidden_system_mounts: &[String],
+) -> Option<(Vec<Vec<Seen>>, Vec<SystemMountEntry>)> {
     let reader = TEST_LISTING.with(|slot| slot.borrow().clone());
-    reader.map(|read| read(local_only))
+    reader.map(|read| read(local_only, show_system_mounts, hidden_system_mounts))
 }
 
 #[cfg(not(test))]
-fn test_listing(_local_only: bool) -> Option<Vec<Vec<Seen>>> {
+fn test_listing(
+    _local_only: bool,
+    _show_system_mounts: bool,
+    _hidden_system_mounts: &[String],
+) -> Option<(Vec<Vec<Seen>>, Vec<SystemMountEntry>)> {
     None
 }
 
@@ -133,6 +156,7 @@ fn test_listing(_local_only: bool) -> Option<Vec<Vec<Seen>>> {
 pub(super) struct Devices {
     /// The monitor's rows, one list per drive, as last read.
     seen: Vec<Vec<Seen>>,
+    pub(super) system_mounts: SystemMounts,
     /// What C8 draws.
     shown: Vec<Device>,
     /// The mounted rows, with where each opens.
@@ -181,6 +205,7 @@ impl Devices {
             can_mount: seen.can_mount,
             can_format: seen.can_format,
             can_label: seen.has_properties && seen.label_id.is_some(),
+            can_hide: matches!(seen.source, Source::SystemMount { .. }),
             has_properties: seen.has_properties,
             network: seen.network,
             can_disconnect: seen.can_disconnect,
@@ -188,7 +213,17 @@ impl Devices {
         })
     }
 
-    pub(super) fn dress(&mut self, labels: &Labels, is_claimed: impl Fn(&Location) -> bool) {
+    pub(super) fn dress(
+        &mut self,
+        labels: &Labels,
+        mounts: &MountTable,
+        is_claimed: impl Fn(&Location) -> bool,
+    ) {
+        let owner_id = self
+            .sidebar_watch
+            .as_ref()
+            .map_or(0, release::SidebarWatch::id);
+        usage::track_active_devices(owner_id, &self.seen);
         let mut live_ids = Vec::new();
         let mut shown = Vec::new();
         let mut rows = Vec::new();
@@ -200,7 +235,7 @@ impl Devices {
             let mut emitted_in_group = false;
             for seen in group {
                 live_ids.push(seen.ids.clone());
-                if seen.network && seen.root.as_ref().is_some_and(&is_claimed) {
+                if claimable_root(seen, mounts).is_some_and(&is_claimed) {
                     continue;
                 }
                 let row = device(seen, labels, release::is_pending(&seen.ids))
@@ -235,6 +270,16 @@ impl Devices {
     }
 }
 
+/// Where `seen` is mounted, if a plugin's row may stand in for it. Disks and phones always stay.
+fn claimable_root<'a>(seen: &'a Seen, mounts: &MountTable) -> Option<&'a Location> {
+    let root = seen.root.as_ref()?;
+    let deviceless = || {
+        root.native_path()
+            .is_some_and(|path| mounts.is_deviceless_mount(path))
+    };
+    (seen.network || deviceless()).then_some(root)
+}
+
 /// The C8 row of what the monitor shows.
 fn device(seen: &Seen, labels: &Labels, releasing: bool) -> Device {
     let icon = if seen.network {
@@ -242,14 +287,24 @@ fn device(seen: &Seen, labels: &Labels, releasing: bool) -> Device {
     } else {
         IconName::Drive
     };
+    let disk_usage = (!releasing)
+        .then(|| usage::usage_for_device(seen))
+        .flatten();
+    let description = match disk_usage {
+        Some(disk_usage) => usage::format_device_description(&seen.description, disk_usage),
+        None => seen.description.clone(),
+    };
     let mut row = Device::new(
         seen.id.clone(),
         display_name(seen.label_id.as_deref(), &seen.name, labels),
         icon,
-        seen.description.clone(),
+        description,
     )
     .mounted(seen.root.is_some())
     .pending(releasing);
+    if let Some(disk_usage) = disk_usage {
+        row = row.usage(disk_usage.used, disk_usage.total);
+    }
     if let Some(lock) = seen.lock {
         row = row.lock(lock);
     }
@@ -270,7 +325,9 @@ pub(super) fn display_name(label_id: Option<&str>, name: &str, labels: &Labels) 
 
 fn place_row(seen: &Seen) -> Option<places::Row> {
     let navigation = match seen.source {
-        Source::Volume(_) | Source::PasswordDrive(_) => Navigation::Direct,
+        Source::Volume(_) | Source::PasswordDrive(_) | Source::SystemMount { .. } => {
+            Navigation::Direct
+        }
         Source::Mount(_) => Navigation::Validate,
         #[cfg(test)]
         Source::Synthetic | Source::SyntheticObserved { .. } => Navigation::Direct,
@@ -295,17 +352,27 @@ pub(super) fn start(app: &mut App, tx: Option<&mut Tx>) {
 pub(super) fn refresh(app: &mut App, tx: Option<&mut Tx>) {
     let generation = current_generation();
     let local_only = app.browser.is_chooser_mode();
-    if let Some(seen) = read_listing(local_only) {
-        app.sidebar.devices.seen = seen;
+    let saved = shell::preferences(app);
+    let show = saved.sidebar_show_system_mounts;
+    let hidden = saved.sidebar_hidden_system_mounts.clone();
+    let listing = read_listing(local_only, show, &hidden);
+    let devices = &mut app.sidebar.devices;
+    (devices.system_mounts.show, devices.system_mounts.hidden) = (show, hidden);
+    if let Some((seen, available)) = listing {
+        devices.seen = seen;
+        devices.system_mounts.available = available;
     }
     app.sidebar.listed.refresh_pin_paths();
     app.sidebar.devices.generation = Some(generation);
     redress(app, tx);
 }
 
-/// Refreshes device rows when global device state changed while this tab was parked.
+/// Refreshes device rows when global device state or system-drive preferences changed while this
+/// tab was parked.
 pub(super) fn refresh_if_stale(app: &mut App, tx: Option<&mut Tx>) -> bool {
-    if app.sidebar.devices.generation == Some(current_generation()) {
+    let devices = &app.sidebar.devices;
+    let followed = devices.system_mounts.follows(shell::preferences(app));
+    if followed && devices.generation == Some(current_generation()) {
         return false;
     }
     refresh(app, tx);
@@ -317,9 +384,11 @@ pub(super) fn redress(app: &mut App, mut tx: Option<&mut Tx>) {
     let labels = shell::preferences(app).device_labels.clone();
     let local_only = app.browser.is_chooser_mode();
     let plugins = &app.sidebar.plugins;
-    app.sidebar.devices.dress(&labels, |root| {
-        plugins.claims_network_share(root, local_only)
-    });
+    app.sidebar
+        .devices
+        .dress(&labels, &mount_watch::latest(), |root| {
+            plugins.claims_mount(root, local_only)
+        });
     app.sidebar.follow(&app.browser);
     super::menu::devices_changed(app, tx.as_deref_mut());
     super::menu::custom_changed(app, tx);
@@ -347,6 +416,7 @@ impl Watch {
             later.then(move |app: &mut App, tx: &mut Tx| {
                 queued.set(false);
                 refresh(app, Some(tx));
+                usage::recheck_all();
                 true
             });
         });
@@ -411,7 +481,7 @@ pub(super) fn mount(app: &mut App, id: &str) {
     match source {
         Source::Volume(volume) => unlock::mount_volume(app, id.to_owned(), volume),
         Source::PasswordDrive(drive) => unlock::start_password_drive(app, id.to_owned(), drive),
-        Source::Mount(_) => {}
+        Source::Mount(_) | Source::SystemMount { .. } => {}
         #[cfg(test)]
         Source::Synthetic => {}
         #[cfg(test)]
@@ -441,7 +511,7 @@ pub(super) fn lock(app: &mut App, id: &str) {
         Source::Mount(mount) => {
             lock::lock_encrypted_mount(app, id.to_owned(), &mount, label_id.as_deref());
         }
-        Source::PasswordDrive(_) => {}
+        Source::PasswordDrive(_) | Source::SystemMount { .. } => {}
         #[cfg(test)]
         Source::Synthetic => {}
         #[cfg(test)]
@@ -461,6 +531,7 @@ pub(super) fn release(app: &mut App, id: &str, tx: &mut Tx) {
         Source::PasswordDrive(drive) => lock::eject_password_drive(app, drive, tx),
         Source::Volume(volume) => release_volume(app, volume, &seen, tx),
         Source::Mount(mount) => release_mount(app, mount, &seen, tx),
+        Source::SystemMount { .. } => {}
         #[cfg(test)]
         Source::Synthetic => {}
         #[cfg(test)]
@@ -625,6 +696,17 @@ fn drive_target_for(seen: &Seen) -> Option<crate::drive_dialogs::DriveTarget> {
     match &seen.source {
         Source::Volume(volume) => Some(DriveTarget::from_volume(volume, seen.label_id.clone())),
         Source::Mount(mount) => Some(DriveTarget::from_mount(mount, seen.label_id.clone())),
+        Source::SystemMount { source, .. } => Some(DriveTarget {
+            name: seen.name.clone(),
+            label_id: seen.label_id.clone(),
+            block_device: Some(source.clone()),
+            mount_root: seen
+                .root
+                .as_ref()
+                .map(strata_fs::adapters::gio_file_for_location),
+            eligible_format: false,
+            volume: None,
+        }),
         Source::PasswordDrive(_) => None,
         #[cfg(test)]
         Source::Synthetic | Source::SyntheticObserved { .. } => {
@@ -674,7 +756,7 @@ pub(super) fn disconnect(app: &mut App, id: &str, tx: &mut Tx) {
                 tx,
             );
         }
-        Source::Volume(_) | Source::PasswordDrive(_) => {}
+        Source::Volume(_) | Source::PasswordDrive(_) | Source::SystemMount { .. } => {}
         #[cfg(test)]
         Source::Synthetic => {}
         #[cfg(test)]
@@ -701,6 +783,16 @@ impl Drop for TestListingGuard {
 
 #[cfg(test)]
 fn install_test_listing(read: impl Fn(bool) -> Vec<Vec<Seen>> + 'static) -> TestListingGuard {
+    TEST_LISTING.with(|slot| {
+        *slot.borrow_mut() = Some(Rc::new(move |local, _, _| (read(local), Vec::new())));
+    });
+    TestListingGuard
+}
+
+#[cfg(test)]
+fn install_test_listing_with_system(
+    read: impl Fn(bool, bool, &[String]) -> (Vec<Vec<Seen>>, Vec<SystemMountEntry>) + 'static,
+) -> TestListingGuard {
     TEST_LISTING.with(|slot| *slot.borrow_mut() = Some(Rc::new(read)));
     TestListingGuard
 }

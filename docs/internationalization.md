@@ -19,8 +19,8 @@ user-defined names, or the locale environment inherited by other programs.
   regenerate their embedded catalogs with
   `python3 scripts/installer_messages.py --write`.
 
-Locales are `en`, `pl`, `fr`, `hu`, `de`, `es`, `ja`, `pt-BR`, `ko`, `vi`, `it`,
-`tr`, `ru`, `zh-CN`, and `zh-TW`.
+Locales are `en`, `pl`, `fr`, `hu`, `de`, `es`, `ja`, `pt-BR`, `pt-PT`, `ko`,
+`vi`, `it`, `tr`, `ru`, `sv`, `cs`, `nl`, `uk`, `zh-CN`, and `zh-TW`.
 JSON keys normally contain the original English message. Semantic keys are used
 for grammatical count forms and calendar data, and for an English word that needs
 a different translation in one context. Those context keys are prefixed with their
@@ -41,6 +41,16 @@ modes, whose output the installer shows, print in the same system locale.
 
 Do not point `i18n!` at `data/locales`; its per-message initializer needs megabytes of
 stack in unoptimized builds and overflows worker and test threads.
+
+### Plugins and integrations
+
+A plugin or integration can carry its own translations in
+`locales/<language>.json` beside its manifest, in the same flat format. They are
+read when it loads, not compiled in, and looked up before anything here, so one
+from outside this repository needs no change to these catalogs. See the
+[plugin reference](plugins/reference.md#translation-files) and
+[Bundled integrations](../integrations/README.md#catalogtoml). The bundled
+plugins' text is still in `data/locales/`, which a user plugin never reads.
 
 ## Adding or changing text
 
@@ -131,9 +141,9 @@ reason continues a sentence after a colon, as the `%{error}` value of a template
 such as "Could not open “%{path}”: %{error}", use `services::io_error_detail`,
 `services::gio_error_detail`, or `services::error_detail` for an already
 localized reason: they lower-case the first letter in French, Spanish, Italian,
-Brazilian Portuguese, Turkish, Russian and Vietnamese, and leave acronyms such as "HTTP"
-alone. Network failures go through `NetworkError`
-(`crates/strata-fs/src/services/network_error.rs`), which reduces a `ureq` error to
+Portuguese, Turkish, Russian, Vietnamese, Polish, Swedish, Czech, Dutch, and
+Ukrainian, and leave acronyms such as "HTTP" alone. Network failures go through
+`NetworkError` (`crates/strata-fs/src/services/network_error.rs`), which reduces a `ureq` error to
 language-neutral data: an HTTP status, an English catalog reason, or
 untranslatable library text. Store that value, not a formatted sentence, in
 caches or anywhere else it may be shown later, and localize it with `message()`
@@ -142,9 +152,9 @@ or tests, add a localized `user_message()` for the UI rather than changing
 `Display`.
 
 `i18n::count` selects the supported languages' integer plural categories.
-Russian distinguishes one/few/many, French and Brazilian Portuguese use the
-singular form for zero and one, and Chinese, Japanese, Korean, and Vietnamese use
-invariant forms. Keep counts as complete messages. Arbitrary fractional quantities
+Russian, Ukrainian, and Polish distinguish one/few/many and Czech one/few/other,
+French and Brazilian Portuguese use the singular form for zero and one, and
+Chinese, Japanese, Korean, and Vietnamese use invariant forms. Keep counts as complete messages. Arbitrary fractional quantities
 require a separate design rather than reusing the integer helper.
 
 Format numbers shown to users with the shared helpers rather than `format!`:

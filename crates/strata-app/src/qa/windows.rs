@@ -19,7 +19,9 @@ use super::{
     tree::{Node, Snapshot},
 };
 use crate::{
-    App, application, chooser::geometry::chooser_initial_dimensions, host::offscreen::Offscreen,
+    App, application,
+    chooser::geometry::{SizeHints, chooser_initial_dimensions},
+    host::offscreen::Offscreen,
     launch, shell,
 };
 
@@ -143,9 +145,8 @@ impl Windows {
         let ui = self.main.ui();
         let settings = self.main.app(shell::share_settings);
         let initial = launch::initial_for(opening, &settings);
+        let size = crate::host::windowed::opening_size(settings.preferences().window_size);
         let app = App::new(&ui, settings);
-        #[expect(clippy::cast_precision_loss, reason = "a window's size fits f32")]
-        let size = (self.parent_size.0 as f32, self.parent_size.1 as f32);
         let mut host = Offscreen::from_app(ui, app, size).without_animations();
         host.start(initial);
         let staged = Rc::new(Staged::named(root.clone(), host, self.log.clone()));
@@ -175,16 +176,17 @@ impl Windows {
         let Some(request) = self.main.take_floating() else {
             return false;
         };
+        let hints = SizeHints {
+            saved: self.main.app(|app| shell::preferences(app).chooser_size),
+            parent: request.request.parent_size_hint.or(Some(self.parent_size)),
+        };
         let keymap = self.keymap.borrow();
         let placement = Placement {
             ui: self.main.ui(),
             log: &self.log,
             keymap: keymap.as_ref(),
             root: FLOATING_ROOT.to_owned(),
-            size: chooser_initial_dimensions(
-                None,
-                request.request.parent_size_hint.or(Some(self.parent_size)),
-            ),
+            size: chooser_initial_dimensions(None, hints),
         };
         let parts = ChooserParts {
             settings: self.main.app(shell::share_settings),

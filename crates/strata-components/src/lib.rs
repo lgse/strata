@@ -31,6 +31,7 @@ pub mod preview_drawer;
 pub mod progress_dock;
 /// Inline entry rename editor.
 pub mod rename;
+mod row_size;
 pub mod scroll;
 pub mod search_palette;
 pub mod sheet_grid;

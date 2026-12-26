@@ -133,30 +133,51 @@ fn dissolve_trash_flight_undo_suppression_and_cancellation() {
         MODULE,
         "dissolve_trash_flight_undo_suppression_and_cancellation",
         |mut host| {
-            // 1) Real Trash + Undo plays outbound flight and clears vanished state (before installing held ops).
+            // 1) Undo plays the outbound flight and clears vanished state.
             let udir = open_folder(&mut host, &["alpha.txt", "beta.txt"]);
             let ap = udir.path().join("alpha.txt");
             let alpha = Location::local(&ap);
+            let held = held_ops(&mut host);
             select(&mut host, 0, &alpha);
-            press(&mut host, Key::Delete, Mods::default());
-            assert!(host.run_until(PATIENCE, |_| !ap.exists()));
+            let trash = start_trash(&mut host);
+            fs::remove_file(&ap).expect("trash alpha");
+            emit_del(&mut host, &held, trash, vec![alpha.clone()]);
             finish(&mut host);
-            press(
+            let alpha_id = shell::id_of(host.app(), &alpha);
+            assert!(host.app().columns.position(0, alpha_id).is_none());
+            send_key(
                 &mut host,
-                Key::Command('z'),
-                Mods {
-                    ctrl: true,
-                    cmd: true,
-                    ..Mods::default()
+                KeyEvent {
+                    key: Key::Command('z'),
+                    mods: Mods {
+                        ctrl: true,
+                        cmd: true,
+                        ..Mods::default()
+                    },
                 },
             );
-            assert!(host.run_until(PATIENCE, |_| ap.exists()));
-            assert!(host.run_until(PATIENCE, |h| {
-                h.app()
-                    .columns
-                    .position(0, shell::id_of(h.app(), &alpha))
-                    .is_some()
-            }));
+            host.step_virtual(0.0);
+            let restore = host.app().browser().last_started_operation().expect("undo");
+            assert_ne!(restore, trash);
+            fs::write(&ap, b"alpha").expect("restore alpha");
+            assert_eq!(host.app().motion.pending_count(), 1);
+            held.emit(
+                restore,
+                OperationEvent::Restored {
+                    request_id: restore,
+                    locations: vec![alpha.clone()],
+                    restored: vec![alpha],
+                },
+            );
+            // Let the monitor deliver the row without spending the animation's time budget.
+            let deadline = std::time::Instant::now() + PATIENCE;
+            while std::time::Instant::now() < deadline
+                && host.app().columns.position(0, alpha_id).is_none()
+            {
+                host.step_virtual(0.0);
+                host.wait_glib(std::time::Duration::from_millis(5));
+            }
+            assert!(host.app().columns.position(0, alpha_id).is_some());
             let mut saw = host.app().motion.is_playing();
             for _ in 0..80 {
                 host.runtime().frame(DT);
@@ -165,9 +186,9 @@ fn dissolve_trash_flight_undo_suppression_and_cancellation() {
                     break;
                 }
             }
-            assert!(
-                saw && !host.app().motion.is_playing() && host.app().motion.vanished_count() == 0
-            );
+            assert!(saw, "motion never played");
+            assert!(!host.app().motion.is_playing(), "motion still playing");
+            assert_eq!(host.app().motion.vanished_count(), 0);
 
             // 2) Dissolve layer + empty-state deferral + surviving row in List + parent-column delete.
             let folder = open_folder(&mut host, &["only.txt"]);

@@ -31,8 +31,7 @@ pub use state::IconsGridState;
 pub use tile::DETAILS;
 
 use crate::collection::element::{
-    Collection, CollectionState, Ctx, PointerInput, Region, Roles, RowCx, RowState, entry_path,
-    viewport_path,
+    Collection, CollectionState, Ctx, PointerInput, Region, Roles, RowCx, RowState, viewport_path,
 };
 use crate::contract::{EntryId, EntrySource, Point};
 use crate::scroll::{AutoscrollSettings, BarLook};
@@ -129,7 +128,7 @@ impl<S: 'static> Shared<S> {
 
     fn built(&self, s: &S) -> Built {
         let m = self.metrics(s);
-        let w = (self.parts)(s).collection.viewport().w;
+        let w = (self.parts)(s).collection.line_width(&self.key);
         let per = m.per_line(w);
         let cell_w = m.cell_width(w, per);
         Built {
@@ -231,12 +230,6 @@ impl<S: 'static> IconsGrid<S> {
         self
     }
 
-    /// How many lines a name takes at most: Strata's 2 by default; 0 shows no name.
-    pub fn caption_lines(mut self, lines: usize) -> Self {
-        self.shared.lines = lines;
-        self
-    }
-
     /// Hears a size step or reset (keys, Ctrl+Shift+wheel, `IconsGrid::apply_size`).
     pub fn on_size(mut self, f: impl Fn(&mut S, SizeRequest, &mut Tx) + 'static) -> Self {
         self.shared.on_size = Some(Rc::new(f));
@@ -280,18 +273,6 @@ impl<S: 'static> IconsGrid<S> {
         m.per_line(width).hash(&mut h);
         m.height.to_bits().hash(&mut h);
         h.finish()
-    }
-
-    /// The full key path of entry `id`'s tile as the grid lays it out now (it changes when the grid reflows to another count): where finds a folder tile's drop zone, and what a motion effect flies from (`{path}/icon`).
-    pub fn tile_path(&self, s: &S, id: EntryId) -> Option<String> {
-        let p = (self.shared.parts)(s);
-        let index = p.source.index_of(id)?;
-        Some(entry_path(
-            &self.shared.key,
-            p.source,
-            index,
-            p.collection.per_line(),
-        ))
     }
 
     /// `base` with the grid's parts: its roles (`Roles::GRID_CELLS`), bare items, row height, the `GridLines` packing.

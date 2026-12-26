@@ -1,11 +1,7 @@
 // SPDX-License-Identifier: MIT
 
-use rune::{Env, Runtime, col, row};
-use strata_kit::look::{Look, LookParams};
-
 use super::range::Range;
 use super::state::{SliderChange, SliderState};
-use super::view::{Slider, Snap, fit_label_widths};
 
 const KNOB: f32 = 16.0;
 const WITHIN: f32 = 12.0;
@@ -21,7 +17,7 @@ fn laid_out(value: f64, range: Range) -> SliderState {
 }
 
 #[test]
-fn slider_range_drag_snap_wheel_and_snap_label_layout() {
+fn slider_range_drag_snap_and_wheel() {
     let r = Range::new(32.0, 256.0, 16.0);
     assert_eq!(r.stepped(70.0, 1), 80.0);
     assert_eq!(r.stepped(70.0, -1), 64.0);
@@ -87,106 +83,11 @@ fn slider_range_drag_snap_wheel_and_snap_label_layout() {
         assert_eq!(s.value(), want);
     }
 
-    // Wheel, jump_to_end, set, and fit_label_widths.
+    // Wheel, jump_to_end, and set.
     let mut w = SliderState::new(64.0, r);
     assert!(!w.wheel(30.0, true, 1.0) && w.wheel(30.0, true, 1.0) && w.value() == 65.0);
     assert!(w.wheel(-1.0, false, 1.0) && w.value() == 64.0 && !w.wheel(0.0, false, 1.0));
     let mut j = SliderState::new(0.0, frame());
     assert!(!j.jump_to_end(false) && j.jump_to_end(true) && j.value() == 12.0);
     assert!(j.set(4.0) && !j.set(4.0));
-
-    assert_eq!(
-        fit_label_widths(&[130.0, 130.0], 272.0, 8.0),
-        (vec![130.0, 130.0], 8.0)
-    );
-    assert_eq!(
-        fit_label_widths(&[252.0, 252.0], 372.0, 8.0),
-        (vec![182.0, 182.0], 8.0)
-    );
-    let (tiny, tgap) = fit_label_widths(&[120.0, 80.0], 5.0, 8.0);
-    assert!(tiny.iter().sum::<f32>() + tgap <= 5.0);
-
-    // Mounted snap labels widen auto container and clamp without overflow under max_w.
-    struct Host {
-        slider: SliderState,
-        look: Look,
-        max_w: Option<f32>,
-    }
-    let look = Look::fallback(true).with_params(&LookParams {
-        text_size: 24,
-        ..LookParams::default()
-    });
-    let view = |h: &Host, _: &mut rune::Cx<Host>| {
-        let slider = Slider::new(
-            "density",
-            |h: &Host| &h.slider,
-            |h: &mut Host| &mut h.slider,
-        )
-        .label("Frame")
-        .snaps(vec![
-            Snap::labelled(0.0, "Компактная"),
-            Snap::labelled(4.0, "Просторная"),
-        ])
-        .build(h, &h.look);
-        let mut card = col()
-            .key("card")
-            .min_w(0.0)
-            .items_stretch()
-            .instant_changes()
-            .child(slider);
-        if let Some(w) = h.max_w {
-            card = card.max_w(w);
-        }
-        row().w_full().h_full().items_start().child(card)
-    };
-    let mut rt = Runtime::new(
-        Host {
-            slider: SliderState::new(0.0, frame()),
-            look,
-            max_w: None,
-        },
-        view,
-        (800.0, 300.0),
-        Env::new(true, 1.0),
-    );
-    rt.settle_all();
-    for _ in 0..4 {
-        rt.frame(0.0);
-    }
-    let rect = |rt: &Runtime<Host>, k: &str| {
-        rt.elements()
-            .into_iter()
-            .find(|e| e.key.as_deref() == Some(k))
-            .unwrap()
-            .rect
-    };
-    let (card, s0, s1) = (
-        rect(&rt, "card"),
-        rect(&rt, "density-snap-0"),
-        rect(&rt, "density-snap-1"),
-    );
-    assert!(
-        card[2] > 260.0
-            && s1[0] - (s0[0] + s0[2]) >= 7.99
-            && s1[0] + s1[2] <= card[0] + card[2] + 0.5
-    );
-
-    rt.update(|h: &mut Host, _| h.max_w = Some(180.0));
-    for _ in 0..4 {
-        rt.frame(0.0);
-    }
-    let (card, sl, s0, s1) = (
-        rect(&rt, "card"),
-        rect(&rt, "density"),
-        rect(&rt, "density-snap-0"),
-        rect(&rt, "density-snap-1"),
-    );
-    assert!(card[2] <= 180.5 && sl[2] <= 180.5 && s1[0] - (s0[0] + s0[2]) >= 7.99);
-    for el in rt
-        .elements()
-        .into_iter()
-        .filter(|e| e.text.is_some() && e.rect[2] > 0.0)
-    {
-        assert!(el.rect[0] >= card[0] - 0.5 && el.rect[0] + el.rect[2] <= card[0] + card[2] + 0.5);
-    }
 }

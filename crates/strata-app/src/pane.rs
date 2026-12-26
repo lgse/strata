@@ -445,10 +445,11 @@ impl Pane {
         let Some(column) = self.columns.get_mut(depth) else {
             return;
         };
-        column.apply(edit);
+        let outdated = column.apply(edit);
         if self.shown != Some(depth) {
             return;
         }
+        self.moving.changed(outdated);
         if marks.is_none() && before == Some(column.key_version()) {
             return;
         }
@@ -625,6 +626,11 @@ impl Pane {
     /// Thumbnail `(from, to)` keys to relocate in the window's store after an arrived rename.
     pub(crate) fn take_relocated_thumbnails(&mut self) -> Vec<(ThumbKey, ThumbKey)> {
         self.moving.take_thumbnails()
+    }
+
+    /// Thumbnail `(from, to)` keys of files whose content changed.
+    pub(crate) fn take_outdated_thumbnails(&mut self) -> Vec<(ThumbKey, ThumbKey)> {
+        self.moving.take_outdated()
     }
 
     /// Selects entry `id` of column `depth` alone, with the cursor on it.

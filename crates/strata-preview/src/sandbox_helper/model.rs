@@ -101,26 +101,6 @@ fn rgb(value: &str) -> Result<[u8; 3], String> {
     Ok([(value >> 16) as u8, (value >> 8) as u8, value as u8])
 }
 
-#[cfg(test)]
-fn shade(
-    faces: &[[Point; 3]],
-    width: u32,
-    height: u32,
-    accent: [u8; 3],
-    surface: [u8; 4],
-    view: ModelView,
-    progress: &dyn Fn(ModelPreviewStage),
-) -> Result<Vec<u8>, String> {
-    let shading = Shading {
-        width,
-        height,
-        accent,
-        surface,
-        view,
-    };
-    shade::shade(faces, &shading, progress)
-}
-
 fn meshed(
     faces: &[[Point; 3]],
     encoding: ModelEncoding,

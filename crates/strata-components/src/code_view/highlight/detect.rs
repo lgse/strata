@@ -1,136 +1,124 @@
 // SPDX-License-Identifier: MIT
 
-use std::path::Path;
-use std::sync::OnceLock;
-
-use syntect::parsing::{SyntaxDefinition, SyntaxReference, SyntaxSet, SyntaxSetBuilder};
-
-const LUAU_SYNTAX: &str = include_str!("syntaxes/Luau.sublime-syntax");
-
-/// `two-face`'s grammars and Strata's own, in separate sets: merging them would rebuild
-/// `two-face`'s whole dump at startup. Lookups return the owning set, which
-/// `ParseState::parse_line` needs.
-pub(crate) struct Syntaxes {
-    base: SyntaxSet,
-    extra: Option<SyntaxSet>,
-}
-
-impl Syntaxes {
-    pub(crate) fn len(&self) -> usize {
-        self.base.syntaxes().len() + self.extra.as_ref().map_or(0, |s| s.syntaxes().len())
-    }
-
-    fn find<'a>(
-        &'a self,
-        mut lookup: impl FnMut(&'a SyntaxSet) -> Option<&'a SyntaxReference>,
-    ) -> Option<(&'a SyntaxSet, &'a SyntaxReference)> {
-        self.extra
-            .iter()
-            .chain(std::iter::once(&self.base))
-            .find_map(|set| lookup(set).map(|syn| (set, syn)))
-    }
-
-    pub(crate) fn find_syntax_by_token<'a>(
-        &'a self,
-        token: &str,
-    ) -> Option<(&'a SyntaxSet, &'a SyntaxReference)> {
-        self.find(|set| set.find_syntax_by_token(token))
-    }
-
-    fn find_syntax_by_extension<'a>(
-        &'a self,
-        ext: &str,
-    ) -> Option<(&'a SyntaxSet, &'a SyntaxReference)> {
-        self.find(|set| set.find_syntax_by_extension(ext))
-    }
-
-    fn find_syntax_by_first_line<'a>(
-        &'a self,
-        line: &str,
-    ) -> Option<(&'a SyntaxSet, &'a SyntaxReference)> {
-        self.find(|set| set.find_syntax_by_first_line(line))
-    }
-
-    fn find_syntax_plain_text(&self) -> (&SyntaxSet, &SyntaxReference) {
-        (&self.base, self.base.find_syntax_plain_text())
-    }
-}
-
-fn load_extra() -> Option<SyntaxSet> {
-    std::panic::catch_unwind(|| {
-        let luau = SyntaxDefinition::load_from_str(LUAU_SYNTAX, true, None).ok()?;
-        let mut builder = SyntaxSetBuilder::new();
-        builder.add(luau);
-        Some(builder.build())
-    })
-    .ok()
-    .flatten()
-}
-
-fn build_syntaxes() -> Option<Syntaxes> {
-    let base = std::panic::catch_unwind(two_face::syntax::extra_newlines).ok()?;
-    Some(Syntaxes {
-        base,
-        extra: load_extra(),
-    })
-}
-
-pub(crate) fn syntaxes() -> Option<&'static Syntaxes> {
-    static SET: OnceLock<Option<Syntaxes>> = OnceLock::new();
-    SET.get_or_init(build_syntaxes).as_ref()
-}
+use rune_highlights::Lang;
 
 /// How many lines at each end of a text Vim reads modelines from (its `modelines` default).
 const MODELINE_LINES: usize = 5;
 
-pub(crate) fn detect<'a>(
-    set: &'a Syntaxes,
+/// Base names whose language no extension gives.
+const EXTRA_NAMES: &[(&str, &str)] = &[
+    (".gitconfig", "ini"),
+    ("gitconfig", "ini"),
+    (".gitmodules", "ini"),
+    (".bashrc", "shellscript"),
+    (".bash_profile", "shellscript"),
+    (".bash_login", "shellscript"),
+    (".bash_logout", "shellscript"),
+    (".bash_aliases", "shellscript"),
+    (".zshrc", "shellscript"),
+    (".zshenv", "shellscript"),
+    (".zprofile", "shellscript"),
+    (".zlogin", "shellscript"),
+    (".zlogout", "shellscript"),
+    (".profile", "shellscript"),
+    ("pkgbuild", "shellscript"),
+    (".vimrc", "viml"),
+    ("vimrc", "viml"),
+    ("cargo.lock", "toml"),
+    ("poetry.lock", "toml"),
+    ("uv.lock", "toml"),
+    ("pipfile", "toml"),
+    ("justfile", "just"),
+    (".justfile", "just"),
+];
+
+/// Extensions Rune's path table lacks that name a language it lexes.
+const EXTRA_EXTENSIONS: &[(&str, &str)] = &[
+    ("markdn", "markdown"),
+    ("mdown", "markdown"),
+    ("mdwn", "markdown"),
+    ("mkd", "markdown"),
+    ("mkdn", "markdown"),
+    ("xhtml", "html"),
+];
+
+/// The language `token` names (a fence's tag, an alias, a modeline's `ft=`).
+pub(crate) fn by_token(token: &str) -> Option<&'static str> {
+    let t = token.trim();
+    if t.is_empty() {
+        return None;
+    }
+    Lang::from_name(t).map(Lang::name).filter(|n| *n != "plain")
+}
+
+/// The language for a text: an explicit hint, its name, its first line, a modeline, then its
+/// path. `None` is plain text.
+pub(crate) fn detect(
     explicit: Option<&str>,
     file_name: Option<&str>,
     text: &str,
-) -> (&'a SyntaxSet, &'a SyntaxReference) {
+) -> Option<&'static str> {
     explicit
-        .and_then(|t| by_token(set, t))
-        .or_else(|| file_name.and_then(|n| by_file_name(set, n)))
-        .or_else(|| set.find_syntax_by_first_line(first_line(text)))
-        .or_else(|| by_modeline(set, text))
-        .unwrap_or_else(|| set.find_syntax_plain_text())
+        .and_then(by_token)
+        .or_else(|| file_name.and_then(by_file_name))
+        .or_else(|| by_first_line(first_line(text)))
+        .or_else(|| by_modeline(text))
+        .or_else(|| {
+            file_name
+                .and_then(rune_kit::syntax::lang_for_path)
+                .filter(|n| *n == "auto")
+        })
 }
 
-pub(crate) fn by_token<'a>(
-    set: &'a Syntaxes,
-    token: &str,
-) -> Option<(&'a SyntaxSet, &'a SyntaxReference)> {
-    let token = token.trim();
-    if token.is_empty() {
-        return None;
+fn by_file_name(name: &str) -> Option<&'static str> {
+    let base = name.rsplit('/').next().unwrap_or(name);
+    let lower = base.to_lowercase();
+    if let Some(&(_, lang)) = EXTRA_NAMES.iter().find(|(n, _)| *n == lower) {
+        return Some(lang);
     }
-    set.find_syntax_by_token(token)
-}
-
-fn by_file_name<'a>(set: &'a Syntaxes, name: &str) -> Option<(&'a SyntaxSet, &'a SyntaxReference)> {
-    let path = Path::new(name);
-    let file = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-    let ext = path.extension().and_then(|x| x.to_str()).unwrap_or("");
-    [file, ext]
-        .into_iter()
-        .filter(|s| !s.is_empty())
-        .find_map(|s| set.find_syntax_by_extension(s))
+    let extension = lower.rsplit_once('.').map_or("", |(_, ext)| ext);
+    if let Some(&(_, lang)) = EXTRA_EXTENSIONS.iter().find(|(e, _)| *e == extension) {
+        return Some(lang);
+    }
+    rune_kit::syntax::lang_for_path(name)
+        .filter(|n| *n != "auto")
+        .or_else(|| by_token(base.rsplit_once('.').map_or("", |(_, ext)| ext)))
 }
 
 fn first_line(text: &str) -> &str {
     text.split_inclusive('\n').next().unwrap_or("")
 }
 
+/// The language a first line announces: an XML declaration or a `#!` interpreter.
+fn by_first_line(line: &str) -> Option<&'static str> {
+    let line = line.trim_start_matches('\u{feff}');
+    if line.starts_with("<?xml") {
+        return Some("xml");
+    }
+    let mut words = line.strip_prefix("#!")?.split_whitespace();
+    let mut name = base_name(words.next()?);
+    if name == "env" {
+        name = base_name(words.find(|w| !w.starts_with('-'))?);
+    }
+    match name.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.') {
+        "node" | "nodejs" | "deno" | "bun" => Some("javascript"),
+        other => by_token(other),
+    }
+}
+
+fn base_name(path: &str) -> &str {
+    path.rsplit('/').next().unwrap_or(path)
+}
+
 /// A Vim modeline in the first or last five lines, or an Emacs one in the first two.
-fn by_modeline<'a>(set: &'a Syntaxes, text: &str) -> Option<(&'a SyntaxSet, &'a SyntaxReference)> {
+fn by_modeline(text: &str) -> Option<&'static str> {
     let lines: Vec<&str> = text.lines().collect();
     let head = &lines[..lines.len().min(MODELINE_LINES)];
     let tail = &lines[lines.len().saturating_sub(MODELINE_LINES)..];
     let vim = head.iter().chain(tail).find_map(|l| vim_filetype(l));
     let emacs = || lines.iter().take(2).find_map(|l| emacs_mode(l));
     let name = vim.or_else(emacs)?;
-    by_token(set, name).or_else(|| by_token(set, name.strip_suffix("-mode")?))
+    by_token(name).or_else(|| by_token(name.strip_suffix("-mode")?))
 }
 
 pub(crate) fn vim_filetype(line: &str) -> Option<&str> {

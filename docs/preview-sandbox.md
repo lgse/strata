@@ -111,7 +111,7 @@ isolation, resource limits, or the other narrow optional runtime mounts.
 
 ## Providers
 
-- GDK Pixbuf/camera RAW, Poppler PDF, ImageMagick, and dcraw fallbacks normalize
+- GDK Pixbuf/camera RAW, PDF (`reader-core`), ImageMagick, and dcraw fallbacks normalize
   images to dimension- and size-bounded PNG images. WebP is decoded first by the
   built-in decoder, so it needs no system pixbuf loader or ImageMagick. A WebP
   whose header declares an animation (the `VP8X` animation flag) plays in the
@@ -151,7 +151,7 @@ isolation, resource limits, or the other narrow optional runtime mounts.
 ## Password-protected PDFs
 
 Quick Preview shows **Preview unavailable** with **This PDF is password
-protected.** when Poppler reports that opening the document requires a password.
+protected.** when the PDF engine reports that opening the document requires a password.
 An **Open** button under the message hands the file to the default PDF reader,
 where it can be unlocked; Strata does not prompt for, store, or submit PDF
 passwords or create an unlocked copy. The file chooser, which never opens files
@@ -159,7 +159,7 @@ externally, shows the explanation alone. PDFs that open without a password, incl
 PDFs with an empty user password, still preview normally. Other rendering failures
 keep their existing error behavior.
 
-The helper identifies protection through Poppler's typed `Encrypted` error and
+The helper identifies protection through `reader-core`'s `ErrorKind::Encrypted` and
 returns a structured code through the existing bounded private error output.
 Locked PDF thumbnails remain passwordless and fall back to the file icon.
 
@@ -713,8 +713,9 @@ waveform scrubber. Each part is sandboxed or derived from already-validated data
   parser or media framework sees the stream. It keeps one second
   behind the playhead plus everything decoded ahead of it, so it follows the
   sink however far the device delays playback.
-- **The waveform overview** starts only after a track has stayed selected for
-  50 ms, avoiding work for selections replaced within that interval. One `audio-peaks` operation
+- **The waveform overview** uses the media stream's initial 50 ms selection delay.
+  Once the stream confirms audio and a known duration, the overview needs no
+  second delay and does not wait for video thumbnails. One `audio-peaks` operation
   runs at a time with niceness 10. It streams `STRPEAK1` records: a header with
   1,024 buckets and the duration, then in-order runs of at most 256 one-byte RMS
   levels and an explicit empty end run. The parent rejects gaps, oversized or
@@ -758,7 +759,8 @@ probe has not reached yet are checked by reading their first 8 KiB off the UI
 thread, outward from the shown file in growing chunks, as background work through
 their mount's [request lane](filesystem-compatibility.md#request-lanes): while
 other requests keep the mount busy the reads wait their turn, for up to 10 s
-across all their folders, and once it stalls they give up at once. Until a file
+across all their folders, and once it stalls they give up at once, except the
+one read let in to find out whether the mount answers again. Until a file
 answers it stays out, and the position and previous/next buttons update after each
 chunk. When the shown file changes, reading starts again outward from it, and
 files not read before the wait ran out, that could not be read, or whose mount
@@ -766,10 +768,9 @@ stalled are asked again. Reading stops when the preview closes or replaces the
 player with another kind of preview. Answers belong to one preview and last while
 its listing shows the file. Remote (GVfs) locations and route files still go by
 their name. Playback errors remain visible inside the view without disabling
-navigation. The timeline is the audio view's waveform slider: the same overview
-peaks, grown in from nothing the same way once the storyboard has finished with
-the shared decode slot, with the played range, playhead and hover line shared and
-chapter starts added as ticks.
+navigation. The timeline uses the audio view's waveform slider with the same
+played range, playhead and hover line, plus chapter ticks. Peaks appear as
+batches arrive, even while the storyboard is still loading.
 
 Badges under the title summarise the file from the same bounded `media-metadata`
 `ffprobe` operation that File Properties uses: resolution class by the long
@@ -791,12 +792,9 @@ keyframe nearest that time with its timestamp, or an empty cell until one has
 arrived. A seek covers the stale frame with the nearest cell until the new frame
 is decoded, so scrubbing never shows a frozen picture. Cells come from a
 `video-storyboard` operation that starts only after the first frame is on screen
-plus the 50 ms settle, shares the single nice-10 background slot with the
-waveform overviews, and is cancelled when the selection moves on. A video's own
-storyboard and its waveform peaks take that one slot in turn: the storyboard
-goes first, since it is short and bounded by the cell count, and the waveform's
-length-proportional audio decode follows once the storyboard has finished, so
-scrubbing is never blocked behind it. The helper probes once,
+plus the 50 ms settle. Each process can run one storyboard and one waveform
+worker concurrently at niceness 10. Neither waits for the other, and both are
+cancelled when the selection moves on. The helper probes once,
 then runs one software `ffmpeg` decode per cell of the keyframe at or before its
 time (the frame a seek there lands on), with an input seek and `-skip_frame
 nokey`, so the cost scales with the cell count rather than the file
@@ -932,7 +930,7 @@ have separate limits, not a machine-global scheduler.
 
 | State | Bound / behavior |
 | --- | --- |
-| Startup or seek | 22 seconds from request to first frame; includes a 4-second probe, hardware attempts of at most 4 seconds each / 8 seconds combined, and up to 8 seconds for software. Isolated seeks restart at once; bursts within 200 ms coalesce to the settled position. |
+| Startup or seek | 22 seconds from request to first frame; includes a 4-second probe, hardware attempts of at most 4 seconds each / 8 seconds combined, and up to 8 seconds for software. Isolated seeks restart at once. Bursts wait for 60 ms of quiet and at least 200 ms since the last seek decoder started. |
 | Active decoding | 8 seconds for a complete next record, not a deadline restarted by each byte. A stall mid-playback (frozen audio clock, decoder/worker failure, audio-sink error) restarts at the last position up to 3 times, then fails with the last error. |
 | Backpressure | A full queue stops consumption and propagates pressure through bounded pipes; it does not accumulate a whole clip. Audio files read ahead until the audio sink queue is full, video until the presentation queue is, never until the playhead moves. Waiting for the consumer is not charged as decoder progress time. |
 | Audio clock | Until the sink first advances after a start, seek or resume, the playhead and video hold their position instead of leading on wall time, so a start-up or resume delay never snaps the playhead back; the 3-second stuck-clock recovery is armed only once the clock has run, leaving the 8-second progress watchdog as the bound for a sink that never starts. After that, a stalled clock lets video lead on wall time by at most 2 seconds. |

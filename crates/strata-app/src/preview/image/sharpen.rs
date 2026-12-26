@@ -68,6 +68,11 @@ impl Sharpen {
         })
     }
 
+    #[cfg(test)]
+    pub(super) fn rendering(&self) -> bool {
+        self.busy.is_some()
+    }
+
     /// Back at the fitted zoom: a render still waiting for the zoom to settle is not needed.
     pub(super) fn unwant(&mut self) {
         self.wanted = None;
@@ -209,7 +214,7 @@ fn rendered(app: &mut App, id: u64, serial: u64, event: PreviewEvent) -> bool {
     let later = app.preview.loader.later.clone();
     glib::MainContext::default().spawn_local(async move {
         let decoded = gio::spawn_blocking(move || {
-            image::load_from_memory(&png).map(|image| image.to_rgba8())
+            image::load_from_memory(&png).map(|image| image.into_rgba8())
         })
         .await;
         later.then(move |app: &mut App, _: &mut Tx| match decoded {

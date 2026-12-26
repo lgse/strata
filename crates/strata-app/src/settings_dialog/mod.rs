@@ -15,7 +15,7 @@ use strata_components::{
     dialog::{ClosingShield, DialogShell},
     scroll::{Bar, overlay},
 };
-use strata_core::i18n::tr;
+use strata_core::i18n::{count, integer, tr};
 use strata_desktop::{
     build_info::updater_enabled,
     keys::{
@@ -41,6 +41,7 @@ mod controls;
 mod desktop_integration;
 mod diagnostics;
 mod exclusions;
+mod extras;
 mod folder_picker;
 mod font_picker;
 mod fonts;
@@ -49,6 +50,7 @@ mod general_more;
 mod install_command;
 mod integrations;
 mod keyboard;
+mod library;
 mod notice;
 mod pages;
 mod plugins;
@@ -56,6 +58,7 @@ mod responsive;
 mod search_index;
 mod slider_field;
 mod surfaces;
+mod templates;
 mod terminal_section;
 #[cfg(test)]
 pub(crate) mod tests;
@@ -63,6 +66,7 @@ mod theme_editor;
 mod transparency_section;
 mod updates;
 
+pub(crate) use extras::updates::{Notice as ExtrasNotice, notice as extras_notice};
 pub(crate) use notice::deliver as deliver_save_notice;
 pub(crate) use updates::{
     AvailableUpdate, available_update, register_window as register_updates_window,
@@ -92,10 +96,10 @@ pub(super) enum PageId {
     #[default]
     General,
     Appearance,
-    Actions,
-    Plugins,
     Keyboard,
+    Actions,
     Integrations,
+    Plugins,
     Updates,
     Diagnostics,
     About,
@@ -128,22 +132,6 @@ const NAVIGATION: [NavEntry; 9] = [
         icon: IconName::Palette,
     },
     NavEntry {
-        id: PageId::Actions,
-        key: "actions",
-        label: "Actions",
-        subtitle: "Custom actions",
-        accessible: "Actions",
-        icon: IconName::Play,
-    },
-    NavEntry {
-        id: PageId::Plugins,
-        key: "plugins",
-        label: "Plugins",
-        subtitle: "Previews and extensions",
-        accessible: "Plugins",
-        icon: IconName::Puzzle,
-    },
-    NavEntry {
         id: PageId::Keyboard,
         key: "keyboard",
         label: "Keyboard",
@@ -152,12 +140,28 @@ const NAVIGATION: [NavEntry; 9] = [
         icon: IconName::Keyboard,
     },
     NavEntry {
+        id: PageId::Actions,
+        key: "actions",
+        label: "Actions",
+        subtitle: "Custom actions",
+        accessible: "Actions",
+        icon: IconName::Play,
+    },
+    NavEntry {
         id: PageId::Integrations,
         key: "integrations",
         label: "Integrations",
         subtitle: "Apps and services",
         accessible: "Integrations",
         icon: IconName::Blocks,
+    },
+    NavEntry {
+        id: PageId::Plugins,
+        key: "plugins",
+        label: "Plugins",
+        subtitle: "Previews and extensions",
+        accessible: "Plugins",
+        icon: IconName::Puzzle,
     },
     NavEntry {
         id: PageId::Updates,
@@ -259,11 +263,13 @@ pub(crate) struct SettingsDialog {
     later: crate::slots::Later<App>,
     exclusions: exclusions::ExclusionsState,
     terminal: terminal_section::TerminalState,
+    templates: templates::TemplatesState,
     updates: updates::UpdatesState,
     actions: actions::ActionsState,
     plugins: plugins::PluginsPageState,
     keyboard: keyboard::KeyboardState,
     integrations: integrations::IntegrationsState,
+    extras: extras::ExtrasState,
     diagnostics: diagnostics::DiagnosticsState,
     desktop_integration: desktop_integration::DesktopIntegrationState,
     stacked_shield: ClosingShield,
@@ -362,11 +368,13 @@ impl SettingsDialog {
             later: later.clone(),
             exclusions: exclusions::ExclusionsState::new(),
             terminal: terminal_section::TerminalState::new(),
+            templates: templates::TemplatesState::new(),
             updates,
             actions: actions::ActionsState::new(later.clone()),
             plugins: plugins::PluginsPageState::new(later.clone()),
             keyboard: keyboard::KeyboardState::default(),
             integrations: integrations::IntegrationsState::new(later.clone()),
+            extras: extras::ExtrasState::new(later.clone()),
             diagnostics: diagnostics::DiagnosticsState::new(later.clone()),
             desktop_integration: desktop_integration::DesktopIntegrationState::new(later),
             stacked_shield: ClosingShield::new(STACKED_CLOSING_SHIELD_KEY),
@@ -418,6 +426,7 @@ impl SettingsDialog {
             self.theme_bar.release();
             self.choice_bar.release();
             self.exclusions.release_bar();
+            self.templates.release_bar();
             self.plugins.release_bars();
             self.keyboard.end_capture();
             if page != PageId::Integrations {
@@ -434,6 +443,7 @@ impl SettingsDialog {
         self.font_picker.release_bar();
         self.updates.release_picker_bar();
         self.exclusions.release_bar();
+        self.templates.release_bar();
         self.plugins.release_bars();
     }
 
@@ -471,11 +481,13 @@ impl SettingsDialog {
         self.search.edit().focused
             || self.appearance_field_focused()
             || self.exclusions.focused()
+            || self.templates.focused()
             || self.terminal.input.focused
             || self.numeric_field_focused()
             || self.keyboard.query.focused
             || self.actions.has_focused_field()
             || (self.page == PageId::Plugins && self.plugins.has_focused_field())
+            || (self.page == PageId::Integrations && self.integrations.has_focused_field())
     }
 
     /// Whether one of the pages' choice menus is open over Settings, with no message over it.
@@ -562,6 +574,7 @@ pub(crate) fn open_settings_tx(app: &mut App, tx: &mut Tx) {
     }
     desktop_integration::on_open(app);
     terminal_section::on_open(app);
+    templates::on_open(app);
     if on_integrations {
         integrations::ensure_scanned(app);
     }
@@ -596,6 +609,21 @@ pub(crate) fn open_plugins_settings_tx(app: &mut App, plugin_id: Option<&str>, t
     );
 }
 
+/// Opens the page that lists what `notice` is about.
+pub(crate) fn open_extras_updates_tx(app: &mut App, notice: ExtrasNotice, tx: &mut Tx) {
+    let page = if notice.plugins > 0 {
+        PageId::Plugins
+    } else {
+        PageId::Integrations
+    };
+    if app.settings_dialog.search.searching() {
+        app.settings_dialog.search.set_text("");
+    }
+    open_settings_tx(app, tx);
+    on_nav_press(app, page, tx);
+    tx.focus_when_shown(page.nav_key(), tx.focus_visible() || tx.by_keys());
+}
+
 pub(crate) fn open_update_dialog_tx(app: &mut App, opener: Option<String>, tx: &mut Tx) {
     if !updater_enabled() {
         return;
@@ -617,11 +645,13 @@ pub(super) fn close_settings(app: &mut App) {
     state.theme_query.replace_text("");
     state.theme_filter = appearance_page::ThemeFilter::All;
     state.exclusions.closed();
+    state.templates.closed();
     state.updates.closed();
     state.actions.closed();
     state.plugins.closed();
     state.keyboard.closed();
     state.integrations.closed();
+    state.extras.closed();
     state.diagnostics.closed();
     state.desktop_integration.closed();
 }
@@ -827,6 +857,7 @@ fn sync_open_settings(app: &mut App) -> bool {
         PageId::Updates => updates::on_updates_page_shown(app),
         _ => {}
     }
+    extras::page_shown(app);
     changed
 }
 
@@ -1137,8 +1168,8 @@ fn nav_button(app: &App, entry: &NavEntry, compact: bool) -> El {
     let kit = &look.kit;
     let colors = nav_colors(look, app.settings_dialog.page == entry.id);
     let page = entry.id;
-    let show_badge = entry.id == PageId::Updates && updates::available_update(app).is_some();
-    let mut btn = nav_button_body(look, entry, &colors, (compact, show_badge))
+    let badge = nav_badge(app, entry);
+    let mut btn = nav_button_body(look, entry, &colors, (compact, badge))
         .radius(look.round(8.0))
         .fill(colors.fill)
         .hover_group()
@@ -1148,6 +1179,10 @@ fn nav_button(app: &App, entry: &NavEntry, compact: bool) -> El {
         .focus_ring(2.0, -2.0, kit.c.border_focus)
         .cursor(Cursor::Pointer)
         .on_press(move |app: &mut App, tx: &mut Tx| on_nav_press(app, page, tx));
+    let updates = extras_page(page).map_or(0, extras::updates::count);
+    if updates > 0 {
+        btn = btn.description(count("extra_updates", updates));
+    }
     if entry.id == app.settings_dialog.page {
         btn = btn.autofocus();
     }
@@ -1158,14 +1193,14 @@ fn nav_button_body(
     look: &strata_kit::look::Look,
     entry: &NavEntry,
     colors: &NavColors,
-    (compact, show_badge): (bool, bool),
+    (compact, badge): (bool, Option<El>),
 ) -> El {
     let kit = &look.kit;
     let glyph = icon(look.icon(entry.icon), fonts::icon_size(look, 18.0))
         .color(colors.icon)
         .a11y_hidden();
     if compact {
-        let mut body = el()
+        let body = el()
             .role("button")
             .label(tr(entry.accessible))
             .help(tr(entry.label))
@@ -1173,12 +1208,9 @@ fn nav_button_body(
             .size(44.0, 44.0)
             .center()
             .child(glyph);
-        if show_badge {
-            body = body.child(nav_badge_dot(kit, entry.key).pin(None, Some(6.0), Some(6.0), None));
-        }
-        return body;
+        return body.children(badge.map(|badge| badge.pin(None, Some(6.0), Some(6.0), None)));
     }
-    let mut body = row()
+    let body = row()
         .role("button")
         .label(tr(entry.accessible))
         .w_full()
@@ -1209,18 +1241,42 @@ fn nav_button_body(
                         .a11y_hidden(),
                 ),
         );
-    if show_badge {
-        body = body.child(nav_badge_dot(kit, entry.key));
-    }
-    body
+    body.children(badge)
 }
 
-fn nav_badge_dot(kit: &rune_kit::Kit, page_key: &str) -> El {
-    el().key(format!("settings-nav-{page_key}-badge"))
-        .size(6.0, 6.0)
-        .radius(3.0)
-        .fill(kit.c.icon_accent)
-        .a11y_hidden()
+/// A dot for an update of Strata, a number for those of plugins and integrations.
+fn nav_badge(app: &App, entry: &NavEntry) -> Option<El> {
+    let look = &app.look;
+    let c = &look.kit.c;
+    let badge = match extras_page(entry.id) {
+        Some(page) => {
+            let updates = extras::updates::count(page);
+            let number = text(integer(updates as u64))
+                .font(fonts::badge(look))
+                .color(c.text_accent);
+            let pill = el()
+                .px(6.0)
+                .py(1.0)
+                .radius(look.round(8.0))
+                .fill(look.kit.alpha(c.bg_accent, 0.18));
+            (updates > 0).then(|| pill.child(number))
+        }
+        None => (entry.id == PageId::Updates && updates::available_update(app).is_some())
+            .then(|| el().size(6.0, 6.0).radius(3.0).fill(c.icon_accent)),
+    };
+    badge.map(|badge| {
+        badge
+            .key(format!("settings-nav-{}-badge", entry.key))
+            .a11y_hidden()
+    })
+}
+
+const fn extras_page(page: PageId) -> Option<extras::Page> {
+    match page {
+        PageId::Plugins => Some(extras::Page::Plugins),
+        PageId::Integrations => Some(extras::Page::Integrations),
+        _ => None,
+    }
 }
 
 fn on_nav_press(app: &mut App, page: PageId, tx: &mut Tx) {

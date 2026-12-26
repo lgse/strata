@@ -25,6 +25,7 @@ xkb-keys = ["dep:xkbcommon"]
 
 [dependencies]
 strata-core.workspace = true
+strata-plugin-ir.workspace = true
 strata-fs.workspace = true
 strata-preview.workspace = true
 flate2.workspace = true

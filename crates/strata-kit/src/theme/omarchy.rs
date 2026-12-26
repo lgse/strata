@@ -94,6 +94,7 @@ pub fn theme(name: &str, colors_toml: &str, variant: Variant) -> Option<Theme> {
         name: title_case(id),
         colors,
         source: Source::Omarchy,
+        snow: false,
     })
 }
 

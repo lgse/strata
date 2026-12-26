@@ -312,6 +312,7 @@ pub(crate) fn forget_all(app: &mut App, tx: &mut Tx) {
         tx,
     );
     follow_sorts_moved(app);
+    crate::shell::view_modes::follow_again(app);
 }
 
 pub(crate) fn views(app: &App) -> Ref<'_, FolderViews> {

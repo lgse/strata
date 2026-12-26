@@ -445,3 +445,65 @@ impl Drop for RenderGate {
         self.release();
     }
 }
+
+fn keeps_a_growing_images_thumbnail(mode: &'static str, name: &str) {
+    hosted_in("thumbnails::tests", mode, name, |mut host| {
+        // The first render is 16 pixels wide; later ones are 8, and wait while `held`.
+        let state = Arc::new(Mutex::new((0_u32, false)));
+        let rendering = Arc::clone(&state);
+        let _guard = super::install_test_render(move |_, cancel| {
+            let first = {
+                let mut state = rendering.lock().unwrap();
+                state.0 += 1;
+                state.0 == 1
+            };
+            while rendering.lock().unwrap().1 && !cancel.is_cancelled() {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            red(if first { 16 } else { 8 }).into()
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("photo.png");
+        std::fs::write(&file, b"start").unwrap();
+        let location = Location::local(&file);
+        host.app().open(Location::local(dir.path()));
+
+        let shown = |app: &crate::App| {
+            let id = crate::shell::known_id(app, &location)?;
+            let key = match mode {
+                "columns" => app.columns.thumbnail_of(id),
+                _ => app.icons.single.pane.thumbnail_of(id),
+            }?;
+            Some((key, crate::shell::thumbnails(app).state(key)))
+        };
+        let width = |app: &crate::App| match shown(app) {
+            Some((_, State::Ready { width, .. })) => Some(width),
+            _ => None,
+        };
+        assert!(host.run_until(PATIENCE, |h| width(h.app()) == Some(16)));
+
+        let before = shown(host.app()).map(|(key, _)| key);
+        state.lock().unwrap().1 = true;
+        std::fs::write(&file, b"start and more").unwrap();
+        assert!(host.run_until(PATIENCE, |h| {
+            shown(h.app()).map(|(key, _)| key) != before && state.lock().unwrap().0 > 1
+        }));
+        assert_eq!(
+            width(host.app()),
+            Some(16),
+            "lost its thumbnail while the new one rendered"
+        );
+        state.lock().unwrap().1 = false;
+        assert!(host.run_until(PATIENCE, |h| width(h.app()) == Some(8)));
+    });
+}
+
+#[test]
+fn a_growing_image_keeps_its_thumbnail_in_icons() {
+    keeps_a_growing_images_thumbnail("icons", "a_growing_image_keeps_its_thumbnail_in_icons");
+}
+
+#[test]
+fn a_growing_image_keeps_its_thumbnail_in_columns() {
+    keeps_a_growing_images_thumbnail("columns", "a_growing_image_keeps_its_thumbnail_in_columns");
+}

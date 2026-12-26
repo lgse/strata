@@ -101,6 +101,8 @@ pub(super) const FORMAT: MenuRow = MenuRow {
 };
 pub(super) const SET_LABEL: MenuRow =
     MenuRow::new("device-set-label", "Set label…", IconName::Rename);
+pub(super) const HIDE_DRIVE: MenuRow =
+    MenuRow::new("device-hide", "Hide from sidebar", IconName::EyeOff);
 pub(super) const EJECT: MenuRow = MenuRow::new("device-eject", "Eject", IconName::Eject);
 pub(super) const UNMOUNT: MenuRow = MenuRow::new("device-unmount", "Unmount", IconName::Eject);
 pub(super) const SAFELY_REMOVE: MenuRow =
@@ -188,6 +190,9 @@ pub(super) fn device_rows(info: &DeviceMenuInfo, chooser: bool) -> Vec<Vec<MenuR
     }
     if info.can_label {
         actions.push(SET_LABEL);
+    }
+    if info.can_hide {
+        actions.push(HIDE_DRIVE);
     }
     if info.has_properties {
         actions.push(PROPERTIES);
@@ -994,6 +999,10 @@ fn chosen_device(app: &mut App, id: &str, action: &str, tx: &mut Tx) {
             }
         }
         action if action == SET_LABEL.id => devices::open_set_label(app, id, tx),
+        action if action == HIDE_DRIVE.id => {
+            devices::hide_system_mount(app, id, tx);
+            focus_fallback(app, false, tx);
+        }
         action if action == FORMAT.id => devices::open_format(app, id, tx),
         action if action == UNLOCK.id => devices::unlock(app, id),
         action if action == LOCK.id => devices::lock(app, id),

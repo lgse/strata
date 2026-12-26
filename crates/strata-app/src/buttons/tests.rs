@@ -26,7 +26,7 @@ use crate::{
 };
 
 const MODULE: &str = "buttons::tests";
-const IN_THEIR_COMPONENT: [&str; 9] = [
+const IN_THEIR_COMPONENT: [&str; 12] = [
     "footer-shortcuts",
     "header-close",
     "header-maximize",
@@ -36,6 +36,9 @@ const IN_THEIR_COMPONENT: [&str; 9] = [
     "location-copy",
     "preview-",
     "tabs-new",
+    "window-close",
+    "window-maximize",
+    "window-minimize",
 ];
 
 static TAKING_RETURN: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
@@ -134,13 +137,10 @@ fn test_views_and_buttons(mut host: Offscreen) {
     }
 
     let drawn = |h: &Offscreen, k: &str| !view::all(&h.tree(), &|n| n["key"] == k).is_empty();
-    return_on(&mut host, "icons-thumbnail-size");
-    assert!(host.run_until(PATIENCE, |h| drawn(h, "icons-thumbnail-slider")));
-    host.runtime()
-        .update(|_, tx| tx.focus("icons-thumbnail-slider", true));
-    idle(&mut host);
-    press(&mut host, Key::Right, Mods::default());
-    assert!(host.run_until(PATIENCE, |h| drawn(h, "icons-thumbnail-make-default")));
+    return_on(&mut host, "header-appearance");
+    assert!(host.run_until(PATIENCE, |h| drawn(h, "appearance-thumbnail-size")));
+    return_on(&mut host, "appearance-thumbnail-size-snap-1");
+    assert_eq!(crate::icons::size::shown(host.app()), 128);
     assert!(deaf_to_return(&mut host).is_empty());
     press(&mut host, Key::Escape, Mods::default());
 

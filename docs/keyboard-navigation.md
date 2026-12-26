@@ -58,9 +58,10 @@ Tab names follow the active directory, not a child column shown only as a keyboa
 preview. A pending single-click folder activation keeps the previous tab name until
 navigation resolves; cancelled clicks and drags restore normal focus-based naming.
 
-The Material-style strip appears when there is more than one tab. The plus and
-window-close controls move into it and return to the normal header when only
-one tab remains. Scroll the strip horizontally (or use the wheel) when it
+The tab strip appears when there is more than one tab. New tab and all enabled
+window controls move into it and return to the header when only one tab remains.
+Drag empty space on the strip or header to move the window.
+Scroll the strip horizontally (or use the wheel) when it
 outgrows the window; selecting a tab brings it into view without a scrollbar.
 Drag a tab label to reorder tabs; an accent-colored insertion line shows where
 it will land. The folder background menu offers **Open in New Tab** for the
@@ -166,6 +167,21 @@ accessible when entries fill the pane. These actions create the item in that
 pane's directory, including when a folder or multiple items are selected. The
 selected items stay in place. These actions are hidden in Trash, Recent, and
 recursive search results.
+
+While document templates are stored, **New File** in both menus is a submenu:
+**Blank** creates the empty file described above, and each template below it
+creates a copy. With no templates, or with **Enable document templates** turned
+off, **New File** stays a plain action; turning it off keeps the stored
+templates. Add templates in **Settings → General → Templates** by entering a
+file's path or choosing it with **Browse…**, then **Add**. Strata stores its
+own copy in `~/.local/share/strata/templates`, so later edits to the original
+do not change the template, and removing it there deletes only that copy. A
+template is named after its file; adding a second file with a name already in
+use stores it as `Report (1).docx`. The copy created in the pane's directory
+takes the template's file name, numbered before the extension when that name is
+taken, and starts an inline rename with only the name before the extension
+selected. It is an ordinary file, so it is never turned into a folder. **Undo**
+moves it to Trash. Every window follows changes to the templates at once.
 
 Item menu → **New Folder with Selection** (or **Ctrl+Alt+N**) creates `new folder`
 in the same directory, moves the selected items into it, and names it in place.
@@ -447,7 +463,7 @@ An empty, unreadable or still-loading directory has no rows to focus, so the pan
 
 **Settings → General → Browsing → Keep arrows in file list** (off by default) stops arrow keys from leaving the file list. Use **Ctrl+Shift+B** to focus the sidebar, or use the mouse. **Ctrl+\\** toggles it live. The file chooser respects the same preference.
 
-**Alt+Left / Alt+Right / Alt+Up** remain Back / Forward / Parent in every mode. In Columns, **Alt+Down** makes the focused column the first one: the columns to its left close, the columns to its right stay open, and the focus, the cursor and any multi-selection stay on the same items. It is a history step, so Back restores the whole strip. In the first column, in Icons, List and 10xer mode, and in file choosers, it does nothing. In the default map, List/Columns retain Miller-column navigation: **Right enters folders or moves into an existing pane to the right**. On a focused file with no pane to the right, Right does nothing; it never opens or previews the file. **Enter** opens files. With **Type to search** off, `h` / `j` / `k` / `l` act as the arrow keys in every view, and Backspace still goes up a level. In [10xer mode](10xer-mode.md), arrows stay in the Columns, List, and Icons panes. **Tab** moves from the file list to the window header, where **Enter** / **Space** activate the focused control and **h** / **j** return to the files. **Ctrl+Shift+B** focuses a visible sidebar; a hidden sidebar stays hidden until the header toggle shows it. In the sidebar, **j** / **k** and **Up** / **Down** move between places and device controls, **l** / **Enter** / **Space** activate the focused one, and **h** / **Left** / **Backspace** return to the files without changing the selection. A **Tab** or arrow key from the footer still returns to the file list. List and Columns **l** / **→** open a directory or enter a file's preview when possible. Icons **h** / **j** / **k** / **l** and arrows always move to the next icon in that direction, including across search-result icons; they never preview or change location. On a file, **i** toggles the preview without moving focus. On a directory it opens the next Miller column without focusing it, or toggles the folder-peek popover in List and Icons.
+**Alt+Left / Alt+Right / Alt+Up** remain Back / Forward / Parent in every mode. In Columns, **Alt+Down** makes the focused column the first one: the columns to its left close, the columns to its right stay open, and the focus, the cursor and any multi-selection stay on the same items. It is a history step, so Back restores the whole strip. In [10xer mode](10xer-mode.md), **Alt+Down** does the same in Columns. In the first column, in Icons and List, and in file choosers, it does nothing. In the default map, List/Columns retain Miller-column navigation: **Right enters folders or moves into an existing pane to the right**. On a focused file with no pane to the right, Right does nothing; it never opens or previews the file. **Enter** opens files. With **Type to search** off, `h` / `j` / `k` / `l` act as the arrow keys in every view, and Backspace still goes up a level. In [10xer mode](10xer-mode.md), arrows stay in the Columns, List, and Icons panes. **Tab** moves from the file list to the window header, where **Enter** / **Space** activate the focused control and **h** / **j** return to the files. **Ctrl+Shift+B** focuses a visible sidebar; a hidden sidebar stays hidden until the header toggle shows it. In the sidebar, **j** / **k** and **Up** / **Down** move between places and device controls, **l** / **Enter** / **Space** activate the focused one, and **h** / **Left** / **Backspace** return to the files without changing the selection. A **Tab** or arrow key from the footer still returns to the file list. List and Columns **l** / **→** open a directory or enter a file's preview when possible. Icons **h** / **j** / **k** / **l** and arrows always move to the next icon in that direction, including across search-result icons; they never preview or change location. On a file, **i** toggles the preview without moving focus. On a directory it opens the next Miller column without focusing it, or toggles the folder-peek popover in List and Icons.
 
 Columns reserves preview space from startup, even before a file is previewed. **Space**, **i**, and the preview's close button dismiss the content without reclaiming that space, so opening or closing a preview does not move the columns under the pointer. Switch **Appearance → Preview panel** off to explicitly reclaim it. This reservation is window-local and does not enable automatic previews on its own. In narrow windows the preview content hides, but the reserved slot keeps the remaining width beside the focused column, down to zero. The complete sizing, reservation, and dismissal rules are in [Preview panel and column layout](preview-panel-layout.md).
 

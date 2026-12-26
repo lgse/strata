@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 
 use super::catalog::{DEFAULT_ID, UNKNOWN_ID_FALLBACK, bundled};
-use super::colors::{Source, Theme, ThemeError, parse_document, read_table};
+use super::colors::{Source, Theme, ThemeError, parse_document, read_snow, read_table};
 
 #[cfg(test)]
 mod tests;
@@ -15,6 +15,7 @@ pub fn parse_custom(id: &str, src: &str) -> Result<Theme, ThemeError> {
         name,
         colors,
         source: Source::Custom,
+        snow: read_snow(src, doc.get_ref())?,
     })
 }
 

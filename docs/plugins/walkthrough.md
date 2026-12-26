@@ -926,7 +926,7 @@ end
 return M
 ```
 
-> Remember: `M.sidebar_items` cannot call `strata.clipboard.copy` directly (to prevent background clipboard hijacking). Use declarative `kind = "copy_text"` actions or return `copy_text` from user-initiated `M.on_sidebar_action`. For a full Unix-socket LocalAPI example, inspect [`data/plugins/strata.tailscale-sftp/`](../../data/plugins/strata.tailscale-sftp/).
+> Remember: `M.sidebar_items` cannot call `strata.clipboard.copy` directly (to prevent background clipboard hijacking). Use declarative `kind = "copy_text"` actions or return `copy_text` from user-initiated `M.on_sidebar_action`. For a full Unix-socket LocalAPI example, inspect [`strata.tailscale-sftp`](https://github.com/lgse/strata-extras/tree/main/plugins/strata.tailscale-sftp) in the community list.
 
 ---
 
@@ -963,7 +963,7 @@ end
 
 ## Step 8: Checklist before sharing your plugin
 
-- [ ] Starts every `.luau` file with `--!strict` and passes `luau-analyze --defs=types/strata.d.luau`.
+- [ ] Starts every `.luau` file with `--!strict` and passes `luau-lsp analyze --platform=standard --definitions=types/strata.d.luau`.
 - [ ] Requests only the minimum `capabilities` needed (`strata.file.*` and `copyable = true` info rows need none).
 - [ ] Returns `nil` cleanly from `M.preview` / `M.open` / `M.can_preview` when a file does not match your format.
 - [ ] Styles UI chrome with semantic color tokens (never hardcoded hex colors) and tests both light and dark Strata themes.

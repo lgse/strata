@@ -30,8 +30,8 @@ pub use sort::{SortDir, SortIntent, SortShown, next_direction, next_direction_wi
 pub use state::{ListTableState, MenuAt};
 
 use crate::collection::element::{Collection, CollectionState, Roles, RowCx, Slot, viewport_path};
-use crate::collection::pointer::PointerSettings;
 use crate::contract::{EntrySource, Rect};
+use crate::row_size::{RowSize, RowSizing};
 use crate::scroll::{BarLook, Target, WheelHandoff, anchor};
 use resolve::{Inputs, Resolved, resolve};
 
@@ -128,6 +128,7 @@ pub(crate) struct Shared<S> {
     sideways: Vec<SidewaysFn<S>>,
     labels: Rc<ListTableLabels>,
     wheel_handoff: Option<WheelHandoff>,
+    sizing: RowSizing<S>,
 }
 
 impl<S> Clone for Shared<S> {
@@ -147,7 +148,20 @@ impl<S> Clone for Shared<S> {
             sideways: self.sideways.clone(),
             labels: self.labels.clone(),
             wheel_handoff: self.wheel_handoff.clone(),
+            sizing: self.sizing.clone(),
         }
+    }
+}
+
+impl<S> Shared<S> {
+    /// The size rows are drawn, hit and measured at.
+    fn row_size(&self, s: &S) -> RowSize {
+        let look = (self.parts)(s).look;
+        let default = RowSize {
+            height: strata_kit::slots::list::row_height(look),
+            icon: strata_kit::slots::list::icon_size(look),
+        };
+        self.sizing.resolve(s, look, default)
     }
 }
 
@@ -186,6 +200,7 @@ impl<S: 'static> ListTable<S> {
                 sideways: Vec::new(),
                 labels: Rc::new(ListTableLabels::default()),
                 wheel_handoff: None,
+                sizing: RowSizing::default(),
             },
         }
     }
@@ -193,6 +208,18 @@ impl<S: 'static> ListTable<S> {
     /// A version of what row `rcx`'s cells read beyond its entry (its size, date, type).
     pub fn cells_version(mut self, f: impl Fn(&S, &RowCx<'_>) -> u64 + 'static) -> Self {
         self.shared.cells_version = Some(Rc::new(f));
+        self
+    }
+
+    /// The side of the icon the host's icon slot draws, in points: `list::icon_size` by default.
+    pub fn row_icon_size(mut self, f: impl Fn(&S, &Look) -> f32 + 'static) -> Self {
+        self.shared.sizing.icon = Some(Rc::new(f));
+        self
+    }
+
+    /// Each row's height in points, without the [`ROW_GAP_Y`] above and below it: `list::row_height` by default.
+    pub fn row_height(mut self, f: impl Fn(&S, &Look) -> f32 + 'static) -> Self {
+        self.shared.sizing.height = Some(Rc::new(f));
         self
     }
 
@@ -331,13 +358,18 @@ impl<S: 'static> ListTable<S> {
         let look = parts.look;
         let lead = strata_kit::slots::list::ROW_MARGIN;
         let live = parts.table.resize.as_ref().map(|r| (&r.column, r.live));
+        // Before the first layout, measure in this build so the first frame has its final columns.
+        let viewport = match parts.table.viewport.w {
+            w if w > 0.0 => w,
+            _ => rune::memo::layout_with(&self.scroll_key(), |r| r[2]).unwrap_or(0.0),
+        };
         Rc::new(resolve(
             &self.shared.columns,
             &Inputs {
                 layout: parts.layout,
                 widths: parts.widths,
                 live,
-                viewport: parts.table.viewport.w,
+                viewport,
                 lead,
                 scale: text_scale(look),
             },
@@ -368,15 +400,9 @@ impl<S: 'static> ListTable<S> {
             format!("{}-bar", self.shared.key),
             viewport_path(base.scope()),
         );
-        let edge_shared = shared.clone();
-        let pointer = base
-            .setting::<PointerSettings>()
-            .copied()
-            .unwrap_or_default()
-            .drag_selected_rows(false);
+        let (edge_shared, height_shared) = (shared.clone(), shared.clone());
         let mut coll = base
             .roles(Roles::LIST)
-            .settings(pointer)
             .on_scroll(move |p| {
                 feed.set(p);
                 bar.follow(p);
@@ -386,25 +412,30 @@ impl<S: 'static> ListTable<S> {
                 let look = BarLook::list((edge_shared.parts)(s).look);
                 Some(edge_bar.build::<S>(&bar_key, &target, look))
             })
-            .row_height(|_: &S, look: &Look| {
-                strata_kit::slots::list::row_height(look) + 2.0 * ROW_GAP_Y
-            })
+            .row_height(move |s: &S, _: &Look| height_shared.row_size(s).height + 2.0 * ROW_GAP_Y)
             .row_gap_y(ROW_GAP_Y)
             .row_insets(strata_kit::slots::list::ROW_MARGIN, 0.0)
             .top_pad(TOP_PAD)
             .content(rows::content(
                 shared,
                 resolved,
-                rows::Fonts::of((self.shared.parts)(s).look),
+                rows::Fonts::of((self.shared.parts)(s).look, shared.row_size(s).icon),
             ))
             .regions(move |s: &S, index, local| {
                 let parts = (region_shared.parts)(s);
                 if index >= parts.source.len() {
                     return crate::collection::element::Region::Gutter;
                 }
-                let name = parts.source.entry(index).shown_name();
-                rows::region(&region_resolved, parts.look, name, local)
+                let hit = rows::HitRow {
+                    look: parts.look,
+                    size: region_shared.row_size(s),
+                    name: parts.source.entry(index).shown_name(),
+                };
+                rows::region(&region_resolved, &hit, local)
             });
+        if let Some(icon) = self.shared.sizing.icon.clone() {
+            coll = coll.icon_points(move |s: &S, look: &Look| icon(s, look));
+        }
         if let Some(label) = self.shared.label.clone() {
             coll = coll.label(label);
         }

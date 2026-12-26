@@ -98,6 +98,11 @@ impl PdfViewer {
         self.id
     }
 
+    #[cfg(test)]
+    pub(super) fn rendering(&self) -> bool {
+        self.busy.is_some()
+    }
+
     pub(super) fn stop(&mut self) {
         self.busy = None;
         self.text_index = TextIndexState::Idle;
@@ -138,7 +143,7 @@ fn text_layer(text: Option<&PdfTextLayer>) -> Option<TextLayer> {
 fn decode(png: &[u8], text: Option<&PdfTextLayer>) -> Result<PageReply, String> {
     let rgba = image::load_from_memory(png)
         .map_err(|err| err.to_string())?
-        .to_rgba8();
+        .into_rgba8();
     let (width, height) = rgba.dimensions();
     Ok(PageReply::Rendered {
         width,

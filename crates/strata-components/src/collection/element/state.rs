@@ -187,6 +187,15 @@ impl CollectionState {
         self.viewport
     }
 
+    /// The width lines lay out in. Before the first layout it is what this build measures, so
+    /// the first frame drawn already holds the right number of entries per line.
+    pub(crate) fn line_width(&self, scope: &str) -> f32 {
+        if self.viewport.w > 0.0 {
+            return self.viewport.w;
+        }
+        rune::memo::layout_with(&viewport_path(scope), |r| r[2]).unwrap_or(0.0)
+    }
+
     /// Whether a vertical scrollbar registered with `Collection::vertical_bar_clearance` is currently shown.
     pub fn vertical_bar_shown(&self) -> bool {
         self.v_bar_shown.get()
@@ -195,11 +204,6 @@ impl CollectionState {
     /// How far the viewport is scrolled, in points, as last drawn.
     pub fn scroll_offset(&self) -> f32 {
         self.scroll.get()
-    }
-
-    /// The scroll offset as a live value, which follows a scroll in the same frame with no view commit.
-    pub fn scroll_live(&self) -> Live<f32> {
-        self.scroll.clone()
     }
 
     /// The entries in the viewport, as last reported: what thumbnails load first.
@@ -262,12 +266,6 @@ impl CollectionState {
         self.keyboard && self.active && self.focused
     }
 
-    /// Whether rows draw hover and attach entry tooltips now: off after keyboard navigation,
-    /// scrolling, or folder entry until the pointer moves.
-    pub fn row_hover(&self) -> bool {
-        self.hover_live
-    }
-
     /// How many entries each line holds, as the last build or layout worked it out: 1 for a list, the tiles a row for a grid.
     pub fn per_line(&self) -> usize {
         self.per_line.get()
@@ -293,10 +291,10 @@ impl CollectionState {
     // Setting what the host decides.
 
     /// Sets the layout key: the view mode and anything that changes wrapping (an icons grid's width).
+    ///
+    /// A restore that waits for its listing stays: a folder's own size may change the layout while
+    /// it loads, and an offset measured in another layout is not used ([`ScrollMemo::offset_for`]).
     pub fn set_layout_key(&mut self, layout: u64) {
-        if layout != self.layout {
-            self.cancel_restore();
-        }
         self.layout = layout;
     }
 

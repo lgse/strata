@@ -34,6 +34,8 @@ PACKAGES = {
 
 # Releases up to this one are GTK 4 builds; later ones are Rune builds.
 LAST_GTK4_RELEASE = (1, 2, 2)
+# Releases up to this one link Poppler and Cairo for PDF previews; later ones use reader-core.
+LAST_POPPLER_RELEASE = (1, 5, 0)
 
 GTK4_DEPENDS = (
     "bubblewrap",
@@ -59,18 +61,16 @@ GTK4_OPTDEPENDS = (
 )
 RUNE_DEPENDS = (
     "bubblewrap",
-    "cairo",
     "fontconfig",
     "gdk-pixbuf2",
     "glib2",
     "glibc>=2.39",
     "gvfs",
     "libxkbcommon",
-    "pango",
-    "poppler-glib",
     "wayland",
     "xdg-utils",
 )
+POPPLER_DEPENDS = ("cairo", "poppler-glib")
 RUNE_OPTDEPENDS = (
     "alsa-lib: preview sound through ALSA",
     "ffmpeg: video previews",
@@ -182,11 +182,13 @@ def render(template: str, values: dict[str, str]) -> str:
 
 
 def runtime_dependencies(version: str) -> tuple[tuple[str, ...], tuple[str, ...]]:
-    """The `depends` and `optdepends` of the toolkit that release was built with."""
-    core = release_version(version).split("-", 1)[0]
-    if tuple(int(part) for part in core.split(".")) > LAST_GTK4_RELEASE:
-        return RUNE_DEPENDS, RUNE_OPTDEPENDS
-    return GTK4_DEPENDS, GTK4_OPTDEPENDS
+    """The `depends` and `optdepends` of the libraries that release was built with."""
+    core = tuple(int(part) for part in release_version(version).split("-", 1)[0].split("."))
+    if core <= LAST_GTK4_RELEASE:
+        return GTK4_DEPENDS, GTK4_OPTDEPENDS
+    if core <= LAST_POPPLER_RELEASE:
+        return tuple(sorted(RUNE_DEPENDS + POPPLER_DEPENDS)), RUNE_OPTDEPENDS
+    return RUNE_DEPENDS, RUNE_OPTDEPENDS
 
 
 def bash_array_lines(values: tuple[str, ...]) -> str:

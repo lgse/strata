@@ -103,11 +103,11 @@ The source distribution retains this notice for builds that enable RAR support.
 ## Rune
 
 - Project: <https://github.com/anomalyco/rune>
-- Revision: `13c3fb5fa7fa2832750038710c40b3d07cf7cb9c` (`rune`, `rune-kit`, `rune-fx` 0.0.1 and internal workspace crates)
+- Revision: `13c3fb5fa7fa2832750038710c40b3d07cf7cb9c` (`rune`, `rune-kit`, `rune-fx`, `rune-highlights` 0.0.1 and internal workspace crates)
 - Copyright: 2026 Anomaly
 - License: MIT
 
-Strata's UI stack links `rune`, `rune-kit`, and `rune-fx` from this pinned git revision.
+Strata's UI stack links `rune`, `rune-kit`, `rune-fx`, and `rune-highlights` from this pinned git revision.
 `rune` also embeds PNG cursor images derived from Chromium's Windows cursor resources
 (<https://chromium.googlesource.com/chromium/src>, `ui/resources/cursors/*.cur`),
 including the 11 middle-click autoscroll pan cursors compiled on Linux
@@ -203,38 +203,88 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 0.0.1. Rune translates the lexers offline with `codegen/translate.rs`. Native
 builds compile the generated Rust source without a WebAssembly runtime.
 
-## Syntax definitions (`two-face` and `bat`)
+## Darkline `reader-core` and hayro
 
-- Project: <https://codeberg.org/CosmicHarper/two-face>
-- Version: `0.5.2+bat-0.26.1` (crate SHA-256
-  `915be7adc2ff6f4338acbf71f3eda0a146f46003b992a1669c674308610efdac`)
-- Copyright: 2023–2025 The `two-face` developers
+- Project: <https://github.com/anomalyco/darkline>
+- Revision: `be156f0c90627089b7357d31c599dba8fcf87c0b` (`reader-core` 0.1.0 and its vendored `hayro-*` and `zune-jpeg` crates)
+- Copyright: 2026 Anomaly (Darkline); The Hayro Authors (hayro, <https://github.com/LaurenzV/hayro>)
 - License: MIT OR Apache-2.0
-- Upstream curation: curated by the `bat` project (<https://github.com/sharkdp/bat>,
-  0.26.1; Copyright 2018–2021 bat-developers, MIT OR Apache-2.0), extending
-  `syntect`'s bundled Sublime Text syntax definitions
-  (<https://github.com/trishume/syntect>, 5.3.0, MIT) with additional Sublime Text
-  and TextMate grammars
 
-`crates/strata-components` calls `two_face::syntax::extra_newlines()` (with the
-`syntect-onig` feature) to embed `generated/syntaxes-onig-newlines.bin` for
-source-code and fenced-code preview highlighting. Strata supplies its own theme
-mapping in `crates/strata-kit/src/theme/syntax.rs` and does not embed `two-face`'s
-bundled themes. Individual syntax definitions retain their upstream licenses; the
-full per-syntax attribution list for this version is published at
-<https://codeberg.org/CosmicHarper/two-face/src/tag/v0.5.2+bat-0.26.1/generated/acknowledgements_full.md>
-and is also accessible programmatically through `two_face::acknowledgement::listing()`.
+Strata's sandboxed PDF preview renders and extracts text with `reader-core`, built on hayro. Two
+data sets hayro compiles into the binary carry their own notices below. Its bundled ICC color
+profiles are CC0 1.0 and need none.
 
-### Luau syntax definition (`luau-goodies`)
+### Standard 14 fonts (Foxit, via PDFium)
 
-- Project: <https://github.com/vivainio/luau-goodies>
-- Revision: `134815413568f5149a1828d4ea0dd2e9053ac6a3`
-- Copyright: 2026 vivainio (derived from `sublimehq/Packages` Lua syntax)
-- Licenses: MIT (`luau-goodies`) and permissive `sublimehq/Packages` license
-- Included asset: `crates/strata-components/src/code_view/highlight/syntaxes/Luau.sublime-syntax`
-- Full licenses: [`data/licenses/Luau-Goodies-MIT.txt`](data/licenses/Luau-Goodies-MIT.txt) and [`data/licenses/Luau-Goodies-SublimeHQ-Packages.txt`](data/licenses/Luau-Goodies-SublimeHQ-Packages.txt)
+hayro embeds the Foxit Type 1 fonts that PDFium ships as substitutes for the PDF standard 14
+fonts. Original code copyright 2014 Foxit Software Inc.
 
-The syntax definition is distributed unmodified and loaded alongside `two-face`'s bundled definitions in `strata-components`.
+```text
+Copyright 2014 PDFium Authors. All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+   * Redistributions of source code must retain the above copyright
+notice, this list of conditions and the following disclaimer.
+   * Redistributions in binary form must reproduce the above
+copyright notice, this list of conditions and the following disclaimer
+in the documentation and/or other materials provided with the
+distribution.
+   * Neither the name of Google Inc. nor the names of its
+contributors may be used to endorse or promote products derived from
+this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+
+### Adobe CMap resources
+
+hayro embeds Adobe's CMap resources (compressed as `cmaps.brotli`) to read CJK text.
+
+Source: <https://github.com/adobe-type-tools/cmap-resources>
+
+```text
+Copyright 1990-2023 Adobe. All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+Redistributions of source code must retain the above copyright notice,
+this list of conditions and the following disclaimer.
+
+Redistributions in binary form must reproduce the above copyright
+notice, this list of conditions and the following disclaimer in the
+documentation and/or other materials provided with the distribution.
+
+Neither the name of Adobe nor the names of its contributors may be
+used to endorse or promote products derived from this software without
+specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
 
 ## Rust dependencies
 

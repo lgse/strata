@@ -259,14 +259,6 @@ impl LocationBarState {
         out
     }
 
-    pub fn resume_edit(&mut self, text: &str) {
-        self.editing = true;
-        self.seen_focus = false;
-        self.edit = TextEdit::new(text);
-        self.edit.set_caret(text.len());
-        self.edit.focused = true;
-    }
-
     pub fn navigated(&mut self) -> Polled {
         self.reveal = true;
         self.pin.pin();

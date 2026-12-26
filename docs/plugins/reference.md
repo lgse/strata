@@ -118,6 +118,8 @@ A key the schema does not define, at the top level or inside a table such as `[p
 | `api_version` | `integer` (`u32`) | Yes | — | Must be in `1..=3`. `"annotations"` requires `>= 2`; `"sidebar"` and `"unix_http"` require `>= 3`. |
 | `default_enabled` | `boolean` | No | `false` | Initial enabled state for **Bundled** plugins when `plugins.toml` has no explicit override (ignored for user plugins). |
 | `description` | `string` | No | `""` | Short summary shown in Settings → Plugins (UI falls back to `id` if empty). |
+| `category` | `string` | No | `"other"` | Where Settings → Plugins files the plugin: `"developer"`, `"network"`, `"media"`, `"documents"`, `"security"`, `"system"`, or `"other"`. A value this Strata does not know is filed under `"other"`, never a manifest error. Strata 1.5 and older refuse a manifest with this key, so a plugin published in the community list leaves it out; the list names its category. |
+| `topics` | `string[]` | No | `[]` | Up to 5 words that Settings → Plugins shows in the plugin's drawer, searches, and filters by. Each is 1–24 lowercase ASCII letters, digits, or hyphens, starting and ending with a letter or digit. Topics that do not fit, repeats, and any past the fifth are left out, never a manifest error. The same note about Strata 1.5 and older applies. |
 | `entry` | `string` | No | `"init.luau"` | Non-empty trimmed relative POSIX path inside the plugin directory. Rejects NUL bytes, `\`, absolute paths, `..`, paths without a normal component, and symlinks escaping the plugin directory. |
 | `kinds` | `string[]` | Yes *(non-empty)* | `[]` *(fails validation if empty)* | Supported values: `"preview"` (alias `"Preview"`), `"annotations"` (alias `"Annotations"`), and `"sidebar"` (alias `"Sidebar"`). A plugin may declare multiple kinds. |
 | `capabilities` | `string[]` | No | `[]` | Requested host capabilities (see table below). |
@@ -173,7 +175,7 @@ Configuration for `"annotations"` plugins (`api_version >= 2`). Although manifes
 | Field | Type | Default | Validation & Semantics |
 | --- | --- | --- | --- |
 | `id` | `string` | *(required)* | `1..=32` ASCII chars matching `[a-z0-9_-]`, unique within the plugin. Exposed in List view as `plugin:<plugin_id>:<col_id>`. |
-| `title` | `string` | *(required)* | Non-empty trimmed display title, `<= 48` bytes. Translated via `tr()` for bundled plugins. |
+| `title` | `string` | *(required)* | Non-empty trimmed display title, `<= 48` bytes. Translated from the plugin's [`locales/`](#translation-files), and for bundled plugins from Strata's catalogs. |
 | `width` | `integer` (`i32`) | `120` | Preferred width in points (`48..=600`). |
 | `min_width` | `integer` (`i32`) | `48` | Minimum width in points (`48..=width`). |
 | `align` | `"start" \| "center" \| "end"` | `"start"` | Horizontal cell alignment. |
@@ -207,10 +209,10 @@ Required whenever `"sidebar"` is declared in `kinds` (and rejected otherwise). R
 | Field | Type | Default | Validation & Semantics |
 | --- | --- | --- | --- |
 | `id` | `string` | *(required)* | `1..=32` ASCII chars matching `[a-z0-9_-]` (forbids `/` and `:`), unique within the plugin. |
-| `title` | `string` | *(required)* | Non-empty after trim, `<= 48` bytes, no control characters. Translated via `tr()` for bundled plugins. |
+| `title` | `string` | *(required)* | Non-empty after trim, `<= 48` bytes, no control characters. Translated from the plugin's [`locales/`](#translation-files), and for bundled plugins from Strata's catalogs. |
 | `default_collapsed` | `boolean` | `false` | Initial collapse state when no override is stored in `plugins.toml`. |
 | `hide_when_empty` | `boolean` | `true` | Hides the section **only** when its visible `items` are empty **and** `error_text` is `nil`. |
-| `claim_mounted_shares` | `boolean` | `false` | When `true`, mounted network shares matching an item's `uri` or `match_uris` in this section are deduplicated out of the built-in **DEVICES** section while listed here (local/removable drives are never affected; shares reappear automatically in **DEVICES** if the item leaves the section or the plugin is disabled). |
+| `claim_mounted_shares` | `boolean` | `false` | When `true`, mounted network shares matching an item's `uri` or `match_uris` in this section are deduplicated out of the built-in **DEVICES** section while listed here. A `file://` `uri` claims a local FUSE mount (`rclone`, `gocryptfs`, a cloud drive) or a kernel NFS/SMB mount when it names the mount point itself, not a folder inside it. Local and removable drives, `fuseblk` ones included, are never affected. A mount reappears automatically in **DEVICES** if its item leaves the section or is `disabled`, the section is collapsed, or the plugin is disabled. |
 
 ### `[unix_http]` policy (`api_version >= 3`)
 
@@ -223,7 +225,7 @@ Required whenever `"unix_http"` is declared in `capabilities` (and rejected othe
 
 ### `[[settings_schema]]` & `plugins.toml` storage
 
-Each `[[settings_schema]]` entry defines a setting control rendered in **Settings → Plugins** and indexed by **Search settings**. For bundled plugins, `label`, `description`, `section`, `placeholder`, a numeric `unit`, and enum option `label`/`description` are localized via `tr()`; user plugin strings render verbatim.
+Each `[[settings_schema]]` entry defines a setting control rendered in **Settings → Plugins** and indexed by **Search settings**. `label`, `description`, `section`, `placeholder`, a numeric `unit`, and enum option `label`/`description` are translated from the plugin's [`locales/`](#translation-files), and for bundled plugins from Strata's catalogs.
 
 #### Common field attributes
 
@@ -646,7 +648,7 @@ When an interactive control or event supplies dynamic `event_data`, Strata merge
 | `ui.icon` | One of `name?: string`, `glyph?: string`, `svg?: string` *(req, checked in that order)*; `size?: number`, `color?: SemanticColor` | `size` defaults to `look.icon_size.md`; top-level `color` overrides `style.color` (default `icon_base`). `name` resolves Lucide/Catppuccin icons (optional `"lucide:"` / `"catppuccin:"` prefix; falls back to `File`). `svg` is rasterized up to `256 KiB` (`MAX_SVG_BYTES`) and is not tinted by `color`. |
 | `ui.image` | `ImageSource` (`path` \| `png_bytes` \| `rgba`, flat or under `source`) *(req)*, `fit?: ImageFit`, `width?: number`, `height?: number`, `alt?: string` | `fit` defaults to `"contain"`. Renders a muted placeholder frame while loading or if blocked/invalid. |
 | `ui.image_viewport` | `ImageSource` (`path` \| `png_bytes` \| `rgba`, flat or under `source`) *(req)*, `fit?: ImageFit`, `caption?: string`, `checkerboard?: boolean` | Mounts Strata's native pan/zoom `ImageView`. `checkerboard` defaults to `false`. `fit` defaults to `"contain"` and is parsed into the IR, but currently ignored by `LuauView` (`ImageView` manages fit/zoom natively). |
-| `ui.code_block` | `code: string` *(req)*, `language?: string`, `line_numbers?: boolean`, `wrap?: boolean` | Syntax-highlighted asynchronously via `syntect`. `line_numbers` default `false`; `wrap` default `false` (uses wrap-anywhere when `true`; ignores `style.wrap`). Always selectable monospace text inside a bordered `surface` box. |
+| `ui.code_block` | `code: string` *(req)*, `language?: string`, `line_numbers?: boolean`, `wrap?: boolean` | Syntax-highlighted asynchronously by Rune's built-in lexers. `line_numbers` default `false`; `wrap` default `false` (uses wrap-anywhere when `true`; ignores `style.wrap`). Always selectable monospace text inside a bordered `surface` box. |
 | `ui.canvas` | `width?: number`, `height?: number`, `ops?: CanvasOp[]` | `width` defaults to `200.0` (min `1.0`), `height` defaults to `100.0` (min `1.0`), `ops` default `[]`. Clipped to `style.radius`. |
 | `ui.info_row` | `label: string` *(req)*, `value: string` *(req)*, `monospace?: boolean`, `copyable?: boolean` | `monospace` default `false` (ignores `style.monospace`); `copyable` default `false`. Selectable wrapped value; `copyable = true` adds a native copy button (no `"clipboard"` capability needed). |
 | `ui.badge` | `label: string` *(req)*, `tone?: BadgeTone`, `icon?: string` | `tone` defaults to `"default"` (`"default"`, `"muted"`, `"accent"`, `"success"`, `"warning"`, `"danger"`). |
@@ -779,7 +781,7 @@ Strata enforces its icon-only tooltip policy in `LuauView`:
 Synchronous host bridge I/O calls **pause** the Luau VM's CPU interrupt budget while host work is in flight so I/O latency does not consume Luau's CPU time:
 
 - **Pauses CPU budget:** `strata.file.{read_text, read_bytes, lines}`, `strata.fs.*`, `strata.process.run`, `strata.unix_http.get`, `strata.theme.*`, `strata.i18n.tr` (bundled plugins only), `strata.clipboard.copy`, and `strata.timer.*`.
-- **Does NOT pause CPU budget:** `strata.log.*`, `strata.config.get`, `strata.file.info`, `strata.i18n.tr` (user plugins), and `strata.json.decode`.
+- **Does NOT pause CPU budget:** `strata.log.*`, `strata.config.get`, `strata.file.info`, `strata.i18n.tr` (user plugins, and keys in the plugin's own `locales/`), and `strata.json.decode`.
 - Hard wall-clock caps (`ANNOTATE_WALL_CLOCK_BUDGET`, `SIDEBAR_WALL_CLOCK_BUDGET`) always continue counting during paused I/O.
 
 Missing capabilities raise a Luau runtime error:
@@ -796,6 +798,7 @@ Missing capabilities raise a Luau runtime error:
 - **Capability:** None
 - Functions: `strata.log.debug(msg)`, `strata.log.info(msg)`, `strata.log.warn(msg)`, `strata.log.error(msg)` (all take `string`, return nothing).
 - Emits structured `tracing` events tagged with `plugin_id = <id>`.
+- Luau's `print(...)` logs the same way at `info`, up to 16 KiB a call. It does not write to standard output.
 
 ### `strata.config`
 
@@ -814,8 +817,27 @@ Missing capabilities raise a Luau runtime error:
 
 - **Capability:** None
 - `strata.i18n.tr(key: string) -> string`:
-  - For **Bundled** first-party plugins (`PluginSource::Bundled`), resolves `key` against Strata's active locale catalog (falling back to `key` verbatim if not found).
-  - For **User** plugins (`PluginSource::User`), returns `key` unchanged without calling the host catalog, preventing accidental key collisions with Strata's internal translations.
+  - Looks `key` up in the plugin's own `locales/<language>.json` for the language Strata is shown in, then in its `locales/en.json`.
+  - For **Bundled** first-party plugins (`PluginSource::Bundled`), a key found in neither resolves against Strata's active locale catalog (falling back to `key` verbatim if not found).
+  - For **User** plugins (`PluginSource::User`), a key found in neither is returned unchanged without calling the host catalog, preventing accidental key collisions with Strata's internal translations.
+
+#### Translation files
+
+`locales/<language>.json` is a flat JSON map from the English text (or a key of your choice) to its translation:
+
+```json
+{
+  "Git status": "Git-Status",
+  "Page %{page}/%{pages}": "Seite %{page}/%{pages}"
+}
+```
+
+- Name each file by language tag, as in `de.json` or `pt-BR.json`. Strata's languages are listed in [Internationalization](../internationalization.md#catalogs); files for others are not used. A plugin with only one of `pt-BR` and `pt-PT` uses it for both.
+- `locales/en.json` is optional. It is needed only for keys that are not themselves the English text.
+- The same files translate what Strata shows from `manifest.toml`: `name`, `description`, column and sidebar section titles, and the labels, descriptions, sections, options, units and placeholders of `[[settings_schema]]`.
+- `tr` does not fill placeholders. Replace them in the returned text.
+- A file is at most 64 KiB, and a plugin has at most 64 of them. A file that is too large or not such a map is logged and ignored, and the plugin still loads. So is a symbolic link, whether it is `locales` itself or a file in it.
+- For text from `manifest.toml`, a translation left blank counts as missing, and a column or sidebar section title is shown in English when its translation has a control character or is longer than 192 bytes.
 
 ### `strata.file` (active-file scoped)
 
@@ -1004,14 +1026,14 @@ Strata ships Luau type definitions at [`types/strata.d.luau`](../../types/strata
 3. Run static type checks from the command line:
 
 ```bash
-luau-analyze --defs=types/strata.d.luau ~/.config/strata/plugins/acme.my-plugin/init.luau
+luau-lsp analyze --platform=standard --definitions=types/strata.d.luau ~/.config/strata/plugins/acme.my-plugin/init.luau
 ```
 
 ### Hot-reload development loop
 
 1. Create your plugin folder under `~/.config/strata/plugins/<plugin-id>/` (or click **Open plugins folder** in **Settings → Plugins**).
 2. Open a matching file in Strata's preview drawer (or navigate into a matching folder / inspect the sidebar).
-3. Save edits to `manifest.toml` or any `*.luau` file — Strata debounces saves (40 ms), reloads the VM, updates any changed `[[settings_schema]]` controls in Settings, and refreshes open views automatically.
+3. Save edits to `manifest.toml`, a `*.luau` file or a `locales/*.json` file — Strata debounces saves (40 ms), reloads the VM, updates any changed `[[settings_schema]]` controls in Settings, and refreshes open views automatically.
 
 ### Inspecting errors, tracebacks & logs
 

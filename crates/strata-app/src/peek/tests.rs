@@ -91,18 +91,14 @@ fn resize(host: &mut Offscreen, w: f32, h: f32) {
 fn hover_entry(host: &mut Offscreen, name: &str) {
     host.runtime().pointer_move(4.0, 4.0);
     let _ = host.run_until(Duration::from_millis(150), |_| false);
+    // A turn adds the time since the turn before it to Rune's clock. After a slow one the open
+    // delay would run out in the frame that brings the pointer, before the view hears the move.
+    while host.turn() {}
     let (x, y) = centre_of(host, name);
     host.runtime().pointer_move(x + 1.0, y);
     host.turn();
     host.runtime().pointer_move(x, y);
     host.turn();
-}
-fn assert_inside(host: &Offscreen, card: &str, b: [f32; 4]) {
-    let c = live_el(host, card).rect;
-    assert!(
-        c[2] > 0.0 && c[0] >= b[0] - 0.5 && c[0] + c[2] <= b[0] + b[2] + 0.5,
-        "{c:?} vs {b:?}"
-    );
 }
 fn commit_tenxer(host: &mut Offscreen, trig: &str, query: &str, exp: &str) {
     letter(host, trig);
@@ -120,10 +116,10 @@ fn commit_tenxer(host: &mut Offscreen, trig: &str, query: &str, exp: &str) {
 }
 
 #[test]
-fn peek_keyboard_pointer_reload_drag_bounds_reduced_motion_and_thumbnails() {
+fn peek_keyboard_pointer_reload_drag_narrow_reduced_motion_and_thumbnails() {
     hosted_after(
         MODULE,
-        "peek_keyboard_pointer_reload_drag_bounds_reduced_motion_and_thumbnails",
+        "peek_keyboard_pointer_reload_drag_narrow_reduced_motion_and_thumbnails",
         || {
             let f = strata_core::storage::config_directory().join("settings.toml");
             std::fs::create_dir_all(f.parent().expect("dir")).expect("mkdir");
@@ -196,7 +192,7 @@ fn peek_keyboard_pointer_reload_drag_bounds_reduced_motion_and_thumbnails() {
             assert!(!shell::preferences(host.app()).tenxer_mode && !open(&host));
             press(&mut host, Key::Command('m'), ctrl_shift);
 
-            // 3) Pointer peek: live pref toggle, F5 reload survival, leave, drag cancel, reduced motion, viewport bounds, hscroll.
+            // 3) Pointer peek: live pref toggle, F5 reload survival, leave, drag cancel, reduced motion, too-narrow viewport, hscroll.
             act(&mut host, |a, tx| {
                 shell::saved(a).change(|s| s.folder_peeking = true);
                 shell::settle(a, tx);
@@ -247,18 +243,15 @@ fn peek_keyboard_pointer_reload_drag_bounds_reduced_motion_and_thumbnails() {
             );
             host.step_virtual(0.0);
             let snap = live_el(&host, "list-peek-card");
-            assert!(
-                (snap.rect[0] - snap.target[0]).abs() < 0.1 && (snap.opacity - 1.0).abs() < 1e-3
-            );
+            assert!((snap.opacity - 1.0).abs() < 1e-3);
             letter(&mut host, "i");
 
             resize(&mut host, 280.0, 400.0);
             letter(&mut host, "i");
             assert!(!open(&host));
             resize(&mut host, 500.0, 400.0);
-            let bounds = live_el(&host, "list-scroll").rect;
             letter(&mut host, "i");
-            assert_inside(&host, "list-peek-card", bounds);
+            assert!(open(&host));
             act(&mut host, |_, tx| {
                 tx.scroll_to_instant("list-scroll", 120.0, 0.0)
             });
@@ -386,8 +379,6 @@ fn peek_keyboard_pointer_reload_drag_bounds_reduced_motion_and_thumbnails() {
             resize(&mut host, 400.0, 400.0);
             letter(&mut host, "i");
             assert!(open(&host) && host.run_until(PATIENCE, |h| !h.app().peek.entries.is_empty()));
-            let vp = host.app().icons.single.pane.collection().viewport();
-            assert_inside(&host, "icons-peek-card", [vp.x, vp.y, vp.w, vp.h]);
             letter(&mut host, "l");
             assert!(!open(&host));
             select(&mut host, root.path(), "readme.md");

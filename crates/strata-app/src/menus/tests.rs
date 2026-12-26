@@ -648,3 +648,4 @@ fn browser_retargeting_submenu_filter_and_field_context_menus() {
 mod field_menus;
 mod gating;
 mod send_to;
+mod templates;

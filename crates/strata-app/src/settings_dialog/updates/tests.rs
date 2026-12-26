@@ -53,6 +53,7 @@ use crate::{
 const MODULE: &str = "settings_dialog::updates::tests";
 const CHANNEL_KEY: &str = "settings-choice-release-channel-toggle";
 const OMARCHY_TOML: &str = "manager = \"Omarchy\"\npackage = \"strata\"\nchannel = \"stable\"\n";
+const NIX_TOML: &str = "provider = \"nix\"\nmanager = \"Nix\"\npackage = \"strata\"\n";
 
 type CheckCalls = Rc<RefCell<Vec<(Channel, UpdateMethod, bool, mpsc::Sender<UpdateCheck>)>>>;
 type InstallSessions = Rc<RefCell<Vec<(InstallCancel, mpsc::Sender<UpdateInstall>)>>>;
@@ -93,6 +94,9 @@ fn all_text(node: &Value) -> String {
 }
 fn omarchy_managed() -> ManagedInstall {
     toml::from_str(OMARCHY_TOML).unwrap()
+}
+fn nix_managed() -> ManagedInstall {
+    toml::from_str(NIX_TOML).unwrap()
 }
 fn release(ver: &str, kind: BuildKind, notes: &str) -> (ReleaseMetadata, InstallRequest) {
     let tag = format!("v{ver}");
@@ -207,6 +211,24 @@ fn channel_and_status_helpers_match_expected_rules() {
             !show_release_channel(Some(m), None) && show_release_channel(Some(m), Some(&managed))
         );
     }
+}
+
+#[test]
+fn a_nix_install_stays_on_stable_and_hides_the_channel() {
+    let (v, nix) = (Version::parse("2.0.0").unwrap(), nix_managed());
+    assert_eq!(
+        effective_update_channel(Channel::Nightly, UpdateMethod::Notify),
+        Channel::Stable
+    );
+    assert!(
+        installed_version_status(&v, BuildKind::Stable, UpdateMethod::Notify, Some(&nix))
+            .contains("Managed by Nix")
+    );
+    assert!(!show_release_channel(None, Some(&nix)));
+    assert!(!show_release_channel(
+        Some(UpdateMethod::Notify),
+        Some(&nix)
+    ));
 }
 
 #[test]
@@ -468,6 +490,8 @@ fn run_channel_and_managed(mut host: Offscreen) {
     idle(&mut host);
     assert!(host.app().settings_dialog.open_choice.is_none() && !has(&host, CHANNEL_KEY));
 
+    run_notify_only(&mut host, &checks, &launches);
+
     ups_mut(&mut host).set_test_install(UpdateMethod::Omarchy, Some(omarchy_managed()));
     idle(&mut host);
     assert!(disabled(&host, CHANNEL_KEY) && has(&host, MANAGED_BANNER_KEY));
@@ -492,6 +516,35 @@ fn run_channel_and_managed(mut host: Offscreen) {
             |h| matches!(&ups(h).phase, UpdatePhase::Available { managed_launching: false, managed_status: Some(s), .. } if s == want),
         );
     }
+}
+
+fn run_notify_only(host: &mut Offscreen, checks: &CheckCalls, launches: &ManagedLaunches) {
+    host.runtime().update(|a, _| {
+        let updates = &mut a.settings_dialog.updates;
+        updates.set_test_install(UpdateMethod::Notify, Some(nix_managed()));
+        updates.phase = UpdatePhase::Idle;
+    });
+    idle(host);
+    assert!(
+        !has(host, CHANNEL_KEY)
+            && all_text(find(&host.tree(), MANAGED_BANNER_KEY).unwrap())
+                .contains(&tr("Update the Strata flake input and rebuild."))
+    );
+    offer(host, checks, "9.3.0", BuildKind::Stable, "");
+    assert_eq!(label(host, ACTION_BUTTON_KEY), tr("Check again"));
+    let asked = checks.borrow().len();
+    click(host, ACTION_BUTTON_KEY);
+    {
+        let c = checks.borrow();
+        let again = c.last().unwrap();
+        assert_eq!(
+            (c.len(), again.0, again.1, again.2),
+            (asked + 1, Channel::Stable, UpdateMethod::Notify, true)
+        );
+        again.3.send(UpdateCheck::UpToDate).unwrap();
+    }
+    wait(host, |h| matches!(ups(h).phase, UpdatePhase::UpToDate));
+    assert!(launches.borrow().is_empty());
 }
 
 #[test]

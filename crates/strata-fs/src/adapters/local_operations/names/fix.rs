@@ -8,6 +8,8 @@ use std::{
     os::unix::ffi::{OsStrExt, OsStringExt},
 };
 
+use unicode_segmentation::UnicodeSegmentation;
+
 use crate::{
     adapters::volume::{
         NameEncoding, NameLimit, NameProfile, NameRules, PrivateUse, Reserved, Strip,
@@ -439,48 +441,33 @@ fn cluster_start(stem: &[u8], end: usize) -> usize {
     end
 }
 
+/// `end` lies inside `text`, so the walk always starts on one of its characters.
 fn text_cluster_start(text: &str, end: usize) -> Option<usize> {
-    let cursor = cursor_positions(text)?;
-    let starts: Vec<usize> = text.char_indices().map(|(start, _)| start).collect();
-    let at = starts.partition_point(|start| *start < end);
+    let clusters: Vec<usize> = text
+        .grapheme_indices(true)
+        .map(|(start, _)| start)
+        .collect();
+    let chars: Vec<(usize, char)> = text.char_indices().collect();
+    let at = chars.partition_point(|(start, _)| *start < end);
     (at.saturating_sub(CLUSTER_WALK_BACK)..=at)
         .rev()
-        .find(|index| cursor[*index])
-        .map(|index| starts[index])
+        .find(|&index| {
+            clusters.binary_search(&chars[index].0).is_ok()
+                && !(index >= 2 && joined(chars[index - 2].1, chars[index - 1].1, chars[index].1))
+        })
+        .map(|index| chars[index].0)
 }
 
-#[expect(
-    unsafe_code,
-    reason = "Pango's bindings leave out the log attributes that hold its cluster breaks"
-)]
-fn cursor_positions(text: &str) -> Option<Vec<bool>> {
-    // A `PangoLogAttr` is one `guint` of bit-fields; this is its fifth.
-    const IS_CURSOR_POSITION: u32 = if cfg!(target_endian = "little") {
-        1 << 4
-    } else {
-        1 << 27
-    };
-    let length = i32::try_from(text.len()).ok()?;
-    let mut attrs = vec![0_u32; text.chars().count() + 1];
-    let attrs_len = i32::try_from(attrs.len()).ok()?;
-    // SAFETY: `text` is valid UTF-8 of `length` bytes, and `attrs` holds the
-    // one 32-bit `PangoLogAttr` per character, plus one, that the call fills.
-    // A null language means none. The call shares no state across threads
-    // but libthai's breaker, which Pango locks.
-    unsafe {
-        pango::ffi::pango_get_log_attrs(
-            text.as_ptr().cast(),
-            length,
-            -1,
-            std::ptr::null_mut(),
-            attrs.as_mut_ptr().cast(),
-            attrs_len,
-        );
-    }
-    Some(
-        attrs
-            .iter()
-            .map(|attr| attr & IS_CURSOR_POSITION != 0)
-            .collect(),
-    )
+const VIRAMAS: [char; 10] = [
+    '\u{94d}', '\u{9cd}', '\u{a4d}', '\u{acd}', '\u{b4d}', '\u{bcd}', '\u{c4d}', '\u{ccd}',
+    '\u{d4d}', '\u{dca}',
+];
+
+/// Conjuncts spelled with ZWJ or ZWNJ, such as Sinhala's: UAX #29 breaks after the joiner,
+/// which would cut one visible letter in two.
+fn joined(before: char, middle: char, after: char) -> bool {
+    let joiner = |c| matches!(c, '\u{200c}' | '\u{200d}');
+    let indic = |c| ('\u{900}'..='\u{dff}').contains(&c);
+    (joiner(middle) && (indic(before) || indic(after)))
+        || (joiner(before) && VIRAMAS.contains(&middle))
 }

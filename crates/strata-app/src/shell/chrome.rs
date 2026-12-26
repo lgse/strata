@@ -282,39 +282,31 @@ fn configured_window_buttons(app: &App) -> WindowButtons {
     }
 }
 
-fn window_buttons(app: &App) -> WindowButtons {
-    let buttons = configured_window_buttons(app);
-    WindowButtons {
-        close: buttons.close && !strip_shows(app),
-        ..buttons
-    }
-}
-
 fn strip_shows(app: &App) -> bool {
     let strip = app.window.here.parts.strip();
     strip.is_some_and(|strip| (strip.shows)(app))
 }
 
-/// The window's Close for the strip while it shows, named as the header names it.
-fn strip_close(app: &App, chrome: &WindowChrome) -> Option<El> {
-    let shown = Shown::new(configured_window_buttons(app), chrome);
-    if !(shown.close && strip_shows(app)) {
+fn strip_controls(app: &App, chrome: &WindowChrome) -> Option<El> {
+    if !strip_shows(app) {
         return None;
     }
-    let look = &app.look;
-    let close = header::action(look, IconName::Close, &app.window.labels.window.close)
-        .on_press(|app: &mut App, tx: &mut Tx| {
-            on_window_action(app, WindowAction::Close, tx);
-        })
-        .build(&look.accent_icon_kit());
-    Some(buttons::on_return("window-close".to_owned(), close))
+    header::WindowControls {
+        buttons: configured_window_buttons(app),
+        chrome,
+        labels: &app.window.labels.window,
+    }
+    .build("window", &app.look, on_window_action)
 }
 
 pub(crate) fn header_last(app: &App) -> String {
     if app.browser.is_chooser_mode() {
         return "header-chooser-close".to_owned();
     }
-    let shown = Shown::new(window_buttons(app), &app.chrome());
+    if strip_shows(app) {
+        return format!("header-{}", TRAILING[TRAILING.len() - 1].key);
+    }
+    let shown = Shown::new(configured_window_buttons(app), &app.chrome());
     let buttons = [
         (shown.close, "close"),
         (shown.maximize, "maximize"),
@@ -514,9 +506,12 @@ fn bar(app: &App, chrome: &WindowChrome, location: Option<El>) -> El {
             .unwrap_or_else(|| build_header_action(app, button));
         header.action(built)
     });
+    if in_strip.is_some() {
+        return header.build();
+    }
     header
         .window_buttons(
-            window_buttons(app),
+            configured_window_buttons(app),
             chrome,
             &labels.window,
             on_window_action,
@@ -550,30 +545,13 @@ impl Placed {
             cx: &mut *frame.cx,
             layer: &mut chrome_layer,
         };
-        let close = strip_close(app, chrome);
         let strip = app.window.here.parts.strip();
-        let tabs = strip.and_then(|strip| (strip.build)(app, close, &mut chrome_frame));
+        let tabs = strip
+            .and_then(|strip| (strip.build)(app, strip_controls(app, chrome), &mut chrome_frame));
         let location = built(app, Slot::Location, &mut chrome_frame).pop();
         let sidebar = built(app, Slot::Sidebar, &mut chrome_frame).pop();
         let view_switched = view_switched(app);
-        let mut files = built(app, Slot::View, &mut chrome_frame).pop().map(|view| {
-            let mut view = view
-                .transition(rune::Transition::none())
-                .on_focus_within_change(|app: &mut App, within, tx: &mut Tx| {
-                    if !within && app.tenxer.bookmark_pending {
-                        crate::tenxer::cancel_chord(app);
-                    } else {
-                        tx.live_only();
-                    }
-                });
-            if view_switched {
-                view = view.instant_entrances();
-            }
-            view
-        });
-        if let Some(wrap) = app.window.here.parts.drawer() {
-            files = files.map(|files| wrap(app, files, &mut chrome_frame));
-        }
+        let files = shown_files(app, view_switched, &mut chrome_frame);
         let footer = built(app, Slot::Footer, &mut chrome_frame);
         // Ambient non-modal overlays paint below popovers, menus, and dialogs so
         // visual stacking matches Rune's modal hit-test stack.
@@ -608,6 +586,33 @@ impl Placed {
             anchors,
         }
     }
+}
+
+/// The shown view, inside the drawer's split when there is a drawer. On the commit that mounts
+/// it (`switched`), nothing in it fades in or eases into place.
+fn shown_files(app: &App, switched: bool, frame: &mut Frame<'_, App>) -> Option<El> {
+    let mut view = built(app, Slot::View, frame)
+        .pop()?
+        .transition(rune::Transition::none())
+        .on_focus_within_change(|app: &mut App, within, tx: &mut Tx| {
+            if !within && app.tenxer.bookmark_pending {
+                crate::tenxer::cancel_chord(app);
+            } else {
+                tx.live_only();
+            }
+        });
+    if switched {
+        view = view.instant_entrances();
+    }
+    let files = match app.window.here.parts.drawer() {
+        Some(wrap) => wrap(app, view, frame),
+        None => view,
+    };
+    if switched {
+        // Columns' reserved preview slot must not ease shut and slide the new view open.
+        return Some(files.instant_changes());
+    }
+    Some(files)
 }
 
 /// Whether the active `Slot::View` kind is mounting on this commit.
@@ -809,6 +814,9 @@ fn mouse_history(app: &mut App, button: PointerButton, tx: &mut Tx) -> bool {
 }
 
 fn record_window_size(app: &mut App, [_, _, width, height]: [f32; 4]) {
+    if app.window.size == (0.0, 0.0) {
+        app.window.opened_size = (width, height);
+    }
     app.window.size = (width, height);
 }
 

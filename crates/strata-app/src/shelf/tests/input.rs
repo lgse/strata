@@ -69,7 +69,6 @@ fn new_folder_ignores_the_drawer_but_not_the_preview() {
             }));
             focus_key(&mut host, "preview-code");
             press(&mut host, Key::Command('n'), new_folder);
-            assert!(host.app().new_item.is_pending());
             assert!(host.run_until(PATIENCE, |_| documents.join("new folder").is_dir()));
         },
     );

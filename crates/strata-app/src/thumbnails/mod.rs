@@ -113,6 +113,21 @@ fn remote_target(
     })
 }
 
+/// Moves the window's thumbnails to the keys a listing's renamed and changed files have now.
+pub(crate) fn rekey(
+    app: &mut crate::App,
+    relocated: Vec<(ThumbKey, ThumbKey)>,
+    outdated: Vec<(ThumbKey, ThumbKey)>,
+) {
+    let store = app.window.thumbnails_mut();
+    for (from, to) in relocated {
+        store.relocate(from, to);
+    }
+    for (from, to) in outdated {
+        store.supersede(from, to);
+    }
+}
+
 pub(crate) fn classify(entry: &FileEntry) -> (Option<ThumbKey>, bool) {
     classify_with(entry, remote_mirror_path)
 }
@@ -569,7 +584,7 @@ fn decode(png: &[u8], edge: u32) -> Outcome {
     } else {
         image
     };
-    let rgba = image.to_rgba8();
+    let rgba = image.into_rgba8();
     Outcome::Ready {
         width: rgba.width(),
         height: rgba.height(),

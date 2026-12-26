@@ -56,19 +56,23 @@ dark backgrounds. Strata's own interface continues to use themed Lucide icons.
 ## Bundled integrations
 
 Integrations maintained in this repository live under [`integrations/`](../integrations/README.md),
-one directory per integration with a `catalog.toml` beside the program. Strata
-embeds that directory at build time and shows it in **Settings → Integrations**
-as a catalog grid that can be filtered by category and searched. Each card
-summarizes its requirement checks and expands to list them with, for anything
+one directory per integration with a `catalog.toml` beside the program. There are
+none at the moment; KDE Connect and LocalSend are in the
+[community list](plugins/README.md#community-plugins). Strata embeds that
+directory at build time and lists its entries in **Settings → Integrations**,
+marked **Bundled**, in the same list as the installed integrations and those
+of the community list. The list can be searched and narrowed to **Installed**,
+to **Updates**, or to one category. A row says when something the integration
+needs is missing, and opens to list its requirements with, for anything
 missing, an install command that can be copied or run in a terminal.
 **Install** copies the files into the registration directory above, writes
 `provider.json` with the interpreter and script paths resolved on this machine,
 and records a content hash in `catalog-install.json`. Installed registrations
-are listed above the catalog with a switch that disables them without removing
-them and **Remove**, which deletes the directory. When a release changes a
+lead the list, each with a switch that disables it without removing it and
+**Remove**, which deletes the directory. When a release changes a
 bundled provider, its row offers **Update**; nothing updates on its own, and
 local edits are detected and confirmed before they are replaced. Registrations
-without an install record are marked **Manual** and can only be removed.
+without an install record are marked **Local** and can only be removed.
 **Open folder** shows the registration directory in the browser. Each change stops
 the running providers and discovers the registrations again, so it takes
 effect at once; **Refresh** does the same after edits made by hand.
@@ -273,6 +277,13 @@ and activations require `message`. Legacy adapters may additionally include empt
 duplicate tree ids, unknown icons and malformed outcomes are protocol errors.
 `feedback` belongs only to activation replies.
 Providers must not send nonempty fields belonging to another method.
+
+A catalog entry names the protocol it speaks with `protocol` in its `catalog.toml`,
+and Strata does not install an entry that needs a later one than it knows. The number
+changes only for something an older host or adapter cannot ignore: a removed or
+redefined field, or a new message one side must understand. Additive fields keep it
+at 1; an integration that relies on one sets `min_strata` to the release that
+introduced it.
 
 For an unsupported method or request, reply with the request id, a bounded slug
 `error` such as `unsupported-method`, and an optional human-readable `message`;

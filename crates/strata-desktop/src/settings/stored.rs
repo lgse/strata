@@ -131,7 +131,15 @@ impl Preferences {
         self.icons_thumbnail_size = self
             .icons_thumbnail_size
             .clamp(MIN_ICONS_THUMBNAIL_SIZE, MAX_ICONS_THUMBNAIL_SIZE);
+        self.list_thumbnail_size = self.list_thumbnail_size.map(clamp_row_thumbnail_size);
+        self.columns_thumbnail_size = self.columns_thumbnail_size.map(clamp_row_thumbnail_size);
         self.chooser_column_width = self.chooser_column_width.filter(|width| *width > 0);
+        self.chooser_size = self
+            .chooser_size
+            .filter(|(width, height)| *width > 0 && *height > 0);
+        self.window_size = self
+            .window_size
+            .filter(|(width, height)| *width > 0 && *height > 0);
         self.browser_column_width = self.browser_column_width.filter(|width| *width > 0);
         self.chooser_list_columns = self
             .chooser_list_columns

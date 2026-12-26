@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 
 pub(crate) mod budget;
+mod check;
 mod sandbox;
 mod session;
 
@@ -13,10 +14,11 @@ use std::time::{Duration, Instant};
 
 use mlua::Lua;
 use strata_plugin_ir::{
-    Capability, DirectoryAnnotateCtx, DirectoryAnnotation, MAX_ANNOTATE_INPUT_ENTRIES, PanelCtx,
-    PanelPreview, PluginDescriptor, PluginFindStatus, PluginHealth, PluginKeyEvent, PluginKind,
-    PluginManifest, PluginMetrics, PluginPreviewOutput, PluginSource, PreviewCtx, PreviewFileInfo,
-    SidebarActionCtx, SidebarActionResult, SidebarRefreshCtx, SidebarSnapshot,
+    Capability, DirectoryAnnotateCtx, DirectoryAnnotation, ExtraMessages,
+    MAX_ANNOTATE_INPUT_ENTRIES, PanelCtx, PanelPreview, PluginDescriptor, PluginFindStatus,
+    PluginHealth, PluginKeyEvent, PluginKind, PluginManifest, PluginMetrics, PluginPreviewOutput,
+    PluginSource, PreviewCtx, PreviewFileInfo, SidebarActionCtx, SidebarActionResult,
+    SidebarRefreshCtx, SidebarSnapshot,
 };
 
 use crate::api::{
@@ -26,11 +28,13 @@ use crate::api::{
 use crate::error::LuauError;
 use crate::fs_scope::FsScope;
 use crate::host_bridge::PluginHostBridge;
+use crate::locales;
 
 pub use budget::{
     ANNOTATE_INTERRUPT_BUDGET, ANNOTATE_WALL_CLOCK_BUDGET, HostPauseGuard, InterruptBudget,
     SIDEBAR_INTERRUPT_BUDGET, SIDEBAR_WALL_CLOCK_BUDGET,
 };
+pub use check::{check_plugin_dir, check_plugin_load};
 use sandbox::{VmFailure, spawn_plugin_vm};
 use session::{
     AnnotateInvocation, SidebarActionInvocation, SidebarItemsInvocation, invoke_annotate_directory,
@@ -68,6 +72,7 @@ struct PluginInstance {
     manifest: PluginManifest,
     source: PluginSource,
     dir: PathBuf,
+    messages: ExtraMessages,
     enabled: bool,
     granted: Option<BTreeSet<String>>,
     /// Stands in for a plugin whose manifest could not be read, so the stored choices of the
@@ -110,6 +115,7 @@ impl PluginInstance {
             manifest: self.manifest.clone(),
             source: self.source,
             dir: self.dir.clone(),
+            messages: self.messages.clone(),
             health: self.health.clone(),
             metrics: self.metrics.clone(),
             settings: self.merged_settings(),
@@ -171,12 +177,6 @@ impl PluginManager {
     #[must_use]
     pub fn with_memory_limit(mut self, bytes: usize) -> Self {
         self.memory_limit = bytes;
-        self
-    }
-
-    #[must_use]
-    pub fn with_render_budget(mut self, budget: Duration) -> Self {
-        self.render_budget = budget;
         self
     }
 
@@ -999,6 +999,7 @@ impl PluginManager {
             }
         };
         let runs = enabled && !self.manifests_only;
+        let messages = locales::read(dir);
         let merged = merge_config(&manifest.defaults, &opts.config_overrides);
         let shared_config = Arc::new(Mutex::new(merged));
         let active_file = Arc::new(Mutex::new(None));
@@ -1011,6 +1012,7 @@ impl PluginManager {
             manifest: manifest.clone(),
             source,
             dir: dir.to_path_buf(),
+            messages: messages.clone(),
             enabled,
             granted: opts.granted,
             invalid_manifest: false,
@@ -1040,6 +1042,7 @@ impl PluginManager {
         let api_ctx = ApiContext {
             plugin_id: Arc::from(id.as_str()),
             source,
+            messages,
             capabilities: Arc::new(
                 manifest
                     .capabilities
@@ -1091,6 +1094,8 @@ impl PluginManager {
             api_version: 0,
             default_enabled: false,
             description: String::new(),
+            category: None,
+            topics: Vec::new(),
             entry: "init.luau".to_owned(),
             kinds: Vec::new(),
             capabilities: Vec::new(),
@@ -1114,6 +1119,7 @@ impl PluginManager {
                 manifest,
                 source,
                 dir: dir.to_path_buf(),
+                messages: ExtraMessages::default(),
                 enabled: false,
                 granted: None,
                 invalid_manifest: true,

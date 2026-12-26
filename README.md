@@ -54,8 +54,8 @@ Strata combines spatial Miller-column navigation with familiar Icons and List vi
 
 - **Three browser modes:** navigable Columns, an Icons grid, and a sortable List table.
 - **Keyboard-first control:** directional-key movement, navigation history, location entry, pane filtering, fuzzy search, file operations, and quick previews. An optional footer and F1 shortcut reference help you learn each mode; the footer also shows clipboard status. See [keyboard navigation and paste destinations](docs/keyboard-navigation.md). Optional [10xer mode](docs/10xer-mode.md) hides window and pane chrome, uses Yazi-style keys, and greets you with a GPU plasma/electricity splash. Change, add, or remove shortcuts, separately for each mode, in **Settings → Keyboard**; see [Keymap](docs/keymap.md).
-- **Fast recursive search:** press <kbd>Ctrl</kbd>+<kbd>K</kbd> to find files and directories by name or path while the tree is still being indexed. Global search covers Home, the mounted local drives listed under **Devices** in the sidebar, and mounted NFS, CIFS/SMB, sshfs, and rclone shares, regardless of the current folder; local system mounts that Devices hides, such as a btrfs subvolume for a package cache, and other FUSE mounts are not searched. The dialog warns when results are incomplete; raise or remove the indexing time and entry limits under **Settings → General → Search & filtering** for slow or network mounts. Folder-scoped filtering/search remains separate. GVfs remote shares are not yet included.
-- **Rich previews and thumbnails:** native rendered Markdown (including interactive tables) and static HTML, plus bounded previews for text, source code (highlighted via `syntect`), images, animated GIF and WebP playback, camera RAW, PDF (with full-document search backed by single-pass sandboxed text indexing), audio, and video, with native parser-backed formats isolated from the application. Audio opens in a now-playing view with album artwork and a live waveform/spectrum; video gets technical badges, a keyframe storyboard while scrubbing, ambient glow around the frame, silent autoplay that eases its sound in, and <kbd>Enter</kbd> hands the position to your default player. File Properties shows available media resolution, duration, bitrate, codecs, HDR, subtitle and chapter counts, and audio/video rates. RAW previews and Properties also show dimensions, camera, lens, focal length, shutter speed, ISO, and GPS coordinates, with `N/A` for unavailable values.
+- **Fast recursive search:** press <kbd>Ctrl</kbd>+<kbd>K</kbd> to find files and directories by name or path while the tree is still being indexed. Global search covers Home, the mounted local drives listed under **Devices** in the sidebar, and mounted NFS, CIFS/SMB, sshfs, and rclone shares, regardless of the current local folder; local system mounts that Devices hides, such as a btrfs subvolume for a package cache, and other FUSE mounts are not searched. The dialog warns when results are incomplete; raise or remove the indexing time and entry limits under **Settings → General → Search & filtering** for slow or network mounts. Folder-scoped filtering/search remains separate. When the current folder is on a GVfs network share (SMB, SFTP, FTP, WebDAV, AFP, or NFS), the search covers that folder's tree instead of Home and the drives; from any other folder, GVfs shares are not searched.
+- **Rich previews and thumbnails:** native rendered Markdown (including interactive tables) and static HTML, plus bounded previews for text, source code (highlighted by Rune's built-in lexers), images, animated GIF and WebP playback, camera RAW, PDF (with full-document search backed by single-pass sandboxed text indexing), audio, and video, with native parser-backed formats isolated from the application. Audio opens in a now-playing view with album artwork and a live waveform/spectrum; video gets technical badges, a keyframe storyboard while scrubbing, ambient glow around the frame, silent autoplay that eases its sound in, and <kbd>Enter</kbd> hands the position to your default player. File Properties shows available media resolution, duration, bitrate, codecs, HDR, subtitle and chapter counts, and audio/video rates. RAW previews and Properties also show dimensions, camera, lens, focal length, shutter speed, ISO, and GPS coordinates, with `N/A` for unavailable values.
 - **Drives kept together in Devices:** each drive's volumes stay next to each other in the system's drive order, with fixed disks before removable ones, a divider between drives, and network shares last. A filesystem that `/etc/fstab` mounts for the system (no `user` or `users` option) has no Unmount button on its row, since unmounting it takes administrator rights; Unmount stays in its context menu and in Properties.
 - **Sidebar sections of your own:** right-click a sidebar heading or the sidebar's empty space and choose **New Section…** to group pinned folders under a name such as Work. Move a pin from its menu's **Move to Section** or drag it among another section's pins, or drop a folder under the section's heading; rename, reorder, fold, or remove a section from its heading. The pins stay in the shared bookmarks file, so other file managers still list them.
 - **Shared storage properties:** volumes and mounted storage entries in Devices use the same Properties dialog for name, device, filesystem, mount status, and available capacity/usage. **Set label…** saves a display label only in Strata; it never changes the filesystem label, mounts/unmounts a drive, or alters system configuration. Labels update the sidebar and Properties live and can be cleared to restore the normal device name. Formatting remains restricted to eligible removable drives; release actions follow the device's reported capabilities. A USB disk plugged in after login that can power off offers **Safely Remove**, which unmounts all of its volumes and turns it off.
@@ -63,11 +63,11 @@ Strata combines spatial Miller-column navigation with familiar Icons and List vi
 - **Everyday file operations:** create folders, rename, cut, copy, paste, trash, permanent delete, sorting, hidden files, pins, and history. [Drop images, selected text, and web links](docs/content-drops.md) from a browser into a folder to save them as files; a dropped link is saved as a link file and never fetched.
 - **Remote locations:** browse GIO/GVfs locations such as authenticated SMB shares and SFTP servers from the location field, with explicit host-key decisions.
 - **Administrator access:** open a local folder you can't read, such as a root-owned backup folder, after the system's polkit password prompt. See [Administrator access](docs/administrator-access.md).
-- **Adaptive appearance:** compact or airy density, 95 bundled themes, custom themes, live Omarchy Quattro theme following, and live variable surface transparency with frosted glass (Wayland `ext_background_effect_v1` / KWin compositor blur and GPU backdrop blur).
+- **Adaptive appearance:** compact or airy density, 96 bundled themes, custom themes, live Omarchy Quattro theme following, and live variable surface transparency with frosted glass (Wayland `ext_background_effect_v1` / KWin compositor blur and GPU backdrop blur).
 - **Updates in the app:** automatic update checks (on by default; turn them off in **Settings → Updates**), release notes, verified downloads, and in-place installation for release binaries.
 - **Custom actions:** add your own scripts to the file and folder context menus, with a manager in **Settings → Actions** and background progress in the Jobs dashboard. See [Custom actions](docs/custom-actions.md).
-- **Sandboxed Luau plugins:** extend Strata with `.luau` plugins for custom file previews (simple metadata/image cards or interactive panels with 2D canvas charts and `Ctrl+F` search), directory & item annotations (such as bundled Git status badges and sortable columns), and dynamic sidebar sections (such as bundled Tailscale SFTP discovery), managed live in **Settings → Plugins**. See [Plugins and plugin development](docs/plugins/README.md).
-- **Integrations:** opt-in providers maintained in the repository's [`integrations/`](integrations/README.md) catalog, installed, updated and removed from **Settings → Integrations**; they plug services and devices into the context menu and the **Send to…** menu. See [External file providers](docs/file-providers.md).
+- **Sandboxed Luau plugins:** extend Strata with `.luau` plugins for custom file previews (simple metadata/image cards or interactive panels with 2D canvas charts and `Ctrl+F` search), directory & item annotations (such as bundled Git status badges and sortable columns), and dynamic sidebar sections (such as Tailscale devices to open over SFTP, from the [community list](docs/plugins/README.md#community-plugins)), managed live in **Settings → Plugins**. See [Plugins and plugin development](docs/plugins/README.md).
+- **Integrations:** opt-in providers from the [community list](docs/plugins/README.md#community-plugins), such as KDE Connect and LocalSend, installed, updated and removed from **Settings → Integrations**; they plug services and devices into the context menu and the **Send to…** menu. See [External file providers](docs/file-providers.md).
 - **System file chooser:** opt in through **Settings → General → Desktop integration → System file manager**, the installer, or `strata --install-portal`; see [portal setup](docs/portal-file-chooser.md).
 - **Encrypted-volume unlock:** opt in through the installer, **Settings → General → Desktop integration** on Omarchy, or `strata --install-udiskie-unlock`; restore with `strata --uninstall-udiskie-unlock` (Settings **Restore default** on Omarchy only).
 
@@ -90,84 +90,139 @@ The COPR package cannot open RAR archives, because COPR accepts only software un
 
 ### Nix and NixOS
 
-Build from source with Nix on `x86_64-linux` or `aarch64-linux`:
+Run or install Strata with Nix on `x86_64-linux` or `aarch64-linux`:
 
 ```bash
-nix run github:lgse/strata
-nix profile add github:lgse/strata
+nix run github:lgse/strata/stable
+nix profile add github:lgse/strata/stable
 ```
 
-For NixOS or Home Manager, add a flake input:
+The flake has three kinds of reference:
+
+| Reference | Follows |
+| --- | --- |
+| `github:lgse/strata/stable` | The latest stable release. The branch moves once that release's build is in the binary cache. |
+| `github:lgse/strata/v1.5.1` | One release, until you change the tag. |
+| `github:lgse/strata` | `main`: every merged change, released or not. |
+
+> The `stable` branch and the modules below arrive with the first release after 1.5.1.
+> Until then, use `github:lgse/strata`.
+
+For NixOS or Home Manager, add a flake input and pass `inputs` through
+`specialArgs` (NixOS) or `extraSpecialArgs` (Home Manager):
 
 ```nix
-inputs.strata.url = "github:lgse/strata";
+inputs.strata.url = "github:lgse/strata/stable";
 ```
 
+On NixOS, import the module and choose the integrations:
+
 ```nix
-{ inputs, pkgs, ... }:
+{ inputs, ... }:
 {
-  # Home Manager; use environment.systemPackages instead for NixOS.
-  home.packages = [ inputs.strata.packages.${pkgs.stdenv.hostPlatform.system}.default ];
-}
-```
+  imports = [ inputs.strata.nixosModules.default ];
 
-Pass `inputs` through `extraSpecialArgs` (Home Manager) or `specialArgs` (NixOS).
-Update the flake input and rebuild to upgrade. On NixOS, enable `services.gvfs.enable`
-for network shares and `services.udisks2.enable` for disk management.
-
-Non-free UnRAR support is omitted by default. Enable it from a package set that
-allows unfree software, such as one with `nixpkgs.config.allowUnfree = true;`:
-
-```nix
-pkgs.callPackage "${inputs.strata}/package.nix" { rarSupport = true; }
-```
-
-The Nix package builds with `STRATA_INTEGRATIONS=package`, so the desktop
-integrations that other installations set up from Settings or the command line
-(the file chooser portal, the FileManager1 service, and the udiskie unlock hook)
-come from your Nix configuration instead. Settings → General describes them as
-provided by the package, and `--install-portal`, `--uninstall-portal`,
-`--dismiss-portal-prompt`, `--install-udiskie-unlock`, and
-`--uninstall-udiskie-unlock` refuse. Those runtime installers would record the
-store path of the current build, which the next update or garbage collection
-invalidates; the derivations below follow the package through updates, rollbacks,
-and garbage collection.
-
-The package exposes `fileChooserPortal` (the `strata.portal` file and its D-Bus
-service) and `fileManagerService` (the `org.freedesktop.FileManager1` service).
-On NixOS:
-
-```nix
-{ inputs, pkgs, ... }:
-let
-  strata = inputs.strata.packages.${pkgs.stdenv.hostPlatform.system}.default;
-in
-{
-  environment.systemPackages = [ strata ];
-  xdg.portal.enable = true;
-  xdg.portal.extraPortals = [ strata.fileChooserPortal ];
-  xdg.portal.config.common."org.freedesktop.impl.portal.FileChooser" = [ "strata" "gtk" ];
-  services.dbus.packages = [ strata.fileManagerService ];
-}
-```
-
-Replace `gtk` with the chooser backend your desktop already uses, and keep
-Strata's FileManager1 service out of `services.dbus.packages` on a system whose
-desktop ships its own provider for that bus name unless Strata should answer
-"Open file location" everywhere. Home Manager has the same `xdg.portal` options;
-set `xdg.mimeApps.defaultApplications."inode/directory" = "io.github.lgse.Strata.desktop";`
-to make Strata the folder handler, and configure the udiskie unlock hook through
-`services.udiskie.settings`:
-
-```nix
-services.udiskie.settings = {
-  program_options = {
-    event_hook = [ (lib.getExe strata) "--udiskie-hook" "{event}" "{id_usage}" "{device_file}" "{id_uuid}" ];
-    password_prompt = false;
+  programs.strata = {
+    enable = true;
+    fileChooserPortal.enable = true;
+    fileManagerService.enable = true;
+    defaultFileManager = true;
   };
-  device_config = [ { is_luks = true; automount = false; } ];
+}
+```
+
+With Home Manager, the module is `inputs.strata.homeManagerModules.default` and
+takes the same options, plus `udiskieUnlock.enable`:
+
+```nix
+{ inputs, ... }:
+{
+  imports = [ inputs.strata.homeManagerModules.default ];
+
+  programs.strata = {
+    enable = true;
+    fileChooserPortal.enable = true;
+    defaultFileManager = true;
+    udiskieUnlock.enable = true;
+  };
+}
+```
+
+| Option | Default | Effect |
+| --- | --- | --- |
+| `enable` | `false` | Installs Strata. On NixOS it also turns on `services.gvfs` for network shares and `services.udisks2` for disks, unless you set them yourself. |
+| `package` | the flake's package | The package to install and to take the integration files from. |
+| `rarSupport` | `false` | Builds with the non-free UnRAR library. Your nixpkgs must allow unfree software, and Strata compiles locally. |
+| `fileChooserPortal.enable` | `false` | Makes Strata the file chooser of portal-aware applications. |
+| `fileChooserPortal.fallbackBackends` | `[ "*" ]` | The portal backends listed after `strata`; `*` accepts any installed one. |
+| `fileManagerService.enable` | `false` | Makes Strata answer "Open file location" as `org.freedesktop.FileManager1`. Leave it off when the desktop's own file manager should keep that name. |
+| `defaultFileManager` | `false` | Makes Strata the default application for folders. With Home Manager this turns on `xdg.mimeApps`, which then owns `mimeapps.list`. |
+| `udiskieUnlock.enable` (Home Manager) | `false` | Sends encrypted disks that udiskie finds to Strata's unlock prompt, and turns on `services.udiskie` unless you set it yourself. |
+
+The options exist because the Nix package builds with `STRATA_INTEGRATIONS=package`:
+Settings → General describes these integrations as provided by the package, and
+`--install-portal`, `--uninstall-portal`, `--dismiss-portal-prompt`,
+`--install-udiskie-unlock`, and `--uninstall-udiskie-unlock` refuse. Those runtime
+installers would record the store path of one build, which the next update or
+garbage collection invalidates; the modules follow the package through updates,
+rollbacks, and garbage collection.
+
+Without the modules, add the package yourself. It exposes the same integration
+files as `fileChooserPortal` and `fileManagerService` for `xdg.portal.extraPortals`
+and `services.dbus.packages`:
+
+```nix
+inputs.strata.packages.${pkgs.stdenv.hostPlatform.system}.default
+```
+
+#### Binary cache
+
+Compiling Strata takes about half an hour. The cache at `strata.cachix.org` holds
+the builds of `stable`, of each release from the first one after 1.5.1, and of the
+newest `main` commits, for both systems, so Nix downloads them instead.
+
+On NixOS, name the cache in your configuration. The flake cannot do it for a
+configuration that takes it as an input:
+
+```nix
+nix.settings = {
+  substituters = [ "https://strata.cachix.org" ];
+  trusted-public-keys = [ "strata.cachix.org-1:XQpDy5O4pFmh+obrlLbSOyYdUetActO5nHEb6RjitJk=" ];
 };
 ```
+
+Elsewhere, `nix run` and `nix profile add` ask whether to use the cache the flake
+names. Nix honors the answer only for a
+[trusted user](https://nix.dev/manual/nix/latest/command-ref/conf-file#conf-trusted-users);
+otherwise add the two values to `/etc/nix/nix.conf` as `extra-substituters` and
+`extra-trusted-public-keys`.
+
+The cache holds the package built against the flake's own nixpkgs. `rarSupport`,
+`follows`, and the overlay give a different build, which compiles on your machine.
+
+#### Updating
+
+Strata cannot update a Nix install, so **Settings → Updates** only reports a new
+release and shows its notes. It does so once the `stable` branch holds that
+release. Then update the input and rebuild, or upgrade the profile:
+
+```bash
+nix flake update strata
+nix profile upgrade strata
+```
+
+#### Your own nixpkgs
+
+By default the flake builds against the nixpkgs revision it locks. The alternatives
+below compile Strata on your machine:
+
+- `inputs.strata.inputs.nixpkgs.follows = "nixpkgs";` builds against your nixpkgs,
+  which must track `nixos-unstable`: Strata needs the Rust version in
+  [`Cargo.toml`](Cargo.toml) (`rust-version`), and evaluation stops with a message
+  when your nixpkgs has an older one.
+- `inputs.strata.overlays.default` adds `pkgs.strata`, built against the nixpkgs
+  the overlay is applied to. Pass it to the module with
+  `programs.strata.package = pkgs.strata;`.
 
 ### Interactive installation
 
@@ -298,7 +353,7 @@ Before changing anything:
    my default file-manager association.
 
 Then:
-- Install the required Poppler GLib, Fontconfig, GDK Pixbuf, Bubblewrap, FFmpeg,
+- Install the required Fontconfig, GDK Pixbuf, Bubblewrap, FFmpeg,
   and desktop-integration (GVfs) runtime dependencies using the system package
   manager. Add gvfs-smb only if I want SMB support.
 - Ask whether I want phone access. On Arch/Omarchy, add gvfs-afc and usbmuxd for
@@ -352,8 +407,8 @@ getconf GNU_LIBC_VERSION   # must report glibc 2.39 or newer
 On Arch Linux or Omarchy:
 
 ```bash
-sudo pacman -S --needed bubblewrap cairo ffmpeg ffmpegthumbnailer fontconfig \
-  gdk-pixbuf2 glib2 gvfs libpulse libxkbcommon pango poppler-glib \
+sudo pacman -S --needed bubblewrap ffmpeg ffmpegthumbnailer fontconfig \
+  gdk-pixbuf2 glib2 gvfs libpulse libxkbcommon \
   vulkan-icd-loader wayland
 # On an X11 session:
 sudo pacman -S --needed libx11 libxcursor libxi libxkbcommon-x11
@@ -364,8 +419,8 @@ sudo pacman -S --needed gvfs-smb imagemagick libraw dcraw squashfs-tools
 On Fedora (prefer the [COPR package](#fedora), which installs these itself):
 
 ```bash
-sudo dnf install bubblewrap cairo ffmpeg-free ffmpegthumbnailer fontconfig \
-  gdk-pixbuf2 glib2 gvfs libwayland-client libxkbcommon pango poppler-glib \
+sudo dnf install bubblewrap ffmpeg-free ffmpegthumbnailer fontconfig \
+  gdk-pixbuf2 glib2 gvfs libwayland-client libxkbcommon \
   pulseaudio-libs vulkan-loader
 # On an X11 session:
 sudo dnf install libX11 libXcursor libXi libxkbcommon-x11
@@ -373,7 +428,7 @@ sudo dnf install libX11 libXcursor libXi libxkbcommon-x11
 sudo dnf install gvfs-smb ImageMagick LibRaw dcraw squashfs-tools
 ```
 
-Strata requires glibc **2.39 or newer**. It renders on the GPU through a Vulkan driver when one is installed and on the CPU otherwise, and plays preview sound through PulseAudio (or PipeWire's PulseAudio service) or ALSA. No GTK4, GtkSourceView, or GStreamer runtime dependencies are needed. Other glibc-based distributions may work when they provide equivalent runtime libraries, but their package names and binary compatibility vary. Systems with an older glibc must [build Strata from source](#development-and-documentation).
+Strata requires glibc **2.39 or newer**. It renders on the GPU through a Vulkan driver when one is installed and on the CPU otherwise, and plays preview sound through PulseAudio (or PipeWire's PulseAudio service) or ALSA. No GTK4, GtkSourceView, or GStreamer runtime dependencies are needed. Other glibc-based distributions may work when they provide equivalent runtime libraries, but their package names and binary compatibility vary. Systems with glibc older than 2.39 must [build Strata from source](#building-from-source-on-older-glibc-systems).
 
 Device discovery requires the GVfs UDisks2 volume monitor (`gvfs` on Arch and
 Fedora; `gvfs-daemons` on Debian/Ubuntu). Without that backend, removable drives
@@ -435,7 +490,7 @@ Download the matching `strata-<version>-<target>.debug` asset from the same rele
 
 In-app updates verify [signed release manifests](docs/signed-updates.md) inside Strata, without `gh`, a GitHub account, or a token. Releases published before signed manifests were introduced require manual installation; the updater never falls back to checksum-only verification.
 
-For a manual installation, use **Settings → Updates** for verified in-app updates, or repeat the download, verification, and installation steps for a newer release. An in-app update replaces the bundled plugins beside the binary with those of the new release. It also refreshes an already installed desktop entry and application icon from the new archive; it never creates desktop metadata that was not installed before. If the user opted into Strata's system file chooser, the update restarts the portal frontend so subsequent dialogs use the newly installed build. Package-managed installations are updated only by their system package manager.
+For a manual installation, use **Settings → Updates** for verified in-app updates, or repeat the download, verification, and installation steps for a newer release. An in-app update replaces the bundled plugins beside the binary with those of the new release. It also refreshes an already installed desktop entry and application icon from the new archive; it never creates desktop metadata that was not installed before. If the user opted into Strata's system file chooser, the update stops any running Strata portal backend so subsequent dialogs activate the newly installed build on demand without restarting the portal frontend. Package-managed installations are updated only by their system package manager.
 
 For a per-user installation, prefer the [uninstaller](#uninstalling). To remove
 it manually, first verify that `~/.local/bin/strata` is still the file manager.
@@ -712,6 +767,8 @@ Open folders on network shares, including these, are checked every few seconds w
 
 SFTP accepts password and SSH-key authentication. Encrypted keys can be unlocked in your SSH agent; if GVfs asks Strata for a key passphrase or host-key decision, Strata presents the request without deciding for you. See [docs/remote-sftp.md](docs/remote-sftp.md), which also documents `scripts/sftp-fixture.sh`, a disposable OpenSSH server for testing.
 
+Plain `ftp://` and `dav://` connections send passwords and files unencrypted, so Strata asks before the first connection to each server in a session. `ftps://` and `davs://` keep full certificate checks, and Strata never accepts an unverified certificate for you. See [docs/remote-ftp-webdav.md](docs/remote-ftp-webdav.md).
+
 ## Custom actions and script authoring
 
 Use **Settings → Actions → New action…** to create an action, or ask a coding
@@ -862,7 +919,7 @@ matching rules, storage, examples, and limitations.
 
 Strata supports sandboxed [Luau](https://luau.org/) (`.luau`) plugins for **file previews**, **directory & item annotations**, and **sidebar sections**. Every plugin runs in an isolated background Luau VM with strict memory (32 MiB), CPU/wall-clock, and capability limits, and any external CLI tools run jailed inside `bwrap`.
 
-Bundled first-party plugins are all off until you turn them on: **Git Status** and **Tailscale SFTP**, and preview plugins for **Fonts**, **Farbfeld images**, **X.509 certificates**, **Hex Inspector**, and **SQLite databases** — all configurable live in **Settings → Plugins**.
+Bundled first-party plugins are all off until you turn them on: **Git Status**, and preview plugins for **Fonts**, **X.509 certificates**, **Hex Inspector**, and **SQLite databases** — all configurable live in **Settings → Plugins**.
 
 User plugins live in `~/.config/strata/plugins/<plugin-id>/` and hot-reload automatically whenever you save `manifest.toml` or any `.luau` file:
 
@@ -892,7 +949,7 @@ This integration supports Omarchy Quattro only. The switch is hidden when Strata
 
 ### Bundled themes
 
-Choose any of the 95 included themes from the searchable, light/dark-filterable library under **Settings → Appearance**, including Tokyo Night (the default), Azure Glow, Catppuccin, Everforest, Rosé Pine, Gruvbox, Nord, Dracula, Solarized, and Omarchy Light. Selecting a bundled theme turns off Omarchy following and keeps that theme active across restarts. While **Follow system light/dark mode** is on, the selection instead changes the theme family Strata switches within.
+Choose any of the 96 included themes from the searchable, light/dark-filterable library under **Settings → Appearance**, including Tokyo Night (the default), Azure Glow, Catppuccin, Everforest, Rosé Pine, Gruvbox, Nord, Dracula, Solarized, and Omarchy Light. Selecting a bundled theme turns off Omarchy following and keeps that theme active across restarts. While **Follow system light/dark mode** is on, the selection instead changes the theme family Strata switches within.
 
 ### Custom themes
 
@@ -906,7 +963,7 @@ Corner roundness, density, text size, element glow, and surface transparency are
 
 Strata defaults to the **Stable** channel: only final tagged releases are ever offered, and a Stable install never receives, sees, or is notified about a prerelease.
 
-Strata checks for updates automatically by default: each time it starts, once its first window opens, and again when a window or **Settings → Updates** opens if no check has completed in the last 24 hours. Turning **Check for updates automatically** back on, or changing the channel, also runs a check. The check asks the update source for your installation: GitHub for release binaries and source builds, the AUR for AUR packages, the Omarchy package repository for Omarchy packages, or the local pacman sync database for other pacman packages. When a newer version is found, Strata also fetches that release's details from GitHub. Turning the switch off stops the automatic checks, discards the result of a check still running, hides any update notice already shown, and locks the channel. **Check now** still checks on demand, and the Updates page's release-notes card asks GitHub for the current version's notes when they are not already cached. Strata never downloads or installs an update without your confirmation.
+Strata checks for updates automatically by default: each time it starts, once its first window opens, and again when a window or **Settings → Updates** opens if no check has completed in the last 24 hours. Turning **Check for updates automatically** back on, or changing the channel, also runs a check. The check asks the update source for your installation: GitHub for release binaries and source builds, the AUR for AUR packages, the Omarchy package repository for Omarchy packages, or the local pacman sync database for other pacman packages. When a newer version is found, Strata also fetches that release's details from GitHub. Turning the switch off stops the automatic checks, discards the result of a check still running, hides any update notice already shown, and locks the channel. **Check now** still checks on demand, and the Updates page's release-notes card asks GitHub for the current version's notes when they are not already cached. Strata never downloads or installs an update of itself without your confirmation. If you installed [community plugins or integrations](docs/plugins/README.md#community-plugins), the same checks look for updates of those.
 
 To try upcoming changes early, choose a channel in **Settings → Updates** (the channel is locked while automatic checks are off). **Preview** receives curated alpha, beta, and release-candidate builds but excludes nightlies. **Nightly** receives every recognised prerelease, including daily development builds. The update dialog and release notes always identify the exact build kind.
 
@@ -940,7 +997,7 @@ Plain-text and source previews are different: they stay in process because they 
 | --- | --- |
 | Platform | 64-bit Linux with glibc 2.39+; designed for Omarchy and Wayland, with X11 support. |
 | Release architectures | `x86_64-unknown-linux-gnu` and `aarch64-unknown-linux-gnu` |
-| UI and runtime | Rust 2024, [Rune](https://github.com/anomalyco/rune) (Vulkan rendering with CPU fallback and `rune::AudioOutput` Linux PCM audio), GIO/GLib, `syntect` syntax highlighting, Poppler GLib (sandboxed PDF rendering & text indexing), GDK Pixbuf (sandboxed image decoding), and Fontconfig |
+| UI and runtime | Rust 2024, [Rune](https://github.com/anomalyco/rune) (Vulkan rendering with CPU fallback and `rune::AudioOutput` Linux PCM audio), GIO/GLib, Rune's built-in syntax highlighting (`rune-highlights`), Darkline `reader-core` (sandboxed PDF rendering & text indexing), GDK Pixbuf (sandboxed image decoding), and Fontconfig |
 | Filesystems | Native Linux paths (including non-UTF-8 names) and GIO/GVfs locations; remote protocol availability depends on installed GVfs backends |
 | Preview boundary | Bubblewrap is mandatory for native parser-backed previews; helpers have no network and fail closed. Plain text is read in process with a 1 MiB cap. |
 | Optional preview tools | `ffmpegthumbnailer`/`ffmpeg` for video; ImageMagick, classic `dcraw`, and LibRaw `simple_dcraw` expand camera RAW support; `squashfs-tools` (`unsquashfs`) extracts icons embedded in AppImages |
@@ -950,11 +1007,11 @@ Plain-text and source previews are different: they stay in process because they 
 
 ## Development and documentation
 
-Build requirements are the Rust toolchain pinned in `mise.toml`, a C toolchain, `pkg-config`, Fontconfig, Poppler GLib, Pango, Cairo, libxkbcommon, and GDK Pixbuf (for sandboxed image decoding). [mise](https://mise.jdx.dev) pins the Rust and script tooling locally (`mise install`). On Arch:
+Build requirements are the Rust toolchain pinned in `mise.toml`, a C toolchain, `pkg-config`, Fontconfig, Cairo, libxkbcommon, and GDK Pixbuf (for sandboxed image decoding). [mise](https://mise.jdx.dev) pins the Rust and script tooling locally (`mise install`). On Arch:
 
 ```bash
 sudo pacman -S --needed base-devel bubblewrap cairo ffmpeg ffmpegthumbnailer fontconfig \
-  gdk-pixbuf2 glib2 gvfs libxkbcommon pango poppler-glib
+  gdk-pixbuf2 glib2 gvfs libxkbcommon
 cargo build               # build the debug `strata` binary
 cargo run                 # launch Strata
 mise run install-local    # build an optimized release and install it for your user
@@ -967,6 +1024,35 @@ mise run check            # format, compile, Clippy, tests, and policy checks
 `start-dev`, `dev`, and `chooser-dev` make unoptimized debug builds for development, which
 scroll and load noticeably slower. Use `install-local` for everyday use. A debug build reports
 its version with a `+debug` suffix in `strata --version` and in Settings → About.
+
+### Building from source on older glibc systems
+
+The release binaries are built on Ubuntu 24.04, so they need glibc **2.39 or newer**. A
+source build uses the glibc of the system it is built on instead. For example, on
+Ubuntu 22.04 or Pop!_OS 22.04, which ship glibc 2.35:
+
+```bash
+sudo apt update
+sudo apt install build-essential curl git pkg-config libcairo2-dev \
+  libfontconfig1-dev libgdk-pixbuf-2.0-dev libglib2.0-dev libxkbcommon-dev \
+  bubblewrap ffmpeg ffmpegthumbnailer gvfs-backends libxkbcommon-x11-0
+curl https://mise.run | sh               # installs mise in ~/.local/bin
+export PATH="$HOME/.local/bin:$PATH"
+git clone https://github.com/lgse/strata.git
+cd strata
+mise install                             # the Rust toolchain pinned in mise.toml
+mise run install-local
+strata --version
+```
+
+`install-local` puts `strata` in `~/.local/bin` and its bundled plugins, icon, and desktop
+entry under `~/.local/share`. To update, run `git pull --ff-only` and
+`mise run install-local` again in the checkout: the in-app updater only installs the
+release binaries, which these systems cannot run.
+
+The preview sandbox needs bubblewrap 0.7.0 or newer. Ubuntu 22.04 packages 0.6.1, so image,
+PDF, and media previews and thumbnails show **Preview unavailable** there until
+`/usr/bin/bwrap` is a newer version.
 
 ### Builds without RAR support
 

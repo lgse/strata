@@ -221,7 +221,8 @@ pub fn gio_error_detail(error: &glib::Error) -> String {
 fn backend_package_hint(scheme: &str) -> Option<(&'static str, &'static str)> {
     match scheme.to_ascii_lowercase().as_str() {
         "smb" => Some(("gvfs-smb", "gvfs-backends")),
-        "sftp" | "ftp" | "ftps" | "dav" | "davs" => Some(("gvfs", "gvfs-backends")),
+        "sftp" | "ftp" | "ftps" => Some(("gvfs", "gvfs-backends")),
+        "dav" | "davs" => Some(("gvfs-dnssd", "gvfs-backends")),
         _ => None,
     }
 }
@@ -640,6 +641,8 @@ pub struct WatchRequest {
     pub include_hidden: bool,
     /// The folder's identity from the load that asked for the watch.
     pub began_on: Option<ItemIdentity>,
+    /// The mount that load found the folder on.
+    pub mount: Option<MountToken>,
 }
 
 #[derive(Clone, Debug)]

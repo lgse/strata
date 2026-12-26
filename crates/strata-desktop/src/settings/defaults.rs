@@ -57,6 +57,8 @@ impl Default for Preferences {
             sidebar_show_music: true,
             sidebar_show_pictures: true,
             sidebar_show_videos: true,
+            sidebar_show_system_mounts: false,
+            sidebar_hidden_system_mounts: Vec::new(),
             sidebar_expanded: true,
             sidebar_pinned_collapsed: false,
             sidebar_devices_collapsed: false,
@@ -85,11 +87,16 @@ impl Default for Preferences {
             preview_autoplay: false,
             preview_video_start: 0,
             watch_network_folders: true,
+            document_templates: true,
             thumbnail_workers: crate::sandbox::browser::default_worker_limit(),
             show_thumbnails: true,
             stl_thumbnails: false,
             icons_thumbnail_size: default_icons_thumbnail_size(),
+            list_thumbnail_size: None,
+            columns_thumbnail_size: None,
             chooser_column_width: None,
+            chooser_size: None,
+            window_size: None,
             browser_column_width: None,
             cross_volume_drop_strategy: default_cross_volume_drop_strategy(),
             open_folder_after_drop: false,
@@ -100,6 +107,7 @@ impl Default for Preferences {
             default_directory: None,
             restore_tabs: true,
             remember_folder_views: true,
+            remember_folder_view_modes: false,
             folder_colors: HashMap::new(),
             custom_icons: HashMap::new(),
             send_to_recent_destinations: HashMap::new(),
@@ -110,6 +118,7 @@ impl Default for Preferences {
             list_hidden_columns: Vec::new(),
             list_shown_columns: Vec::new(),
             plugins_enabled: true,
+            install_plugin_updates: false,
             keymap: KeymapOverrides::default(),
         }
     }
@@ -203,7 +212,7 @@ pub fn default_full_volume() -> f64 {
 }
 
 pub fn default_icons_thumbnail_size() -> i32 {
-    64
+    super::DEFAULT_ICONS_THUMBNAIL_SIZE
 }
 
 pub fn default_date_format() -> String {

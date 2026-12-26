@@ -11,7 +11,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::model::{EntryKind, MetadataValue};
+use crate::model::{EntryKind, Location, MetadataValue};
 use unicode_normalization::UnicodeNormalization;
 
 use super::{
@@ -109,6 +109,11 @@ pub fn fold_for_search(text: &str) -> String {
 /// `i` + U+0307: a decomposed `İ`.
 const DOTTED_I: &str = "i\u{307}";
 
+/// Whether `path` is a URI (`smb://…`) rather than a native path.
+pub fn is_uri_path(path: &Path) -> bool {
+    !path.is_absolute() && gio::glib::Uri::parse_scheme(&path.to_string_lossy()).is_some()
+}
+
 /// `c` lowercased for search, with `İ` and `ı` folded to `i` like the UI's `search_lowercase`.
 pub(crate) fn fold_char(c: char) -> std::char::ToLowercase {
     undotted(c).to_lowercase()
@@ -185,6 +190,31 @@ impl SearchItem {
         Self::with_metadata(path, root, is_directory, kind, MetadataValue::Unknown)
     }
 
+    /// A remote result: `path` is the encoded URI, `display` the decoded path below the root.
+    pub(super) fn from_remote(
+        path: PathBuf,
+        display: &str,
+        kind: EntryKind,
+        mode: MetadataValue<u32>,
+    ) -> Self {
+        let name = display.rsplit('/').next().unwrap_or(display).to_owned();
+        let search_path = fold_for_search(display);
+        let search_name_start = search_path
+            .rfind('/')
+            .map_or(0, |position| position + '/'.len_utf8());
+        let depth = display.matches('/').count().min(MAX_INDEX_DEPTH) as u8;
+        Self {
+            path,
+            name,
+            is_directory: kind == EntryKind::Directory,
+            kind,
+            mode,
+            search_path,
+            search_name_start,
+            depth,
+        }
+    }
+
     fn with_metadata(
         path: PathBuf,
         root: &Path,
@@ -244,6 +274,15 @@ impl SearchItem {
             ..self.clone()
         }
     }
+
+    /// Where this result opens: a URI for remote trees, a native path otherwise.
+    pub fn location(&self) -> Location {
+        if is_uri_path(&self.path) {
+            Location::uri(self.path.to_string_lossy().into_owned())
+        } else {
+            Location::local(self.path.clone())
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -253,6 +292,7 @@ pub struct SearchCoverage {
     pub depth_limit: bool,
     pub time_limit: bool,
     pub unreadable: bool,
+    pub remote_unavailable: bool,
 }
 
 impl SearchCoverage {
@@ -268,6 +308,10 @@ impl SearchCoverage {
             (self.depth_limit, "depth limit reached"),
             (self.time_limit, "indexing time limit reached"),
             (self.unreadable, "some folders could not be read"),
+            (
+                self.remote_unavailable,
+                "the remote location could not be searched — check the connection and your sign-in, then reopen the search",
+            ),
         ]
         .into_iter()
         .filter(|(applies, _)| *applies)
@@ -464,6 +508,7 @@ pub(crate) mod exclusions;
 mod mount_lane;
 mod pattern;
 mod refresh;
+mod remote;
 mod scoring;
 mod session;
 #[cfg(test)]

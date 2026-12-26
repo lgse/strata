@@ -264,6 +264,8 @@ pub struct CreateFileRequest {
     pub parent: Location,
     pub name: String,
     pub unique_name: bool,
+    /// File copied into the new file; `None` creates it empty.
+    pub template: Option<Location>,
 }
 
 #[derive(Clone, Debug)]
@@ -587,6 +589,8 @@ pub enum OperationEvent {
     EntryCreated {
         request_id: OperationRequestId,
         location: Location,
+        /// The new item as it would be listed, unless it could not be read back.
+        entry: Option<Box<FileEntry>>,
     },
     Pasted {
         request_id: OperationRequestId,

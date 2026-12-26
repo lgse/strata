@@ -3,94 +3,55 @@
 use crate::settings_dialog::fonts;
 use std::rc::Rc;
 
-use rune::{Color, Cursor, El, Pixels, Tx, col, el, icon, row, text};
+use rune::{Color, Cursor, El, Tx, col, el, icon, row};
 use strata_components::controls::switch::Switch;
 use strata_core::i18n::tr;
-use strata_desktop::services::integration_catalog::{Category, Entry, Status};
+use strata_desktop::services::integration_catalog::Status;
 use strata_kit::{icons::IconName, look::Look};
 
 use super::{
-    CatalogRow, IntegrationsState, ManualRow, PendingConfirm, RemoveRequest, UpdateRequest,
-    accept_confirm, cancel_confirm, cancel_key, confirm_key, enabled_key, remove_key,
-    request_remove, request_update, set_enabled, update_key,
-    view::{counted_heading, logo_tile, note_text},
+    CatalogRow, ManualRow, PendingConfirm, RemoveRequest, RestoreRequest, UpdateFrom,
+    UpdateRequest, accept_confirm, cancel_confirm, cancel_key, confirm_key, enabled_key,
+    remove_key, request_remove, request_restore, request_update, restore_key, set_enabled,
+    update_key, view::note_text,
 };
 use crate::{
     App, buttons,
     settings_dialog::controls::{
         PickHandler, accent_button, action_states, cancel_surface, confirm_surface, danger_states,
-        form_button, group_card, panel_border, row_pad,
+        form_button, panel_border,
     },
+    settings_dialog::extras::integration_offer,
 };
 
-struct InstalledRowData<'a> {
-    id: &'a str,
-    name: String,
-    origin: &'static str,
-    category: Category,
-    logo: Option<&'a Pixels>,
-    enabled: bool,
-    update_entry: Option<(Entry, bool)>,
-    remove_question: Option<&'static str>,
+/// What the row of an installed integration says and offers.
+pub(super) struct Installed {
+    /// How it got here, as the opened row says it.
+    pub(super) origin: &'static str,
+    pub(super) enabled: bool,
+    pub(super) update: Option<(UpdateFrom, bool)>,
+    /// With whether the installed copy was edited, when there is a version to go back to.
+    pub(super) previous: Option<bool>,
+    pub(super) notes: Vec<String>,
+    pub(super) remove_question: Option<&'static str>,
 }
 
-pub(super) fn ordered_ids(state: &IntegrationsState) -> Vec<String> {
-    let mut rows: Vec<(String, &str)> = state
-        .rows
-        .iter()
-        .filter(|row| row.status != Status::NotInstalled)
-        .map(|row| (tr(&row.entry.name).to_lowercase(), row.entry.id.as_str()))
-        .collect();
-    rows.extend(state.manual.iter().map(|row| {
-        (
-            row.installation.name.to_lowercase(),
-            row.installation.id.as_str(),
-        )
-    }));
-    rows.sort_by(|a, b| a.0.cmp(&b.0));
-    rows.into_iter().map(|(_, id)| id.to_owned()).collect()
-}
-
-pub(super) fn section(app: &App, state: &IntegrationsState) -> Option<El> {
-    let mut rows = collect_installed_rows(state);
-    if rows.is_empty() {
-        return None;
-    }
-    rows.sort_by(|a, b| a.0.cmp(&b.0));
-    let look = &app.look;
-    let pad = row_pad(app);
-    let count = rows.len();
-    let built: Vec<Option<El>> = rows
-        .into_iter()
-        .map(|(_, data)| Some(build_installed_row(look, state, data, pad)))
-        .collect();
-    let card = group_card(look, built)?;
-    Some(
-        col()
-            .key("integrations-installed-section")
-            .w_full()
-            .min_w(0.0)
-            .child(counted_heading(look, "INSTALLED", count))
-            .child(card),
-    )
-}
-
-fn collect_installed_rows(state: &IntegrationsState) -> Vec<(String, InstalledRowData<'_>)> {
-    let mut items: Vec<(String, InstalledRowData<'_>)> = state
-        .rows
-        .iter()
-        .filter(|row| row.status != Status::NotInstalled)
-        .map(catalog_installed_data)
-        .collect();
-    items.extend(state.manual.iter().map(manual_installed_data));
-    items
-}
-
-fn catalog_installed_data(row: &CatalogRow) -> (String, InstalledRowData<'_>) {
-    let name = tr(&row.entry.name);
+/// None for a catalog entry that is not installed.
+pub(super) fn of_catalog(app: &App, row: &CatalogRow) -> Option<Installed> {
     let (update, modified) = match row.status {
         Status::Installed { update, modified } => (update, modified),
-        Status::Manual | Status::NotInstalled => (false, false),
+        Status::Manual => (false, false),
+        Status::NotInstalled => return None,
+    };
+    let offer = row
+        .extra
+        .as_ref()
+        .map(|extra| integration_offer(app, &row.entry.id, &extra.fingerprint));
+    let from = match &offer {
+        Some(offer) => offer.update.then(|| UpdateFrom::Extras {
+            id: row.entry.id.clone(),
+        }),
+        None => update.then(|| UpdateFrom::Bundled(Box::new(row.entry.clone()))),
     };
     let manual = row.status == Status::Manual;
     let remove_question = if manual {
@@ -100,179 +61,152 @@ fn catalog_installed_data(row: &CatalogRow) -> (String, InstalledRowData<'_>) {
     } else {
         None
     };
-    (
-        name.to_lowercase(),
-        InstalledRowData {
-            id: &row.entry.id,
-            name,
-            origin: if manual {
-                "Manually installed"
-            } else {
-                "Installed via catalog"
-            },
-            category: row.entry.category,
-            logo: row.logo.as_ref(),
-            enabled: row.enabled,
-            update_entry: update.then(|| (row.entry.clone(), modified)),
-            remove_question,
+    Some(Installed {
+        origin: if manual {
+            "Manually installed"
+        } else if row.extra.is_some() {
+            "Installed from the community list"
+        } else {
+            "Installed via catalog"
         },
-    )
+        enabled: row.enabled,
+        update: from.map(|from| (from, modified)),
+        previous: row
+            .extra
+            .as_ref()
+            .is_some_and(|extra| extra.has_previous)
+            .then_some(modified),
+        notes: offer.map_or_else(Vec::new, |offer| offer.notes),
+        remove_question,
+    })
 }
 
-fn manual_installed_data(row: &ManualRow) -> (String, InstalledRowData<'_>) {
-    let name = row.installation.name.clone();
-    (
-        name.to_lowercase(),
-        InstalledRowData {
-            id: &row.installation.id,
-            name,
-            origin: "Manually installed",
-            category: Category::Other,
-            logo: row.logo.as_ref(),
-            enabled: row.installation.enabled,
-            update_entry: None,
-            remove_question: Some(
-                "This copy was not installed from the catalog. Its folder is deleted.",
-            ),
-        },
-    )
-}
-
-fn build_installed_row(
-    look: &Look,
-    state: &IntegrationsState,
-    data: InstalledRowData<'_>,
-    pad: f32,
-) -> El {
-    let kit = &look.kit;
-    let c = &kit.c;
-    let id = data.id;
-    let confirm = state.confirmations.get(id);
-    let locked = state.busy.contains_key(id) || confirm.is_some();
-    let copy = col()
-        .grow(1.0)
-        .min_w(0.0)
-        .gap(2.0)
-        .child(
-            text(data.name.clone())
-                .font(fonts::title(look))
-                .color(c.text_base)
-                .wrap(),
-        )
-        .child(
-            text(tr(data.origin))
-                .key(format!("integration-{id}-origin"))
-                .font(fonts::description(look))
-                .color(c.text_muted),
-        );
-    let actions = row_actions(look, &data, locked);
-    let logo = logo_tile(look, data.logo, data.category);
-    let heading = installed_row_heading(logo, copy, actions);
-    let mut container = col()
-        .key(format!("integration-{id}"))
-        .w_full()
-        .min_w(0.0)
-        .padding(pad)
-        .gap(6.0)
-        .child(heading);
-    if let Some(message) = state.row_messages.get(id) {
-        container = container
-            .child(note_text(look, message.clone(), true).key(format!("integration-{id}-message")));
+pub(super) fn of_manual(row: &ManualRow) -> Installed {
+    Installed {
+        origin: "Manually installed",
+        enabled: row.installation.enabled,
+        update: None,
+        previous: None,
+        notes: Vec::new(),
+        remove_question: Some(
+            "This copy was not installed from the catalog. Its folder is deleted.",
+        ),
     }
-    if let Some(pending) = confirm {
-        container = container.child(confirmation_bar(look, id, pending));
-    }
-    container
 }
 
-fn installed_row_heading(logo: El, copy: El, actions: El) -> El {
-    row()
-        .w_full()
-        .min_w(0.0)
-        .gap(12.0)
-        .items_center()
-        .child(logo)
-        .child(copy)
-        .child(actions)
-}
-
-fn enabled_toggle(look: &Look, data: &InstalledRowData<'_>, locked: bool) -> El {
-    let id = data.id.to_owned();
-    let enabled = data.enabled;
-    let state_label = text(tr(if enabled { "Enabled" } else { "Disabled" }))
-        .font(fonts::description(look))
-        .color(look.kit.c.text_muted);
-    let switch = Switch::new(enabled)
-        .label(rust_i18n::t!("Enable %{name}", name = data.name).into_owned())
+fn enabled_switch(look: &Look, (id, name): (&str, &str), enabled: bool, locked: bool) -> El {
+    let target = id.to_owned();
+    Switch::new(enabled)
+        .label(rust_i18n::t!("Enable %{name}", name = name).into_owned())
         .disabled(locked)
-        .on_toggle_tx(move |app: &mut App, tx: &mut Tx| set_enabled(app, id.clone(), !enabled, tx))
+        .on_toggle_tx(move |app: &mut App, tx: &mut Tx| {
+            set_enabled(app, target.clone(), !enabled, tx);
+        })
         .build(look)
-        .key(enabled_key(data.id));
-    row()
-        .gap(8.0)
-        .items_center()
-        .child(state_label)
-        .child(switch)
+        .key(enabled_key(id))
 }
 
-fn row_actions(look: &Look, data: &InstalledRowData<'_>, locked: bool) -> El {
+/// The switch, and the buttons that update the integration, go back a version and remove it.
+pub(super) fn row_actions(
+    look: &Look,
+    (id, name): (&str, &str),
+    data: &Installed,
+    locked: bool,
+) -> El {
     let separator = el().w(1.0).h(20.0).mx(2.0).fill(panel_border(look));
-    let mut bar = row()
+    let update = data.update.clone();
+    let update = update.map(|change| update_button(look, (id, name), change, locked));
+    let restore = data.previous;
+    let restore = restore.map(|modified| restore_button(look, (id, name), modified, locked));
+    row()
         .gap(6.0)
         .items_center()
-        .child(enabled_toggle(look, data, locked))
-        .child(separator);
-    if let Some((entry, modified)) = data.update_entry.clone() {
-        let name = data.name.clone();
-        bar = bar.child(borderless_icon_button(
+        .child(enabled_switch(look, (id, name), data.enabled, locked))
+        .child(separator)
+        .children(update)
+        .children(restore)
+        .child(remove_button(
             look,
-            IconActionSpec {
-                key: update_key(data.id),
-                icon: IconName::Refresh,
-                tooltip: tr("Update"),
-                accessible: rust_i18n::t!("Update %{name}", name = data.name).into_owned(),
-                danger: false,
-                disabled: locked,
-                on_press: Rc::new(move |app, tx| {
-                    request_update(
-                        app,
-                        UpdateRequest {
-                            entry: entry.clone(),
-                            name: name.clone(),
-                            modified,
-                        },
-                        tx,
-                    );
-                }),
-            },
-        ));
-    }
-    let remove_id = data.id.to_owned();
-    let remove_name = data.name.clone();
-    let question = data.remove_question;
-    bar = bar.child(borderless_icon_button(
+            (id, name),
+            data.remove_question,
+            locked,
+        ))
+}
+
+fn update_button(
+    look: &Look,
+    (id, name): (&str, &str),
+    (from, modified): (UpdateFrom, bool),
+    locked: bool,
+) -> El {
+    let name = name.to_owned();
+    borderless_icon_button(
         look,
         IconActionSpec {
-            key: remove_key(data.id),
-            icon: IconName::Trash,
-            tooltip: tr("Remove"),
-            accessible: rust_i18n::t!("Remove %{name}", name = data.name).into_owned(),
-            danger: true,
+            key: update_key(id),
+            icon: IconName::Refresh,
+            tooltip: tr("Update"),
+            accessible: rust_i18n::t!("Update %{name}", name = name).into_owned(),
+            danger: false,
             disabled: locked,
             on_press: Rc::new(move |app, tx| {
-                request_remove(
+                let (from, name) = (from.clone(), name.clone());
+                request_update(
                     app,
-                    RemoveRequest {
-                        id: remove_id.clone(),
-                        name: remove_name.clone(),
-                        question,
+                    UpdateRequest {
+                        from,
+                        name,
+                        modified,
                     },
                     tx,
                 );
             }),
         },
-    ));
-    bar
+    )
+}
+
+fn restore_button(look: &Look, (id, name): (&str, &str), modified: bool, locked: bool) -> El {
+    let (id, name) = (id.to_owned(), name.to_owned());
+    let accessible = rust_i18n::t!("Go back to the previous version of %{name}", name = name);
+    borderless_icon_button(
+        look,
+        IconActionSpec {
+            key: restore_key(&id),
+            icon: IconName::Undo,
+            tooltip: tr("Go back to the previous version"),
+            accessible: accessible.into_owned(),
+            danger: false,
+            disabled: locked,
+            on_press: Rc::new(move |app, tx| {
+                let (id, name) = (id.clone(), name.clone());
+                request_restore(app, RestoreRequest { id, name, modified }, tx);
+            }),
+        },
+    )
+}
+
+fn remove_button(
+    look: &Look,
+    (id, name): (&str, &str),
+    question: Option<&'static str>,
+    locked: bool,
+) -> El {
+    let (id, name) = (id.to_owned(), name.to_owned());
+    borderless_icon_button(
+        look,
+        IconActionSpec {
+            key: remove_key(&id),
+            icon: IconName::Trash,
+            tooltip: tr("Remove"),
+            accessible: rust_i18n::t!("Remove %{name}", name = name).into_owned(),
+            danger: true,
+            disabled: locked,
+            on_press: Rc::new(move |app, tx| {
+                let (id, name) = (id.clone(), name.clone());
+                request_remove(app, RemoveRequest { id, name, question }, tx);
+            }),
+        },
+    )
 }
 
 struct IconActionSpec {
@@ -327,7 +261,8 @@ fn borderless_icon_button(look: &Look, spec: IconActionSpec) -> El {
     buttons::on_return(spec.key, btn)
 }
 
-fn confirmation_bar(look: &Look, id: &str, pending: &PendingConfirm) -> El {
+/// The question a change waits on, with the buttons that answer it.
+pub(super) fn confirmation_bar(look: &Look, id: &str, pending: &PendingConfirm) -> El {
     let cancel_id = id.to_owned();
     let confirm_id = id.to_owned();
     let cancel = confirm_button(
@@ -367,15 +302,15 @@ fn confirmation_bar(look: &Look, id: &str, pending: &PendingConfirm) -> El {
         )
 }
 
-struct ConfirmButtonSpec {
-    key: String,
-    label: String,
-    accessible: String,
-    primary: bool,
-    on_press: PickHandler,
+pub(in crate::settings_dialog) struct ConfirmButtonSpec {
+    pub(in crate::settings_dialog) key: String,
+    pub(in crate::settings_dialog) label: String,
+    pub(in crate::settings_dialog) accessible: String,
+    pub(in crate::settings_dialog) primary: bool,
+    pub(in crate::settings_dialog) on_press: PickHandler,
 }
 
-fn confirm_button(look: &Look, spec: ConfirmButtonSpec) -> El {
+pub(in crate::settings_dialog) fn confirm_button(look: &Look, spec: ConfirmButtonSpec) -> El {
     let on_press = spec.on_press;
     let button = if spec.primary {
         accent_button(look, spec.label)

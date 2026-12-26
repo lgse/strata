@@ -13,9 +13,9 @@ use strata_plugin_ir::{
     SettingFieldKind, SettingFieldSchema,
 };
 
-const LOCALES: [&str; 15] = [
-    "en", "pl", "fr", "hu", "de", "es", "ja", "pt-BR", "ko", "vi", "it", "tr", "ru", "zh-CN",
-    "zh-TW",
+const LOCALES: [&str; 20] = [
+    "en", "pl", "fr", "hu", "de", "es", "ja", "pt-BR", "pt-PT", "ko", "vi", "it", "tr", "ru", "sv",
+    "cs", "nl", "uk", "zh-CN", "zh-TW",
 ];
 
 /// Luau source text that is followed by a catalog key written as a string literal.
@@ -27,13 +27,10 @@ const KEY_NEEDLES: [&str; 4] = [
 ];
 
 /// Catalog keys a plugin chooses at run time, which no needle finds in its source.
-const RUNTIME_KEYS: [(&str, &[&str]); 2] = [
-    (
-        "strata.git-status",
-        &["merge", "rebase", "cherry-pick", "revert"],
-    ),
-    ("strata.tailscale-sftp", &["Expired", "Online", "Offline"]),
-];
+const RUNTIME_KEYS: [(&str, &[&str]); 1] = [(
+    "strata.git-status",
+    &["merge", "rebase", "cherry-pick", "revert"],
+)];
 
 /// Placeholders that show a literal value rather than prose, so they stay as written.
 const LITERAL_PLACEHOLDERS: [&str; 3] =

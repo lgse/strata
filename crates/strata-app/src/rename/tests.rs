@@ -5,11 +5,7 @@ use std::{cell::RefCell, ffi::OsStr, os::unix::ffi::OsStrExt, path::Path, rc::Rc
 use rune::{Key, KeyEvent, Mods};
 use strata_components::{
     contract::{EntryKind, LinkTarget},
-    preview_drawer::FILES_KEY,
-    rename::{
-        Initial, initial_selection,
-        keys::{FIELD, MESSAGE},
-    },
+    rename::{Initial, initial_selection},
 };
 use strata_core::model::{FileEntry, Location};
 use strata_fs::services::{
@@ -22,7 +18,6 @@ use strata_fs::services::{
 use crate::{
     App,
     host::offscreen::Offscreen,
-    shell,
     test_support::{
         PATIENCE, hosted, hosted_with_source,
         remote::{RemoteFileSource, remote_directory_entry, remote_file_entry},
@@ -119,14 +114,6 @@ fn open_local(host: &mut Offscreen, path: &Path, count: usize) {
     idle(host);
 }
 
-fn show_view(host: &mut Offscreen, mode: &str) {
-    let m = mode.to_owned();
-    host.runtime().update(move |app, tx| {
-        let _ = shell::show_view(app, &m, tx);
-    });
-    idle(host);
-}
-
 fn entry_named(host: &Offscreen, name: &str) -> (usize, FileEntry) {
     host.app()
         .browser()
@@ -141,26 +128,18 @@ fn entry_named(host: &Offscreen, name: &str) -> (usize, FileEntry) {
 }
 
 fn open_new_item(host: &mut Offscreen, entry: FileEntry, naming: Naming) {
-    host.runtime()
-        .update(|app: &mut App, tx| assert!(super::begin_new_item(app, 0, entry, naming, tx)));
+    host.runtime().update(|app: &mut App, tx| {
+        assert!(super::begin_new_item(
+            app,
+            0,
+            entry,
+            naming,
+            Initial::All,
+            tx
+        ))
+    });
     while host.turn() {}
     assert!(host.app().rename.state.is_open());
-}
-
-fn el_rect(host: &mut Offscreen, key: &str) -> [f32; 4] {
-    host.runtime()
-        .elements()
-        .into_iter()
-        .find(|e| !e.exiting && e.key.as_deref() == Some(key))
-        .expect(key)
-        .rect
-}
-
-fn focused_field(host: &Offscreen) -> rune::ElementInfo {
-    host.elements()
-        .into_iter()
-        .find(|e| e.key.as_deref() == Some(FIELD) && e.focused)
-        .expect("field")
 }
 
 #[test]
@@ -404,119 +383,19 @@ fn run_local_and_non_utf8(mut host: Offscreen) {
 }
 
 #[test]
-fn callout_placement_initial_selection_alignment_and_icons_overflow() {
+fn new_item_naming_selects_the_whole_name() {
     hosted(
         MODULE,
-        "callout_placement_initial_selection_alignment_and_icons_overflow",
-        run_callout_and_align,
+        "new_item_naming_selects_the_whole_name",
+        |mut host| {
+            let folder = tempfile::tempdir().expect("folder");
+            std::fs::write(folder.path().join("untitled.txt"), b"x").expect("untitled");
+            open_local(&mut host, folder.path(), 1);
+            let (_, untitled) = entry_named(&host, "untitled.txt");
+            open_new_item(&mut host, untitled, Naming::NewItem);
+            assert_eq!(host.app().rename.state.edit.selected(), "untitled.txt");
+        },
     );
-}
-
-fn run_callout_and_align(mut host: Offscreen) {
-    const FOLDER_ERR: &str = "An existing file can’t become a folder";
-    const LONG: &str = "zzz_very_long_filename_that_exceeds_normal_column_widths_to_test_truncation_and_rename_field_overflow_1234567890.txt";
-
-    // 1. Callout flips above footer on bottom row and wraps in narrow Icons viewport.
-    let many = tempfile::tempdir().expect("many");
-    for i in 1..=18 {
-        std::fs::write(many.path().join(format!("item_{i:02}.txt")), b"x").expect("f");
-    }
-    std::fs::write(many.path().join(LONG), b"x").expect("long");
-    host.runtime().set_viewport((520.0, 340.0), 1.0);
-    open_local(&mut host, many.path(), 19);
-
-    let check_callout = |h: &mut Offscreen, win_w: f32| -> [f32; 4] {
-        assert_eq!(h.app().rename.state.error(), Some(FOLDER_ERR));
-        let (field, msg, footer, files) = (
-            el_rect(h, FIELD),
-            el_rect(h, MESSAGE),
-            el_rect(h, "footer"),
-            el_rect(h, FILES_KEY),
-        );
-        assert!(
-            msg[1] + msg[3] <= field[1]
-                && msg[1] + msg[3] <= footer[1]
-                && msg[0] >= files[0]
-                && msg[0] + msg[2] <= files[0] + files[2]
-                && msg[0] + msg[2] <= win_w
-        );
-        msg
-    };
-
-    let open_f2 = |h: &mut Offscreen, row: usize| {
-        h.app().browser().select(0, row);
-        idle(h);
-        press(h, Key::Function(2), Mods::default());
-    };
-    open_f2(&mut host, 18);
-    replace_field(&mut host, "foo/");
-    idle(&mut host);
-    let single_h = check_callout(&mut host, 520.0)[3];
-    press(&mut host, Key::Escape, Mods::default());
-
-    show_view(&mut host, "icons");
-    host.runtime().set_viewport((260.0, 340.0), 1.0);
-    idle(&mut host);
-    open_f2(&mut host, 18);
-    replace_field(&mut host, "foo/");
-    idle(&mut host);
-    assert!(check_callout(&mut host, 260.0)[3] > single_h);
-    press(&mut host, Key::Escape, Mods::default());
-
-    // 2. Initial::All vs Initial::Stem, Icons centering vs Columns start-align, and Icons overflow fallback.
-    host.runtime().set_viewport((1200.0, 760.0), 1.0);
-    let small = tempfile::tempdir().expect("small");
-    for n in ["ab.txt", "untitled.txt"] {
-        std::fs::write(small.path().join(n), b"x").expect(n);
-    }
-    open_local(&mut host, small.path(), 2);
-    let (ab_idx, _) = entry_named(&host, "ab.txt");
-    let (_, untitled_entry) = entry_named(&host, "untitled.txt");
-
-    let caret_box = |f: &rune::ElementInfo| {
-        let c = f.caret.expect("caret");
-        let (l, r) = (f.rect[0] + f.inset[0], f.rect[0] + f.rect[2] - f.inset[2]);
-        assert!(c[0] >= l - 0.5 && c[0] + c[2] <= r + 1.0);
-        (c[0], l, r)
-    };
-
-    for (mode, centered) in [("columns", false), ("icons", true)] {
-        show_view(&mut host, mode);
-        open_new_item(&mut host, untitled_entry.clone(), Naming::NewItem);
-        assert_eq!(host.app().rename.state.edit.selected(), "untitled.txt");
-        press(&mut host, Key::Escape, Mods::default());
-
-        open_f2(&mut host, ab_idx);
-        assert_eq!(host.app().rename.state.edit.selected(), "ab");
-        press(&mut host, Key::Home, Mods::default());
-        let (hx, l, r) = caret_box(&focused_field(&host));
-        press(&mut host, Key::End, Mods::default());
-        let (ex, _, _) = caret_box(&focused_field(&host));
-        let (lg, rg) = (hx - l, r - ex);
-        assert!(if centered {
-            lg > 2.0 && (lg - rg).abs() <= 2.0
-        } else {
-            lg <= 2.0 && rg > lg + 4.0
-        });
-        press(&mut host, Key::Escape, Mods::default());
-    }
-
-    // Typing past width falls back to start-align; shortening re-centers.
-    open_f2(&mut host, ab_idx);
-    press(&mut host, Key::End, Mods::default());
-    for _ in 0..30 {
-        type_into_field(&mut host, "m");
-        caret_box(&focused_field(&host));
-    }
-    press(&mut host, Key::Home, Mods::default());
-    let (hx, l, _) = caret_box(&focused_field(&host));
-    assert!((hx - l).abs() <= 2.0);
-    replace_field(&mut host, "ab.txt");
-    press(&mut host, Key::Home, Mods::default());
-    let (sh, sl, sr) = caret_box(&focused_field(&host));
-    press(&mut host, Key::End, Mods::default());
-    let (se, _, _) = caret_box(&focused_field(&host));
-    assert!(sh - sl > 2.0 && ((sh - sl) - (sr - se)).abs() <= 2.0);
 }
 
 mod freshness;

@@ -7,7 +7,8 @@ use std::sync::{Arc, Mutex};
 use mlua::{Lua, LuaSerdeExt, SerializeOptions, Table, Value};
 use serde::Serialize;
 use strata_plugin_ir::{
-    CURRENT_PLUGIN_API_VERSION, Capability, PluginSource, PreviewFileInfo, validate_unix_http_host,
+    CURRENT_PLUGIN_API_VERSION, Capability, ExtraMessages, PluginSource, PreviewFileInfo,
+    validate_unix_http_host,
 };
 
 use crate::error::{HostError, HostResult};
@@ -140,6 +141,7 @@ impl Drop for UnixHttpLimitGuard {
 pub(crate) struct ApiContext {
     pub plugin_id: Arc<str>,
     pub source: PluginSource,
+    pub messages: ExtraMessages,
     pub capabilities: Arc<HashSet<Capability>>,
     pub config: Arc<Mutex<serde_json::Map<String, serde_json::Value>>>,
     pub active_file: Arc<Mutex<Option<PreviewFileInfo>>>,
@@ -360,10 +362,14 @@ fn build_theme_table(lua: &Lua, ctx: &ApiContext) -> mlua::Result<Table> {
 fn build_i18n_table(lua: &Lua, ctx: &ApiContext) -> mlua::Result<Table> {
     let tbl = lua.create_table()?;
     let c = ctx.clone();
+    // The language is fixed until Strata restarts.
+    let locale = ctx.host.locale();
     tbl.set(
         "tr",
         lua.create_function(move |_, key: String| {
-            if c.source == PluginSource::Bundled {
+            if let Some(own) = c.messages.get(&locale, &key) {
+                Ok(own.to_owned())
+            } else if c.source == PluginSource::Bundled {
                 c.with_host_io(|| c.host.i18n_tr(&key))
             } else {
                 Ok(key)

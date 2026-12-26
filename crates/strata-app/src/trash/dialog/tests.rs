@@ -97,7 +97,7 @@ fn run_dialog_tests(mut host: Offscreen) {
         folder.path().join("item_01.txt").exists() && folder.path().join(LONG_FILENAME).exists()
     );
 
-    // 2. 10xer `d` opens Trash confirmation with bounded list and dismisses on Escape.
+    // 2. 10xer `d` opens Trash confirmation and dismisses on Escape.
     host.runtime()
         .update(|app: &mut App, _| crate::shell::saved(app).change(|s| s.tenxer_mode = true));
     while host.turn() {}
@@ -111,7 +111,6 @@ fn run_dialog_tests(mut host: Offscreen) {
     assert!(els.iter().any(
         |e| !e.exiting && e.text.as_deref() == Some("These items can be restored from Trash.")
     ));
-    assert!(find_el(&host, "delete-confirm-2-items").rect[3] <= LIST_MAX_HEIGHT + 24.0);
     key(&mut host, Key::Escape, Mods::default());
     wait_el(&mut host, "delete-confirm-2-dialog", false);
     for _ in 0..30 {

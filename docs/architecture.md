@@ -73,11 +73,11 @@ and parts apply those events during Rune's `poll` or update turn. `NavigationSta
 about to be cleared for a reload, is still readable when they arrive.
 
 Pointer intent and marquee selection are shared across Columns, Icons, and List through
-`strata-components` (`collection`) and `strata-app` (`pointer`, `clicks`, `dnd`). List file
-drags start only on the icon or rendered filename; unused Name space, row padding, and metadata
-columns remain marquee origins. Columns and Icons treat unselected whitespace and gutters as
-marquee origins while allowing selected rows/cards to initiate drags; Alt-drag forces a marquee
-from an item in any mode. Plain presses on pane background or blank chrome clear the selection,
+`strata-components` (`collection`) and `strata-app` (`pointer`, `clicks`, `dnd`). On an
+unselected item, a file drag starts only on the icon or rendered filename; its whitespace and
+gutters (in List, unused Name space, row padding, and metadata columns) are marquee origins. A
+selected row or card starts a file drag from anywhere on it, so a marquee never starts on a
+selected item; Alt-drag forces a marquee from an item in any mode. Plain presses on pane background or blank chrome clear the selection,
 Ctrl/Shift presses preserve it for union/range selection, and presses on controls, drag handles,
 or scrollbars never start a marquee. Returning a folder drag to that same folder does not
 spring-open it; other destination folders retain hover navigation.
@@ -126,9 +126,16 @@ register in `crates/strata-app/src/lib.rs` (see [Workspace crates](workspace.md#
 New File and New Folder allocate real entries through `app::Browser` and the operation provider.
 `crates/strata-fs/src/adapters/local_operations/create_entry.rs` shares atomic conflict retries
 for files and directories and closes an empty file before reporting its creation. `EntryCreated`
-carries the allocated location, which selects the real row and starts a normal inline rename.
+carries the allocated location, which selects the real row and starts a normal inline rename. It
+also carries the item as read back, which the browser lists at once in a monitored column, since a
+monitor may report it late or never.
 A pending request identity prevents late focus after cancellation or navigation. There are no
 temporary creation rows; both new and existing items use the same validation and rename path.
+A document template travels with the same request: `strata_desktop::services::templates` stores the
+copies that Settings → General adds and keeps their list current with a GIO monitor, `strata-app`'s
+`menus/templates.rs` turns New File into a submenu while there are any, and `create_entry.rs`
+creates the copy atomically before writing the template's bytes into it, so it shares the conflict
+retries and `EntryCreated` flow.
 
 Every local operation that puts an item at a name goes through `placement::place` in
 `crates/strata-fs/src/adapters/local_operations/placement.rs`, a no-clobber ladder that adapts to what the mount
@@ -308,7 +315,7 @@ mount's lane, after each batch of changes, and reports its removal when the path
 folder or one that the identity recorded by the load that asked for the monitor proves to
 be another. On mounts that renumber folders nothing proves that, so there a folder put
 back at the old path keeps receiving the moved folder's changes until the folder is opened
-again, since a reload keeps the column's monitor.
+again, since a reload on the same mount keeps the column's monitor.
 A column whose parent column is its parent folder leaves that report to the parent
 column's monitor, which sees the departure as a change to one of its entries, and checks
 only that the first column of that chain is still where it was, since no open monitor sees

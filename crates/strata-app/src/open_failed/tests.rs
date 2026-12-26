@@ -16,8 +16,9 @@ use super::{MountRunner, has_pending_credentials, set_mount_runner, set_pending_
 use crate::{
     App, commands,
     host::offscreen::Offscreen,
-    mount_prompts::operation::{
-        MountPromptDetails, credentials_from_location_input, show_retry_prompt,
+    mount_prompts::{
+        operation::{MountPromptDetails, credentials_from_location_input, show_retry_prompt},
+        tests::{click_key, wait_key},
     },
     shell,
     slots::TabKey,
@@ -48,6 +49,7 @@ fn dialog(node: &Value) -> Option<(String, Vec<String>)> {
     node["children"].as_array()?.iter().find_map(dialog)
 }
 
+#[track_caller]
 fn shown(host: &mut Offscreen) -> (String, Vec<String>) {
     assert!(
         host.run_until(PATIENCE, |h| dialog(&h.tree()).is_some()),
@@ -56,6 +58,7 @@ fn shown(host: &mut Offscreen) -> (String, Vec<String>) {
     dialog(&host.tree()).expect("dialog")
 }
 
+#[track_caller]
 fn close_dialog(host: &mut Offscreen) {
     send_key(host, KeyEvent::from(Key::Enter));
     assert!(
@@ -288,7 +291,57 @@ fn run_mount_flows(mut host: Offscreen, test_source: RemoteFileSource) {
     assert!(title == "Unable to connect" && labels.iter().any(|l| l.contains("couldn’t be found")));
     close_dialog(&mut host);
 
-    // 4. Navigating away cancels in-flight mount and withdraws prompt.
+    // 4. Unencrypted FTP and WebDAV ask before mounting; declining mounts nothing and stays put,
+    // accepting covers that endpoint for the session, and TLS schemes never ask.
+    let mounted: Rc<RefCell<Vec<String>>> = Rc::default();
+    let (rec, ms) = (Rc::clone(&mounted), test_source.clone());
+    let plain_runner: MountRunner = Rc::new(move |loc, _, _| {
+        let uri = loc.uri_value().unwrap_or_default().to_owned();
+        rec.borrow_mut().push(uri.clone());
+        ms.mark_mounted(&uri);
+        Box::pin(async { Ok(None) })
+    });
+    host.runtime()
+        .update(move |app, _| set_mount_runner(app, Some(plain_runner)));
+    let before = host.app().browser().active_location();
+    let plain = Location::uri("ftp://alice@plain.test/pub");
+    for accept in [false, true] {
+        navigate(&mut host, plain.clone());
+        wait_key(&mut host, "mount-question-dialog", true);
+        idle(&mut host);
+        let (title, labels) = dialog(&host.tree()).expect("warning");
+        assert_eq!(title, "Connect without encryption?");
+        assert!(labels.iter().any(|l| l == "ftp://plain.test"));
+        assert!(!labels.iter().any(|l| l.contains("alice")));
+        assert!(mounted.borrow().is_empty());
+        if accept {
+            click_key(&mut host, "mount-question-primary");
+            wait_active(&mut host, &plain);
+        } else {
+            send_key(&mut host, KeyEvent::from(Key::Escape));
+            wait_key(&mut host, "mount-question-dialog", false);
+            idle(&mut host);
+            assert!(dialog(&host.tree()).is_none() && mounted.borrow().is_empty());
+            assert_eq!(host.app().browser().active_location(), before);
+        }
+    }
+    for uri in [
+        "ftp://plain.test:21/other",
+        "ftps://plain.test/pub",
+        "davs://plain.test/share",
+    ] {
+        let location = Location::uri(uri);
+        navigate(&mut host, location.clone());
+        wait_active(&mut host, &location);
+        assert!(!host.app().mount_prompts.prompt.is_open());
+    }
+    assert_eq!(mounted.borrow().len(), 4);
+    navigate(&mut host, Location::uri("dav://plain.test/share"));
+    wait_key(&mut host, "mount-question-dialog", true);
+    send_key(&mut host, KeyEvent::from(Key::Escape));
+    wait_key(&mut host, "mount-question-dialog", false);
+
+    // 5. Navigating away cancels in-flight mount and withdraws prompt.
     let dropped = Rc::new(Cell::new(false));
     let df = Rc::clone(&dropped);
     let hang_runner: MountRunner = Rc::new(move |_, _, op| {
@@ -319,6 +372,114 @@ fn run_mount_flows(mut host: Offscreen, test_source: RemoteFileSource) {
             && !h.app().mount_prompts.prompt.is_open()
             && h.app().browser().active_location().as_ref() == Some(&start)
     }));
+}
+
+#[test]
+fn a_share_mirrored_while_it_mounts_is_opened_again_once_mounted() {
+    let source = RemoteFileSource::new();
+    let ts = source.clone();
+    hosted_with_source(
+        MODULE,
+        "a_share_mirrored_while_it_mounts_is_opened_again_once_mounted",
+        move || Rc::new(source),
+        move |host| run_mirrored_mounts(host, ts),
+    );
+}
+
+/// Still being listed when it mounts.
+const ASKED: &str = "network://smb-asked";
+const LATE: &str = "network://smb-late";
+/// Never mounts.
+const STUCK: &str = "network://smb-stuck";
+
+fn run_mirrored_mounts(mut host: Offscreen, source: RemoteFileSource) {
+    // In listed order.
+    let shares = [ASKED, LATE, STUCK];
+    source.mark_mounted("network:///");
+    source.set_listing(
+        "network:///",
+        shares.map(|uri| remote_directory_entry(uri, uri)).to_vec(),
+    );
+    for uri in shares {
+        let notes = Location::uri(format!("{uri}/notes.txt"));
+        source.set_listing(uri, vec![remote_file_entry(notes, "notes.txt")]);
+        source.mark_mountable(uri);
+    }
+    let release = Rc::new(Cell::new(false));
+    let (released, mounted) = (Rc::clone(&release), source.clone());
+    let runner: MountRunner = Rc::new(move |location, _, _| {
+        let (released, mounted) = (Rc::clone(&released), mounted.clone());
+        Box::pin(async move {
+            while !released.get() {
+                glib::timeout_future(std::time::Duration::from_millis(1)).await;
+            }
+            let uri = location.uri_value().unwrap_or_default();
+            if uri != STUCK {
+                mounted.mark_mounted(uri);
+            }
+            Ok(None)
+        })
+    });
+    host.runtime()
+        .update(move |app, _| set_mount_runner(app, Some(runner)));
+    navigate(&mut host, Location::uri("network:///"));
+    assert!(host.run_until(PATIENCE, |h| {
+        h.app().browser().with_column_entries(0, <[_]>::len) == Some(shares.len())
+    }));
+
+    for (position, uri) in shares.into_iter().enumerate() {
+        mount_mirrored(&mut host, &source, &release, (position, uri));
+        if uri == STUCK {
+            let (_, labels) = shown(&mut host);
+            assert!(labels.iter().any(|label| label.contains("mounted first")));
+            continue;
+        }
+        assert!(
+            host.run_until(PATIENCE, |h| {
+                h.app().browser().with_column_entries(1, <[_]>::len) == Some(1)
+            }),
+            "{uri} is mounted and still shows its failed column"
+        );
+    }
+}
+
+/// Activates the share, and lets its mount finish once Columns view shows it beside its folder.
+fn mount_mirrored(
+    host: &mut Offscreen,
+    source: &RemoteFileSource,
+    release: &Cell<bool>,
+    (position, uri): (usize, &str),
+) {
+    let asked = uri == ASKED;
+    release.set(false);
+    source.hold_listings(asked);
+    host.runtime()
+        .update(move |app, _| app.browser.activate(0, position));
+    let share = Location::uri(uri);
+    assert!(
+        host.run_until(PATIENCE, |h| {
+            let browser = h.app().browser();
+            let column = browser
+                .column_snapshot(1)
+                .filter(|_| browser.is_open_child(0, &share));
+            column.is_some_and(|column| {
+                if asked {
+                    column.loading
+                } else {
+                    column.error.is_some()
+                }
+            })
+        }),
+        "{uri} was not mirrored while it mounted"
+    );
+    release.set(true);
+    if asked {
+        assert!(host.run_until(PATIENCE, |h| {
+            let attempt = h.app().open_failed.mounted_attempt.as_ref();
+            attempt.is_some_and(|attempt| attempt.locations.contains(&share))
+        }));
+        source.hold_listings(false);
+    }
 }
 
 #[test]

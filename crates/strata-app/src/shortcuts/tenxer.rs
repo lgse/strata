@@ -111,6 +111,9 @@ const TENXER_ICONS_NAVIGATION: &[Shortcut] = &[
         Any(shown![BACKSPACE, PARENT_FOLDER]),
         "Go to the parent folder",
     ),
+];
+
+const TENXER_THUMBNAIL_SIZE: &[Shortcut] = &[
     row(
         Any(shown![
             THUMBNAILS_LARGER.alternate(2),
@@ -162,6 +165,13 @@ fn tenxer_navigation(mode: Mode, chooser: bool) -> Vec<Shortcut> {
         Mode::Icons => TENXER_ICONS_NAVIGATION,
     }
     .to_vec();
+    shortcuts.extend_from_slice(TENXER_THUMBNAIL_SIZE);
+    if mode == Mode::Columns && !chooser {
+        shortcuts.push(row(
+            One(MAKE_FIRST_COLUMN.shown()),
+            "Make the focused pane the first pane",
+        ));
+    }
     // The chooser refuses i, and its own section describes Enter and o.
     if !chooser {
         shortcuts.extend_from_slice(&tenxer_open_rows(mode));

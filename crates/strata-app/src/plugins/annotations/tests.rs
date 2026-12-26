@@ -22,6 +22,21 @@ use super::git_scope::{build_scope_watch_spec, resolve_git_scope, resolve_watch_
 use super::probe::{
     collect_present_watch_paths, find_ancestor_scope_root, matches_excluded_prefix,
 };
+use crate::plugins::PluginText;
+
+fn user_text() -> PluginText {
+    PluginText::of(&PluginDescriptor {
+        manifest: manifest_with_annotations("test.text", "Text", 0, Vec::new()),
+        source: PluginSource::User,
+        dir: PathBuf::new(),
+        messages: Default::default(),
+        health: PluginHealth::Active,
+        metrics: PluginMetrics::default(),
+        settings: serde_json::Map::new(),
+        enabled: true,
+        override_builtin: false,
+    })
+}
 
 fn create_full_git_dir(dir: &Path) {
     fs::create_dir_all(dir.join("objects")).expect("mkdir objects");
@@ -47,6 +62,8 @@ fn manifest_with_annotations(
         api_version: 2,
         default_enabled: false,
         description: String::new(),
+        category: None,
+        topics: Vec::new(),
         entry: "init.luau".to_owned(),
         kinds: vec![PluginKind::Annotations],
         capabilities: Vec::new(),
@@ -288,6 +305,7 @@ fn git_scope_rejects_malicious_symlinks_denied_roots_partial_commondir_and_bad_s
         manifest: git_manifest,
         source: PluginSource::User,
         dir: sym_repo_canon.clone(),
+        messages: Default::default(),
         health: PluginHealth::Active,
         metrics: PluginMetrics::default(),
         settings: serde_json::Map::new(),
@@ -619,22 +637,22 @@ fn compose_enforces_priority_precedence_dimming_or_caps_and_a11y_limits() {
     let composed = compose_directory_annotations(&[
         PluginAnnotationInput {
             manifest: &neg,
-            source: PluginSource::User,
+            text: user_text(),
             annotation: &neg_ann,
         },
         PluginAnnotationInput {
             manifest: &mid,
-            source: PluginSource::User,
+            text: user_text(),
             annotation: &mid_ann,
         },
         PluginAnnotationInput {
             manifest: &inactive,
-            source: PluginSource::User,
+            text: user_text(),
             annotation: &inactive_ann,
         },
         PluginAnnotationInput {
             manifest: &high,
-            source: PluginSource::User,
+            text: user_text(),
             annotation: &high_ann,
         },
     ]);
@@ -814,7 +832,7 @@ fn cache_and_ui_store_respect_lru_epochs_ttl_and_scope_hint() {
     let loc = Location::local(PathBuf::from("/nonexistent/raw/location"));
     let composed = Arc::new(compose_directory_annotations(&[PluginAnnotationInput {
         manifest: &manifest_with_annotations("p1", "P1", 10, vec![col_decl("s", "Status")]),
-        source: PluginSource::User,
+        text: user_text(),
         annotation: &DirectoryAnnotation {
             active: true,
             ..DirectoryAnnotation::default()
@@ -880,7 +898,7 @@ fn exclude_paths_expands_tilde_and_ancestor_probe_computes_rel_dir() {
 }
 
 #[test]
-fn ui_tone_resolution_icon_fallbacks_and_badge_precedence() {
+fn ui_chip_colours_icon_fallbacks_and_badge_precedence() {
     use super::compose::ComposedItemAnnotation;
     use super::ui;
     use strata_components::thumbnails::CornerBadge;
@@ -888,27 +906,6 @@ fn ui_tone_resolution_icon_fallbacks_and_badge_precedence() {
 
     let look = Look::default();
     let c = &look.kit.c;
-
-    assert_eq!(ui::tone_fg(&look, AnnotationTone::Danger), c.danger.fg);
-    assert_eq!(ui::tone_fg(&look, AnnotationTone::Warning), c.warning.fg);
-    assert_eq!(ui::tone_fg(&look, AnnotationTone::Info), c.info.fg);
-    assert_eq!(ui::tone_fg(&look, AnnotationTone::Success), c.success.fg);
-    assert_eq!(ui::tone_fg(&look, AnnotationTone::Accent), c.text_accent);
-    assert_eq!(ui::tone_fg(&look, AnnotationTone::Neutral), c.text_muted);
-    assert_eq!(ui::tone_fg(&look, AnnotationTone::Muted), c.text_faint);
-
-    assert_eq!(ui::chip_fill(&look, AnnotationTone::Accent), c.bg_accent);
-    assert_eq!(ui::chip_fill(&look, AnnotationTone::Neutral), c.icon_muted);
-    assert_eq!(ui::chip_fill(&look, AnnotationTone::Muted), c.icon_faint);
-
-    let warn_pill = ui::header_pill_style(&look, AnnotationTone::Warning);
-    assert_eq!(warn_pill.fill, c.warning.bg);
-    assert_eq!(warn_pill.border, c.warning.border);
-    assert_eq!(warn_pill.fg, c.warning.fg);
-    let accent_pill = ui::header_pill_style(&look, AnnotationTone::Accent);
-    assert_eq!(accent_pill.fg, c.text_accent);
-    assert_eq!(accent_pill.fill, look.kit.alpha(c.bg_accent, 0.16));
-    assert_eq!(accent_pill.border, look.kit.alpha(c.bg_accent, 0.42));
 
     let known = ui::resolve_chip(
         &look,

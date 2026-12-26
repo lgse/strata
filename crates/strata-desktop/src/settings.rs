@@ -113,6 +113,15 @@ pub use transparency::{
 /// The range of the Icons view's thumbnail size, in pixels.
 pub const MIN_ICONS_THUMBNAIL_SIZE: i32 = 32;
 pub const MAX_ICONS_THUMBNAIL_SIZE: i32 = 256;
+pub const DEFAULT_ICONS_THUMBNAIL_SIZE: i32 = 64;
+
+/// The range of the List and Columns views' icon and thumbnail sizes, in pixels.
+pub const MIN_ROW_THUMBNAIL_SIZE: i32 = 16;
+pub const MAX_ROW_THUMBNAIL_SIZE: i32 = 64;
+
+fn clamp_row_thumbnail_size(size: i32) -> i32 {
+    size.clamp(MIN_ROW_THUMBNAIL_SIZE, MAX_ROW_THUMBNAIL_SIZE)
+}
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -249,6 +258,11 @@ pub struct Preferences {
     pub sidebar_show_pictures: bool,
     #[serde(default = "default_enabled")]
     pub sidebar_show_videos: bool,
+    #[serde(default)]
+    pub sidebar_show_system_mounts: bool,
+    /// Mount keys (mount path, or URI for non-UTF-8 paths) hidden from system drives under Devices.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sidebar_hidden_system_mounts: Vec<String>,
     #[serde(default = "default_enabled")]
     pub sidebar_expanded: bool,
     #[serde(default)]
@@ -307,6 +321,8 @@ pub struct Preferences {
     pub preview_video_start: u32,
     #[serde(default = "default_enabled")]
     pub watch_network_folders: bool,
+    #[serde(default = "default_enabled")]
+    pub document_templates: bool,
     #[serde(default = "crate::sandbox::browser::default_worker_limit")]
     pub thumbnail_workers: usize,
     #[serde(default = "default_enabled")]
@@ -315,8 +331,18 @@ pub struct Preferences {
     pub stl_thumbnails: bool,
     #[serde(default = "default_icons_thumbnail_size")]
     pub icons_thumbnail_size: i32,
+    /// The List view's chosen icon size, or `None` to follow the text size.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub list_thumbnail_size: Option<i32>,
+    /// The Columns view's chosen icon size, or `None` to follow the text size.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub columns_thumbnail_size: Option<i32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chooser_column_width: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chooser_size: Option<(i32, i32)>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window_size: Option<(i32, i32)>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub browser_column_width: Option<i32>,
     #[serde(default = "default_cross_volume_drop_strategy")]
@@ -337,6 +363,8 @@ pub struct Preferences {
     pub restore_tabs: bool,
     #[serde(default = "default_enabled")]
     pub remember_folder_views: bool,
+    #[serde(default)]
+    pub remember_folder_view_modes: bool,
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub folder_colors: HashMap<String, String>,
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
@@ -360,6 +388,8 @@ pub struct Preferences {
     pub list_shown_columns: Vec<ListColumnId>,
     #[serde(default = "default_enabled")]
     pub plugins_enabled: bool,
+    #[serde(default)]
+    pub install_plugin_updates: bool,
     #[serde(default, skip_serializing_if = "KeymapOverrides::is_empty")]
     pub keymap: KeymapOverrides,
 }

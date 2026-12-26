@@ -103,7 +103,7 @@ pub(super) fn ready(app: &App, entry: FileEntry, preview: RoutePreview) -> Viewe
 fn decode(png: &[u8], profile: Option<&[u8]>) -> Result<Decoded, String> {
     let image = image::load_from_memory(png)
         .map_err(|error| error.to_string())?
-        .to_rgba8();
+        .into_rgba8();
     let profile_px = profile
         .and_then(|png| image::load_from_memory(png).ok())
         .map(|profile| [profile.width() as f32, profile.height() as f32]);
@@ -232,7 +232,7 @@ fn decode_rerender(app: &App, id: u64, generation: u64, png: Vec<u8>) {
     glib::MainContext::default().spawn_local(async move {
         let decoded = gio::spawn_blocking(move || {
             image::load_from_memory(&png)
-                .map(|image| image.to_rgba8())
+                .map(|image| image.into_rgba8())
                 .map_err(|error| error.to_string())
         })
         .await;

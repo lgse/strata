@@ -3,7 +3,7 @@
 use super::*;
 
 #[test]
-fn list_source_indexing_and_entry_kind_folder_like() {
+fn list_source_indexing_follows_sort_retain_and_replace() {
     let mk = |id, name, kind| ListEntry::new(EntryId::new(id), name, kind, "");
     let mut s = ListSource::new(vec![
         mk(10, "charlie", EntryKind::File),
@@ -38,17 +38,4 @@ fn list_source_indexing_and_entry_kind_folder_like() {
     );
     s.replace(Vec::new());
     assert!(s.is_empty());
-
-    assert!(
-        EntryKind::Folder.is_folder_like()
-            && EntryKind::Symlink(LinkTarget::Folder).is_folder_like()
-    );
-    for kind in [
-        EntryKind::File,
-        EntryKind::Special,
-        EntryKind::Symlink(LinkTarget::File),
-        EntryKind::Symlink(LinkTarget::Broken),
-    ] {
-        assert!(!kind.is_folder_like());
-    }
 }

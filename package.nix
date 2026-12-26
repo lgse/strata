@@ -1,19 +1,16 @@
 {
   lib,
   rustPlatform,
+  rustc,
   runCommand,
   pkg-config,
   wrapGAppsNoGuiHook,
   glib,
-  cairo,
-  pango,
-  poppler,
   fontconfig,
   gdk-pixbuf,
   gsettings-desktop-schemas,
   librsvg,
   libxkbcommon,
-  oniguruma,
   wayland,
   vulkan-loader,
   libpulseaudio,
@@ -38,6 +35,7 @@
 let
   manifest = builtins.fromTOML (builtins.readFile ./Cargo.toml);
   runeVersion = manifest.workspace.dependencies.rune.version;
+  minimumRust = manifest.workspace.package.rust-version;
   helpers = [
     ffmpeg
     ffmpegthumbnailer
@@ -80,6 +78,11 @@ let
       ) files
     );
 in
+assert lib.assertMsg (lib.versionAtLeast rustc.version minimumRust) ''
+  Strata needs Rust ${minimumRust} or newer, and this nixpkgs has ${rustc.version}.
+  Build it against nixos-unstable: drop `inputs.strata.inputs.nixpkgs.follows`, or point it at
+  an input that tracks nixos-unstable.
+'';
 rustPlatform.buildRustPackage (finalAttrs: {
   pname = "strata";
   version = manifest.package.version;
@@ -98,7 +101,7 @@ rustPlatform.buildRustPackage (finalAttrs: {
   };
   cargoLock = {
     lockFile = ./Cargo.lock;
-    # Rune and the forks it patches in are git dependencies, each pinned by rev in the lock.
+    # Rune, Darkline and their patched forks are git dependencies, pinned by rev in the lock.
     allowBuiltinFetchGit = true;
   };
   buildNoDefaultFeatures = !rarSupport;
@@ -109,20 +112,10 @@ rustPlatform.buildRustPackage (finalAttrs: {
   ];
   buildInputs = [
     glib
-    cairo
-    pango
-    poppler
-    fontconfig
     gdk-pixbuf
     gsettings-desktop-schemas
-    librsvg
     libxkbcommon
-    wayland
-    # The syntax highlighter's regex engine; build onig_sys against the system one.
-    oniguruma
   ];
-
-  RUSTONIG_SYSTEM_LIBONIG = true;
 
   # rune-fx includes a shader from its sibling crate by relative path, which holds in Rune's
   # workspace and under `cargo vendor`, where the folder is named `rune`. Here each crate is
@@ -133,7 +126,6 @@ rustPlatform.buildRustPackage (finalAttrs: {
 
   STRATA_BUILD_COMMIT = buildCommit;
   STRATA_SANDBOX_ROOT = "/nix/store";
-  STRATA_UPDATER = "disabled";
   STRATA_INTEGRATIONS = "package";
   STRATA_TRUSTED_COMMAND_PATH = lib.makeBinPath (
     helpers
@@ -172,6 +164,12 @@ rustPlatform.buildRustPackage (finalAttrs: {
   doCheck = false;
 
   passthru = {
+    # For the development shell, which runs a cargo-built binary outside this package.
+    runtimeHelpers = helpers ++ [
+      bubblewrap
+      xdg-utils
+    ];
+    runtimeLibraries = loadedLibraries;
     fileChooserPortal = integrationFiles "file-chooser-portal" finalAttrs.finalPackage [
       {
         source = ./data/portal/strata.portal;

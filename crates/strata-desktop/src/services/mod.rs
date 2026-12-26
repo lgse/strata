@@ -1,15 +1,17 @@
 // SPDX-License-Identifier: MIT
 
+pub mod extras;
 mod install_source;
 pub mod integration_catalog;
 pub mod package_manager;
 mod release_channel;
+pub mod templates;
 pub mod update_check;
 mod update_install;
 
 pub(crate) use strata_fs::services::*;
 
-pub use install_source::{InstallSource, ManagedInstall};
+pub use install_source::{InstallSource, ManagedInstall, Provider};
 pub use install_source::{ensure_self_managed, installed_executable};
 pub use release_channel::{BuildKind, Channel, Version};
 pub use update_check::{

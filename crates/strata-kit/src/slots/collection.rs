@@ -4,6 +4,7 @@ use rune::Color;
 
 use crate::look::Look;
 use crate::tokens::Token;
+use crate::typography::BASE_PX;
 
 #[derive(Clone, Debug, Default)]
 #[non_exhaustive]
@@ -31,6 +32,43 @@ pub fn row_inset(look: &Look) -> f32 {
 /// `icon_size.md` and capped to `row_height` so it stays within its row.
 pub fn row_icon_box(look: &Look, row_height: f32) -> f32 {
     look.icon_size.md.round().min(row_height).max(1.0)
+}
+
+/// A `chosen` row icon size as drawn. It is kept within `look.row_icons` in points at the default
+/// text size, and grows with the text like the rest of the row.
+fn chosen_icon_points(look: &Look, chosen: f32) -> f32 {
+    let scale = look.kit.ty.ui.size / BASE_PX;
+    let scale = match scale.is_finite() && scale > 0.0 {
+        true => scale,
+        false => 1.0,
+    };
+    let base = chosen.clamp(look.row_icons.min(), look.row_icons.max());
+    (base * scale).round().max(1.0)
+}
+
+/// The points of a List or Columns row's icon: the `chosen` size, scaled with the text. Without
+/// one, `text_scaled` applies, at least [`row_icon_box`] and no taller than the row.
+pub fn row_icon_points(
+    look: &Look,
+    base_row_height: f32,
+    text_scaled: f32,
+    chosen: Option<f32>,
+) -> f32 {
+    match chosen {
+        Some(px) => chosen_icon_points(look, px),
+        None => text_scaled
+            .max(row_icon_box(look, base_row_height))
+            .min(base_row_height),
+    }
+}
+
+/// The height of a List or Columns row: `base_row_height`, grown to fit a `chosen` icon size with
+/// the content density's padding. Without one the base stands, even if an override made it tight.
+pub fn zoomed_row_height(look: &Look, base_row_height: f32, chosen: Option<f32>) -> f32 {
+    chosen.map_or(base_row_height, |px| {
+        let icon = chosen_icon_points(look, px);
+        base_row_height.max((icon + 2.0 * look.content.pad).round())
+    })
 }
 
 pub fn row_radius(look: &Look) -> f32 {

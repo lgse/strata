@@ -347,13 +347,6 @@ impl CodeState {
             .go_step(if end { f64::INFINITY } else { 0.0 }, tx);
     }
 
-    /// Whether line `line`'s colours have landed (a line with no grammar never colours).
-    pub fn is_coloured(&self, line: usize) -> bool {
-        self.doc
-            .as_ref()
-            .is_some_and(|d| d.line_spans(line).is_some())
-    }
-
     pub(crate) fn doc(&self) -> Option<&CodeDoc> {
         self.doc.as_ref()
     }

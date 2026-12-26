@@ -13,9 +13,9 @@ local to the dialog; pin and place-order changes use the shared saved state.
 Multiple-selection requests support marquee selection from blank file-area and sidebar
 space beside the divider; only the divider itself resizes the sidebar. List uses the browser's
 shared icon/filename hit test: unused Name space, row padding, and metadata columns are
-selection space even on selected rows. In Columns, unused name space also remains a marquee
-origin in the chooser. Drags work in either direction and after a repeated tap, without a
-chooser-specific gesture implementation. Single-selection and Save requests do not enable
+selection space, and stay so on selected rows because chooser rows are not dragged out. In
+Columns, unused name space also remains a marquee origin in the chooser. Drags work in either
+direction and after a repeated tap, without a chooser-specific gesture implementation. Single-selection and Save requests do not enable
 marquee selection. Double-click acceptance waits for
 release: holding and moving the second tap keeps the chooser open instead of accepting
 the file. Chooser rows remain selection controls, not outgoing file-transfer drag sources.
@@ -36,7 +36,7 @@ Image processing is cancellable and limited to 32 MiB input, 16 megapixels, 16,3
 
 Cancel or conversion failure leaves the chooser open without returning the incompatible original. Clicking Open again on the same URL reuses the downloaded file. Changing the name or selected filter invalidates pending image processing or confirmation. After successful conversion, both the cached original and the returned PNG remain in their temporary folders until the one-day sweep; closing the chooser does not remove either file.
 
-**Ctrl+K** opens the main window’s global search palette over Home and mounted drives. Enter on a file reveals it in the chooser; Enter on a folder navigates there. Neither submits the request. Escape returns to the chooser without changing the selection. **Ctrl+F** remains the default folder filter, and confined device choosers do not offer global search.
+**Ctrl+K** opens the main window’s global search palette over Home and mounted drives, or over the open folder’s tree on a GVfs network share. Enter on a file reveals it in the chooser; Enter on a folder navigates there. Neither submits the request. Escape returns to the chooser without changing the selection. **Ctrl+F** remains the default folder filter, and confined device choosers do not offer global search.
 
 Folder-only requests hide regular files in both directory listings and recursive results. File requests keep folders available for navigation. Changing a file-type filter refreshes the current results without clearing the search query; selection and acceptance follow the new filter.
 
@@ -48,7 +48,24 @@ Resizing a Miller column or a List heading in the chooser saves that width as th
 
 Wayland applications can provide an exported parent handle. X11 parent handles are not attached; these requests appear as standalone windows.
 
+### Remembered size
+
+Resizing a chooser saves its size when it closes, and the next one opens at that size, whether
+an application, **Copy to**, **Move to** or **Extract to** asks for it. The size is capped to the
+monitor when Strata knows it, and a maximized, fullscreen or tiled chooser saves nothing. To go
+back to the automatic size, remove `chooser_size` from `settings.toml`.
+
+An application's chooser reads the saved size each time it opens. A Strata window that is already
+open reads it at startup, so its **Copy to**, **Move to** and **Extract to** choosers follow a size
+saved by an application's chooser only after Strata is started again.
+
+A chooser opens with its size fixed, so that tiling compositors float it, and can be resized once
+it is shown. A compositor rule that sets the opening size therefore has no effect; resize the
+chooser once instead.
+
 ### Initial size in split-window layouts
+
+This applies until a chooser has been resized.
 
 On Hyprland, requests with a Wayland parent and an application ID can use the
 requesting application's window size as an initial sizing hint. Strata queries
@@ -122,7 +139,7 @@ strata --install-portal
 
 This installs the portal metadata and D-Bus activation service below `$XDG_DATA_HOME`, makes Strata the preferred FileChooser while retaining the active backends as fallbacks, reloads D-Bus, and restarts the portal frontend. If no user portal configuration exists, Strata copies the active desktop configuration before changing the FileChooser preference. The command records whether that user override was created or modified so it can be removed safely later.
 
-The chooser backend is activated on demand and exits after about two minutes without an active request (checked every 10 seconds). An open dialog (including a pending request) keeps it running; closing the last dialog starts the idle countdown again. In-app updates stop old Strata windows and chooser backends, then automatically relaunch the updating window with the replacement binary. External package-manager updates and manual binary replacements do not invoke the in-app retirement step; restart remaining Strata processes or log out after those updates.
+The chooser backend is activated on demand and exits after about two minutes without an active request (checked every 10 seconds). An open dialog (including a pending request) keeps it running; closing the last dialog starts the idle countdown again. In-app updates stop old Strata windows and chooser backends, then automatically relaunch the updating window with the replacement binary. External package-manager updates and manual binary replacements do not invoke the in-app retirement step; restart remaining Strata processes or log out after those updates. Neither path restarts the portal frontend. A chooser backend still running the replaced binary is stopped (after an external replacement, when Strata next starts), which closes a dialog it has open, and the next request activates the new binary.
 
 The generated D-Bus service contains the absolute path of the command being run. Move Strata to its permanent location before installing the portal. For safe activation, every component of the canonical executable path must be owned by the current user or root and must not be writable by other users. Group write access is accepted only on a group nobody but the current user belongs to, such as the private group most distributions give each user. D-Bus service-file argument parsing is not shell quoting, so the installer also rejects executable paths containing whitespace, quotes, or backslashes.
 

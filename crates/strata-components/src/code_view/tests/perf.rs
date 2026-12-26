@@ -7,10 +7,9 @@ use rune::text::TextSystem;
 use rune::{Env, Key, KeyEvent, Mods, Runtime, clipboard};
 use strata_kit::fonts;
 use strata_kit::look::Look;
-use strata_kit::theme::syntax::syntect_theme;
 
 use super::super::*;
-use crate::code_view::highlight::Highlighter;
+use crate::code_view::highlight::{Highlighter, Theme};
 use crate::preview_drawer::HostedPreview;
 
 fn text_system() -> TextSystem {
@@ -29,7 +28,7 @@ fn code_view_50k_preview_and_5k_editor_perf() {
     }
     let text: Arc<str> = super::fixtures::fixture("rust-50k.rs").into();
     let look = Look::fallback(false);
-    let hl = Highlighter::new(Arc::new(syntect_theme(&look)));
+    let hl = Highlighter::new(Theme::new(look.syntax, look.syntax_extra.preprocessor));
     let ctrl = Mods {
         cmd: true,
         ctrl: true,

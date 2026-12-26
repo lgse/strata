@@ -35,7 +35,7 @@ class QualityRunnerTests(unittest.TestCase):
             return res, ([json.loads(l) for l in log.read_text().splitlines()] if log.exists() else [])
 
     def test_phases_docker_shards_provenance_and_option_forwarding(self):
-        for phase in ("all", "fmt", "clippy", "test"):
+        for phase in ("all", "fmt", "clippy", "test", "features"):
             res, calls = self.run_runner(phase)
             self.assertEqual((res.returncode, [c["args"][0] for c in calls]), (0, ["image", "run"]), res.stderr)
             args = calls[-1]["args"]
@@ -60,7 +60,7 @@ class QualityRunnerTests(unittest.TestCase):
         self.assertEqual((res.returncode != 0, len(calls)), (True, 1))
         for phase, opts, task in (
             ("skip-tests", (), "test"), ("test", ("--jobs",), "test"), ("test", ("--jobs", "0"), "test"),
-            ("fmt", ("--jobs", "2"), "test"), ("clippy", ("--refresh-timings",), "test"),
+            ("fmt", ("--jobs", "2"), "test"), ("clippy", ("--refresh-timings",), "test"), ("features", ("--jobs", "2"), "test"),
             ("test", ("--refresh-timings",), "shard"), ("test", ("--jobs", "3"), "build"),
         ):
             res, calls = self.run_runner(phase, options=opts, extra_env={"STRATA_QUALITY_TASK": task})
@@ -74,20 +74,25 @@ class QualityRunnerTests(unittest.TestCase):
         self.assertIn("run: ./scripts/quality.sh test --jobs 3", jobs["quality-shard"])
         self.assertIn("fetch-depth: 0", jobs["quality-build"])
         self.assertNotIn("github.event_name != 'push'", re.search(r"^    if: (.+)$", jobs["quality-build"], re.M).group(1))
-        for name in ("quality-shard", "quality", "qa-smoke", "release-scripts"):
+        for name in ("quality-shard", "feature-checks", "quality", "qa-smoke", "release-scripts"):
             self.assertIn("github.event_name != 'push'", re.search(r"^    if: (.+)$", jobs[name], re.M).group(1))
         self.assertIn("if: ${{ github.event_name != 'push' }}", (REPOSITORY / ".github/workflows/packaging.yml").read_text())
 
         gate = jobs["quality"]
-        self.assertIn("needs: [quality-build, quality-shard, qa-smoke]", gate)
-        gate_script = textwrap.dedent(gate.split("- name: Require successful compilation, lint, shards, and QA smoke", 1)[1].split("run: |\n", 1)[1].split("\n      - name:", 1)[0])
-        for ev, bld, sh, smk, rc in (
-            ("pull_request", "success", "success", "success", 0), ("pull_request", "success", "success", "failure", 1),
-            ("pull_request", "success", "success", "skipped", 1), ("pull_request", "success", "failure", "success", 1),
-            ("workflow_dispatch", "success", "success", "skipped", 0), ("workflow_dispatch", "success", "success", "failure", 1),
+        self.assertIn("needs: [quality-build, quality-shard, feature-checks, qa-smoke]", gate)
+        # A push checks the feature matrix in the build job, whose cache it saves.
+        self.assertIn("if: ${{ github.event_name == 'push' }}\n", jobs["quality-build"].split("- name: Check feature matrices", 1)[1].split("- name:", 1)[0])
+        self.assertIn("run: ./scripts/quality.sh features", jobs["feature-checks"])
+        gate_script = textwrap.dedent(gate.split("- name: Require successful compilation, lint, shards, feature checks, and QA smoke", 1)[1].split("run: |\n", 1)[1].split("\n      - name:", 1)[0])
+        for ev, bld, sh, feat, smk, rc in (
+            ("pull_request", "success", "success", "success", "success", 0), ("pull_request", "success", "success", "success", "failure", 1),
+            ("pull_request", "success", "success", "success", "skipped", 1), ("pull_request", "success", "failure", "success", "success", 1),
+            ("pull_request", "success", "success", "failure", "success", 1), ("pull_request", "success", "success", "skipped", "success", 1),
+            ("workflow_dispatch", "success", "success", "success", "skipped", 0), ("workflow_dispatch", "success", "success", "success", "failure", 1),
         ):
             r = subprocess.run(["bash", "-eu", "-c", gate_script], capture_output=True, text=True,
-                               env={**os.environ, "EVENT_NAME": ev, "BUILD_RESULT": bld, "SHARD_RESULT": sh, "QA_SMOKE_RESULT": smk})
+                               env={**os.environ, "EVENT_NAME": ev, "BUILD_RESULT": bld, "SHARD_RESULT": sh,
+                                    "FEATURES_RESULT": feat, "QA_SMOKE_RESULT": smk})
             self.assertEqual(r.returncode, rc, r.stderr)
 
         step = wf.split("- name: Resolve the shared environment or build an explicit recipe update", 1)[1]
@@ -130,6 +135,61 @@ class QualityRunnerTests(unittest.TestCase):
                 self.assertEqual("quality_ci.py local --lanes 5" in txt, fail in ("test", "none"))
                 if fail == "fmt":
                     self.assertNotIn("clippy", txt)
+
+    def test_features_phase_checks_each_platform_feature_and_keeps_unrar_out(self):
+        _, calls = self.run_runner("features")
+        cmd = calls[-1]["args"][calls[-1]["args"].index("bash"):]
+        manifest = (REPOSITORY / "crates/strata-platform/Cargo.toml").read_text()
+        features = re.findall(r"^([A-Za-z0-9_-]+) *=", manifest.split("[features]", 1)[1].split("\n[", 1)[0], re.M)
+        features.remove("default")
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            for name, body in {
+                "rustc": "exit 0\n",
+                "python3": "exit 0\n",
+                "cargo": 'echo "$*" >> "$CALL_LOG"\n[ "$1" = tree ] && [ -n "$TREE" ] && echo "$TREE"\ncase "$*" in *"$FAIL"*) exit 42;; esac\n',
+            }.items():
+                (root / name).write_text("#!/bin/sh\n" + body)
+                (root / name).chmod(0o755)
+            for tree, fail, rc in (("", "no such command", 0), ("unrar v0.5.8", "no such command", 1),
+                                   ("strata-qa v1.0.0", "no such command", 1), ("", "--features dnd", 42)):
+                log = root / "calls"
+                log.write_text("")
+                r = subprocess.run(cmd, cwd=REPOSITORY, capture_output=True, text=True,
+                                   env={**os.environ, "PATH": f"{root}:{os.defpath}", "HOME": str(root), "CARGO_HOME": str(root / "ch"),
+                                        "CALL_LOG": str(log), "TREE": tree, "FAIL": fail})
+                self.assertEqual(r.returncode, rc, r.stderr)
+                calls = log.read_text()
+                # The updater-disabled check runs last, so only a full pass reaches it.
+                self.assertEqual("check --locked --workspace --no-default-features" in calls, rc == 0)
+                if rc == 0:
+                    for feature in features:
+                        self.assertIn(f"check -p strata-platform --all-targets --no-default-features --features {feature} --locked", calls)
+                    self.assertNotIn("clippy", calls)
+
+    def test_test_binaries_survive_the_pack_and_unpack_steps(self):
+        wf = (REPOSITORY / ".github/workflows/ci.yml").read_text()
+        def step(name):
+            return textwrap.dedent(wf.split(f"- name: {name}\n", 1)[1].split("run: |\n", 1)[1].split("\n      - name:", 1)[0])
+        with tempfile.TemporaryDirectory() as d:
+            build, shard = Path(d) / "build", Path(d) / "shard"
+            bundle = build / "target/quality-bundle"
+            bundle.mkdir(parents=True)
+            payload = os.urandom(1 << 16)
+            for index in range(3):
+                (bundle / f"test-{index}").write_bytes(payload + bytes([index]))
+                (bundle / f"test-{index}").chmod(0o755)
+            (bundle / "plan.json").write_text('{"shards": 4}')
+            subprocess.run(["bash", "-eu", "-c", step("Pack test binaries and inventory")], cwd=build, check=True)
+            (shard / "target/quality-transfer").mkdir(parents=True)
+            (build / "target/quality-transfer/bundle.tar.zst").rename(shard / "target/quality-transfer/bundle.tar.zst")
+            subprocess.run(["bash", "-eu", "-c", step("Unpack the test binaries and plan")], cwd=shard, check=True)
+            unpacked = shard / "target/quality-bundle"
+            self.assertEqual(sorted(p.name for p in unpacked.iterdir()), ["plan.json", "test-0", "test-1", "test-2"])
+            self.assertEqual((unpacked / "test-2").read_bytes(), payload + b"\x02")
+            self.assertTrue(os.access(unpacked / "test-1", os.X_OK))
+            self.assertEqual((unpacked / "plan.json").read_text(), '{"shards": 4}')
+            self.assertFalse((shard / "target/quality-transfer/bundle.tar.zst").exists())
 
 
 if __name__ == "__main__":

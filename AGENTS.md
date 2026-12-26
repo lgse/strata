@@ -57,9 +57,10 @@ handoff.
   `cargo fmt --all --check` and
   `cargo clippy --workspace --all-targets --all-features --locked -- -D warnings`
   (or `./scripts/quality.sh fmt` and `./scripts/quality.sh clippy`).
-- **Native headless Rust tests:** `mise run test [filter]` or
-  `./scripts/test-headless.py [filter]` (runs `--workspace --all-targets --all-features --locked`
-  off the desktop display/bus). Confirm the filter matched at least one test.
+- **Native headless Rust tests:** `mise run test -p <crate> --lib [filter]` or
+  `./scripts/test-headless.py -p <crate> --lib [filter]`, off the desktop
+  display/bus. Name the crate: a filter alone still builds and links every test
+  binary in the workspace. Confirm the filter matched at least one test.
 - **Compositor, D-Bus, and windowed tests:** `mise run test-platform [filter]`
   (e.g. `window::` for shell/host/QA-host changes, `p2::` for a `strata-platform`
   shim). Each test runs in its own private headless sway session.
@@ -109,10 +110,22 @@ handoff.
   reporters for core dumps.
 - Keep PR descriptions concise: what changed and why, manual verification steps,
   expected result, and linked issue. Do not list checks CI already runs.
-- Agents cannot upload PR media attachments: for user-visible changes, mark the
-  Visual evidence section `pending` (owner upload) and describe the change in
-  words; for non-visual changes, write `N/A`. Never commit screenshots, logs,
-  capture scripts, or PR-specific reports to the repo.
+- **Always attach screenshots or a video of a user-visible change yourself.**
+  Never leave Visual evidence `pending` or ask the owner to capture or upload it.
+  - Capture the real app with `./scripts/qa-drive.sh screenshot`, before and
+    after where that helps. `start` empties `target/qa-drive/`, so copy a
+    capture out before starting another session. When the change is about
+    motion, record a short video with `./scripts/rune-tool.sh` (`--video`, see
+    `docs/testing.md`). Use made-up data, and look at each capture to check that
+    it shows the change.
+  - Reference the files in the Visual evidence section, as in
+    `![What it shows](./after.png)`, and upload them with
+    `gh pr create`/`gh pr edit --body-file <file> --attach ./after.png`. `gh`
+    replaces the reference with the uploaded file's link. Update `gh` if it has
+    no `--attach`.
+  - Capture again when a later commit changes what they show.
+  - Write `N/A` only when nothing visible changes. Never commit screenshots, logs,
+    capture scripts, or PR-specific reports to the repo.
 
 ## Architecture and Rune workspace
 
@@ -176,8 +189,9 @@ three groups:
   tests (serialization-only tests are insufficient).
 - **i18n (`docs/internationalization.md`):** Localize every new/changed
   application-owned user-facing string (including accessible names/descriptions)
-  with `rust-i18n` in **all 15 languages** under `data/locales/` in the same
-  change (en, pl, fr, hu, de, es, ja, pt-BR, ko, vi, it, tr, ru, zh-CN, zh-TW).
+  with `rust-i18n` in **all 20 languages** under `data/locales/` in the same
+  change (en, pl, fr, hu, de, es, ja, pt-BR, pt-PT, ko, vi, it, tr, ru, sv,
+  cs, nl, uk, zh-CN, zh-TW).
   Never copy English as a placeholder or translate paths/filenames/external
   labels. Run `mise run test i18n::` when touching text or catalogs.
 - **Shortcuts (`docs/keyboard-shortcuts.md`):** Define all shortcuts in

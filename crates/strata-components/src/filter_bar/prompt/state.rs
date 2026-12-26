@@ -412,11 +412,6 @@ impl<K: Copy + PartialEq + std::fmt::Debug + 'static> PromptState<K> {
         }
     }
 
-    /// Whether the host holds the prompt open ([`PromptState::hold_open`]).
-    pub fn is_held(&self) -> bool {
-        self.held
-    }
-
     pub fn hold_open(&mut self, on: bool) {
         self.held = on;
     }

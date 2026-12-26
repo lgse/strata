@@ -1188,9 +1188,10 @@ failing, which phones refuse or hang on.
 A name that is too long is cut at the end of its stem. A file keeps its extension, the last one or
 `.tar` with up to four letters or digits after it (`.tar.gz`, `.tar.zst`), where that takes at most
 half the limit; otherwise the whole name is cut, as a folder's always is. The cut moves back to the
-start of the grapheme cluster it falls in, by at most eight characters, so flags, emoji sequences,
-accented letters, Hangul syllables and, with Pango 1.54 or later, consonants joined by a virama
-stay whole; a longer cluster is cut inside. The stem keeps at least its first character, so `x.txt`
+start of the extended grapheme cluster (Unicode UAX #29) it falls in, by at most eight characters,
+so flags, emoji sequences, accented letters, Hangul syllables, Thai vowels such as sara am and
+consonants joined by a virama, including through a zero-width joiner or non-joiner, stay whole; a
+longer cluster is cut inside. The stem keeps at least its first character, so `x.txt`
 never becomes the hidden `.txt`, and no marker is added: the name stays a prefix of the original.
 Trailing dots and spaces and device names are then checked again. Every number Strata adds to a
 name, for Keep Both, aliases, names taken meanwhile, new files and folders, archive members and new
@@ -1778,8 +1779,8 @@ later checks.
   re-listed until it ends, so a check never lists a half-done operation and never holds a handle
   in an SMB folder an operation is renaming.
 - **One background job per mount.** The due folders on one mount are checked in one job, one after
-  another. While the mount's lane is busy or stalled, checks are skipped, never queued, and the
-  re-lists a window owes on one mount run one at a time.
+  another. While another request is on the mount's lane, a stuck one included, checks are skipped,
+  never queued, and the re-lists a window owes on one mount run one at a time.
 
 ### Cadence
 
@@ -1936,8 +1937,8 @@ The exceptions are:
   later mount changes did not block it.
 - GIO's checks of an application's program while it lists or launches applications
   (`GDesktopAppInfo`), and system resources (fonts, desktop icons, MIME data) from
-  system paths. Syntax highlighting uses bundled `syntect` definitions compiled into
-  `strata-components` and never reads user syntax directories.
+  system paths. Syntax highlighting uses Rune's built-in lexers compiled into the
+  binary and never reads user syntax directories.
 - On a GVfs location, a stream whose open or create succeeds just as it is cancelled (a text
   preview, a camera thumbnail, New File, a copy's hidden stage). GLib then frees it itself, and its
   close is one request to the GVfs backend on the interface thread. These opens keep their cancel,
@@ -1970,9 +1971,9 @@ started.
 - **Stalled.** A lane stalls once any request on it has gone 2 s without its own progress. New
   interactive requests there (folder loads, probes, monitors, releases) then fail at once as timed
   out, and background requests are skipped, never queued. Once the stuck request has ended without
-  an answer, one request at a time is let in to find out whether the mount answers again. The stall
-  clears when a request there makes progress, or when a mount-table change removes the mount.
-  After 10 s the mount counts as not responding.
+  an answer, one request at a time, background ones included, is let in to find out whether the
+  mount answers again. The stall clears when a request there makes progress, or when a mount-table
+  change removes the mount. After 10 s the mount counts as not responding.
 - **Joins.** Folder loads, folder probes and stamp reads run at most one call per path and kind. A
   repeated request joins the running one until it starts reading, and after that waits for one
   follow-up call, so F5 never gets a listing that began before it was pressed. A mount-table change
@@ -1990,15 +1991,17 @@ thumbnails, the folder size in Properties, search walks and file operations do n
 lanes, so each of those that reaches a dead mount waits there, on its own thread or helper
 process, until the server answers.
 
-Once a lane stalls, F5 and Retry on its folders keep their rows rather than blanking them, on GVfs
-locations too, and checks and background re-lists there are skipped. After 10 s without progress, a
-folder on that mount also shows "Not responding. This list may be out of date." above its listing,
-in Columns, List and Icons, also over a first load stuck there but not over an error page. The
-notice follows the lane, whichever request stalled it (a load, a check, a paste or drag probe, a
-search, a monitor, another window), and clears as soon as a request there answers. A mount that
-ended its stuck request with an error, as SMB does with `EHOSTDOWN` after a few minutes, or a
-failing FUSE daemon does, leaves no request to answer, so the notice stays until F5, Retry or
-navigating sends one. A GVfs request abandoned while it waits never marks its backend.
+Once a lane stalls, F5 and Retry on its folders keep their rows rather than blanking them, on
+GVfs locations too, and checks and background re-lists there are skipped while a request waits.
+After 10 s without progress, a folder on that mount also shows "Not responding. This list may be
+out of date." above its listing, in Columns, List and Icons, also over a first load stuck there
+but not over an error page. The notice follows the lane, whichever request stalled it (a load, a
+check, a paste or drag probe, a search, a monitor, another window), and clears as soon as a
+request there answers. A mount that ended its stuck request with an error, as SMB does with
+`EHOSTDOWN` after a few minutes, or a failing FUSE daemon does, leaves no request to answer, so
+the folder's next check, F5, Retry or navigating sends one. A folder that is not checked, such
+as with **Watch network folders** off, keeps the notice until one of the others does. A GVfs
+request abandoned while it waits never marks its backend.
 
 A folder whose load was turned away or failed while its mount was not answering loads again by
 itself once the mount answers, on GVfs locations too: a default folder or restored tab whose check
@@ -2058,7 +2061,7 @@ meanwhile.
 Inotify watches a folder, not its path: when another program renames or moves one of the folder's
 ancestors, the monitor sees nothing and goes on to report later changes under the old path. So after
 each batch of changes the folder is looked up at its path again, as background work on the lane,
-skipped while the lane is busy or stalled. One look runs at a time; batches that arrive meanwhile
+skipped while another request is there. One look runs at a time; batches that arrive meanwhile
 ask for one more when it ends. When the path holds no folder, or a folder that the mount's [identity
 rule](#identity) proves to be another than the one the folder's load found, the monitor reports its
 folder's removal, and the browser checks where the folder went, as [Browser directory-event
@@ -2072,6 +2075,14 @@ A column counts as unmonitored until its monitor is live. Once it is, the folder
 read again, and a change since the load re-lists the folder once. Before Linux 6.13, a change in
 the same clock tick as the load's stamp, made after the listing read past it and before the monitor
 went live, stays hidden until the next change or F5.
+
+A monitor belongs to the mount its folder was loaded from. When something is mounted over an open
+folder, or unmounted from it, the monitor stays on the folder it started with and never reports a
+change in the one now at that path. So when a reload finds the folder on another mount, the column's
+monitor is replaced. GLib shares one inotify watch per path in a process, so a new monitor is
+refused while one started on another mount is still held at the path, by another tab for example.
+That column stays unmonitored until its folder is opened again: it is reloaded after Strata's own
+operations and by the [checks](#changes-made-elsewhere).
 
 ## Filesystem notes
 

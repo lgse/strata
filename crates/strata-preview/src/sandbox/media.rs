@@ -3,7 +3,7 @@
 use std::{
     io::{self, Read},
     sync::{
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
         mpsc,
     },
     thread,
@@ -280,23 +280,22 @@ pub enum PeaksEvent {
 }
 
 const PEAKS_TIMEOUT: Duration = Duration::from_secs(90);
-// Waveform overviews and storyboards share one background decode at a time.
-static ACTIVE_BACKGROUND: AtomicUsize = AtomicUsize::new(0);
+static PEAKS_BUSY: AtomicBool = AtomicBool::new(false);
+static STORYBOARD_BUSY: AtomicBool = AtomicBool::new(false);
 
-struct BackgroundSlot;
+struct BackgroundSlot(&'static AtomicBool);
 
 impl BackgroundSlot {
-    fn acquire() -> Option<Self> {
-        ACTIVE_BACKGROUND
-            .compare_exchange(0, 1, Ordering::AcqRel, Ordering::Acquire)
+    fn acquire(flag: &'static AtomicBool) -> Option<Self> {
+        flag.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
             .ok()
-            .map(|_| Self)
+            .map(|_| Self(flag))
     }
 }
 
 impl Drop for BackgroundSlot {
     fn drop(&mut self) {
-        ACTIVE_BACKGROUND.store(0, Ordering::Release);
+        self.0.store(false, Ordering::Release);
     }
 }
 
@@ -307,9 +306,9 @@ pub struct PeaksSession {
 }
 
 impl PeaksSession {
-    /// Only one background decode runs at a time; callers retry once the slot frees.
+    /// Only one background waveform decode runs at a time; callers retry once the slot frees.
     pub fn start(source: SandboxedMedia) -> Option<Self> {
-        let slot = BackgroundSlot::acquire()?;
+        let slot = BackgroundSlot::acquire(&PEAKS_BUSY)?;
         let cancellation = Cancellation::default();
         let cancelled = cancellation.clone();
         let (sender, receiver) = mpsc::sync_channel(64);
@@ -414,9 +413,9 @@ pub struct StoryboardSession {
 }
 
 impl StoryboardSession {
-    /// Shares the single background slot with waveform overviews.
+    /// One storyboard can run alongside a waveform decode, even for the same video.
     pub fn start(source: SandboxedMedia, cell_edge: u32) -> Option<Self> {
-        let slot = BackgroundSlot::acquire()?;
+        let slot = BackgroundSlot::acquire(&STORYBOARD_BUSY)?;
         let cancellation = Cancellation::default();
         let cancelled = cancellation.clone();
         let (sender, receiver) = mpsc::sync_channel(64);

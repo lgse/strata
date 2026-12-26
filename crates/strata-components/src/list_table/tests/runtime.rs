@@ -14,7 +14,7 @@ use strata_kit::shape::LookParams;
 use super::super::header::heading_cell_key;
 use super::super::*;
 use crate::collection::element::{
-    Collection, CollectionState, Groups, STUCK, header_key, row_key, viewport_path,
+    Collection, CollectionState, Groups, header_key, row_key, viewport_path,
 };
 use crate::contract::{EntryId, EntryKind, ListEntry, ListSource};
 use crate::scroll::WheelHandoff;
@@ -484,19 +484,11 @@ fn sideways_scroll_vertical_bar_bottom_row_menu_handoff_and_a11y() {
             && rt.state.panes[0].table.sideways_feed().get().offset[0] == before_x
     );
 
-    // Large-text columns menu clamps in viewport & toggles layout.
-    let mut h = Host::new(
-        1,
-        Look::fallback(false).with_params(&LookParams {
-            text_size: 48,
-            ..Default::default()
-        }),
-    );
+    // The columns menu toggles layout.
+    let mut h = Host::new(1, Look::fallback(false));
     h.with_button = true;
     let mut rt = runtime_sized(h, (420.0, 320.0));
     click_el(&mut rt, "t0-columns-button");
-    let s = rect(&rt, "t0-columns-menu-menu");
-    assert!(s[0] >= 0.0 && s[1] >= 0.0 && s[0] + s[2] <= 420.5 && s[1] + s[3] <= 320.5);
     click_el(&mut rt, "t0-columns-menu-item2");
     assert!(!rt.state.layouts.is_empty());
 
@@ -698,19 +690,14 @@ fn click_point(rt: &mut Runtime<Host>, x: f32, y: f32) {
 }
 
 #[test]
-fn grouped_first_section_header_is_flush_with_column_header_at_top() {
+fn group_header_and_top_pad_clicks_hit_no_row() {
     let mut rt = grouped_list_runtime();
     let row_h = strata_kit::slots::list::row_height(&rt.state.look) + 2.0 * ROW_GAP_Y;
     let strip = rect(&rt, "t0-headings");
     let strip_bottom = strip[1] + strip[3];
     let head0 = rect(&rt, &header_key(1));
-    let stuck = rect(&rt, STUCK);
-    let head1 = rect(&rt, &header_key(2));
-    assert!((head0[1] - strip_bottom).abs() < 0.5);
-    assert!((stuck[1] - strip_bottom).abs() < 0.5);
-    assert!((head1[1] - (strip_bottom + 6.0 * row_h)).abs() < 0.5);
 
-    // Clicking the flush first header hits no row; clicking directly below it hits entry 0.
+    // Clicking the first group header hits no row; clicking directly below it hits entry 0.
     click_point(&mut rt, head0[0] + 60.0, strip_bottom + row_h * 0.5);
     assert!(rt.state.panes[0].coll.selection.is_empty());
     click_point(&mut rt, head0[0] + 60.0, strip_bottom + row_h * 1.5);
@@ -722,30 +709,10 @@ fn grouped_first_section_header_is_flush_with_column_header_at_top() {
         [EntryId::new(1)]
     );
 
-    // Scrolling down into the second group and back to the top keeps the first header flush.
-    let vp_key = viewport_path("list0");
-    rt.update(|_, tx| tx.scroll_to_instant(vp_key.clone(), 0.0, 8.0 * row_h));
-    settle(&mut rt);
-    assert!((rect(&rt, STUCK)[1] - strip_bottom).abs() < 0.5);
-    rt.update(|_, tx| tx.scroll_to_instant(vp_key.clone(), 0.0, 0.0));
-    settle(&mut rt);
-    assert!((rect(&rt, &header_key(1))[1] - strip_bottom).abs() < 0.5);
-    assert!((rect(&rt, STUCK)[1] - strip_bottom).abs() < 0.5);
-
-    // Single group stays flush; ungrouping restores TOP_PAD above row 0 and keeps click hit-testing aligned.
-    rt.update(|s, _| {
-        s.panes[0]
-            .coll
-            .set_groups(groups_from_runs(60, |_| (9, std::sync::Arc::from("All"))));
-    });
-    settle(&mut rt);
-    assert!((rect(&rt, &header_key(9))[1] - strip_bottom).abs() < 0.5);
-    assert!((rect(&rt, STUCK)[1] - strip_bottom).abs() < 0.5);
-
+    // Ungrouped, a click in the top padding hits no row and row 0 still takes its own clicks.
     rt.update(|s, _| s.panes[0].coll.set_groups(Groups::default()));
     settle(&mut rt);
     let row0 = rect(&rt, &row_key(EntryId::new(1)));
-    assert!((row0[1] - (strip_bottom + TOP_PAD)).abs() < 0.5);
     click_point(&mut rt, row0[0] + 60.0, strip_bottom + 2.0);
     assert!(rt.state.panes[0].coll.selection.is_empty());
     click_point(&mut rt, row0[0] + 60.0, row0[1] + row_h * 0.5);

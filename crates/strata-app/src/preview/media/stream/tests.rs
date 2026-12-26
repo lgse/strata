@@ -585,12 +585,20 @@ fn run_lone_seek(mut h: Offscreen) {
         before + 1,
         "a lone seek starts its decoder at once"
     );
+    let start = h.runtime_ref().clock;
+    step_to(&mut h, start + 0.10);
     seek_now(&mut h, Duration::from_millis(50));
     seek_now(&mut h, Duration::ZERO);
     assert_eq!(
         SPAWNS.get(),
         before + 1,
         "seeks right after a start wait to batch"
+    );
+    assert!(
+        ls(&h)
+            .restart
+            .is_some_and(|(_, after)| after <= start + 0.21),
+        "a burst must not reset the entire cooldown"
     );
     wait(&mut h, |_| SPAWNS.get() == before + 2);
     settle_idle(&mut h);

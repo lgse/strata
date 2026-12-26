@@ -16,6 +16,9 @@ use thiserror::Error;
 use crate::annotations::{
     AnnotationTone, DEFAULT_COLUMN_WIDTH, MIN_COLUMN_WIDTH, is_valid_hex_color,
 };
+use crate::listing::PluginCategory;
+#[cfg(doc)]
+use crate::listing::shown_topics;
 
 pub const MIN_SUPPORTED_PLUGIN_API_VERSION: u32 = 1;
 
@@ -295,7 +298,8 @@ pub struct SidebarSectionDeclaration {
     #[serde(default = "default_true")]
     pub hide_when_empty: bool,
     /// When `true`, mounted network shares matching an item's `uri` or `match_uris` in this
-    /// section are deduplicated out of the built-in `DEVICES` section while listed here.
+    /// section, and FUSE, NFS or SMB mounts at exactly an item's `file://` `uri`, are deduplicated
+    /// out of the built-in `DEVICES` section while listed here.
     #[serde(default)]
     pub claim_mounted_shares: bool,
 }
@@ -418,6 +422,13 @@ pub struct PluginManifest {
     /// Short summary shown in Settings → Plugins.
     #[serde(default)]
     pub description: String,
+    /// What the plugin is for. A plugin that names none is filed by what the community list
+    /// says of it, or under [`PluginCategory::Other`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub category: Option<PluginCategory>,
+    /// Free-form words the plugin is found by; a list shows [`shown_topics`] of them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub topics: Vec<String>,
     /// Relative Luau entry script path inside the plugin directory.
     #[serde(default = "default_entry")]
     pub entry: String,
