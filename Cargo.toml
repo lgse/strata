@@ -99,7 +99,10 @@ strata-test-support = { version = "0.0.0", path = "crates/strata-test-support" }
 # Font hinting and AAT shaping are named because no other feature implies them.
 # Noto Color Emoji stores its glyphs as embedded PNGs; Rune skips them without `png`.
 rune = { version = "0.0.1", git = "https://github.com/anomalyco/rune", rev = "13c3fb5fa7fa2832750038710c40b3d07cf7cb9c", default-features = false, features = ["aat", "accessibility", "autohint", "cpu-boot", "dbus", "desktop-shell", "layer-effects", "media", "partial-damage", "png", "retained-paint", "svg", "svg-raster", "text-edit", "tt-hinting", "virtual-list", "wgsl-compiler", "x11"] }
-rune-kit = { version = "0.0.1", git = "https://github.com/anomalyco/rune", rev = "13c3fb5fa7fa2832750038710c40b3d07cf7cb9c" }
+# Rune Kit's default `studio` bundle compiles every authoring widget. Strata names the three it
+# uses: `menu`, `shell-layout` (`PaneState`) and `table` (`SortDir`). `syntax` is named because
+# code draws as plain text without it, with no build error. The gallery adds `markdown`.
+rune-kit = { version = "0.0.1", git = "https://github.com/anomalyco/rune", rev = "13c3fb5fa7fa2832750038710c40b3d07cf7cb9c", default-features = false, features = ["menu", "shell-layout", "syntax", "table"] }
 rune-fx = { version = "0.0.1", git = "https://github.com/anomalyco/rune", rev = "13c3fb5fa7fa2832750038710c40b3d07cf7cb9c" }
 rune-highlights = { version = "0.0.1", git = "https://github.com/anomalyco/rune", rev = "13c3fb5fa7fa2832750038710c40b3d07cf7cb9c" }
 
