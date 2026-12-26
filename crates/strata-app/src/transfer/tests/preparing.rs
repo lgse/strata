@@ -117,12 +117,15 @@ fn assert_revealed(host: &Offscreen, op_id: OpId, moving: bool) {
     assert!(
         op.revealed() && op.shown.count.is_none() && &*op.live.meta.get() == "Preparing items…"
     );
-    let want_place = if moving {
-        Placement::Dialog
-    } else {
-        Placement::Dock
-    };
-    assert!(op.spec.placement == want_place && dialog_open(host.app()) == moving);
+    assert!(op.spec.placement == Placement::Dock && !dialog_open(host.app()));
+    assert_eq!(
+        op.spec.cancel_label,
+        if moving {
+            "Cancel moving"
+        } else {
+            "Cancel copying"
+        }
+    );
 }
 
 #[test]
@@ -135,7 +138,7 @@ fn slow_preparing_ui_delay_dedup_cancel_complete_conflict_error_and_tabs() {
 }
 
 fn run_preparing(mut host: Offscreen) {
-    // 1. Copy (dock X cancel + retry) & move (dialog Escape cancel): 350ms reveal, dedup, completion.
+    // 1. Copy and move: delayed reveal, deduplication, dock cancellation and retry.
     for moving in [false, true] {
         let mut disk = SlowDisk::new(false);
         disk.paste(&mut host, moving);
@@ -156,16 +159,13 @@ fn run_preparing(mut host: Offscreen) {
         host.step_virtual(0.0);
         assert_eq!(host.app().transfer.preparing.len(), 1);
 
+        click_key(&mut host, &format!("dock-card-{op_id}-cancel"));
+        assert!(cancel.is_cancelled() && host.app().transfer.preparing.is_empty());
         if moving {
-            send_key(&mut host, KeyEvent::from(Key::Escape));
-            host.step_virtual(0.0);
-            assert!(cancel.is_cancelled() && !dialog_open(host.app()));
             disk.release();
             disk.wait_answered(&mut host);
             assert!(disk.untouched());
         } else {
-            click_key(&mut host, &format!("dock-card-{op_id}-cancel"));
-            assert!(cancel.is_cancelled() && host.app().transfer.preparing.is_empty());
             disk.paste(&mut host, false);
             assert!(host.run_until(PATIENCE, |_| disk.transferred(false)));
             disk.release();
@@ -327,6 +327,70 @@ fn run_drop_cancels() {
 }
 
 #[test]
+fn copies_overlap_and_moves_queue_cancellable_transfers() {
+    hosted(
+        MODULE,
+        "copies_overlap_and_moves_queue_cancellable_transfers",
+        |mut host| {
+            let held = Rc::new(HeldOperations::default());
+            host.app().browser().set_operation_provider(held.clone());
+            let root = tempfile::tempdir().unwrap();
+            let dest = root.path().join("dest");
+            std::fs::create_dir(&dest).unwrap();
+            let submit = |host: &mut Offscreen, name: &str, moving| {
+                let src = root.path().join(name);
+                std::fs::write(&src, name).unwrap();
+                let dst = Location::local(&dest);
+                host.runtime().update(move |app, _| {
+                    begin_transfer(app, dst, vec![Location::local(src)], moving)
+                });
+            };
+            submit(&mut host, "first", false);
+            assert!(host.run_until(PATIENCE, |h| h.app().browser().has_background_operations()));
+            let first = last_op(&host);
+            submit(&mut host, "second", false);
+            assert!(host.run_until(PATIENCE, |h| last_op(h) != first
+                && h.app().browser().is_background_operation(last_op(h))));
+            let second = last_op(&host);
+            assert!(host.app().browser().is_background_operation(first));
+            let finish = |request_id| {
+                held.emit(
+                    request_id,
+                    OperationEvent::Pasted {
+                        request_id,
+                        locations: Vec::new(),
+                    },
+                );
+            };
+            finish(first);
+            finish(second);
+            submit(&mut host, "move", true);
+            assert!(host.run_until(PATIENCE, |h| h.app().browser().has_foreground_operation()));
+            let moving = last_op(&host);
+            host.step_virtual(0.0);
+            host.step_virtual(0.4);
+            assert!(!dialog_open(host.app()));
+            submit(&mut host, "cancel", true);
+            submit(&mut host, "later", false);
+            let cancel = host.app().transfer.preparing[0].op_id;
+            host.step_virtual(0.0);
+            host.step_virtual(0.4);
+            assert_revealed(&host, cancel, true);
+            click_key(&mut host, &format!("dock-card-{cancel}-cancel"));
+            assert!(!held.cancelled(moving) && last_op(&host) == moving);
+            std::fs::write(dest.join("later"), "created during move").unwrap();
+            finish(moving);
+            assert!(host.run_until(PATIENCE, |h| conflict_dialog::is_open(h.app())));
+            assert_eq!(
+                conflict_dialog::shown_name_of_open(host.app()),
+                Some("later")
+            );
+            assert_eq!(last_op(&host), moving);
+        },
+    );
+}
+
+#[test]
 fn late_preparing_copy_does_not_cancel_running_move() {
     hosted(
         MODULE,
@@ -367,18 +431,13 @@ fn run_late_preparing_move_guard(mut host: Offscreen) {
     host.step_virtual(0.0);
     assert!(host.app().browser().is_current_operation(mv_req));
 
-    // 3. Copy finishes preparing: it must refuse cleanly instead of cancelling the running move.
+    // 3. A late probe waits without blocking input or replacing the move.
     disk.release();
-    // The held move's progress animates once revealed, so `turn` never goes idle until it ends.
-    assert!(host.run_until(PATIENCE, |h| {
-        error_dialog::shown_details(h.app()).is_some_and(|d| d.2 == "Another operation is active")
-            && dock_op(h, prep_op).is_none()
-            && h.app().transfer.preparing.is_empty()
-    }));
-    host.step_virtual(0.0);
+    assert!(host.run_until(PATIENCE, |h| !h.app().progress_dock.waiting.is_empty()));
+    host.step_virtual(0.4);
+    assert_revealed(&host, prep_op, false);
+    assert!(error_dialog::shown_details(host.app()).is_none());
     assert!(!held.cancelled(mv_req) && host.app().browser().is_current_operation(mv_req));
-    send_key(&mut host, KeyEvent::from(Key::Escape));
-    assert!(host.run_until(PATIENCE, |h| error_dialog::shown_details(h.app()).is_none()));
     held.emit(
         mv_req,
         OperationEvent::Pasted {
@@ -386,7 +445,18 @@ fn run_late_preparing_move_guard(mut host: Offscreen) {
             locations: Vec::new(),
         },
     );
-    assert!(host.run_until(PATIENCE, |h| !h.app().browser().has_foreground_operation()));
+    assert!(host.run_until(PATIENCE, |h| h.app().browser().has_background_operations()));
+    let copy = last_op(&host);
+    assert_ne!(copy, mv_req);
+    assert!(host.app().transfer.preparing.is_empty());
+    held.emit(
+        copy,
+        OperationEvent::Pasted {
+            request_id: copy,
+            locations: Vec::new(),
+        },
+    );
+    assert!(host.run_until(PATIENCE, |h| !h.app().browser().has_background_operations()));
 
     // 4. Pre-docking a backgroundable copy that finishes before TransferStarted drains leaves no stuck dialog.
     let tab = shell::tabs::shown_tab(host.app());

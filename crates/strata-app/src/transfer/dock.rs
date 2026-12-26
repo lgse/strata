@@ -551,13 +551,22 @@ impl PreparingRow {
     }
 }
 
-pub(super) fn start_preparing(ops: &mut Ops, tab: TabKey, moving: bool, row: PreparingRow) -> OpId {
-    let op_id = ops.allocate_id();
-    let placement = if moving {
-        Placement::Dialog
-    } else {
-        Placement::Dock
+pub(super) enum PreparingKind {
+    Transfer { moving: bool },
+    Replay,
+}
+
+pub(super) fn start_preparing(
+    ops: &mut Ops,
+    tab: TabKey,
+    kind: PreparingKind,
+    row: PreparingRow,
+) -> OpId {
+    let (moving, placement) = match kind {
+        PreparingKind::Transfer { moving } => (moving, Placement::Dock),
+        PreparingKind::Replay => (true, Placement::Dialog),
     };
+    let op_id = ops.allocate_id();
     let spec = transfer_op_spec(TransferSpec {
         moving,
         info: row.info,
@@ -567,7 +576,7 @@ pub(super) fn start_preparing(ops: &mut Ops, tab: TabKey, moving: bool, row: Pre
         reveal_after: REVEAL_DELAY,
     });
     ops.preparing_owners.insert(op_id, tab);
-    if moving {
+    if placement == Placement::Dialog {
         ops.preparing_dialogs.push(op_id);
     }
     let mut tx = Tx::default();
@@ -612,7 +621,7 @@ pub(super) fn on_transfer_started(app: &mut App, tab: TabKey, start: StartedTran
             .is_some_and(|op| op.revealed())
     });
     let op_id = handoff.unwrap_or_else(|| app.progress_dock.ops.allocate_id());
-    let placement = if docked.is_some() {
+    let placement = if docked.is_some() || start.moving {
         Placement::Dock
     } else {
         Placement::Dialog
