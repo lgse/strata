@@ -687,6 +687,7 @@
   "Path copied": "パスをコピーしました",
   "Per item": "項目ごと",
   "Percent of the default corner radius, 0–200. 0 squares every corner.": "既定の角の半径に対する割合（0〜200）。0 にするとすべての角が直角になります。",
+  "Match the theme's window corners again": "テーマのウィンドウの角に再び合わせる",
   "Permanent deletion": "完全に削除",
   "Permanently delete": "完全に削除",
   "Permission denied": "アクセスが拒否されました",

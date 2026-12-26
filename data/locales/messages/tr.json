@@ -1258,5 +1258,7 @@
   "Connect Anyway": "Yine de bağlan",
   "The server’s certificate couldn’t be verified. Ask the server administrator for a valid certificate before trying again.": "Sunucunun sertifikası doğrulanamadı. Yeniden denemeden önce sunucu yöneticisinden geçerli bir sertifika isteyin.",
   "The server requires a client certificate, which Strata can’t provide.": "Sunucu, Strata'nın sağlayamadığı bir istemci sertifikası gerektiriyor.",
-  "A secure connection couldn’t be established. Check that the server supports FTPS or HTTPS for WebDAV.": "Güvenli bir bağlantı kurulamadı. Sunucunun FTPS'yi veya WebDAV için HTTPS'yi desteklediğini denetleyin."
+  "A secure connection couldn’t be established. Check that the server supports FTPS or HTTPS for WebDAV.": "Güvenli bir bağlantı kurulamadı. Sunucunun FTPS'yi veya WebDAV için HTTPS'yi desteklediğini denetleyin.",
+  "Matches Omarchy's window corners. A change here applies only to %{theme}.": "Omarchy pencere köşeleriyle eşleşir. Buradaki değişiklik yalnızca %{theme} için geçerlidir.",
+  "Overridden for %{theme}. Reset to match the theme.": "%{theme} için geçersiz kılındı. Temayla eşleşmesi için sıfırlayın."
 }

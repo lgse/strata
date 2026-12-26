@@ -66,6 +66,12 @@ fn params_replace_cleanly_clamp_roundness_and_scale_controls() {
         (ROUNDNESS.max, ROUNDNESS.min, 40)
     );
 
+    for (px, percent, menu) in [(0, 0, 0.0), (6, 67, 6.0), (9, 100, 9.0), (40, 200, 18.0)] {
+        assert_eq!(percent_for_menu_radius(px), percent);
+        let radius = scale_radius(BASE_RADIUS.lg, factor(percent));
+        assert!((radius - menu).abs() < 0.05, "{px} gives menus {radius}");
+    }
+
     let (mut pb, mut pib, mut ppop) = (24.0, 24.0, 28.0);
     for text_size in [14u16, 24, 48] {
         let mut look = Look::fallback(false).with_params(&LookParams {

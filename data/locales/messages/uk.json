@@ -1258,5 +1258,7 @@
   "Connect Anyway": "Усе одно під'єднатися",
   "The server’s certificate couldn’t be verified. Ask the server administrator for a valid certificate before trying again.": "Не вдалося перевірити сертифікат сервера. Перш ніж спробувати знову, попросіть в адміністратора сервера дійсний сертифікат.",
   "The server requires a client certificate, which Strata can’t provide.": "Сервер вимагає сертифікат клієнта, який Strata не може надати.",
-  "A secure connection couldn’t be established. Check that the server supports FTPS or HTTPS for WebDAV.": "Не вдалося встановити захищене з'єднання. Перевірте, чи підтримує сервер FTPS або HTTPS для WebDAV."
+  "A secure connection couldn’t be established. Check that the server supports FTPS or HTTPS for WebDAV.": "Не вдалося встановити захищене з'єднання. Перевірте, чи підтримує сервер FTPS або HTTPS для WebDAV.",
+  "Matches Omarchy's window corners. A change here applies only to %{theme}.": "Відповідає кутам вікон Omarchy. Зміна тут застосовується лише до теми %{theme}.",
+  "Overridden for %{theme}. Reset to match the theme.": "Перевизначено для теми %{theme}. Скиньте, щоб значення відповідало темі."
 }
