@@ -222,6 +222,36 @@ impl CodeState {
         self.open_doc();
     }
 
+    /// Adds `appended` to the end, keeping the scroll position, selection and find. When
+    /// the text would pass `limit` bytes, whole lines leave the front and the view starts
+    /// over as [`set_text`](Self::set_text) does; returns whether that happened.
+    pub fn append_text(&mut self, appended: &str, limit: usize) -> bool {
+        if appended.is_empty() {
+            return false;
+        }
+        let mut joined = String::with_capacity(self.content.rows.text.len() + appended.len());
+        joined.push_str(&self.content.rows.text);
+        joined.push_str(appended);
+        let cut = front_cut(&joined, limit);
+        if cut > 0 {
+            self.set_text(&joined[cut..]);
+            return true;
+        }
+        self.content = Rc::new(Content::new(self.content.key.clone(), joined.into()));
+        self.revision = serial();
+        self.folded = OnceCell::new();
+        self.found = self.run_find();
+        self.current = self.current.filter(|&c| c < self.found.ranges.len());
+        self.open_doc();
+        false
+    }
+
+    /// The view shows the last line: nothing to scroll, or scrolled to the bottom.
+    pub fn at_end(&self) -> bool {
+        let pos = self.position.scroll_pos();
+        pos.offset[1] >= pos.max[1] - 1.0
+    }
+
     /// New for every state and every [`set_text`](Self::set_text).
     pub fn revision(&self) -> u64 {
         self.revision
@@ -694,6 +724,17 @@ impl CodeState {
     pub(crate) fn pending(&self) -> &[Request] {
         &self.pending
     }
+}
+
+/// Where `text` has to start to fit `limit` bytes, or 0 when it fits. A cut keeps three
+/// quarters of `limit`, so the appends after it do not start the view over each time, and
+/// lands just after a line break where one follows.
+fn front_cut(text: &str, limit: usize) -> usize {
+    if text.len() <= limit {
+        return 0;
+    }
+    let start = text.ceil_char_boundary(text.len() - limit / 4 * 3);
+    text[start..].find('\n').map_or(start, |i| start + i + 1)
 }
 
 impl HostedPreview for CodeState {

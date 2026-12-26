@@ -709,6 +709,7 @@
   "Preview input is not a regular file": "Vstup náhledu není běžný soubor",
   "Preview limited to 16 images, diagrams, and equations": "Náhled je omezen na 16 obrázků, diagramů a rovnic",
   "Preview limited to the first 1 MB": "Náhled je omezen na první 1 MB",
+  "Preview limited to the last 1 MB": "Náhled je omezen na poslední 1 MB",
   "Preview media": "Média v náhledu",
   "Preview panel": "Panel náhledu",
   "Preview panel minimum width": "Minimální šířka panelu náhledu",

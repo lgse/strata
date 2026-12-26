@@ -709,6 +709,7 @@
   "Preview input is not a regular file": "Plik wejściowy podglądu nie jest zwykłym plikiem",
   "Preview limited to 16 images, diagrams, and equations": "Podgląd ograniczony do łącznie 16 obrazów, diagramów i równań",
   "Preview limited to the first 1 MB": "Podgląd ograniczony do pierwszego 1 MB",
+  "Preview limited to the last 1 MB": "Podgląd ograniczony do ostatniego 1 MB",
   "Preview media": "Podgląd multimediów",
   "Preview panel": "Panel podglądu",
   "Preview panel minimum width": "Minimalna szerokość panelu podglądu",

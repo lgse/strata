@@ -709,6 +709,7 @@
   "Preview input is not a regular file": "Dữ liệu đầu vào xem trước không phải là tệp thông thường",
   "Preview limited to 16 images, diagrams, and equations": "Bản xem trước giới hạn ở 16 hình ảnh, sơ đồ và phương trình",
   "Preview limited to the first 1 MB": "Bản xem trước giới hạn ở 1 MB đầu tiên",
+  "Preview limited to the last 1 MB": "Bản xem trước giới hạn ở 1 MB cuối cùng",
   "Preview media": "Xem trước đa phương tiện",
   "Preview panel": "Bảng xem trước",
   "Preview panel minimum width": "Chiều rộng tối thiểu của bảng xem trước",
