@@ -16,7 +16,10 @@ const MARGIN: f32 = 8.0;
 /// Seconds for the drift to settle to its full depth.
 const SETTLE_SECS: f32 = 180.0;
 /// The drift's average depth once settled, in points; its mounds rise and dip around it.
-const DRIFT_DEPTH: f32 = 10.0;
+/// With [`BACK_DRIFT_RISE`], the highest mound stays just below the footer's text.
+const DRIFT_DEPTH: f32 = 4.0;
+/// How much deeper the paler bank behind is than the one in front.
+const BACK_DRIFT_RISE: f32 = 1.2;
 /// Spacing of the points along the drift's surface.
 const DRIFT_STEP: f32 = 6.0;
 
@@ -68,7 +71,7 @@ pub(super) fn paint(mut shape: Shape, size: [f32; 2], moment: Moment, colors: Co
         shape = drift(
             shape,
             size,
-            moment.settled * 1.3,
+            moment.settled * BACK_DRIFT_RISE,
             0,
             colors.snow.alpha(0.45),
         );

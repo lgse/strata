@@ -76,7 +76,7 @@ Theme files may be symlinks into a dotfiles repository. The configurator never r
 
 ### Snow
 
-A theme file can add `snow = true` to let snow fall over the window. Flakes in the theme's text colour drift down and gather into a drift along the bottom edge, which reaches its full depth over about three minutes. The snow never takes clicks, hover, drops or focus, and screen readers skip it. With **Reduce motion** on, animations turned off, or the desktop asking for reduced motion, the flakes stand still over a drift that has already settled. The bundled **Christmas** theme turns snow on.
+A theme file can add `snow = true` to let snow fall over the window. Flakes in the theme's text colour drift down and gather into a shallow drift along the bottom edge, below the footer's text, reaching its full depth over about three minutes. The snow never takes clicks, hover, drops or focus, and screen readers skip it. With **Reduce motion** on, animations turned off, or the desktop asking for reduced motion, the flakes stand still over a drift that has already settled. The bundled **Christmas** theme turns snow on.
 
 `snow` takes `true` or `false` and defaults to `false`; any other value stops the file from loading. Editing it updates open windows live, like any other key, so removing the line or setting it to `false` clears the snow. Themes made in the configurator never set it.
 

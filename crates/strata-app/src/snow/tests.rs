@@ -45,8 +45,10 @@ fn reload_themes(h: &mut Offscreen) {
 }
 
 fn change(h: &mut Offscreen, f: impl FnOnce(&mut strata_desktop::settings::Preferences) + 'static) {
-    h.runtime()
-        .update(move |a: &mut App, _: &mut Tx| shell::saved(a).change(f));
+    h.runtime().update(move |a: &mut App, tx: &mut Tx| {
+        shell::saved(a).change(f);
+        shell::follow_look_tx(a, tx);
+    });
     idle(h);
 }
 
