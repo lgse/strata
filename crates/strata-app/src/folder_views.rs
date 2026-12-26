@@ -3,7 +3,7 @@
 use std::{
     cell::{Cell, Ref, RefCell},
     collections::HashSet,
-    path::PathBuf,
+    path::{Path, PathBuf},
     rc::Rc,
     time::Duration,
 };
@@ -114,6 +114,28 @@ impl Shared {
         SHARED.with(|shared| shared.borrow().upgrade())
     }
 
+    /// A folder opened before its volume's file was read, as at launch, is in the default view.
+    fn show_saved_views_on(&self, root: &Path) {
+        for window in self.windows.borrow().iter() {
+            let Some(later) = window.upgrade() else {
+                continue;
+            };
+            let root = root.to_path_buf();
+            later.then(move |app: &mut App, _: &mut Tx| {
+                let shown = app.browser.active_location();
+                let on_volume = shown
+                    .as_ref()
+                    .and_then(Location::native_path)
+                    .and_then(private_volumes::root_for)
+                    == Some(root);
+                if on_volume {
+                    crate::shell::view_modes::follow_again(app);
+                }
+                on_volume
+            });
+        }
+    }
+
     fn sync_volumes(&self) {
         let roots = private_volumes::roots();
         let (forgot, learned) = {
@@ -168,10 +190,14 @@ async fn read_volume(root: PathBuf) {
             .find(|removable| removable.path == root)
             .map(|removable| removable.uuid.clone())
     });
-    let volume = VolumeRoot { path: root, uuid };
+    let volume = VolumeRoot {
+        path: root.clone(),
+        uuid,
+    };
     let changed = shared.store.borrow_mut().attach_volume(volume, saved);
     let owed = shared.store.borrow().views().has_unsaved();
     if changed || owed {
+        shared.show_saved_views_on(&root);
         tell_windows(owed);
     }
 }
