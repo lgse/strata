@@ -34,7 +34,6 @@ const SIGNATURE: &str = "strata_corners_test";
 const FIELD: &str = "settings-corner-roundness-input";
 const RESET: &str = "settings-corner-roundness-reset";
 
-/// Answers rounding requests and announces reloads as Hyprland does.
 struct FakeHyprland {
     radius: Arc<AtomicU32>,
     listeners: Arc<Mutex<Vec<UnixStream>>>,
@@ -240,6 +239,23 @@ fn an_omarchy_theme_that_appears_while_running_brings_its_corners() {
             assert!(host.run_until(PATIENCE, |h| shell::themes(h.app()).omarchy_available()));
             change(&mut host, |s| s.mode = "omarchy".to_owned());
             wait_corners(&mut host, (100, RoundnessSource::Omarchy));
+        },
+    );
+}
+
+#[test]
+fn a_radius_read_by_a_later_window_reaches_one_that_opened_without_it() {
+    with_hyprland(
+        "a_radius_read_by_a_later_window_reaches_one_that_opened_without_it",
+        || {
+            set_omarchy_theme("theme-a");
+            let ui = UiThread::claim().unwrap();
+            let mut first = Offscreen::new(ui, startup::load_settings());
+            assert_eq!(corners(&first), (30, RoundnessSource::Saved));
+            let _hyprland = FakeHyprland::start(9);
+            let second = Offscreen::new(ui, shell::share_settings(first.app()));
+            assert_eq!(corners(&second), (100, RoundnessSource::Omarchy));
+            wait_corners(&mut first, (100, RoundnessSource::Omarchy));
         },
     );
 }

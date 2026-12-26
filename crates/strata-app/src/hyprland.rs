@@ -21,7 +21,6 @@ pub(crate) fn request_socket() -> Option<PathBuf> {
     instance_socket(REQUEST_SOCKET)
 }
 
-/// The running instance's event socket, or `None` outside Hyprland.
 pub(crate) fn event_socket() -> Option<PathBuf> {
     instance_socket(EVENT_SOCKET)
 }
@@ -69,8 +68,6 @@ pub(crate) fn request(
     (reply.len() as u64 <= max_reply_bytes).then_some(reply)
 }
 
-/// The window corner radius in effect, whichever of the theme, the user's config, or a toggle
-/// set it.
 pub(crate) fn window_rounding(socket: &Path, timeout: Duration) -> Option<u32> {
     let reply = request(
         socket,

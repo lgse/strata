@@ -24,7 +24,6 @@ const FIRST_RETRY: Duration = Duration::from_secs(1);
 const LAST_RETRY: Duration = Duration::from_secs(60);
 
 thread_local! {
-    /// The process's one follower, shared by every window and chooser.
     static SHARED: RefCell<Shared> = const {
         RefCell::new(Shared {
             started: false,
@@ -40,7 +39,6 @@ struct Shared {
     windows: Vec<WeakLater<App>>,
 }
 
-/// One window's view of Hyprland's corner radius.
 pub(super) struct WindowCorners {
     later: WeakLater<App>,
     following: bool,
@@ -60,9 +58,10 @@ impl WindowCorners {
     pub(super) fn follow_at_startup(&mut self) {
         if SHARED.with_borrow(|shared| shared.radius.is_none())
             && let Some(socket) = hyprland::request_socket()
+            && let Some(radius) = hyprland::window_rounding(&socket, STARTUP_TIMEOUT)
         {
-            let radius = hyprland::window_rounding(&socket, STARTUP_TIMEOUT);
-            SHARED.with_borrow_mut(|shared| shared.radius = radius);
+            // Another window may have opened without it.
+            publish(radius);
         }
         self.follow();
     }
@@ -83,7 +82,6 @@ impl WindowCorners {
         });
     }
 
-    /// The roundness that gives menus the radius of the windows around them.
     pub(super) fn roundness(&self) -> Option<CornerRoundness> {
         self.radius
             .map(|radius| CornerRoundness::new(u32::from(shape::percent_for_menu_radius(radius))))

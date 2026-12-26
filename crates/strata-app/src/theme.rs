@@ -98,14 +98,11 @@ pub(crate) enum OmarchyAdoption {
     RemovedWhileFollowing,
 }
 
-/// Where the window's corner roundness comes from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum RoundnessSource {
-    /// The user's own `corner_roundness`.
     Saved,
-    /// The corner radius Hyprland gives windows, while following Omarchy.
+    /// Matches the corner radius Hyprland gives windows.
     Omarchy,
-    /// The user's choice for the current Omarchy theme only.
     ThemeOverride,
 }
 
@@ -406,13 +403,11 @@ impl ThemeEngine {
         self.omarchy.as_ref()
     }
 
-    /// The Omarchy theme whose corners the roundness setting edits, while following Omarchy.
     pub(crate) fn followed_omarchy_slug(&self, saved: &Preferences) -> Option<&str> {
         self.followed_omarchy(saved)
             .map(|state| state.slug.as_str())
     }
 
-    /// The corner roundness in effect, and where it comes from.
     pub(crate) fn corner_roundness(
         &self,
         saved: &Preferences,
@@ -428,7 +423,6 @@ impl ThemeEngine {
         (saved.corner_roundness, RoundnessSource::Saved)
     }
 
-    /// Takes Hyprland's new corner radius, and tells whether it differs from the last one.
     pub(crate) fn adopt_window_radius(&mut self, radius: u32) -> bool {
         self.corners.adopt(radius)
     }
