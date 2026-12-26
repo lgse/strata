@@ -688,6 +688,7 @@
   "Path copied": "已复制路径",
   "Per item": "逐项",
   "Percent of the default corner radius, 0–200. 0 squares every corner.": "默认圆角半径的百分比（0–200）。0 表示所有角都为直角。",
+  "Match the theme's window corners again": "重新匹配主题的窗口圆角",
   "Permanent deletion": "永久删除",
   "Permanently delete": "永久删除",
   "Permission denied": "权限不足",

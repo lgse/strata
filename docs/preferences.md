@@ -86,7 +86,7 @@ not from another control that might be midway through synchronization.
 | File icon colors | Brand colors by default: Catppuccin file-type icons keep their own palette, Mocha on dark themes and Latte on light ones. Theme colors draws every one of their strokes in the theme accent instead. Applied through `strata-kit::icons` before Settings opens and live across windows and rebuilt views; Lucide interface icons and folders are unaffected. Set under **Settings → Appearance → File icons**. |
 | Element glow | Shared semantic glow token is updated in `strata-kit::Look` when appearance preferences change, before Settings opens and live across windows, dialogs, menus, and rebuilt views. Focus outlines and ordinary depth shadows are preserved. The video preview's ambient light, and the band it needs around the frame, follow the same switch live. |
 | Reduced motion | Read before any window is constructed and live across windows; animations, transitions, and effects read the current reduced-motion state and disable nonessential motion immediately when enabled. |
-| Corner roundness | `corner_roundness` stores a percent of `strata-kit`'s corner radii (0–200). When omitted from `settings.toml`, it defaults to `0` (square corners) on Omarchy and `60` elsewhere; any explicitly saved value is preserved. Applied to `strata-kit::Look` before Settings opens and live across windows, dialogs, menus, and rebuilt views. Set under **Settings → Appearance → Shape**. |
+| Corner roundness | `corner_roundness` stores a percent of `strata-kit`'s corner radii (0–200). When omitted from `settings.toml`, it defaults to `0` (square corners) on Omarchy and `60` elsewhere; any explicitly saved value is preserved. While following Omarchy, it applies only when Hyprland's corner radius can't be read and the theme has no entry in `[omarchy_corner_roundness]`; see [Omarchy corners](#omarchy-corners). Applied to `strata-kit::Look` before Settings opens and live across windows, dialogs, menus, and rebuilt views. Set under **Settings → Appearance → Shape**. |
 | Scrollbars (expand on hover, expanded width) | `scrollbar_expand_on_hover` (default `true`) and `scrollbar_hover_width` (6–24 px, default 8) widen hovered or dragged scrollbars inward from the viewport edge (using the expanded width as the hover target) without shrinking bars that are already wider. Applied to `strata-kit::Look` via `scroll.bar.hover_width` before Settings opens and live across windows, dialogs, menus, and rebuilt views. Set under **Settings → Appearance → Scrollbars**. |
 | Transparency effects | `TransparencyPreferences` under **Settings → Appearance → Transparency** controls surface transparency (`enabled`, background transparency, raised surface transparency, frosted glass backdrop blur, and unfocused window multiplier) live without restarting the window, while keeping foreground text, icons, thumbnails, selection fills, and media at full opacity. |
 | Interface font | `interface_font` stores a font family name; absent means the bundled JetBrains Mono. Applied to Rune's text system before Settings opens and live across windows, dialogs, menus, and rebuilt views while keeping explicit monospace for text, source, and command previews. Independent of text size. Choose it, or Default to restore the bundled font, under **Settings → Appearance → Text**; the picker lists installed families and filters them as you type. A family that has glyphs for only some ASCII letters, such as a logo font, would drop letters out of every word: the picker leaves it out, and a saved one is ignored in favor of the bundled font. |
@@ -460,6 +460,21 @@ choice. It is remembered but inactive when following is off. A legacy global
 active when Strata next starts; other legacy values are dropped, since earlier
 versions always saved one. Missing or invalid saved values fall back to Darker
 without resetting other preferences.
+
+## Omarchy corners
+
+While **Follow Omarchy** is on, **Corner roundness** matches the corner radius
+Hyprland gives windows, so menus have the corners of the windows around them. The
+radius is Hyprland's own `decoration:rounding`, whichever of the theme, the user's
+Hyprland config, or `omarchy hyprland corners` set it, and Strata reads it again each
+time Hyprland reloads its config. Roundness stops at 200%, a menu radius of 18 px.
+
+Changing **Corner roundness** while following keeps the value for the current theme
+only, under `[omarchy_corner_roundness]` keyed by the theme name, for example
+`tokyo-night = 40`. Settings then says that the theme is overridden, and **Reset**
+removes the entry so the theme matches Hyprland again. Other themes keep matching it,
+and `corner_roundness` is neither used nor changed. Entries are remembered but inactive
+when following is off.
 
 ## Language
 

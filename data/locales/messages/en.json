@@ -1258,5 +1258,7 @@
   "Connect Anyway": "Connect Anyway",
   "The server’s certificate couldn’t be verified. Ask the server administrator for a valid certificate before trying again.": "The server’s certificate couldn’t be verified. Ask the server administrator for a valid certificate before trying again.",
   "The server requires a client certificate, which Strata can’t provide.": "The server requires a client certificate, which Strata can’t provide.",
-  "A secure connection couldn’t be established. Check that the server supports FTPS or HTTPS for WebDAV.": "A secure connection couldn’t be established. Check that the server supports FTPS or HTTPS for WebDAV."
+  "A secure connection couldn’t be established. Check that the server supports FTPS or HTTPS for WebDAV.": "A secure connection couldn’t be established. Check that the server supports FTPS or HTTPS for WebDAV.",
+  "Matches Omarchy's window corners. A change here applies only to %{theme}.": "Matches Omarchy's window corners. A change here applies only to %{theme}.",
+  "Overridden for %{theme}. Reset to match the theme.": "Overridden for %{theme}. Reset to match the theme."
 }

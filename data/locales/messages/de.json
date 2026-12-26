@@ -1258,5 +1258,7 @@
   "Connect Anyway": "Trotzdem verbinden",
   "The server’s certificate couldn’t be verified. Ask the server administrator for a valid certificate before trying again.": "Das Zertifikat des Servers konnte nicht überprüft werden. Bitten Sie den Serveradministrator um ein gültiges Zertifikat, bevor Sie es erneut versuchen.",
   "The server requires a client certificate, which Strata can’t provide.": "Der Server verlangt ein Client-Zertifikat, das Strata nicht bereitstellen kann.",
-  "A secure connection couldn’t be established. Check that the server supports FTPS or HTTPS for WebDAV.": "Es konnte keine sichere Verbindung hergestellt werden. Prüfen Sie, ob der Server FTPS bzw. HTTPS für WebDAV unterstützt."
+  "A secure connection couldn’t be established. Check that the server supports FTPS or HTTPS for WebDAV.": "Es konnte keine sichere Verbindung hergestellt werden. Prüfen Sie, ob der Server FTPS bzw. HTTPS für WebDAV unterstützt.",
+  "Matches Omarchy's window corners. A change here applies only to %{theme}.": "Entspricht den Fensterecken von Omarchy. Eine Änderung hier gilt nur für %{theme}.",
+  "Overridden for %{theme}. Reset to match the theme.": "Für %{theme} überschrieben. Zurücksetzen, um dem Theme zu folgen."
 }

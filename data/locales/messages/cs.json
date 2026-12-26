@@ -1258,5 +1258,7 @@
   "Connect Anyway": "Přesto připojit",
   "The server’s certificate couldn’t be verified. Ask the server administrator for a valid certificate before trying again.": "Certifikát serveru se nepodařilo ověřit. Než to zkusíte znovu, požádejte správce serveru o platný certifikát.",
   "The server requires a client certificate, which Strata can’t provide.": "Server vyžaduje klientský certifikát, který Strata nemůže poskytnout.",
-  "A secure connection couldn’t be established. Check that the server supports FTPS or HTTPS for WebDAV.": "Zabezpečené připojení se nepodařilo navázat. Zkontrolujte, zda server podporuje FTPS, nebo u WebDAV protokol HTTPS."
+  "A secure connection couldn’t be established. Check that the server supports FTPS or HTTPS for WebDAV.": "Zabezpečené připojení se nepodařilo navázat. Zkontrolujte, zda server podporuje FTPS, nebo u WebDAV protokol HTTPS.",
+  "Matches Omarchy's window corners. A change here applies only to %{theme}.": "Odpovídá rohům oken v Omarchy. Změna se zde použije jen pro motiv %{theme}.",
+  "Overridden for %{theme}. Reset to match the theme.": "Pro motiv %{theme} je nastavena vlastní hodnota. Obnovením se znovu převezme z motivu."
 }

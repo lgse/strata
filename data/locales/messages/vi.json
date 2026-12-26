@@ -1258,5 +1258,7 @@
   "Connect Anyway": "Vẫn kết nối",
   "The server’s certificate couldn’t be verified. Ask the server administrator for a valid certificate before trying again.": "Không thể xác minh chứng chỉ của máy chủ. Hãy yêu cầu quản trị viên máy chủ cung cấp chứng chỉ hợp lệ trước khi thử lại.",
   "The server requires a client certificate, which Strata can’t provide.": "Máy chủ yêu cầu chứng chỉ máy khách mà Strata không thể cung cấp.",
-  "A secure connection couldn’t be established. Check that the server supports FTPS or HTTPS for WebDAV.": "Không thể thiết lập kết nối an toàn. Hãy kiểm tra máy chủ có hỗ trợ FTPS, hoặc HTTPS cho WebDAV."
+  "A secure connection couldn’t be established. Check that the server supports FTPS or HTTPS for WebDAV.": "Không thể thiết lập kết nối an toàn. Hãy kiểm tra máy chủ có hỗ trợ FTPS, hoặc HTTPS cho WebDAV.",
+  "Matches Omarchy's window corners. A change here applies only to %{theme}.": "Khớp với góc cửa sổ của Omarchy. Thay đổi tại đây chỉ áp dụng cho %{theme}.",
+  "Overridden for %{theme}. Reset to match the theme.": "Đã ghi đè cho %{theme}. Đặt lại để khớp với chủ đề."
 }
