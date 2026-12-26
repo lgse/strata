@@ -8,10 +8,12 @@
 //! [#532](https://github.com/anomalyco/rune/issues/532)). It still lacks reading any other offered
 //! MIME type on drop, with bounded reads, and URIs that are not `file://`
 //! ([#10645](https://github.com/anomalyco/rune/issues/10645)), and telling a confirmed move from
-//! an inferred one ([#10644](https://github.com/anomalyco/rune/issues/10644)). Not yet tracked
-//! upstream: action negotiation as an X11 drop target, and starting or cancelling a drag from a
-//! press the app already owns. Source and target stay here together, because the target
-//! recognizes the shim's own source and two data devices on one window can refuse a drag.
+//! an inferred one ([#10644](https://github.com/anomalyco/rune/issues/10644)), action negotiation
+//! as an X11 drop target ([#12139](https://github.com/anomalyco/rune/issues/12139)), and starting or
+//! cancelling a drag from a press the app already owns
+//! ([#12138](https://github.com/anomalyco/rune/issues/12138)). Source and target stay here together,
+//! because the target recognizes the shim's own source and two data devices on one window can
+//! refuse a drag.
 //!
 //! Call [`Dnd::detach`] from each window's `on_close`, and [`shutdown`] on the UI thread before
 //! the event loop tears down the display (from `App::on_display_close`, `App::on_quit`, or the

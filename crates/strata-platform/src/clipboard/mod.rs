@@ -6,11 +6,13 @@
 //! clipboard-manager hand-off ([anomalyco/rune#523](https://github.com/anomalyco/rune/issues/523)).
 //! It still lacks read limits the caller sets, with typed errors
 //! ([anomalyco/rune#10646](https://github.com/anomalyco/rune/issues/10646)): a read is capped at a
-//! fixed 32 MiB and every failure reads as no data. Not yet tracked upstream: taking back an
-//! offer, a change notice that says which selection changed, what it offers and whether the app
-//! owns it, a hand-off wait the caller sets, `PRIMARY` writes other than text, and file-manager
-//! `Files` helpers. Copies stay in the shim with reads: an offer made through Rune would reach the
-//! shim as another app's, and a cut would lose its marks.
+//! fixed 32 MiB and every failure reads as no data. It also lacks taking back an offer
+//! ([#12136](https://github.com/anomalyco/rune/issues/12136)) and a change notice that says which
+//! selection changed, what it offers and whether the app owns it
+//! ([#12137](https://github.com/anomalyco/rune/issues/12137)). Not yet tracked upstream: a hand-off
+//! wait the caller sets, `PRIMARY` writes other than text, and file-manager `Files` helpers.
+//! Copies stay in the shim with reads: an offer made through Rune would reach the shim as another
+//! app's, and a cut would lose its marks.
 //!
 //! Call [`Clipboard::detach`] from each window's `on_close`, and [`shutdown`] on the UI thread
 //! before the event loop ends (from `App::on_display_close`, `App::on_quit`, or the last window's
