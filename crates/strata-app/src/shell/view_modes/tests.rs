@@ -5,6 +5,7 @@ use std::path::Path;
 use rune::{Key, Mods};
 use strata_core::model::Location;
 use strata_desktop::settings::folder_views::key_for_location;
+use strata_fs::adapters::private_volumes;
 
 use crate::{
     folder_views,
@@ -110,6 +111,33 @@ fn a_folder_reopens_in_its_view_and_leaves_the_default_and_other_windows_alone()
         host.runtime().update(folder_views::forget_all);
         idle(&mut host);
         assert_eq!(shown(&host), "list");
+    });
+}
+
+#[test]
+fn a_folder_open_before_its_volumes_views_are_read_then_takes_its_own() {
+    let name = "a_folder_open_before_its_volumes_views_are_read_then_takes_its_own";
+    hosted_with(MODULE, "list", ON.into(), name, |mut host| {
+        let (volume, elsewhere) = (fixture(), fixture());
+        let store = volume
+            .path()
+            .join(format!(".strata-{}", rustix::process::geteuid().as_raw()));
+        std::fs::create_dir(&store).expect("store");
+        std::fs::write(
+            store.join("folder-views.toml"),
+            "version = 1\n[[folder]]\npath = \"documents\"\nview_mode = \"icons\"\n",
+        )
+        .expect("saved views");
+        let documents = volume.path().join("documents");
+        let mut second = Offscreen::new(host.ui(), shell::share_settings(host.app()));
+        visit(&mut second, elsewhere.path());
+        visit(&mut host, &documents);
+        assert_eq!(shown(&host), "list");
+
+        let _unlocked = private_volumes::declare_for_test(volume.path());
+        assert!(host.run_until(PATIENCE, |h| shown(h) == "icons"));
+        idle(&mut second);
+        assert_eq!(shown(&second), "list");
     });
 }
 

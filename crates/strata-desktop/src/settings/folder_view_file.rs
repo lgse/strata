@@ -60,7 +60,9 @@ pub enum FolderViewsSave {
 pub fn load_volume_folder_views(root: &Path) -> Option<FolderViews> {
     let store = private_volumes::Store::open(root, false)?;
     let contents = read_state_file(&store.path().join(FILE_NAME)).ok()??;
-    FolderViews::parse(&contents).ok().map(|(views, _)| views)
+    FolderViews::parse_in(&contents, Some(root))
+        .ok()
+        .map(|(views, _)| views)
 }
 
 /// Best effort: a volume that cannot be written keeps its folders' values in memory only.
@@ -70,9 +72,11 @@ pub fn save_volume_folder_views(root: &VolumeRoot, snapshot: FolderViews) {
     };
     let path = store.path().join(FILE_NAME);
     // Waits for another process like the save at exit: nothing asks for this one again.
-    if let FolderViewsSave::Failed(error) =
-        save_folder_views(&path, snapshot, true, |key| root.holds(key))
-    {
+    let file = ViewsFile {
+        path: &path,
+        volume: Some(&root.path),
+    };
+    if let FolderViewsSave::Failed(error) = save_to(file, snapshot, true, |key| root.holds(key)) {
         tracing::debug!(%error, "a volume's folder settings could not be saved");
     }
 }
@@ -80,6 +84,21 @@ pub fn save_volume_folder_views(root: &VolumeRoot, snapshot: FolderViews) {
 /// `belongs` tells which of the file's own values stay: the rest are another file's to hold.
 pub fn save_folder_views(
     path: &Path,
+    snapshot: FolderViews,
+    exit: bool,
+    belongs: impl Fn(&FolderKey) -> bool,
+) -> FolderViewsSave {
+    save_to(ViewsFile { path, volume: None }, snapshot, exit, belongs)
+}
+
+struct ViewsFile<'a> {
+    path: &'a Path,
+    /// The root of the private volume the file is on, which its folders are named relative to.
+    volume: Option<&'a Path>,
+}
+
+fn save_to(
+    ViewsFile { path, volume }: ViewsFile<'_>,
     snapshot: FolderViews,
     exit: bool,
     belongs: impl Fn(&FolderKey) -> bool,
@@ -93,7 +112,9 @@ pub fn save_folder_views(
     }
     let saved = match read_state_file(path).and_then(|contents| {
         contents
-            .map(|contents| FolderViews::parse(&contents).map(|(views, _)| views.only(&belongs)))
+            .map(|contents| {
+                FolderViews::parse_in(&contents, volume).map(|(views, _)| views.only(&belongs))
+            })
             .transpose()
     }) {
         Ok(saved) => saved,
@@ -107,7 +128,7 @@ pub fn save_folder_views(
         }
         None => (snapshot, false),
     };
-    let result = written.to_toml().and_then(|contents| {
+    let result = written.to_toml_in(volume).and_then(|contents| {
         fs::create_dir_all(path.parent().unwrap_or(path))?;
         crate::storage::atomic_write(path, contents.as_bytes())
     });

@@ -156,10 +156,15 @@ fn a_private_volumes_folders_are_kept_on_the_volume_and_leave_with_it() {
     assert!(
         on_volume.contains("visited-docs")
             && on_volume.contains("visited-taxes")
-            && !on_volume.contains("visited-plain"),
+            && !on_volume.contains("visited-plain")
+            && !on_volume.contains(volume.path().to_str().expect("utf-8")),
         "{on_volume}"
     );
-    assert!(!flushed(&system).contains("visited-taxes"));
+    let on_system = flushed(&system);
+    assert!(
+        !on_system.contains("visited-taxes") && on_system.contains("file:///work/visited-plain"),
+        "{on_system}"
+    );
     assert_eq!(visited(&history), everything);
 
     assert!(history.follow(&[]).is_empty());
@@ -171,4 +176,72 @@ fn a_private_volumes_folders_are_kept_on_the_volume_and_leave_with_it() {
     assert_eq!(later.follow(&roots), roots);
     later.loaded(volume.path(), read_volume_file(volume.path()).as_deref());
     assert_eq!(visited(&later), everything);
+}
+
+#[test]
+fn a_volumes_folders_are_named_from_its_root_and_found_wherever_it_is_mounted() {
+    let (first, second) = (Path::new("/run/media/me/DATA"), Path::new("/mnt/data"));
+    let entry = |path: PathBuf| HistoryEntry {
+        path,
+        rank: 2.0,
+        last_accessed: 5,
+    };
+    let raw = std::ffi::OsString::from_vec(b"odd-\xff:name".to_vec());
+    let paths = |contents: &[u8], root: Option<&Path>| {
+        load_entries(contents, root)
+            .into_iter()
+            .map(|entry| entry.path)
+            .collect::<std::collections::BTreeSet<_>>()
+    };
+    let written = stored_entries(
+        &[
+            entry(first.to_path_buf()),
+            entry(first.join("docs/taxes")),
+            entry(first.join(&raw)),
+            entry(PathBuf::from("/elsewhere")),
+        ],
+        Some(first),
+    )
+    .expect("ok");
+    let text = String::from_utf8_lossy(&written);
+    assert!(
+        !text.contains("DATA") && !text.contains("elsewhere") && !text.contains("file:"),
+        "{text}"
+    );
+    assert_eq!(
+        paths(&written, Some(second)),
+        [
+            second.to_path_buf(),
+            second.join("docs/taxes"),
+            second.join(&raw)
+        ]
+        .into()
+    );
+    assert!(paths(&written, None).is_empty(), "the system disk's file");
+
+    // Written before folders were named from the root, or by the system disk's history.
+    let absolute = stored_entries(
+        &[
+            entry(first.join("docs")),
+            entry(PathBuf::from("/elsewhere")),
+        ],
+        None,
+    )
+    .expect("ok");
+    assert!(String::from_utf8_lossy(&absolute).contains("file:///run/media/me/DATA/docs"));
+    for (root, found) in [
+        (Some(first), vec![first.join("docs")]),
+        (Some(second), vec![]),
+        (None, vec![first.join("docs"), PathBuf::from("/elsewhere")]),
+    ] {
+        assert_eq!(
+            paths(&absolute, root),
+            found.into_iter().collect(),
+            "{root:?}"
+        );
+    }
+
+    let escaping =
+        br#"{"version":1,"entries":[{"uri":"../outside","rank":1.0,"last_accessed":1}]}"#;
+    assert!(paths(escaping, Some(second)).is_empty());
 }

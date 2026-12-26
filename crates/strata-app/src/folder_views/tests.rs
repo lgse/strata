@@ -208,7 +208,11 @@ fn a_private_volumes_folder_sort_is_saved_on_the_volume_and_forgotten_while_it_i
                 .join("folder-views.toml");
             let kept_on_volume = || {
                 let saved = std::fs::read_to_string(&on_volume).ok()?;
-                FolderViews::parse(&saved).ok()?.0.view(&key).sort
+                FolderViews::parse_in(&saved, Some(volume.path()))
+                    .ok()?
+                    .0
+                    .view(&key)
+                    .sort
             };
             let remembered = |host: &Offscreen| super::views(host.app()).view(&key).sort;
 
@@ -221,6 +225,12 @@ fn a_private_volumes_folder_sort_is_saved_on_the_volume_and_forgotten_while_it_i
                 .browser
                 .set_sort(0, SortKey::Name, SortDirection::Descending);
             assert!(host.run_until(PATIENCE, |_| kept_on_volume() == Some(name_down)));
+            let saved = std::fs::read_to_string(&on_volume).expect("saved");
+            assert!(
+                saved.contains("path = \"\"")
+                    && !saved.contains(volume.path().to_str().expect("utf-8")),
+                "the volume's root is named from itself: {saved}"
+            );
             strata_core::storage::writer::settle();
             assert_eq!(
                 sort_saved(volume.path()).flatten(),

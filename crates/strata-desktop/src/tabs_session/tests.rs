@@ -3,7 +3,7 @@
 use std::fs;
 
 use super::*;
-use crate::model::Location;
+use crate::{model::Location, test_support::in_own_process};
 
 #[test]
 fn round_trip_filtering_active_adjustment_and_rejection() {
@@ -124,4 +124,55 @@ fn round_trip_filtering_active_adjustment_and_rejection() {
         write_stored(ver, 0, tabs);
         assert!(load_from(&path).is_none());
     }
+}
+
+#[test]
+fn tabs_on_a_private_volume_stay_out_of_the_saved_session_while_the_switch_is_on() {
+    in_own_process(
+        "tabs_session::tests::tabs_on_a_private_volume_stay_out_of_the_saved_session_while_the_switch_is_on",
+        || {
+            let dir = tempfile::tempdir().expect("ok");
+            let volume = tempfile::tempdir().expect("ok");
+            let _declared = private_volumes::declare_for_test(volume.path());
+            let path = dir.path().join("tabs.toml");
+            let saved = |tabs: &[Location], active| {
+                fs::write(&path, session_contents(tabs, active).expect("ok")).expect("ok");
+                let raw = fs::read_to_string(&path).expect("ok");
+                let restored = load_from(&path).map(|r| (r.tabs, r.active));
+                (restored, raw.contains(&*volume.path().to_string_lossy()))
+            };
+            let (a, b) = (
+                Location::local(dir.path().join("a")),
+                Location::local(dir.path().join("b")),
+            );
+            let (x, y) = (
+                Location::local(volume.path().join("x")),
+                Location::local(volume.path().join("y")),
+            );
+
+            let cases = [
+                (
+                    vec![x.clone(), a.clone(), y.clone(), b.clone()],
+                    3,
+                    Some((vec![a.clone(), b.clone()], 1)),
+                ),
+                (
+                    vec![a.clone(), x.clone(), b.clone()],
+                    1,
+                    Some((vec![a.clone(), b.clone()], 0)),
+                ),
+                (vec![x.clone(), a.clone()], 0, Some((vec![a.clone()], 0))),
+                (vec![x.clone(), y.clone()], 1, None),
+            ];
+            for (tabs, active, expected) in cases {
+                assert_eq!(saved(&tabs, active), (expected, false), "{tabs:?} {active}");
+            }
+
+            private_volumes::set_enabled(false);
+            assert_eq!(
+                saved(&[x.clone(), a.clone()], 0),
+                (Some((vec![x, a], 0)), true)
+            );
+        },
+    );
 }
