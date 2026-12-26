@@ -1258,5 +1258,7 @@
   "Connect Anyway": "Kapcsolódás mindenképp",
   "The server’s certificate couldn’t be verified. Ask the server administrator for a valid certificate before trying again.": "Nem sikerült ellenőrizni a kiszolgáló tanúsítványát. Újrapróbálkozás előtt kérjen egy érvényes tanúsítványt a kiszolgáló rendszergazdájától.",
   "The server requires a client certificate, which Strata can’t provide.": "A kiszolgáló ügyféltanúsítványt kér, amelyet a Strata nem tud biztosítani.",
-  "A secure connection couldn’t be established. Check that the server supports FTPS or HTTPS for WebDAV.": "Nem sikerült biztonságos kapcsolatot létesíteni. Ellenőrizze, hogy a kiszolgáló támogatja-e az FTPS-t, illetve WebDAV esetén a HTTPS-t."
+  "A secure connection couldn’t be established. Check that the server supports FTPS or HTTPS for WebDAV.": "Nem sikerült biztonságos kapcsolatot létesíteni. Ellenőrizze, hogy a kiszolgáló támogatja-e az FTPS-t, illetve WebDAV esetén a HTTPS-t.",
+  "Matches Omarchy's window corners. A change here applies only to %{theme}.": "Az Omarchy ablaksarkaihoz igazodik. Az itteni módosítás csak erre a témára érvényes: %{theme}.",
+  "Overridden for %{theme}. Reset to match the theme.": "Felülbírálva ennél a témánál: %{theme}. Állítsa vissza, hogy a témához igazodjon."
 }

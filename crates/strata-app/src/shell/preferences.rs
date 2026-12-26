@@ -294,6 +294,10 @@ pub(crate) fn adopt_omarchy(app: &mut App, read: OmarchyRead) -> bool {
     apply_omarchy_adoption(app, outcome)
 }
 
+pub(crate) fn adopt_window_radius(app: &mut App, radius: u32) -> bool {
+    app.window.themes.adopt_window_radius(radius)
+}
+
 #[cfg(test)]
 pub(crate) fn reload_omarchy(app: &mut App) -> bool {
     let Window {

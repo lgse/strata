@@ -99,3 +99,12 @@ fn params_replace_cleanly_clamp_roundness_and_scale_controls() {
         (pb, pib, ppop) = (b.regular.height, ib.regular.size, pop.height);
     }
 }
+
+#[test]
+fn menus_take_the_radius_of_the_windows_around_them() {
+    for (px, percent, menu) in [(0, 0, 0.0), (6, 67, 6.0), (9, 100, 9.0), (40, 200, 18.0)] {
+        assert_eq!(percent_for_menu_radius(px), percent);
+        let radius = scale_radius(BASE_RADIUS.lg, factor(percent));
+        assert!((radius - menu).abs() < 0.05, "{px} gives menus {radius}");
+    }
+}

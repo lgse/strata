@@ -1258,5 +1258,7 @@
   "Connect Anyway": "仍要連線",
   "The server’s certificate couldn’t be verified. Ask the server administrator for a valid certificate before trying again.": "無法驗證伺服器的憑證。重試前，請向伺服器管理員索取有效的憑證。",
   "The server requires a client certificate, which Strata can’t provide.": "伺服器要求用戶端憑證，但 Strata 無法提供。",
-  "A secure connection couldn’t be established. Check that the server supports FTPS or HTTPS for WebDAV.": "無法建立安全連線。請檢查伺服器是否支援 FTPS，或 WebDAV 所需的 HTTPS。"
+  "A secure connection couldn’t be established. Check that the server supports FTPS or HTTPS for WebDAV.": "無法建立安全連線。請檢查伺服器是否支援 FTPS，或 WebDAV 所需的 HTTPS。",
+  "Matches Omarchy's window corners. A change here applies only to %{theme}.": "與 Omarchy 的視窗圓角一致。此處的變更僅套用於 %{theme}。",
+  "Overridden for %{theme}. Reset to match the theme.": "已為 %{theme} 個別設定。重設即可與佈景主題一致。"
 }
