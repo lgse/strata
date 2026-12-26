@@ -54,6 +54,8 @@ pub struct Look {
     pub icons: IconSet,
     pub font: Option<Families>,
     pub animations: bool,
+    /// The theme lets snow fall over the window.
+    pub snow: bool,
     /// Resolved surface transparency and frosted glass parameters for this look.
     pub transparency: Transparency,
     /// Theme surface colors before transparency scaling, for idempotent [`Look::apply_params`].
@@ -121,6 +123,7 @@ impl Look {
             icons: icons::lucide::SET,
             font: None,
             animations: true,
+            snow: false,
             transparency: Transparency::disabled(),
             base_surfaces,
             slots: Slots::default(),

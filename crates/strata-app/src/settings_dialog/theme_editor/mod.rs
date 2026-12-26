@@ -468,6 +468,7 @@ fn apply_live_preview(app: &mut App, tx: &mut Tx) {
         name,
         colors,
         source: Source::Custom,
+        snow: false,
     };
     let handle = shell::saved(app).preview_handle();
     let generation = shell::saved(app).set_theme_preview(theme);
