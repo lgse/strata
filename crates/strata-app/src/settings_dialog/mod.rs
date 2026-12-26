@@ -559,9 +559,10 @@ pub(crate) fn open_settings_tx(app: &mut App, tx: &mut Tx) {
     keyboard::follow_search(app, false);
     let prefs = shell::preferences(app).clone();
     let transparency = shell::transparency(app);
+    let (roundness, _) = shell::themes(app).corner_roundness(&prefs);
     let state = &mut app.settings_dialog;
     general::sync_general_fields(&mut state.workers, &mut state.video_start, &prefs);
-    appearance_page::sync_appearance_fields(state, &prefs);
+    appearance_page::sync_appearance_fields(state, &prefs, roundness);
     terminal_section::sync_field(&mut state.terminal, &prefs);
     state.transparency.sync(transparency);
     state.open = true;
@@ -752,9 +753,10 @@ impl Part for SettingsDialog {
         changed |= updates::poll(app, tx);
         let prefs = shell::preferences(app).clone();
         let transparency = shell::transparency(app);
+        let (roundness, _) = shell::themes(app).corner_roundness(&prefs);
         let state = &mut app.settings_dialog;
         general::sync_general_fields(&mut state.workers, &mut state.video_start, &prefs);
-        appearance_page::sync_appearance_fields(state, &prefs);
+        appearance_page::sync_appearance_fields(state, &prefs, roundness);
         terminal_section::sync_field(&mut state.terminal, &prefs);
         state.transparency.sync(transparency);
         changed
