@@ -1263,9 +1263,11 @@ and stays in the history, as a cancelled one does.
 Where a folder from another filesystem would be merged into a destination whose rules change
 characters, the prompt also says that items whose names change overwrite items with the new names.
 Where the destination is slow to answer, the transfer shows "Preparing items…" with Cancel and no
-item count yet, docked for a copy as its progress will be, and its progress then takes that row's
-place at once; the same paste repeated meanwhile is ignored. The prompt asks nothing of a selected
-link the destination is known not to hold, which the paste leaves out.
+item count yet, docked as its progress will be, and its progress then takes that row's place at
+once; the same paste repeated meanwhile is ignored. A transfer started while a move runs in the
+same tab waits as such a row too, and checks the destination only once the move has ended. The
+prompt asks nothing of a selected link the destination is known not to hold, which the paste leaves
+out.
 vfat also answers to the 8.3 short name of a long-named item (`PROGRA~1.TXT`), which no listing
 shows. Where a name with `~` and a digit finds an item the folder does not list under that name,
 replacing it would overwrite the long-named item, so the prompt offers Keep Both alone and says why.
