@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT
 
-//! Runs UnRAR in a read-only bubblewrap child; the parent writes extracted members.
+//! Runs UnRAR in a read-only sandboxed child; the parent writes extracted members.
 
 use std::{
+    ffi::OsString,
     fs,
     io::Read,
     path::Path,
@@ -113,6 +114,11 @@ fn spawn(archive_path: &Path, password: Option<&str>) -> Result<Renderer, String
     let archive_path = archive_path
         .canonicalize()
         .map_err(|error| crate::error_text::io_error_message(&error))?;
+    if crate::flatpak::is_sandboxed() {
+        return rar_extraction_in_flatpak(&archive_path, password).and_then(|request| {
+            spawn_in_flatpak(request).map_err(|error| super::sandbox_start_failed(&error))
+        });
+    }
     let output = PrivateOutput::create_for(&archive_path)
         .map_err(|error| crate::error_text::io_error_message(&error))?;
     let current_executable = std::env::current_exe()
@@ -124,6 +130,37 @@ fn spawn(archive_path: &Path, password: Option<&str>) -> Result<Renderer, String
         .map_err(|error| super::sandbox_unavailable(&error))?;
     let mut command = rar_extraction_command(&bwrap, &executable, &archive_path, password)?;
     spawn_renderer(&mut command).map_err(|error| super::sandbox_start_failed(&error))
+}
+
+fn limits() -> [String; 3] {
+    [
+        format!("--as={ADDRESS_SPACE_LIMIT_BYTES}"),
+        format!("--cpu={RAR_CPU_TIME_LIMIT_SECS}"),
+        "--fsize=0".to_owned(),
+    ]
+}
+
+fn rar_extraction_in_flatpak(
+    archive_path: &Path,
+    password: Option<&str>,
+) -> Result<flatpak::Request, String> {
+    let secret = password
+        .map(|password| stage_secret_anon(password.as_bytes()))
+        .transpose()?;
+    let mut arguments: Vec<OsString> = vec![
+        "--preview-helper".into(),
+        "extract-rar".into(),
+        archive_path.into(),
+    ];
+    arguments.extend(secret.iter().map(|_| "0".into()));
+    let request = flatpak::Request::helper(&limits(), arguments)
+        .map_err(|error| super::sandbox_start_failed(&error))?;
+    Ok(flatpak::Request {
+        readable: vec![archive_path.to_owned()],
+        stdin: secret,
+        capture_stdout: true,
+        ..request
+    })
 }
 
 fn rar_extraction_command(
@@ -143,9 +180,7 @@ fn rar_extraction_command(
     command.arg("--");
     command
         .arg(&super::runtime::current().prlimit)
-        .arg(format!("--as={ADDRESS_SPACE_LIMIT_BYTES}"))
-        .arg(format!("--cpu={RAR_CPU_TIME_LIMIT_SECS}"))
-        .arg("--fsize=0")
+        .args(limits())
         .arg("--");
     command
         .args(["/app/strata", "--preview-helper", "extract-rar"])

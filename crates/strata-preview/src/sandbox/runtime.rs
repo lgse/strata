@@ -28,7 +28,11 @@ impl Runtime {
     fn embedded() -> Self {
         Self {
             path: option_env!("STRATA_SANDBOX_PATH")
-                .unwrap_or("/usr/bin")
+                .unwrap_or(if crate::flatpak::is_sandboxed() {
+                    "/app/bin:/usr/bin"
+                } else {
+                    "/usr/bin"
+                })
                 .to_owned(),
             root: option_env!("STRATA_SANDBOX_ROOT")
                 .unwrap_or("/usr")

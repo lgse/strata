@@ -183,7 +183,45 @@ fn is_memory_backed(directory: &Path) -> bool {
         .is_ok_and(|stat| matches!(stat.f_type as u64, TMPFS_MAGIC | RAMFS_MAGIC))
 }
 
-fn memory_directory() -> io::Result<PathBuf> {
+fn is_kept_in_memory(input: &Path) -> bool {
+    KEPT_IN_MEMORY
+        .get()
+        .is_some_and(|is_private| is_private(input))
+}
+
+/// Flatpak's sub-sandboxes see none of the app's memory-backed directories, `/tmp` included.
+fn flatpak_directory() -> io::Result<PathBuf> {
+    let directory = glib::user_cache_dir().join("strata").join("previews");
+    fs::create_dir_all(&directory)?;
+    Ok(directory)
+}
+
+/// Where to put a copy of `source`, or of data that has no file, for the renderer to read.
+pub fn staging_directory(source: Option<&Path>) -> io::Result<PathBuf> {
+    static STAGING: Mutex<Option<PrivateOutput>> = Mutex::new(None);
+    if !crate::flatpak::is_sandboxed() {
+        return Ok(std::env::temp_dir());
+    }
+    if source.is_some_and(is_kept_in_memory) {
+        return Err(no_memory_backed_directory());
+    }
+    // Kept for the whole process: its lock tells the next run's sweep that it is in use.
+    let mut staging = STAGING.lock().unwrap_or_else(PoisonError::into_inner);
+    let directory = match staging.take() {
+        Some(directory) => directory,
+        None => PrivateOutput::create()?,
+    };
+    Ok(staging.insert(directory).path().to_owned())
+}
+
+fn no_memory_backed_directory() -> io::Error {
+    io::Error::new(io::ErrorKind::Unsupported, "no memory-backed directory")
+}
+
+pub(super) fn memory_directory(in_flatpak: bool) -> io::Result<PathBuf> {
+    if in_flatpak {
+        return Err(no_memory_backed_directory());
+    }
     first_memory_backed(
         [
             Some(std::env::temp_dir()),
@@ -200,18 +238,23 @@ pub(super) fn first_memory_backed(
 ) -> io::Result<PathBuf> {
     candidates
         .find(|directory| is_memory_backed(directory))
-        .ok_or_else(|| io::Error::new(io::ErrorKind::Unsupported, "no memory-backed directory"))
+        .ok_or_else(no_memory_backed_directory)
 }
 
 impl PrivateOutput {
     pub(super) fn create() -> io::Result<Self> {
-        Self::create_swept(std::env::temp_dir())
+        Self::create_swept(if crate::flatpak::is_sandboxed() {
+            flatpak_directory()?
+        } else {
+            std::env::temp_dir()
+        })
     }
 
     pub(super) fn create_for(input: &Path) -> io::Result<Self> {
-        match KEPT_IN_MEMORY.get() {
-            Some(is_private) if is_private(input) => Self::create_swept(memory_directory()?),
-            _ => Self::create(),
+        if is_kept_in_memory(input) {
+            Self::create_swept(memory_directory(crate::flatpak::is_sandboxed())?)
+        } else {
+            Self::create()
         }
     }
 

@@ -146,6 +146,8 @@ pub(super) enum Finding {
     WorkersWork,
     LandlockUnavailable,
     NamespacesRestricted,
+    FlatpakSandboxFailed,
+    FlatpakWorkers,
     WorkersFailed,
     SampleProcessed,
     SampleFailed,
@@ -356,13 +358,19 @@ const PORTAL_NAME: &str = "org.freedesktop.portal.Desktop";
 const SECRETS_NAME: &str = "org.freedesktop.secrets";
 const LOW_WATCH_LIMIT: u64 = 8192;
 
+#[derive(Clone, Copy, Debug)]
+pub(super) enum SandboxLauncher {
+    Bubblewrap { installed: bool },
+    Flatpak,
+}
+
 pub(super) fn preview_sandbox(
-    bubblewrap: bool,
+    launcher: SandboxLauncher,
     prlimit: &Path,
     render: impl FnOnce() -> Result<(), String>,
 ) -> Check {
     let id = CheckId::Sandbox;
-    if !bubblewrap {
+    if matches!(launcher, SandboxLauncher::Bubblewrap { installed: false }) {
         return Check::problem(id, Finding::BubblewrapMissing).fixed_by(packages::BUBBLEWRAP);
     }
     if !prlimit.is_file() {
@@ -376,7 +384,13 @@ pub(super) fn preview_sandbox(
     }
     match render() {
         Ok(()) => Check::passed(id, Finding::SandboxWorks),
-        Err(error) => Check::problem(id, Finding::SandboxFailed).with_detail(error),
+        Err(error) => {
+            let finding = match launcher {
+                SandboxLauncher::Bubblewrap { .. } => Finding::SandboxFailed,
+                SandboxLauncher::Flatpak => Finding::FlatpakSandboxFailed,
+            };
+            Check::problem(id, finding).with_detail(error)
+        }
     }
 }
 
@@ -389,6 +403,8 @@ pub(super) fn workers(
         return Check::warning(id, finding);
     }
     match render() {
+        // Separate sandboxes are how Flatpak works, not something to fix.
+        Ok(()) if support() == WorkerSupport::Flatpak => Check::passed(id, Finding::FlatpakWorkers),
         Ok(()) => match one_shot_reason(support()) {
             Some(finding) => Check::warning(id, finding),
             None => Check::passed(id, Finding::WorkersWork),
@@ -399,7 +415,7 @@ pub(super) fn workers(
 
 fn one_shot_reason(support: WorkerSupport) -> Option<Finding> {
     match support {
-        WorkerSupport::Available => None,
+        WorkerSupport::Available | WorkerSupport::Flatpak => None,
         WorkerSupport::LandlockUnavailable => Some(Finding::LandlockUnavailable),
         WorkerSupport::NamespacesRestricted => Some(Finding::NamespacesRestricted),
     }

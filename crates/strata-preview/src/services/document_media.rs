@@ -59,7 +59,7 @@ pub fn render(
     let mut input = tempfile::Builder::new()
         .prefix("strata-document-")
         .suffix(&suffix)
-        .tempfile()
+        .tempfile_in(sandbox::staging_directory(document_path).map_err(|error| error.to_string())?)
         .map_err(|error| error.to_string())?;
     input.write_all(&bytes).map_err(|error| error.to_string())?;
     sandbox::parse(

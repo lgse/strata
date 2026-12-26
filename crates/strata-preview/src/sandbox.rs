@@ -20,6 +20,7 @@ use crate::services::{ModelPreviewStage, model_preview::MAX_MODEL_INPUT_BYTES};
 pub mod archive;
 pub mod archive_listing;
 pub mod browser;
+mod flatpak;
 pub mod media;
 pub mod metadata;
 mod model;
@@ -37,22 +38,22 @@ pub use browser::clear_preview_cache;
 use command::polaris_gpu_available_at;
 #[cfg(any(test, feature = "rar"))]
 use command::sandbox_input_path;
-use command::{SandboxCommand, runtime_command, sandbox_command};
+use command::{SandboxCommand, runtime_command};
 pub use command::{gpu_devices, numbered_name, polaris_gpu_available, sandbox_tool};
 pub use operation::{
     CoverFormat, DocumentFormat, ImageRenderEdge, MediaPreviewBackend, PDF_PASSWORD_PROTECTED,
     ParseOperation, PdfPreviewError, PdfRenderSize,
 };
 #[cfg(test)]
-use output::{OutputError, first_memory_backed, prune_orphaned_private_outputs};
+use output::{OutputError, first_memory_backed, memory_directory, prune_orphaned_private_outputs};
 use output::{
     PrivateOutput, archive_output_error, read_metadata, read_private_output, valid_output,
 };
-pub use output::{keep_outputs_in_memory, png_dimensions};
+pub use output::{keep_outputs_in_memory, png_dimensions, staging_directory};
 pub(crate) use process::Renderer;
 use process::{
-    kill_renderer, monitor_renderer, spawn_renderer, terminate, wait_for_renderer,
-    wait_for_renderer_reporting,
+    kill_renderer, monitor_renderer, spawn_in_flatpak, spawn_renderer, terminate,
+    wait_for_renderer, wait_for_renderer_reporting,
 };
 
 const WALL_TIME_LIMIT: Duration = Duration::from_secs(12);
@@ -232,6 +233,26 @@ fn archive_secret(operation: &ParseOperation) -> Result<Option<rustix::fd::Owned
 
 fn spawn_sandboxed(request: &ParseRequest<'_>, output: &PrivateOutput) -> Result<Renderer, String> {
     let secret = archive_secret(&request.operation)?;
+    let run = SandboxCommand {
+        input: request.input,
+        output: output.path(),
+        operation: request.operation.clone(),
+        value: request.value,
+        media_backend: request.media_backend,
+        devices: &[],
+        trailing: secret.iter().map(|_| "0".to_owned()).collect(),
+    };
+    if crate::flatpak::is_sandboxed() {
+        return run
+            .flatpak()
+            .and_then(|flatpak| {
+                spawn_in_flatpak(flatpak::Request {
+                    stdin: secret,
+                    ..flatpak
+                })
+            })
+            .map_err(|error| sandbox_start_failed(&error));
+    }
     let current_executable = std::env::current_exe()
         .map_err(|error| format!("Unable to locate the Strata executable: {error}"))?;
     let running_executable = PathBuf::from(format!("/proc/{}/exe", std::process::id()));
@@ -239,22 +260,10 @@ fn spawn_sandboxed(request: &ParseRequest<'_>, output: &PrivateOutput) -> Result
         resolve_renderer_executable(&current_executable, &running_executable, output.path())?;
     let bwrap = crate::trusted_command::resolve_unprivileged("bwrap")
         .map_err(|error| sandbox_unavailable(&error))?;
-    let devices = Vec::new();
-    let mut command = SandboxCommand {
-        bwrap: &bwrap,
-        executable: &executable,
-        input: request.input,
-        output: output.path(),
-        operation: request.operation.clone(),
-        value: request.value,
-        media_backend: request.media_backend,
-        devices: &devices,
-    }
-    .build();
+    let mut command = run.bubblewrap(&bwrap, &executable);
     if let Some(secret) = secret {
         // Command duplicates only this child's stdin; concurrent spawns cannot inherit the secret.
         command.stdin(Stdio::from(fs::File::from(secret)));
-        command.arg("0");
     }
     command.stderr(Stdio::null());
     command.stdout(Stdio::null());

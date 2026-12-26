@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: MIT
-//! The bubblewrap command lines that run the preview helper, and the GPU devices they expose.
+//! The sandboxed command lines that run the preview helper, and the GPU devices they expose.
 
 use std::{
-    ffi::OsStr,
-    fs,
+    ffi::{OsStr, OsString},
+    fs, io,
     path::{Path, PathBuf},
     process::Command,
 };
 
 use super::{
     ADDRESS_SPACE_LIMIT_BYTES, FILE_SIZE_LIMIT_BYTES, MAX_OUTPUT_BYTES, MediaPreviewBackend,
-    ParseOperation, PdfRenderSize, TEMPORARY_STORAGE_LIMIT_BYTES, runtime,
+    ParseOperation, PdfRenderSize, TEMPORARY_STORAGE_LIMIT_BYTES, flatpak, runtime,
 };
 use crate::services::{MediaPreviewSize, ModelRender, ModelRenderPurpose};
 
@@ -134,43 +134,14 @@ pub(super) fn runtime_command(bwrap: &Path, needs_media_libraries: bool) -> Comm
     command
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "explicit executable path permits testing without installed bubblewrap"
-)]
-pub(super) fn sandbox_command(
-    bwrap: &Path,
-    executable: &Path,
-    input: &Path,
-    output: &Path,
-    operation: ParseOperation,
-    value: i32,
-    media_backend: MediaPreviewBackend,
-    devices: &[PathBuf],
-) -> Command {
-    SandboxCommand {
-        bwrap,
-        executable,
-        input,
-        output,
-        operation,
-        value,
-        media_backend,
-        devices,
-    }
-    .build()
-}
-
-/// Everything one sandboxed helper invocation is built from.
 pub(super) struct SandboxCommand<'a> {
-    pub(super) bwrap: &'a Path,
-    pub(super) executable: &'a Path,
     pub(super) input: &'a Path,
     pub(super) output: &'a Path,
     pub(super) operation: ParseOperation,
     pub(super) value: i32,
     pub(super) media_backend: MediaPreviewBackend,
     pub(super) devices: &'a [PathBuf],
+    pub(super) trailing: Vec<String>,
 }
 
 fn model_argument(render: &ModelRender) -> String {
@@ -235,48 +206,44 @@ impl SandboxCommand<'_> {
         }
     }
 
-    fn bind_output_with_limits(&self, command: &mut Command) {
-        command.arg("--bind").arg(self.output).arg("/output");
-        // Keep CPU-scaled glibc arenas within the helper's address-space limit.
-        command.args(["--setenv", "MALLOC_ARENA_MAX", "1"]);
-        command.arg("--");
-        command
-            .arg(&runtime::current().prlimit)
-            .arg(format!("--as={ADDRESS_SPACE_LIMIT_BYTES}"))
-            .arg("--cpu=10")
-            .arg(format!("--fsize={}", self.file_size_limit()))
-            .arg("--");
+    fn limits(&self) -> [String; 3] {
+        [
+            format!("--as={ADDRESS_SPACE_LIMIT_BYTES}"),
+            "--cpu=10".to_owned(),
+            format!("--fsize={}", self.file_size_limit()),
+        ]
     }
 
-    fn push_destination(&self, command: &mut Command) {
-        match &self.operation {
+    /// `input` and `output` are where the sandbox shows the file and the output directory.
+    fn helper_arguments(&self, input: &OsStr, output: &Path) -> Vec<OsString> {
+        let (destination, value) = match &self.operation {
             ParseOperation::PreviewMedia(size) | ParseOperation::PreviewAudio(size) => {
                 let size = MediaPreviewSize::new(size.width, size.height);
-                command.arg("/dev/stdout");
-                command.arg(format!("{}x{}", size.width, size.height));
+                (None, format!("{}x{}", size.width, size.height))
             }
-            ParseOperation::AudioPeaks => {
-                command.arg("/dev/stdout");
-                command.arg("0");
-            }
-            ParseOperation::VideoStoryboard { cell_edge } => {
-                command.arg("/dev/stdout");
-                command.arg(cell_edge.to_string());
-            }
-            operation => {
-                command.arg(format!("/output/{}", operation.output_name()));
-                command.arg(helper_value(operation, self.value));
-            }
-        }
+            ParseOperation::AudioPeaks => (None, "0".to_owned()),
+            ParseOperation::VideoStoryboard { cell_edge } => (None, cell_edge.to_string()),
+            operation => (
+                Some(output.join(operation.output_name())),
+                helper_value(operation, self.value),
+            ),
+        };
+        let mut arguments = vec![
+            "--preview-helper".into(),
+            self.operation.argument().into(),
+            input.to_owned(),
+            destination.map_or_else(|| "/dev/stdout".into(), PathBuf::into_os_string),
+            value.into(),
+            self.media_backend.argument().into(),
+        ];
+        arguments.extend(self.trailing.iter().map(OsString::from));
+        arguments
     }
 
-    pub(super) fn build(self) -> Command {
-        let mut command = runtime_command(self.bwrap, self.operation.needs_media_libraries());
+    pub(super) fn bubblewrap(&self, bwrap: &Path, executable: &Path) -> Command {
+        let mut command = runtime_command(bwrap, self.operation.needs_media_libraries());
         let sandbox_input = sandbox_input_path(self.input);
-        command
-            .arg("--ro-bind")
-            .arg(self.executable)
-            .arg("/app/strata");
+        command.arg("--ro-bind").arg(executable).arg("/app/strata");
         command.arg("--ro-bind").arg(self.input).arg(&sandbox_input);
         if self.operation.is_media() || matches!(self.operation, ParseOperation::AudioCover) {
             command.args([
@@ -289,17 +256,39 @@ impl SandboxCommand<'_> {
             self.bind_media_devices(&mut command);
             command.arg("--");
         } else {
-            self.bind_output_with_limits(&mut command);
+            command.arg("--bind").arg(self.output).arg("/output");
+            // Keep CPU-scaled glibc arenas within the helper's address-space limit.
+            command.args(["--setenv", "MALLOC_ARENA_MAX", "1", "--"]);
+            command
+                .arg(&runtime::current().prlimit)
+                .args(self.limits())
+                .arg("--");
         }
-        command.args([
-            "/app/strata",
-            "--preview-helper",
-            self.operation.argument(),
-            &sandbox_input,
-        ]);
-        self.push_destination(&mut command);
-        command.arg(self.media_backend.argument());
         command
+            .arg("/app/strata")
+            .args(self.helper_arguments(OsStr::new(&sandbox_input), Path::new("/output")));
+        command
+    }
+
+    /// The media helper limits the decoders it starts instead of itself.
+    pub(super) fn flatpak(&self) -> io::Result<flatpak::Request> {
+        let media = self.operation.is_media();
+        let limits = if media {
+            Vec::new()
+        } else {
+            self.limits().to_vec()
+        };
+        let mut request = flatpak::Request::helper(
+            &limits,
+            self.helper_arguments(self.input.as_os_str(), self.output),
+        )?;
+        request.readable.push(self.input.to_owned());
+        if !media {
+            request.writable.push(self.output.to_owned());
+        }
+        request.capture_stdout = media;
+        request.share_gpu = media && self.media_backend != MediaPreviewBackend::Software;
+        Ok(request)
     }
 }
 

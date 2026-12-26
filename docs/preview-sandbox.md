@@ -5,7 +5,8 @@ parsing and decoding run inside bubblewrap, never in the application. The host
 starts bubblewrap from a trusted absolute path found under admin-managed system
 directories (FHS, NixOS/Guix system profiles, and NixOS wrappers), not inherited
 `PATH`. The executed path is the search hit; its canonical target must sit under
-FHS, `/run/wrappers/bin`, `/nix/store`, or `/gnu/store`.
+FHS, `/run/wrappers/bin`, `/nix/store`, or `/gnu/store`. In a Flatpak, where
+bubblewrap cannot start, [Flatpak's portal](#flatpak) starts the sandbox instead.
 
 ## Packaging non-FHS runtimes
 
@@ -108,6 +109,42 @@ their per-decoder limits use the same configured executable as the host launcher
 These settings apply to one-shot, pooled browser, media, and RAR extraction
 sandboxes. They do not change host-side trusted bubblewrap lookup, namespace
 isolation, resource limits, or the other narrow optional runtime mounts.
+
+## Flatpak
+
+A Flatpak app may not create namespaces, so bubblewrap cannot start inside one.
+There, and only there (`/.flatpak-info` exists), Strata asks
+`org.freedesktop.portal.Flatpak` for a sub-sandbox and runs the same helper in
+it. Every app may call that portal, so the package needs no extra permission. If
+the call fails, the preview fails; there is no fallback without a sandbox.
+
+| | bubblewrap | Flatpak |
+| --- | --- | --- |
+| Input file | Bound read-only at `/input.<ext>` | Exposed read-only at its own path |
+| Private output | Bound at `/output` | Exposed at its own path |
+| Other user files, network, session bus | None | None |
+| Address space, CPU, and file limits | `prlimit` | `prlimit` |
+| Size of `/tmp` | 512 MiB | Not limited; private and gone with the sandbox |
+| GPU, for accelerated media only | Selected render nodes | Flatpak's `dri` devices |
+| Thumbnail workers | Pooled supervisors | One sandbox for each file |
+| Commands that plugins run (`strata.process`) | Work | Do not work: they need bubblewrap |
+
+- Strata calls the portal itself instead of running `flatpak-spawn`, which cannot
+  forward `SIGKILL`: a decoder that ignores the signals it does forward would
+  outlive a cancelled preview. Cancelling sends `SIGKILL` to the helper's whole
+  process group, and the sandbox ends with its first process.
+- If Strata itself is killed, the portal interrupts the sandboxes it had started.
+  A decoder that ignored the interrupt would run on until its own limits stop it.
+- A sub-sandbox cannot be given anything from the app's `/tmp`. Renderer output
+  and staged copies, such as the images in a document, therefore go to private
+  mode-0700 folders in `$XDG_CACHE_HOME/strata/previews`, which Flatpak keeps
+  under `~/.var/app/<id>/cache`. They are deleted after use, and the next run
+  removes what a killed one left.
+- That folder is on a disk, so a file on an unlocked private volume, whose
+  rendered output Strata otherwise keeps in memory, has no preview or thumbnail
+  if it needs an output folder. Media playback uses pipes and still works.
+- Helpers and optional tools come from `/app/bin` and the runtime's `/usr/bin`.
+  **Settings → Diagnostics** shows which are missing.
 
 ## Providers
 

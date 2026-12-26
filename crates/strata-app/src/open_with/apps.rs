@@ -40,7 +40,7 @@ pub(crate) fn uses_portal() -> bool {
     static FLATPAK: OnceLock<bool> = OnceLock::new();
     *FLATPAK.get_or_init(|| {
         strata_core::util::ui_thread::assert_off();
-        std::path::Path::new("/.flatpak-info").exists()
+        strata_core::flatpak::is_sandboxed()
     })
 }
 

@@ -883,7 +883,7 @@ Missing capabilities raise a Luau runtime error:
 ### `strata.process` (mandatory `bwrap` sandbox)
 
 - **Capability:** `"process"`
-- **Fail-closed guarantee:** `strata.process.run` **always** executes inside `bwrap` (bubblewrap) and **never** falls back to unsandboxed host execution. If `bwrap` or the sandbox runtime root is missing, if no `[process]` policy is bound for the worker (for example in sidebar hooks, which never bind a process policy), or if `scope = "ancestor_root"` has no active `scope_root` for the directory, it raises a `denied` runtime error. Wrap calls in `pcall(strata.process.run, ...)` when your plugin can fall back to pure Luau.
+- **Fail-closed guarantee:** `strata.process.run` **always** executes inside `bwrap` (bubblewrap) and **never** falls back to unsandboxed host execution. If `bwrap` or the sandbox runtime root is missing, if Strata runs in a Flatpak, where `bwrap` cannot start, if no `[process]` policy is bound for the worker (for example in sidebar hooks, which never bind a process policy), or if `scope = "ancestor_root"` has no active `scope_root` for the directory, it raises a `denied` runtime error. Wrap calls in `pcall(strata.process.run, ...)` when your plugin can fall back to pure Luau.
 
 #### `strata.process.run(request) -> ProcessRunOutput`
 

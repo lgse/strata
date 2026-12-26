@@ -27,6 +27,7 @@ Strata combines spatial Miller-column navigation with familiar Icons and List vi
 - [Features](#features)
 - [Installation](#installation)
   - [Fedora](#fedora)
+  - [Flatpak](#flatpak)
   - [Nix and NixOS](#nix-and-nixos)
   - [Interactive installation](#interactive-installation)
   - [Uninstalling](#uninstalling)
@@ -87,6 +88,19 @@ sudo dnf install strata
 For alpha, beta, and release-candidate builds as well as stable releases, enable `@lgse/strata-preview` instead. Enable only one of the two.
 
 The COPR package cannot open RAR archives, because COPR accepts only software under licenses Fedora allows, and it has no in-app updater. Codec-dependent previews use whichever FFmpeg is installed: Fedora's `ffmpeg-free`, or `ffmpeg` from RPM Fusion for more formats.
+
+### Flatpak
+
+[FlatPark](https://flatpark.org/apps/io.github.lgse.Strata) packages the official stable release for `x86_64` and is an approved way to install Strata:
+
+```bash
+flatpak remote-add --if-not-exists flatpark https://dl.flatpark.org/flatpark.flatpakrepo
+flatpak install flatpark io.github.lgse.Strata
+```
+
+Updates arrive with `flatpak update`. The package can reach your home folder, `/media`, `/run/media`, and `/mnt`; the app page explains how to allow more. The system file chooser, encrypted-volume unlock, "Open file location", and plugins that run commands need a different installation.
+
+> Image, PDF, video, audio, and archive previews inside a Flatpak arrive with the first release after 1.5.1.
 
 ### Nix and NixOS
 
@@ -987,7 +1001,7 @@ The deliberate tradeoff: this is fast **filename and path** search, not file-con
 
 Files shown while browsing are untrusted. Image, camera RAW, PDF, thumbnail, and media parsing therefore runs out of process through **Bubblewrap**, not inside the main Strata process. Each short-lived helper receives namespace isolation, a minimal read-only runtime, exactly one canonicalized input file, private output and temporary directories, no network, and no capabilities. Memory, CPU/wall time, input, file, and parent-side output limits bound the work.
 
-Only media helpers may receive allowlisted GPU render devices, and only for accelerated decoding; image, PDF, and thumbnail helpers receive no device mounts. Images are normalized to bounded PNG images. Media arrives incrementally as validated raw RGBA frames and fixed-format PCM: Rune uploads video frames directly to the GPU and `rune::AudioOutput` streams raw audio via runtime-loaded PulseAudio/PipeWire or ALSA (with a silent clock fallback), without opening the original file or decoding a compressed clip in the UI process. Four media sessions per process, bounded queues, and paused-worker cleanup limit concurrent work. Cancellation or timeout kills the process group and Bubblewrap PID namespace, tearing down descendants. Missing isolation, crashes, malformed output, timeouts, and permission failures all fail closed to a normal icon or **Preview unavailable**—Strata never silently retries an untrusted native parser without the sandbox.
+Only media helpers may receive allowlisted GPU render devices, and only for accelerated decoding; image, PDF, and thumbnail helpers receive no device mounts. Images are normalized to bounded PNG images. Media arrives incrementally as validated raw RGBA frames and fixed-format PCM: Rune uploads video frames directly to the GPU and `rune::AudioOutput` streams raw audio via runtime-loaded PulseAudio/PipeWire or ALSA (with a silent clock fallback), without opening the original file or decoding a compressed clip in the UI process. Four media sessions per process, bounded queues, and paused-worker cleanup limit concurrent work. Cancellation or timeout kills the process group and Bubblewrap PID namespace, tearing down descendants. In a Flatpak, which cannot run Bubblewrap, Flatpak's own portal starts an equivalent sandbox. Missing isolation, crashes, malformed output, timeouts, and permission failures all fail closed to a normal icon or **Preview unavailable**—Strata never silently retries an untrusted native parser without the sandbox.
 
 Plain-text and source previews are different: they stay in process because they do not invoke a native format parser, and reads are capped at 1 MiB. See [Preview sandbox](docs/preview-sandbox.md) for provider ordering, exact mounts, formats, and resource budgets. For settings that further reduce exposure, such as software-only video decoding, see [Hardened configuration](docs/hardened-configuration.md).
 
@@ -999,7 +1013,7 @@ Plain-text and source previews are different: they stay in process because they 
 | Release architectures | `x86_64-unknown-linux-gnu` and `aarch64-unknown-linux-gnu` |
 | UI and runtime | Rust 2024, [Rune](https://github.com/anomalyco/rune) (Vulkan rendering with CPU fallback and `rune::AudioOutput` Linux PCM audio), GIO/GLib, Rune's built-in syntax highlighting (`rune-highlights`), Darkline `reader-core` (sandboxed PDF rendering & text indexing), GDK Pixbuf (sandboxed image decoding), and Fontconfig |
 | Filesystems | Native Linux paths (including non-UTF-8 names) and GIO/GVfs locations; remote protocol availability depends on installed GVfs backends |
-| Preview boundary | Bubblewrap is mandatory for native parser-backed previews; helpers have no network and fail closed. Plain text is read in process with a 1 MiB cap. |
+| Preview boundary | Bubblewrap, or Flatpak's portal inside a Flatpak, is mandatory for native parser-backed previews; helpers have no network and fail closed. Plain text is read in process with a 1 MiB cap. |
 | Optional preview tools | `ffmpegthumbnailer`/`ffmpeg` for video; ImageMagick, classic `dcraw`, and LibRaw `simple_dcraw` expand camera RAW support; `squashfs-tools` (`unsquashfs`) extracts icons embedded in AppImages |
 | Hardware acceleration | Vulkan UI rendering with CPU fallback; media-only VA-API or Vulkan decoding with software fallback; GPU and codec support depend on host drivers |
 | Scale targets | Virtualized browser models and bounded asynchronous updates are tested with deterministic directories up to 100,000 entries |

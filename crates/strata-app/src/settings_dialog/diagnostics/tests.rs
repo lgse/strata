@@ -21,8 +21,8 @@ use strata_preview::sandbox::{self, browser::WorkerSupport};
 
 use super::{
     checks::{
-        self, Check, CheckId, Finding, GROUPS, InstallHint, Status, VfsState, install_hint,
-        packages,
+        self, Check, CheckId, Finding, GROUPS, InstallHint, SandboxLauncher, Status, VfsState,
+        install_hint, packages,
     },
     format,
     runner::{self, Samples},
@@ -291,14 +291,42 @@ fn install_hints_evaluators_audio_mtp_i18n_and_network_checks() {
 
     let existing = std::env::current_exe().unwrap();
     assert_eq!(
-        checks::preview_sandbox(false, &existing, || Ok(())).finding,
+        checks::preview_sandbox(
+            SandboxLauncher::Bubblewrap { installed: false },
+            &existing,
+            || Ok(())
+        )
+        .finding,
         Finding::BubblewrapMissing
     );
     assert_eq!(
-        checks::preview_sandbox(true, Path::new("/nonexistent/prlimit"), || Ok(())).finding,
+        checks::preview_sandbox(
+            SandboxLauncher::Flatpak,
+            Path::new("/nonexistent/prlimit"),
+            || Ok(())
+        )
+        .finding,
         Finding::PrlimitMissing {
             path: "/nonexistent/prlimit".into()
         }
+    );
+    let failed = || Err("portal".to_owned());
+    assert_eq!(
+        [
+            SandboxLauncher::Bubblewrap { installed: true },
+            SandboxLauncher::Flatpak
+        ]
+        .map(|launcher| checks::preview_sandbox(launcher, &existing, failed).finding),
+        [Finding::SandboxFailed, Finding::FlatpakSandboxFailed]
+    );
+    let flatpak = checks::workers(|| WorkerSupport::Flatpak, || Ok(()));
+    assert_eq!(
+        (flatpak.status, flatpak.finding),
+        (Status::Passed, Finding::FlatpakWorkers)
+    );
+    assert_eq!(
+        checks::workers(|| WorkerSupport::Flatpak, failed).finding,
+        Finding::WorkersFailed
     );
     assert_eq!(
         checks::workers(|| WorkerSupport::LandlockUnavailable, || Ok(())).finding,

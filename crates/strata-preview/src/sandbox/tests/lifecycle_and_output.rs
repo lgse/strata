@@ -12,7 +12,7 @@ use std::{
 use super::{MEDIA_PREVIEW, PDF_PREVIEW, check_valid};
 use crate::sandbox::{
     Cancellation, MAX_RASTER_INPUT_BYTES, MediaPreviewBackend, OutputError, ParseOperation,
-    PrivateOutput, first_memory_backed, keep_outputs_in_memory, parse,
+    PrivateOutput, first_memory_backed, keep_outputs_in_memory, memory_directory, parse,
     prune_orphaned_private_outputs, read_metadata, read_private_output, read_source_size,
     resolve_renderer_executable, spawn_renderer, stage_secret_anon, wait_for_renderer,
 };
@@ -331,6 +331,11 @@ fn what_is_rendered_from_a_private_file_is_kept_off_disks() {
     );
     assert_eq!(
         first_memory_backed([disk].into_iter()).map_err(|error| error.kind()),
+        Err(std::io::ErrorKind::Unsupported)
+    );
+    // Flatpak's sub-sandboxes see no memory-backed directory of the app's.
+    assert_eq!(
+        memory_directory(true).map_err(|error| error.kind()),
         Err(std::io::ErrorKind::Unsupported)
     );
 }

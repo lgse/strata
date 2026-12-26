@@ -45,7 +45,7 @@ There is no `update_command`. pacman cannot update an AUR package -- no configur
 
 Strata reads it once at start-up, relative to its own install prefix (`<prefix>/share/strata/install-source.toml`). When it is present, Strata checks the AUR first and reports a release only after that package version is available. **Settings → Updates** opens the installed AUR helper in a terminal with a full-system update command, or opens the package’s AUR page when no supported helper is available. Strata looks for the helpers on `PATH` once per run, off the interface thread, when it first needs the update method; a helper installed while Strata runs is offered after a restart. `services::install_update` still refuses to replace the package-owned binary outright. Every field is optional and unknown keys are ignored, so the parser can evolve without breaking an older binary. A marker that exists but cannot be parsed still counts as packaged, which fails safe.
 
-The marker is Strata's own metadata format, not a public cross-distribution packaging API. Its `provider` field names who ships the package and decides how Strata looks for an update. A marker without the field is an AUR package's, because both AUR packages wrote markers before the field existed. Supporting Debian, RPM, Flatpak, or another provider with its own availability check, channels, or update action still needs a design of its own. The [COPR package](#fedora-copr) avoids the question by compiling the updater out and installing no marker.
+The marker is Strata's own metadata format, not a public cross-distribution packaging API. Its `provider` field names who ships the package and decides how Strata looks for an update. A marker without the field is an AUR package's, because both AUR packages wrote markers before the field existed. Supporting Debian, RPM, or another provider with its own availability check, channels, or update action still needs a design of its own. The [COPR package](#fedora-copr) avoids the question by compiling the updater out and installing no marker.
 
 The [Nix package](#nix) installs `nix/install-source.toml` (`provider = "nix"`, `manager = "Nix"`, `package = "strata"`). Any provider other than the AUR gets `UpdateMethod::Notify`: Strata reports a release and shows its notes, and the action in **Settings → Updates** only checks again, because there is nothing it could start. It never queries the AUR for such a package, and the release channel row is hidden, since the package follows no channel Strata could name or change. For `nix`, the release it reports is the one in `Cargo.toml` on the flake's [`stable` branch](#stable-branch-and-binary-cache), so the notice appears when updating the flake input can fetch that release, not when GitHub publishes it. Until a release has created the branch, a Nix install counts as up to date. A provider Strata does not know gets the latest stable GitHub release and the instruction `Update Strata through <manager>.`, or the marker's `update_command`.
 
@@ -213,9 +213,20 @@ It stays disabled unless the repository variable `COPR_PUBLISH_ENABLED` is exact
 
 COPR API tokens expire after 180 days. Renew the token on the same page and replace `COPR_CONFIG` before it expires; an expired token fails the publish job, which can then be rerun manually.
 
+## Flatpak (FlatPark)
+
+[FlatPark](https://flatpark.org/apps/io.github.lgse.Strata) is an approved way to install Strata. Its maintainers own the package, `io.github.lgse.Strata` for `x86_64`; this repository holds no manifest. It downloads the official stable release archive, checks it against a pinned checksum, and runs it unmodified on `org.gnome.Platform`.
+
+What Strata expects from any Flatpak package:
+
+- **Previews need no extra permission.** They run in sub-sandboxes from Flatpak's own portal. See [Preview sandbox](preview-sandbox.md#flatpak).
+- **Files it can reach.** Sub-sandboxes show a file only at a path the app itself was granted under the same name, such as `home`, `/media`, `/run/media`, `/mnt`, and `xdg-run/gvfs`.
+- **An install marker with its own provider.** `share/strata/install-source.toml` beside the binary's `bin` directory needs `provider = "flatpak"`, with `manager = "Flatpak"` and `update_command = "flatpak update io.github.lgse.Strata"`. Without `provider`, the marker [means an AUR package](#why-a-package-suppresses-the-in-app-updater), and the update check fails.
+- **Optional tools in `/app/bin`.** The GNOME runtime has FFmpeg and `prlimit`, but not `ffmpegthumbnailer` (faster video thumbnails), ImageMagick (Photoshop files and more camera RAW formats), `dcraw` or `simple_dcraw`, or `unsquashfs` (AppImage icons). Strata uses the ones a package adds.
+
 ## Other distributions
 
-Debian/Ubuntu, Flatpak, and AppImage each have their own dependency, sandboxing, update, and review requirements and are tracked as separate issues. The AUR marker must not be reused for them until those provider-specific semantics are designed; the Nix marker above declares its own provider, and the COPR package compiles the updater out instead.
+Debian/Ubuntu and AppImage each have their own dependency, sandboxing, update, and review requirements and are tracked as separate issues. The AUR marker must not be reused for them until those provider-specific semantics are designed; the Nix marker above declares its own provider, and the COPR package compiles the updater out instead.
 
 ### Building a release from source
 

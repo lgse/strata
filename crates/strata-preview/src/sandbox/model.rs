@@ -64,8 +64,7 @@ fn wait_with_reaper<G: Send + 'static>(
         // admission slot must not wait for reap, while its input/output guards stay alive.
         std::thread::spawn(move || {
             before_reap();
-            let _waited = renderer.child.wait();
-            renderer.await_namespace();
+            renderer.reap();
             drop(guards);
         });
     }

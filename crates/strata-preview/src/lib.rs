@@ -9,7 +9,7 @@ rust_i18n::i18n!(
     backend = strata_core::i18n::Catalogs::compiled()
 );
 
-use strata_core::{error_text, i18n, model, storage, trusted_command, util};
+use strata_core::{error_text, flatpak, i18n, model, storage, trusted_command, util};
 
 pub mod media;
 #[cfg(feature = "rar")]
