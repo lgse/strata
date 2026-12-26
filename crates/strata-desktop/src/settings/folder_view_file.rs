@@ -56,7 +56,7 @@ pub enum FolderViewsSave {
     Failed(io::Error),
 }
 
-/// Reads the file `root` keeps on the volume itself, on the calling thread.
+/// Reads on the calling thread.
 pub fn load_volume_folder_views(root: &Path) -> Option<FolderViews> {
     let store = private_volumes::Store::open(root, false)?;
     let contents = read_state_file(&store.path().join(FILE_NAME)).ok()??;

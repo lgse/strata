@@ -548,7 +548,6 @@ fn a_private_volumes_thumbnails_stay_on_the_volume() {
         Some((256, 128))
     );
 
-    // Reached through a link in an ordinary folder, the file is still the volume's.
     let ordinary = unique_source("private-volume-link");
     let linked = ordinary.join("shortcut").join("picture.png");
     symlink(volume.path(), ordinary.join("shortcut")).expect("link");

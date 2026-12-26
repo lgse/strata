@@ -80,8 +80,7 @@ impl FolderKey {
     }
 }
 
-/// A mounted volume, encrypted apart from the home directory, whose folders' values are kept in
-/// a file on the volume itself.
+/// A mounted volume whose folders' values are kept in a file on the volume itself.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct VolumeRoot {
     pub path: PathBuf,
@@ -98,7 +97,7 @@ impl VolumeRoot {
     }
 }
 
-/// The volume among `roots` that keeps `key`'s value: the innermost, for one inside another.
+/// The innermost volume keeps the value, for one inside another.
 pub(super) fn keeper<'a>(roots: &'a [VolumeRoot], key: &FolderKey) -> Option<&'a VolumeRoot> {
     roots
         .iter()
@@ -379,7 +378,7 @@ impl FolderViews {
         true
     }
 
-    /// The values `keep` accepts with their unsaved changes, for the one file that holds them.
+    /// The kept values carry their unsaved changes.
     pub fn only(&self, keep: impl Fn(&FolderKey) -> bool) -> Self {
         let kept = |edits: &HashMap<FolderKey, u64>| {
             edits
@@ -403,7 +402,6 @@ impl FolderViews {
         }
     }
 
-    /// Both files' values in one, after [`Self::only`] split them.
     pub fn joined(mut self, other: Self) -> Self {
         self.entries.extend(other.entries);
         self.changed.extend(other.changed);
@@ -415,9 +413,8 @@ impl FolderViews {
         self
     }
 
-    /// Takes in what a volume's own file holds, when the volume is mounted. A value `held`
-    /// accepts that came from the system disk's file moves to the volume's with the next
-    /// write. Returns whether a folder's value changed.
+    /// A value `held` accepts that came from the system disk's file moves to the volume's with
+    /// the next write. Returns whether a folder's value changed.
     pub fn attach(&mut self, held: impl Fn(&FolderKey) -> bool, saved: Option<Self>) -> bool {
         let here: Vec<FolderKey> = self
             .entries
@@ -455,8 +452,7 @@ impl FolderViews {
         })
     }
 
-    /// Drops the values `held` accepts when their volume is locked or unmounted. They stay in
-    /// the volume's file, so this is not a change to save.
+    /// The dropped values stay in the volume's file, so this is not a change to save.
     pub fn detach(&mut self, held: impl Fn(&FolderKey) -> bool) -> bool {
         let before = self.entries.len();
         self.entries.retain(|key, _| !held(key));

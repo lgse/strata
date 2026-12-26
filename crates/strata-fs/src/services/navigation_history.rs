@@ -51,8 +51,7 @@ struct StoredEntry {
     last_accessed: u64,
 }
 
-/// The folders visited on one volume that is encrypted apart from the home directory. They
-/// are saved on that volume and leave memory with it.
+/// One private volume's visited folders: saved on that volume, and gone from memory with it.
 struct VolumeHistory {
     root: PathBuf,
     entries: Vec<HistoryEntry>,
@@ -181,9 +180,7 @@ impl NavigationHistory {
         }
     }
 
-    /// Forgets the folders of the volumes that left `roots` and starts a history for each new
-    /// one, moving in what the system disk's file holds of it. Returns the new volumes, whose
-    /// files are still to be read into [`Self::loaded`].
+    /// Returns the new volumes, whose files are still to be read into [`Self::loaded`].
     fn follow(&self, roots: &[PathBuf]) -> Vec<PathBuf> {
         let mut volumes = self.volumes.borrow_mut();
         volumes.retain(|volume| roots.contains(&volume.root));

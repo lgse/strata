@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 
-//! Mounted dm-crypt volumes that the home directory is not on. What Strata derives from a file
-//! on one is kept in a folder on that volume, so locking the volume locks it too.
+//! Mounted dm-crypt volumes that neither the home directory nor the root filesystem is on. What
+//! Strata derives from a file on one is kept in a folder on that volume, so locking the volume
+//! locks it too.
 
 #[cfg(test)]
 mod tests;
@@ -14,7 +15,7 @@ use std::{
     },
     path::{Path, PathBuf},
     sync::{
-        Arc, Mutex, MutexGuard, PoisonError,
+        Arc, Mutex, MutexGuard, OnceLock, PoisonError,
         atomic::{AtomicU64, Ordering},
     },
 };
@@ -94,7 +95,7 @@ fn change(apply: impl FnOnce(&mut State)) {
     }
 }
 
-/// Follows the preference: while off, no volume counts and nothing is read from one.
+/// While off, no volume counts and nothing is read from one.
 pub fn set_enabled(enabled: bool) {
     change(|state| state.enabled = enabled);
 }
@@ -149,26 +150,39 @@ fn volume_for(path: &Path) -> Option<Volume> {
     (!nested).then_some(volume)
 }
 
+/// Resolved once, at start-up: the mount table is matched by name while a home directory may be
+/// a link onto another volume, and the watcher's thread must not wait on one that hangs.
+fn home_directory() -> Option<&'static Path> {
+    static HOME: OnceLock<Option<PathBuf>> = OnceLock::new();
+    HOME.get_or_init(|| {
+        let home = PathBuf::from(std::env::var_os("HOME").filter(|home| !home.is_empty())?);
+        Some(std::fs::canonicalize(&home).unwrap_or(home))
+    })
+    .as_deref()
+}
+
 pub(super) fn refresh(table: &MountTable) {
-    let Some(home) = std::env::var_os("HOME").filter(|home| !home.is_empty()) else {
+    // Tests declare their volumes: the disks of the machine they run on must not decide what a
+    // test writes, or where.
+    if cfg!(any(test, feature = "test-support")) {
+        return;
+    }
+    let Some(home) = home_directory() else {
         return;
     };
-    let mounted: Vec<Volume> = detect(
-        table,
-        Path::new(SYSFS_BLOCK_DEVICES),
-        Path::new(&home),
-        &device_of_node,
-    )
-    .into_iter()
-    .filter_map(|root| {
-        let device = std::fs::metadata(&root).ok()?.dev();
-        Some(Volume { root, device })
-    })
-    .collect();
+    let mounted: Vec<Volume> = detect(table, Path::new(SYSFS_BLOCK_DEVICES), home, &device_of_node)
+        .into_iter()
+        .filter_map(|root| {
+            let device = std::fs::metadata(&root).ok()?.dev();
+            Some(Volume { root, device })
+        })
+        .collect();
     change(|state| state.mounted = mounted);
 }
 
-/// Mount points of the volumes whose dm-crypt layers the home directory's volume does not have.
+/// Mount points, in order, of the volumes with a dm-crypt layer that neither the home directory's
+/// volume nor the root filesystem's has. The root filesystem stays unlocked for the whole session
+/// and has no folder a user can write, so its own mapping is not one to keep data on.
 fn detect(
     table: &MountTable,
     sysfs: &Path,
@@ -193,15 +207,19 @@ fn detect(
     if candidates.is_empty() {
         return Vec::new();
     }
-    let home_layers = table
-        .block_backing(home)
-        .map(|(device, source)| layers(device, source))
-        .unwrap_or_default();
-    candidates
+    let system_layers: BTreeSet<String> = [home, Path::new("/")]
         .into_iter()
-        .filter(|(_, layers)| !layers.is_subset(&home_layers))
+        .filter_map(|path| table.block_backing(path))
+        .flat_map(|(device, source)| layers(device, source))
+        .collect();
+    let mut private: Vec<PathBuf> = candidates
+        .into_iter()
+        .filter(|(_, layers)| !layers.is_subset(&system_layers))
         .map(|(point, _)| point.to_path_buf())
-        .collect()
+        .collect();
+    // The mount table lists them in no fixed order, and a reordering is not a change to announce.
+    private.sort();
+    private
 }
 
 fn device_of_node(node: &Path) -> Option<Device> {
@@ -311,7 +329,6 @@ impl Drop for DeclaredVolume {
     }
 }
 
-/// Makes the existing folder `root` count as such a volume until the guard drops.
 #[cfg(any(test, feature = "test-support"))]
 pub fn declare_for_test(root: &Path) -> DeclaredVolume {
     let volume = Volume {

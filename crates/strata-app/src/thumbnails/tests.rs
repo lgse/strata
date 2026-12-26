@@ -66,7 +66,7 @@ pub(crate) fn pngs_in(directory: &std::path::Path) -> usize {
             .count()
     })
 }
-/// Caches a thumbnail for `file` the way a finished render does, off the interface thread.
+/// Off the interface thread, as file calls must be.
 pub(crate) fn cache_thumbnail(file: &std::path::Path) {
     let png = encode_png(48, 32);
     std::thread::scope(|scope| {

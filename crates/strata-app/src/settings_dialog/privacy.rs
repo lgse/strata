@@ -1,8 +1,5 @@
 // SPDX-License-Identifier: MIT
 
-//! Privacy section of General settings: where Strata keeps what it derives from the files of
-//! a volume encrypted apart from the home directory.
-
 use rune::{El, Tx};
 use strata_core::i18n::tr;
 use strata_fs::adapters::{private_volumes, thumbnail_cache};
@@ -18,6 +15,15 @@ pub(super) enum Removal {
     Idle,
     Running,
     Done,
+}
+
+impl Removal {
+    /// A finished removal is offered again: other volumes may have been unlocked since.
+    pub(super) fn on_open(&mut self) {
+        if *self == Self::Done {
+            *self = Self::Idle;
+        }
+    }
 }
 
 pub(super) fn section(ctx: PageCtx<'_>) -> Option<El> {

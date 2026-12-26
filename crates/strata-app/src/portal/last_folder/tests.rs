@@ -58,8 +58,11 @@ fn accepted_folder_follows_the_request_kind() {
         multiple: true,
     };
     let save = ChooserKind::SaveFile { current_name: None };
+    let vault = tempfile::tempdir().expect("vault");
+    let _unlocked = private_volumes::declare_for_test(vault.path());
+    let secret = local_uri(&vault.path().join("sub/secret.txt")).expect("secret uri");
 
-    let cases: [(&ChooserKind, Vec<String>, Option<PathBuf>); 6] = [
+    let cases: [(&ChooserKind, Vec<String>, Option<PathBuf>); 7] = [
         (&open(false), vec![file.clone()], Some(folder.clone())),
         (&save, vec![file], Some(folder.clone())),
         (&open(true), vec![dir.clone()], Some(folder.clone())),
@@ -70,6 +73,7 @@ fn accepted_folder_follows_the_request_kind() {
         ),
         (&open(false), vec!["https://example.com/a.txt".into()], None),
         (&open(true), vec![download], None),
+        (&open(false), vec![secret], None),
     ];
     for (kind, uris, expected) in cases {
         assert_eq!(accepted_folder(kind, &uris), expected, "{kind:?} {uris:?}");

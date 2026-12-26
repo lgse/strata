@@ -141,7 +141,6 @@ fn save(store: &mut FolderViewStore) {
 }
 
 fn locks_and_unlocks(store: &mut FolderViewStore, root: &Path, on_volume: &dyn Fn() -> String) {
-    // Locked: nothing of the volume stays in memory, and its file keeps everything.
     assert!(store.detach_volume(root) && !store.detach_volume(root));
     let left = store.views().to_toml().expect("ok");
     assert!(
@@ -150,7 +149,6 @@ fn locks_and_unlocks(store: &mut FolderViewStore, root: &Path, on_volume: &dyn F
     );
     assert!(on_volume().contains("kept-photos"));
 
-    // Unlocked again.
     let read = settled(FolderViewStore::read_volume(root.to_path_buf()));
     let keyed = VolumeRoot {
         path: root.to_path_buf(),
@@ -164,7 +162,6 @@ fn locks_and_unlocks(store: &mut FolderViewStore, root: &Path, on_volume: &dyn F
     );
     assert!(!store.views().has_unsaved(), "nothing to move this time");
 
-    // A change to one of its folders is written to the volume only.
     assert!(store.views_mut().prune_default_icons_size(128));
     save(store);
     assert!(!on_volume().contains("kept-photos") && on_volume().contains("kept-scans"));
@@ -210,7 +207,7 @@ fn a_private_volumes_folders_are_saved_on_the_volume_and_forgotten_with_it() {
             );
             assert!(on_volume().contains("kept-photos") && !on_volume().contains(DOWNLOADS.0));
 
-            // GIO lists the drive later: the folders under its key move as well.
+            // GIO lists the drive later.
             let listed = [RemovableRoot {
                 uuid: "ABCD-1234".to_owned(),
                 path: root.clone(),
@@ -221,7 +218,7 @@ fn a_private_volumes_folders_are_saved_on_the_volume_and_forgotten_with_it() {
             assert!(!file().expect("ok").contains("kept-scans"));
             assert!(on_volume().contains("kept-scans") && on_volume().contains("kept-photos"));
 
-            // What another process saved to the system disk's file leaves the volume's alone.
+            // Another process saved the system disk's file.
             assert!(store.adopt(views(&folder(PICTURES.0, PICTURES.1, 9))));
             let merged = store.views().to_toml().expect("ok");
             assert!(

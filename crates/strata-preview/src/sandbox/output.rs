@@ -169,8 +169,8 @@ pub(super) struct PrivateOutput {
 
 static KEPT_IN_MEMORY: OnceLock<fn(&Path) -> bool> = OnceLock::new();
 
-/// From now on, what is rendered from a file `is_private` accepts never touches a disk on its
-/// way back from the renderer.
+/// From now on, the renderer of a file `is_private` accepts writes only to a memory-backed
+/// directory, or not at all when there is none.
 pub fn keep_outputs_in_memory(is_private: fn(&Path) -> bool) {
     let _ = KEPT_IN_MEMORY.set(is_private);
 }
@@ -183,18 +183,24 @@ fn is_memory_backed(directory: &Path) -> bool {
         .is_ok_and(|stat| matches!(stat.f_type as u64, TMPFS_MAGIC | RAMFS_MAGIC))
 }
 
-/// The temporary directory when no disk backs it, else the session's runtime directory or
-/// shared memory.
 fn memory_directory() -> io::Result<PathBuf> {
-    [
-        Some(std::env::temp_dir()),
-        std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from),
-        Some(PathBuf::from("/dev/shm")),
-    ]
-    .into_iter()
-    .flatten()
-    .find(|directory| is_memory_backed(directory))
-    .ok_or_else(|| io::Error::new(io::ErrorKind::Unsupported, "no memory-backed directory"))
+    first_memory_backed(
+        [
+            Some(std::env::temp_dir()),
+            std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from),
+            Some(PathBuf::from("/dev/shm")),
+        ]
+        .into_iter()
+        .flatten(),
+    )
+}
+
+pub(super) fn first_memory_backed(
+    mut candidates: impl Iterator<Item = PathBuf>,
+) -> io::Result<PathBuf> {
+    candidates
+        .find(|directory| is_memory_backed(directory))
+        .ok_or_else(|| io::Error::new(io::ErrorKind::Unsupported, "no memory-backed directory"))
 }
 
 impl PrivateOutput {
@@ -202,7 +208,6 @@ impl PrivateOutput {
         Self::create_swept(std::env::temp_dir())
     }
 
-    /// Where the renderer of `input` writes: nowhere on a disk when the file is private.
     pub(super) fn create_for(input: &Path) -> io::Result<Self> {
         match KEPT_IN_MEMORY.get() {
             Some(is_private) if is_private(input) => Self::create_swept(memory_directory()?),

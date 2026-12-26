@@ -246,7 +246,6 @@ thread_local! {
     };
 }
 
-/// Previews of a volume's files leave the cache when the volume is locked or unmounted.
 fn forget_gone_volumes() {
     let mounted = private_volumes::roots();
     CACHED_VOLUMES.with(|volumes| {

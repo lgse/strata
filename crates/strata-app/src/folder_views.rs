@@ -26,7 +26,9 @@ use strata_desktop::settings::{
     trashed::TrashedValues,
 };
 use strata_fs::{
-    adapters::{Watched, private_volumes, probes, watch, with_mount_snapshot},
+    adapters::{
+        Watched, invalidate_mount_snapshot, private_volumes, probes, watch, with_mount_snapshot,
+    },
     app::{Browser, FolderSortResolver},
     services::ItemIdentity,
 };
@@ -48,7 +50,6 @@ struct Shared {
     sorts: Cell<u64>,
     /// Every window's queue, to wake the others when the values change.
     windows: RefCell<Vec<WeakLater<App>>>,
-    /// The volumes whose own files are being read.
     reading: RefCell<HashSet<PathBuf>>,
     _volumes: private_volumes::Subscription,
 }
@@ -113,8 +114,6 @@ impl Shared {
         SHARED.with(|shared| shared.borrow().upgrade())
     }
 
-    /// Forgets the folders of volumes locked or unmounted since, and reads the file of each
-    /// volume that now keeps its folders' values itself.
     fn sync_volumes(&self) {
         let roots = private_volumes::roots();
         let (forgot, learned) = {
@@ -177,8 +176,7 @@ async fn read_volume(root: PathBuf) {
     }
 }
 
-/// The values moved without a window's doing: every window reads them again, and one writes
-/// what is `owed` to the files.
+/// Every window reads the values again; only one schedules the write that is `owed`.
 fn tell_windows(owed: bool) {
     let Some(later) = Shared::any_window() else {
         return;
@@ -207,9 +205,15 @@ fn follow_volumes() -> private_volumes::Subscription {
     };
     // GIO lists a mount after the mount table shows it, and only then gives its folders' key.
     if !cfg!(test) && !MOUNTS_FOLLOWED.replace(true) {
+        // These handlers are connected before the mount snapshot's own, so they run first and
+        // would read the list from before the mount.
+        let listed = move || {
+            invalidate_mount_snapshot();
+            sync();
+        };
         let monitor = gio::VolumeMonitor::get();
-        monitor.connect_mount_added(move |_, _| sync());
-        monitor.connect_mount_changed(move |_, _| sync());
+        monitor.connect_mount_added(move |_, _| listed());
+        monitor.connect_mount_changed(move |_, _| listed());
     }
     private_volumes::subscribe(move || {
         glib::MainContext::default().invoke(sync);

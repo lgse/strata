@@ -163,7 +163,13 @@ fn encrypted_volume_switch_and_removal_of_system_disk_thumbnails() {
             }));
             assert!(has_cached_thumbnail(&elsewhere.path().join("photo.png")));
 
-            // Off, the volume is treated like any other folder; on brings it back.
+            press(&mut host, Key::Escape, Mods::default());
+            click(&mut host, "header-settings");
+            assert!(
+                host.run_until(PATIENCE, can_remove),
+                "offered again the next time Settings opens"
+            );
+
             click(&mut host, KEEP_ON_VOLUME_KEY);
             assert!(!shell::preferences(host.app()).encrypted_volume_data_on_volume);
             assert!(private_volumes::roots().is_empty());

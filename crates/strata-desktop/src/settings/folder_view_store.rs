@@ -27,7 +27,6 @@ pub struct FolderViewStore {
     views: FolderViews,
     /// Why saving is off for this session: the file existed but could not be read.
     load_failure: Option<Rc<io::Error>>,
-    /// The mounted volumes whose folders' values are saved on the volume, not in the file.
     volumes: Vec<VolumeRoot>,
 }
 
@@ -93,14 +92,13 @@ impl FolderViewStore {
         &self.volumes
     }
 
-    /// Reads what the volume at `root` keeps of its folders, off the calling thread.
+    /// Reads off the calling thread.
     pub fn read_volume(root: PathBuf) -> impl Future<Output = Option<FolderViews>> {
         let read = writer::run(move || load_volume_folder_views(&root));
         async move { read.await.ok().flatten() }
     }
 
-    /// Starts keeping `root`'s folders' values on the volume, with `saved` as it holds them
-    /// now. Returns whether a folder's value changed.
+    /// `saved` is what the volume's file holds now. Returns whether a folder's value changed.
     pub fn attach_volume(&mut self, root: VolumeRoot, saved: Option<FolderViews>) -> bool {
         self.volumes.retain(|known| known.path != root.path);
         self.volumes.push(root.clone());
@@ -133,7 +131,6 @@ impl FolderViewStore {
         learned
     }
 
-    /// Forgets `root`'s folders' values: its volume was locked or unmounted.
     pub fn detach_volume(&mut self, root: &Path) -> bool {
         let Some(index) = self.volumes.iter().position(|known| known.path == root) else {
             return false;

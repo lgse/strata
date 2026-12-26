@@ -327,7 +327,6 @@ impl Drop for Saved {
     }
 }
 
-/// What no window holds: it follows the preferences wherever they change.
 fn apply_process_wide(preferences: &Preferences) {
     strata_fs::adapters::private_volumes::set_enabled(preferences.encrypted_volume_data_on_volume);
 }

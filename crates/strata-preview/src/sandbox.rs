@@ -44,7 +44,7 @@ pub use operation::{
     ParseOperation, PdfPreviewError, PdfRenderSize,
 };
 #[cfg(test)]
-use output::{OutputError, prune_orphaned_private_outputs};
+use output::{OutputError, first_memory_backed, prune_orphaned_private_outputs};
 use output::{
     PrivateOutput, archive_output_error, read_metadata, read_private_output, valid_output,
 };

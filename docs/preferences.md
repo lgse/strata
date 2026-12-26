@@ -323,10 +323,13 @@ the volume** on (the default), whatever Strata derives from a file stays on the 
 the file is on.
 
 This covers every mounted volume that sits on a dm-crypt mapping, such as LUKS, that
-the home directory is not on. A home directory on the
+neither the home directory nor the root filesystem is on. A home directory on the
 same mapping, such as a fully encrypted system disk, changes nothing: that data already
-locks with the files. Encryption Strata cannot see through a device mapping, such as
-ZFS native encryption, fscrypt or gocryptfs, is not covered.
+locks with the files. The root filesystem's own mapping does not count either: it stays
+unlocked for the whole session and has no folder a user can write. A mapping is
+recognised by the `CRYPT-` identifier that cryptsetup and systemd-cryptsetup give it, so
+one set up without it is not covered. Nor is encryption Strata cannot see through a
+device mapping, such as ZFS native encryption, fscrypt or gocryptfs.
 
 Each such volume gets a folder `.strata-<uid>` at its root, mode 0700, one per user.
 Strata uses it only when it is a real folder owned by the user on that volume, never a
@@ -348,15 +351,31 @@ When a volume is locked or unmounted, its thumbnails, previews, visited folders 
 folder settings leave memory, so history search and folder jumps stop offering its
 folders until it is unlocked again. A volume that is read-only, or whose folder cannot
 be created, keeps all of this in memory only; nothing falls back to the system disk.
+Where only an administrator can write the volume's root, a `.strata-<uid>` folder made
+there beforehand and owned by the user is used as it is.
 Files the preview renderer writes on its way back, for these volumes, go to a
 memory-backed directory (the temporary directory when it is one, else
 `$XDG_RUNTIME_DIR` or `/dev/shm`) and are not written to the volume.
 
-Limits: folder settings and the thumbnails held in memory are matched by the path a
-folder was opened through, so a link from an ordinary folder onto the volume is treated
-as its ordinary path for those two (thumbnails on disk and folder history follow the
-link). Session tabs, bookmarks, recent files kept by the desktop, and the scratch files
-of math and diagram blocks inside a document preview are not covered.
+Limits:
+
+- Folder settings and the thumbnails held in memory are matched by the path a folder
+  was opened through, so a link from an ordinary folder onto the volume is treated as
+  its ordinary path for those two (thumbnails on disk and folder history follow the
+  link).
+- History and folder settings name folders by their full path, so they apply only while
+  the volume is mounted at the same place. A drive GIO lists as removable is the
+  exception for folder settings, which are keyed by its identifier.
+- A volume is known a moment after it is mounted, once the mount table has settled. A
+  folder opened or a thumbnail made in that moment goes where an ordinary folder's would.
+- **Remove**, and forgetting all folder settings, reach only the volumes unlocked at
+  that moment.
+- A memory-backed directory can still be written to swap.
+- Session tabs, bookmarks, folder colors, custom icons and Send to destinations in
+  `settings.toml`, the entry Strata adds to the desktop's recent files when it opens a
+  file, and the scratch files of math and diagram blocks inside a document preview are
+  not covered. The portal chooser does not remember such a volume's folder as its last
+  one.
 
 ## Thumbnail workers
 

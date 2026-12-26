@@ -73,8 +73,8 @@ pub fn store(path: &Path, mtime: i64, png: &[u8]) {
 /// Folders below `thumbnails`: `large/` and, for failures, `fail/<program>/`.
 const SHARED_CACHE_DEPTH: usize = 2;
 
-/// Deletes from the shared cache the thumbnails, whichever program made them, of files on
-/// the volumes that keep their own. Returns how many it deleted.
+/// Takes every program's thumbnails of the private volumes' files, not only Strata's. Returns
+/// how many it deleted.
 pub fn remove_private_volume_thumbnails() -> usize {
     let Some(tree) = shared_cache_dir().and_then(|bucket| Some(bucket.parent()?.to_path_buf()))
     else {
@@ -120,9 +120,8 @@ struct Bucket {
 }
 
 impl Bucket {
-    /// The shared cache, or the file's own volume when that is encrypted apart from the home
-    /// directory. `None` there means the thumbnail stays in memory: the shared cache is on the
-    /// system disk, so it is never the fallback.
+    /// `None` for a file on a private volume means its thumbnail stays in memory: the shared
+    /// cache is on the system disk, so it is never the fallback.
     fn of(path: &Path, create: bool) -> Option<Self> {
         let volume = match private_volumes::resolved_root_for(path) {
             Some(root) => Some(private_volumes::Store::open(&root, create)?),

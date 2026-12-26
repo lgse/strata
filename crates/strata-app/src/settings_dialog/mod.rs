@@ -570,6 +570,7 @@ pub(crate) fn open_settings_tx(app: &mut App, tx: &mut Tx) {
     state.font_picker.close();
     state.updates.close_release_picker();
     state.search_popover_open = false;
+    state.thumbnail_removal.on_open();
     let on_integrations = state.page == PageId::Integrations;
     let on_updates = state.page == PageId::Updates;
     if on_integrations {

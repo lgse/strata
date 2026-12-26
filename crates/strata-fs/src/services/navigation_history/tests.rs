@@ -162,13 +162,11 @@ fn a_private_volumes_folders_are_kept_on_the_volume_and_leave_with_it() {
     assert!(!flushed(&system).contains("visited-taxes"));
     assert_eq!(visited(&history), everything);
 
-    // Locked: the folders leave memory and stay on the volume.
     assert!(history.follow(&[]).is_empty());
     assert_eq!(visited(&history), [plain.clone()].into());
     history.record_at(&taxes, 40);
     assert!(!flushed(&system).contains("visited-taxes"));
 
-    // Unlocked in a later session.
     let later = NavigationHistory::open(system);
     assert_eq!(later.follow(&roots), roots);
     later.loaded(volume.path(), read_volume_file(volume.path()).as_deref());

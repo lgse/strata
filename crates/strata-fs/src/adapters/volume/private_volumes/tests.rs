@@ -34,14 +34,12 @@ fn sysfs(devices: &[(&str, Option<&str>, &[&str])]) -> tempfile::TempDir {
 
 fn detected(mountinfo: &str, devices: &[(&str, Option<&str>, &[&str])]) -> Vec<PathBuf> {
     let sysfs = sysfs(devices);
-    let mut found = detect(
+    detect(
         &MountTable::parse(mountinfo),
         sysfs.path(),
         Path::new("/home/me"),
         &|node| (node == Path::new("/dev/mapper/pool")).then_some((253, 7)),
-    );
-    found.sort();
-    found
+    )
 }
 
 #[test]
@@ -88,6 +86,20 @@ fn only_volumes_encrypted_apart_from_the_home_directory_are_detected() {
             "Btrfs, whose mount shows an anonymous device",
             format!("{plain_home}30 22 0:40 /@ /mnt/pool rw - btrfs /dev/mapper/pool rw\n"),
             vec!["/mnt/pool"],
+        ),
+        (
+            "not the root filesystem's container beside a separately encrypted home",
+            format!("{luks_home}30 22 253:3 / /home rw - ext4 /dev/mapper/vault rw\n"),
+            vec![],
+        ),
+        (
+            "several, in the same order whatever order the table is walked in",
+            format!(
+                "{plain_home}30 22 253:3 / /run/media/me/vault rw - ext4 /dev/mapper/vault rw\n\
+                 31 22 0:40 /@ /mnt/pool rw - btrfs /dev/mapper/pool rw\n\
+                 32 22 253:5 / /srv/vault rw - xfs /dev/mapper/vaultdata rw\n"
+            ),
+            vec!["/mnt/pool", "/run/media/me/vault", "/srv/vault"],
         ),
         (
             "neither a verity mapping nor a plain partition nor a network share",

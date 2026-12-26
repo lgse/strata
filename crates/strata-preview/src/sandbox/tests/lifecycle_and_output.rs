@@ -3,7 +3,7 @@
 use std::{
     fs,
     os::{fd::AsRawFd, unix::fs::PermissionsExt},
-    path::Path,
+    path::{Path, PathBuf},
     process::{Command, Stdio},
     thread,
     time::{Duration, Instant},
@@ -12,9 +12,9 @@ use std::{
 use super::{MEDIA_PREVIEW, PDF_PREVIEW, check_valid};
 use crate::sandbox::{
     Cancellation, MAX_RASTER_INPUT_BYTES, MediaPreviewBackend, OutputError, ParseOperation,
-    PrivateOutput, keep_outputs_in_memory, parse, prune_orphaned_private_outputs, read_metadata,
-    read_private_output, read_source_size, resolve_renderer_executable, spawn_renderer,
-    stage_secret_anon, wait_for_renderer,
+    PrivateOutput, first_memory_backed, keep_outputs_in_memory, parse,
+    prune_orphaned_private_outputs, read_metadata, read_private_output, read_source_size,
+    resolve_renderer_executable, spawn_renderer, stage_secret_anon, wait_for_renderer,
 };
 
 fn png_hdr(w: u32, h: u32) -> Vec<u8> {
@@ -322,4 +322,15 @@ fn what_is_rendered_from_a_private_file_is_kept_off_disks() {
     );
     let plain = PrivateOutput::create_for(Path::new("/elsewhere/photo.png")).expect("plain");
     assert!(plain.path().starts_with(std::env::temp_dir()));
+
+    // `/proc` stands for a directory a disk backs: it is passed over, and never the fallback.
+    let (disk, memory) = (PathBuf::from("/proc"), PathBuf::from("/dev/shm"));
+    assert_eq!(
+        first_memory_backed([disk.clone(), memory.clone()].into_iter()).ok(),
+        Some(memory)
+    );
+    assert_eq!(
+        first_memory_backed([disk].into_iter()).map_err(|error| error.kind()),
+        Err(std::io::ErrorKind::Unsupported)
+    );
 }
