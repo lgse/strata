@@ -3,8 +3,8 @@
 use std::time::Duration;
 
 use super::{
-    MAX_ICONS_THUMBNAIL_SIZE, MIN_ICONS_THUMBNAIL_SIZE, OmarchyVariant, Preferences,
-    ThemeAvailability,
+    CornerRoundness, MAX_ICONS_THUMBNAIL_SIZE, MIN_ICONS_THUMBNAIL_SIZE, OmarchyVariant,
+    Preferences, ThemeAvailability,
 };
 use crate::{sandbox::MediaPreviewBackend, services::SearchLimits};
 
@@ -98,5 +98,21 @@ fn theme_repair_omarchy_migration_and_preference_edits() {
         assert!(p.adopt_defaults(saved.clone()));
         assert_eq!((p.list_thumbnail_size, p.columns_thumbnail_size), want);
         assert!(!p.adopt_defaults(saved));
+    }
+}
+
+#[test]
+fn corner_roundness_is_kept_for_one_omarchy_theme_until_it_is_reset() {
+    let mut p = Preferences::default();
+    let (set, other) = (CornerRoundness::new(40), CornerRoundness::new(0));
+    for (roundness, changed) in [
+        (Some(set), true),
+        (Some(set), false),
+        (Some(other), true),
+        (None, true),
+        (None, false),
+    ] {
+        assert_eq!(p.set_omarchy_corner_roundness("nord", roundness), changed);
+        assert_eq!(p.omarchy_corner_roundness.get("nord").copied(), roundness);
     }
 }

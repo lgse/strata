@@ -420,7 +420,7 @@ const TARGETS: &[TargetDef] = &[
         "theme",
         "shape",
         "Corner roundness",
-        "appearance corners radius rounded square shape borders",
+        "appearance corners radius rounded square shape borders omarchy hyprland override reset",
     ),
     row!(
         "scrollbar-expand-on-hover",

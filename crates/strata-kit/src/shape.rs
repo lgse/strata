@@ -53,6 +53,12 @@ pub fn factor(percent: u16) -> f32 {
     f32::from(ROUNDNESS.clamp(percent)) / 100.0
 }
 
+/// The roundness that gives menus, at [`BASE_RADIUS`]'s `lg`, a corner radius of `px`.
+pub fn percent_for_menu_radius(px: u32) -> u16 {
+    let percent = f64::from(px) / f64::from(BASE_RADIUS.lg) * 100.0;
+    percent.round().min(f64::from(ROUNDNESS.max)) as u16
+}
+
 /// `base` at roundness `factor`, rounded to 0.01 pt as Strata rounds its scaled radii.
 pub fn scale_radius(base: f32, factor: f32) -> f32 {
     (base * factor * 100.0).round() / 100.0

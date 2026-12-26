@@ -56,10 +56,10 @@ pub(crate) use held::{held_modifiers, modifiers};
 pub(crate) use preferences::set_system_dark;
 use preferences::{PowerMonitorGuard, WindowServices, sync_browser_freshness};
 pub(crate) use preferences::{
-    adopt_custom_themes, adopt_omarchy, adopt_overrides, follow_another_window, follow_look,
-    follow_look_tx, language_restart_required, reload_custom_themes, resync_column_sorts,
-    sync_default_preferences, sync_folder_sorts, sync_freshness, sync_live_preferences,
-    sync_preserve_fill_on_removal, themes,
+    adopt_custom_themes, adopt_omarchy, adopt_overrides, adopt_window_radius,
+    follow_another_window, follow_look, follow_look_tx, language_restart_required,
+    reload_custom_themes, resync_column_sorts, sync_default_preferences, sync_folder_sorts,
+    sync_freshness, sync_live_preferences, sync_preserve_fill_on_removal, themes,
 };
 #[cfg(test)]
 pub(crate) use preferences::{reload_omarchy, reload_overrides};

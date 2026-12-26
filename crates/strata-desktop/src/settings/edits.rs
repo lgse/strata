@@ -8,8 +8,8 @@ use crate::{
 };
 
 use super::{
-    MAX_ICONS_THUMBNAIL_SIZE, MIN_ICONS_THUMBNAIL_SIZE, OmarchyVariant, Preferences,
-    clamp_row_thumbnail_size,
+    CornerRoundness, MAX_ICONS_THUMBNAIL_SIZE, MIN_ICONS_THUMBNAIL_SIZE, OmarchyVariant,
+    Preferences, clamp_row_thumbnail_size,
 };
 
 /// The keys another Strata process can change that this process adopts as defaults.
@@ -71,6 +71,20 @@ impl Preferences {
                 .insert(active_theme.to_owned(), variant);
         }
         true
+    }
+
+    /// Sets the roundness kept for `active_theme`, or with `None` lets it match Omarchy again.
+    pub fn set_omarchy_corner_roundness(
+        &mut self,
+        active_theme: &str,
+        roundness: Option<CornerRoundness>,
+    ) -> bool {
+        let kept = &mut self.omarchy_corner_roundness;
+        let before = match roundness {
+            Some(roundness) => kept.insert(active_theme.to_owned(), roundness),
+            None => kept.remove(active_theme),
+        };
+        before != roundness
     }
 
     pub fn migrate_active_omarchy_theme(&mut self, theme: &str) -> String {

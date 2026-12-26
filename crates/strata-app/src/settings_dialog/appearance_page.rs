@@ -32,13 +32,17 @@ use super::controls::{
 };
 use super::responsive::ResponsiveLayout;
 use super::slider_field::{SliderField, slider_field_access};
+use super::surfaces::{form_button, form_surface};
 use super::theme_editor;
-use crate::{App, buttons, shell};
+use crate::{App, buttons, shell, theme::RoundnessSource};
 
 pub(super) const THEME_CATALOG_EMPTY_KEY: &str = "settings-theme-catalog-empty";
 pub(super) const THEME_CATALOG_SCROLL_KEY: &str = "settings-theme-catalog-scroll";
 pub(super) const YOUR_THEMES_HEADING_KEY: &str = "settings-your-themes-heading";
 pub(super) const BUILTIN_THEMES_HEADING_KEY: &str = "settings-builtin-themes-heading";
+const ROUNDNESS_KEY: &str = "settings-corner-roundness";
+const ROUNDNESS_INPUT_KEY: &str = "settings-corner-roundness-input";
+const ROUNDNESS_RESET_KEY: &str = "settings-corner-roundness-reset";
 const THEME_CATALOG_HEIGHT: f32 = 336.0;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -72,7 +76,7 @@ pub(super) fn text_size_field() -> NumberField<App> {
 
 pub(super) fn roundness_field() -> NumberField<App> {
     number_field(
-        "settings-corner-roundness",
+        ROUNDNESS_KEY,
         "Corner roundness in percent",
         (
             |app: &App| &app.settings_dialog.roundness,
@@ -85,10 +89,42 @@ pub(super) fn roundness_field() -> NumberField<App> {
                 reason = "clamped 0..=200"
             )]
             let pct = value.round() as u32;
-            shell::saved(app).change(|s| s.corner_roundness = CornerRoundness::new(pct));
-            shell::follow_look_tx(app, tx);
+            apply_roundness(app, CornerRoundness::new(pct), tx);
         },
     )
+}
+
+/// Keeps `roundness` for the current Omarchy theme while following it, else for every theme.
+fn apply_roundness(app: &mut App, roundness: CornerRoundness, tx: &mut Tx) {
+    let followed = shell::themes(app)
+        .followed_omarchy_slug(shell::preferences(app))
+        .map(str::to_owned);
+    shell::saved(app).change(|s| match followed {
+        Some(theme) => {
+            s.set_omarchy_corner_roundness(&theme, Some(roundness));
+        }
+        None => s.corner_roundness = roundness,
+    });
+    shell::follow_look_tx(app, tx);
+}
+
+fn match_omarchy_roundness(app: &mut App, tx: &mut Tx) {
+    let Some(theme) = shell::themes(app)
+        .followed_omarchy_slug(shell::preferences(app))
+        .map(str::to_owned)
+    else {
+        return;
+    };
+    shell::saved(app).change(|s| {
+        s.set_omarchy_corner_roundness(&theme, None);
+    });
+    shell::follow_look_tx(app, tx);
+    let (matched, _) = shell::themes(app).corner_roundness(shell::preferences(app));
+    // Drops text being typed, which would otherwise be kept as a new override.
+    app.settings_dialog
+        .roundness
+        .set_value(f64::from(matched.percent()));
+    tx.focus(ROUNDNESS_INPUT_KEY, true);
 }
 
 pub(super) fn build(ctx: PageCtx<'_>, menu_layer: &mut Vec<El>) -> Vec<El> {
@@ -809,18 +845,55 @@ fn keycap(look: &Look, label: String) -> El {
 
 fn shape_section(ctx: PageCtx<'_>) -> Option<El> {
     let app = ctx.app;
-    group_card(
-        &app.look,
-        vec![option_row_narrow(
-            ctx,
-            RowSpec::new(
-                "roundness",
-                "Corner roundness",
-                "Percent of the default corner radius, 0–200. 0 squares every corner.",
-            ),
-            roundness_field().build(app, &app.look),
-        )],
-    )
+    let look = &app.look;
+    let prefs = shell::preferences(app);
+    let themes = shell::themes(app);
+    let (_, source) = themes.corner_roundness(prefs);
+    let spec = RowSpec::new(
+        "roundness",
+        "Corner roundness",
+        "Percent of the default corner radius, 0–200. 0 squares every corner.",
+    );
+    let field = roundness_field().build(app, look);
+    let theme = themes.resolved_theme(prefs).name;
+    let line = match source {
+        RoundnessSource::Saved => option_row_narrow(ctx, spec, field),
+        RoundnessSource::Omarchy => {
+            let hint = rust_i18n::t!(
+                "Matches Omarchy's window corners. A change here applies only to %{theme}.",
+                theme = theme
+            );
+            option_row_narrow_hinted(ctx, spec, roundness_hint(look, hint.into_owned()), field)
+        }
+        RoundnessSource::ThemeOverride => {
+            let hint = rust_i18n::t!(
+                "Overridden for %{theme}. Reset to match the theme.",
+                theme = theme
+            );
+            let controls = row()
+                .gap(8.0)
+                .items_center()
+                .child(roundness_reset(look))
+                .child(field);
+            option_row_narrow_hinted(ctx, spec, roundness_hint(look, hint.into_owned()), controls)
+        }
+    };
+    group_card(look, vec![line])
+}
+
+fn roundness_hint(look: &Look, hint: String) -> El {
+    text(hint)
+        .font(fonts::description(look))
+        .color(look.kit.c.text_base)
+        .wrap()
+}
+
+fn roundness_reset(look: &Look) -> El {
+    let button = form_button(tr("Reset"))
+        .on_press(match_omarchy_roundness)
+        .build(&look.kit)
+        .description(tr("Match the theme's window corners again"));
+    buttons::on_return(ROUNDNESS_RESET_KEY, form_surface(look, button))
 }
 
 pub(super) fn scrollbar_hover_width_field() -> SliderField {
@@ -981,16 +1054,21 @@ fn look_switch_card(
     )
 }
 
-pub(super) fn sync_appearance_fields(state: &mut super::SettingsDialog, prefs: &Preferences) {
+pub(super) fn sync_appearance_fields(
+    state: &mut super::SettingsDialog,
+    prefs: &Preferences,
+    roundness: CornerRoundness,
+) {
     if !state.text_size.edit().focused && !state.text_size.held() {
         state
             .text_size
             .set_value(f64::from(prefs.text_size.root_font_px()));
     }
-    if !state.roundness.edit().focused && !state.roundness.held() {
-        state
-            .roundness
-            .set_value(f64::from(prefs.corner_roundness.percent()));
+    // Omarchy can change the value under a focused field, which keeps only text being typed.
+    let field = &state.roundness;
+    let typing = field.edit().focused && field.edit().text != field.value_text();
+    if !typing && !field.held() {
+        state.roundness.set_value(f64::from(roundness.percent()));
     }
     state
         .scrollbar_hover_width

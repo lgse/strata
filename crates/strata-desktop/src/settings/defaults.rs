@@ -12,6 +12,7 @@ impl Default for Preferences {
             theme: "tokyo-night".to_owned(),
             legacy_omarchy_variant: None,
             omarchy_variants: HashMap::new(),
+            omarchy_corner_roundness: HashMap::new(),
             folder_peeking: false,
             single_click_previews: true,
             columns_mirror_selection: true,
