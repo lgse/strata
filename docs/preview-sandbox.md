@@ -143,9 +143,9 @@ isolation, resource limits, or the other narrow optional runtime mounts.
   cannot initiate filesystem access, network access, JavaScript execution, or
   subresource loading. Relative Markdown images are separately confined to the
   document directory and staged as bounded private files. Their decoders and the
-  native Mermaid renderer and bundled MathJax equation renderer run as jobs in
-  the pooled sandbox supervisors described below. QuickJS has no host APIs or module loader,
-  and user equations are passed as data, not evaluated as JavaScript;
+  native Mermaid and RaTeX equation renderers run as jobs in the pooled sandbox
+  supervisors described below. RaTeX parses equations natively with recursion,
+  macro-expansion and layout-size limits and executes no scripts;
   SVG resource resolution is disabled and only validated PNG output returns.
 
 ## Password-protected PDFs
