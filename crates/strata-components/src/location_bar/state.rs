@@ -104,7 +104,7 @@ pub struct LocationBarState {
     seen_focus: bool,
     /// A context menu for the entry has the keyboard: losing it to the menu cancels nothing.
     held: bool,
-    menu: Option<(f32, f32)>,
+    menu: Option<(f32, f32, Option<usize>)>,
     /// The ancestor crumb under the pointer.
     hovered: Option<usize>,
     drop: Option<(usize, DropHover)>,
@@ -199,12 +199,20 @@ impl LocationBarState {
 
     /// Where the hierarchy menu is open, in window points.
     pub fn menu(&self) -> Option<(f32, f32)> {
-        self.menu
+        self.menu.map(|(x, y, _)| (x, y))
+    }
+
+    pub(super) fn menu_crumb(&self) -> Option<usize> {
+        self.menu?.2
     }
 
     /// Opens the hierarchy menu at window point (`x`, `y`): its top-left corner.
     pub fn open_menu(&mut self, x: f32, y: f32) {
-        self.menu = Some((x, y));
+        self.menu = Some((x, y, None));
+    }
+
+    pub(super) fn open_crumb_menu(&mut self, x: f32, y: f32, index: usize) {
+        self.menu = Some((x, y, Some(index)));
     }
 
     pub fn close_menu(&mut self) {

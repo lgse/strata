@@ -260,7 +260,7 @@ fn ancestor_handlers<S: 'static>(cx: &Ctx<'_, S>, button: El, i: usize, id: &str
     let press_id = id.to_owned();
     let emit = cx.emit.clone();
     let access = cx.access;
-    let mut button = button
+    let mut button = with_menu(cx, button, i)
         .press_on_return()
         .on_hover_change(move |s: &mut S, over: bool, _: &mut Tx| access(s).hover_crumb(i, over))
         .on_press(move |s: &mut S, tx: &mut Tx| {
@@ -289,6 +289,14 @@ fn ancestor_handlers<S: 'static>(cx: &Ctx<'_, S>, button: El, i: usize, id: &str
     }
     cx.dnd
         .drop_zone_keyed(button, crumb_key(cx.key, i), drops::zone(cx, i, id))
+}
+
+fn with_menu<S: 'static>(cx: &Ctx<'_, S>, item: El, index: usize) -> El {
+    let access = cx.access;
+    let bottom = cx.menu_bottom();
+    item.on_secondary_press_local(move |s: &mut S, p: PointerEvent, _: &mut Tx| {
+        access(s).open_crumb_menu(p.window_x, p.window_y - p.y + bottom, index);
+    })
 }
 
 fn copy_path_button<S: 'static>(cx: &Ctx<'_, S>, fade: Anim) -> El {
@@ -405,6 +413,6 @@ fn current<S: 'static>(cx: &Ctx<'_, S>, crumb: &Crumb, n: usize) -> El {
         .gap(TRAIL_GAP)
         .hover_group()
         .hover_motion(fade, fade)
-        .child(name)
+        .child(with_menu(cx, name, n - 1))
         .child(copy)
 }
