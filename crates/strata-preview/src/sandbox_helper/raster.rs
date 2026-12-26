@@ -254,6 +254,10 @@ pub(super) fn render_raster(
     size: i32,
     dimensions: Option<(i32, i32)>,
 ) -> Result<Vec<u8>, String> {
+    // No decoder can render an empty file; skip spawning the external fallbacks for it.
+    if fs::metadata(path).is_ok_and(|metadata| metadata.len() == 0) {
+        return Err("The image file is empty".to_owned());
+    }
     let Some((width, height)) =
         dimensions.and_then(|(width, height)| positive_dimensions(width, height))
     else {
@@ -358,9 +362,15 @@ pub(super) fn render_imagemagick(path: &Path, size: i32) -> Result<Vec<u8>, Stri
                 .arg("png:-"),
             MAX_OUTPUT_BYTES,
         );
-        if let Some(stdout) = successful_stdout(output) {
-            return Ok(stdout);
+        // `convert` is only ImageMagick 6's name for the same tool: try it when `magick` is missing.
+        if output
+            .as_ref()
+            .is_err_and(|error| error.kind() == io::ErrorKind::NotFound)
+        {
+            continue;
         }
+        return successful_stdout(output)
+            .ok_or_else(|| "ImageMagick could not render the image".to_owned());
     }
     Err("No RAW image renderer succeeded".to_owned())
 }
