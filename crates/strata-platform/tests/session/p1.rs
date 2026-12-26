@@ -726,3 +726,45 @@ fn x11_drag_survives_the_source_window_losing_focus() {
     assert_eq!(d.ev(m, "drag-end")["outcome"], "copied");
     d.quit();
 }
+
+#[test]
+#[ignore = "needs a private session: mise run test-platform"]
+fn x11_drop_whose_finish_names_no_action_ends_copied_once() {
+    let s = Session::start();
+    let d = Demo::start(&s, Display::X11, false);
+    let (peer, pw) = peer_beside(&s, Display::X11, &d);
+    d.offer(
+        &[Offer::text(UTF8, "a")],
+        &["copy", "move"],
+        None,
+        Some("image"),
+    );
+    peer.accept_drops_naming_no_action(UTF8, &[Action::Copy, Action::Move]);
+
+    let m = d.press(&s, "tile");
+    let pm = peer.line_count();
+    let (t, p) = (d.at(&s, "main", "tile", 0.5, 0.5), pw.at(0.5, 0.5));
+    s.input().path(((p.0 + t.0) / 2.0, p.1));
+    d.ev(m, "drag-start");
+    // Shift asks for a move and the target's status agrees to one, as in a drop that ends moved.
+    s.input().key_down("shift");
+    s.input().path(p);
+    std::thread::sleep(Duration::from_millis(150));
+    s.input().button(false);
+    s.input().key_up("shift");
+
+    let dropped = |e: &Event| matches!(e, Event::Dropped { .. });
+    let ev = peer.event_since(pm, "dropped", dropped);
+    let Event::Dropped { action, .. } = ev else {
+        unreachable!()
+    };
+    assert_eq!(action, Some(Action::Move));
+    // The finish accepted the drop without saying what was done with it: never a move, which
+    // would let the source delete what it dragged.
+    assert_eq!(d.ev(m, "drag-end")["outcome"], "copied");
+    peer.sync();
+    assert_eq!(peer.count_since(pm, dropped), 1);
+    let ends = d.lines().iter().filter(|v| v["ev"] == "drag-end").count();
+    assert_eq!(ends, 1);
+    d.quit();
+}
