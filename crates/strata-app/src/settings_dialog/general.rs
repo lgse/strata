@@ -11,7 +11,7 @@ use strata_core::{
 };
 use strata_desktop::settings::{
     Preferences, SEARCH_ENTRY_LIMIT_CHOICES, SEARCH_TIME_LIMIT_CHOICES, UnitSystem,
-    sort_preferences,
+    folder_views::known_view_mode, sort_preferences,
 };
 use strata_kit::{icons::IconName, look::Look};
 
@@ -328,6 +328,7 @@ const BROWSING_TENXER: (&str, &str, &str) = (
 fn folder_view_rows(ctx: PageCtx<'_>, menu_layer: &mut Vec<El>) -> Vec<Option<El>> {
     let app = ctx.app;
     let prefs = shell::preferences(app);
+    let view_menu = default_view_menu(ctx, menu_layer);
     let key_menu = default_sort_key_menu(ctx, menu_layer);
     let dir_menu = default_sort_dir_menu(ctx, menu_layer);
     let sort_controls = if ctx.layout.narrow_controls {
@@ -362,10 +363,19 @@ fn folder_view_rows(ctx: PageCtx<'_>, menu_layer: &mut Vec<El>) -> Vec<Option<El
             RowSpec::new(
                 "folder-view-modes",
                 "Remember view per folder",
-                "Each folder opens in the view you last chose there. Other folders keep the view you used when turning this on.",
+                "Each folder opens in the view you last chose there. Other folders use the default view.",
             ),
             prefs.remember_folder_view_modes,
             shell::view_modes::set_remember,
+        ),
+        option_row(
+            ctx,
+            RowSpec::new(
+                "default-view",
+                "Default view",
+                "Folders without their own view use this one.",
+            ),
+            view_menu,
         ),
         option_row(
             ctx,
@@ -386,6 +396,30 @@ fn folder_view_rows(ctx: PageCtx<'_>, menu_layer: &mut Vec<El>) -> Vec<Option<El
             buttons::on_return("settings-forget-folder-views", clear),
         ),
     ]
+}
+
+fn default_view_menu(ctx: PageCtx<'_>, menu_layer: &mut Vec<El>) -> El {
+    let current = known_view_mode(&shell::preferences(ctx.app).browser_mode);
+    let choices = [("Columns", "columns"), ("Icons", "icons"), ("List", "list")];
+    let label = choices.iter().find(|(_, mode)| current == Some(mode));
+    choice_menu(
+        ctx,
+        ChoiceSpec {
+            id: "default-view",
+            title: "Default view",
+            current: tr(label.unwrap_or(&choices[0]).0),
+            disabled: false,
+            options: choices
+                .into_iter()
+                .map(|(label, mode)| {
+                    ChoiceOption::new(tr(label), current == Some(mode), move |app, tx| {
+                        shell::view_modes::set_default(app, mode, tx);
+                    })
+                })
+                .collect(),
+        },
+        menu_layer,
+    )
 }
 
 fn default_sort_key_menu(ctx: PageCtx<'_>, menu_layer: &mut Vec<El>) -> El {
