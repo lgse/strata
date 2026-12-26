@@ -67,6 +67,17 @@ jobs:
       - name: Install Nix
         uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
 
+      # The fat-LTO link of `strata` peaks near 15 GB, about all the RAM of a standard
+      # runner; without swap rustc is killed mid-link on the aarch64 runner.
+      - name: Add swap for the release link
+        run: |
+          free -h
+          sudo fallocate -l 8G /nix-build.swap
+          sudo chmod 600 /nix-build.swap
+          sudo mkswap /nix-build.swap
+          sudo swapon /nix-build.swap
+          free -h
+
       # Pulls only: the step below pushes the package and nothing else it took to build it.
       - name: Use the binary cache
         if: env.CACHIX_CACHE != ''
