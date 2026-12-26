@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-use std::{fs, io, time::Duration};
+use std::{fs, io, path::Path, time::Duration};
 
 use super::*;
 use crate::settings::lock_saves;
@@ -108,4 +108,62 @@ fn load_save_merge_lock_and_unreadable_protection() {
             }
         },
     );
+}
+
+#[test]
+fn a_volumes_file_names_folders_from_its_root_and_applies_wherever_it_is_mounted() {
+    let (first, second) = (
+        tempfile::tempdir().expect("ok"),
+        tempfile::tempdir().expect("ok"),
+    );
+    let store = format!(".strata-{}", rustix::process::geteuid().as_raw());
+    let on_drive =
+        "[[folder]]\nvolume = \"ABCD-1234\"\npath = \"scans\"\nicons_size = 96\nused = 3\n\n";
+    let at = |root: &Path| {
+        let photos = root.join("photos");
+        format!(
+            "{}{}{on_drive}",
+            folder(root.to_str().expect("utf-8"), 64, 1),
+            folder(photos.to_str().expect("utf-8"), 128, 2)
+        )
+    };
+    let first_path = first.path().to_str().expect("utf-8");
+    let shared = views(&at(first.path())).to_toml().expect("ok");
+    assert!(
+        shared.contains(&format!("path = \"{first_path}\"")),
+        "{shared}"
+    );
+
+    let declared = private_volumes::declare_for_test(first.path());
+    let volume = VolumeRoot {
+        path: first.path().to_path_buf(),
+        uuid: Some("ABCD-1234".to_owned()),
+    };
+    save_volume_folder_views(&volume, views(&at(first.path())));
+    let written = fs::read_to_string(first.path().join(&store).join(FILE_NAME)).expect("ok");
+    assert!(
+        !written.contains(first_path)
+            && written.contains("path = \"\"")
+            && written.contains("path = \"photos\"")
+            && written.contains("volume = \"ABCD-1234\""),
+        "{written}"
+    );
+    drop(declared);
+
+    // Moved to another mount point; then a file from before folders were named from the root.
+    fs::create_dir(second.path().join(&store)).expect("ok");
+    let legacy = at(first.path());
+    for (contents, found) in [
+        (&written, at(second.path())),
+        (&legacy, on_drive.to_owned()),
+    ] {
+        fs::write(second.path().join(&store).join(FILE_NAME), contents).expect("ok");
+        let _declared = private_volumes::declare_for_test(second.path());
+        let loaded = load_volume_folder_views(second.path()).expect("loads");
+        assert!(loaded.same_views(&views(&found)), "{contents}");
+    }
+    let _declared = private_volumes::declare_for_test(first.path());
+    fs::write(first.path().join(&store).join(FILE_NAME), &legacy).expect("ok");
+    let loaded = load_volume_folder_views(first.path()).expect("loads");
+    assert!(loaded.same_views(&views(&legacy)));
 }

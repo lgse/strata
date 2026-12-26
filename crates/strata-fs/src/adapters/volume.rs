@@ -10,6 +10,7 @@ pub mod private_volumes;
 pub mod remote_mounts;
 #[cfg(test)]
 mod tests;
+pub mod volume_paths;
 
 use std::{cell::RefCell, collections::HashSet, path::Path, rc::Rc, time::Duration};
 

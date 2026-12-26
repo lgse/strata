@@ -16,10 +16,10 @@ use gio::prelude::*;
 use rune::{Key, KeyEvent, Mods};
 use strata_components::contract::{EntryId, Rect};
 use strata_core::model::Location;
-use strata_fs::adapters::finder_alias_bytes;
+use strata_fs::adapters::{finder_alias_bytes, private_volumes};
 
 use super::{
-    launch::command_line_at,
+    launch::{command_line_at, recorded_in_recent_files},
     portal::tests::{MockPortal, MockReply, PrivateBus},
     recent::{MAX_PER_TYPE, State, load_from, parse_state, prune_unknown, record_in, save_to},
 };
@@ -196,6 +196,17 @@ fn recent_history_and_timed_player_command_lines() {
         ("gedit %U", 5.0, None),
     ] {
         assert_eq!(command_line_at(exec, secs).as_deref(), exp);
+    }
+
+    let volume = tempfile::tempdir().unwrap();
+    let _unlocked = private_volumes::declare_for_test(volume.path());
+    for (file, recorded) in [
+        (gio::File::for_path(dir.path().join("notes.txt")), true),
+        (gio::File::for_path(volume.path().join("secret.txt")), false),
+        (gio::File::for_uri("sftp://host/srv/report.pdf"), true),
+        (gio::File::for_uri("recent:///report.pdf"), false),
+    ] {
+        assert_eq!(recorded_in_recent_files(&file), recorded, "{}", file.uri());
     }
 }
 

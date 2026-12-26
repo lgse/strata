@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 
 use std::{
+    borrow::Cow,
     collections::{BTreeMap, HashMap},
     io,
     ops::RangeInclusive,
@@ -9,7 +10,10 @@ use std::{
 
 use serde::Serialize;
 
-use crate::model::{SortDirection, SortKey, rebase_path};
+use crate::{
+    adapters::volume_paths,
+    model::{SortDirection, SortKey, rebase_path},
+};
 
 use super::{
     MAX_ICONS_THUMBNAIL_SIZE, MAX_ROW_THUMBNAIL_SIZE, MIN_ICONS_THUMBNAIL_SIZE,
@@ -38,6 +42,29 @@ pub enum FolderKey {
 impl FolderKey {
     fn local(path: &Path) -> Option<Self> {
         local_path(path).map(Self::Path)
+    }
+
+    /// `volume` is the root of the private volume whose file names `path`, relative to it.
+    fn stored(uuid: Option<&str>, path: &Path, volume: Option<&Path>) -> Option<Self> {
+        match (uuid, volume) {
+            (Some(uuid), _) => Self::on_volume(uuid, path),
+            (None, None) => Self::local(path),
+            (None, Some(root)) => Self::local(&volume_paths::from_stored(root, path)?),
+        }
+    }
+
+    /// Its `volume` and `path` fields in the file [`Self::stored`] reads.
+    fn to_stored(&self, volume: Option<&Path>) -> Option<(Option<&str>, Cow<'_, str>)> {
+        match (self, volume) {
+            (Self::Path(path), None) => Some((None, Cow::Borrowed(path.to_str()?))),
+            (Self::Path(path), Some(root)) => {
+                let relative = volume_paths::to_stored(root, path)?;
+                Some((None, Cow::Owned(relative.to_str()?.to_owned())))
+            }
+            (Self::Volume { uuid, relative }, _) => {
+                Some((Some(uuid), Cow::Borrowed(relative.to_str()?)))
+            }
+        }
     }
 
     fn on_volume(uuid: &str, relative: &Path) -> Option<Self> {
@@ -540,6 +567,12 @@ impl FolderViews {
     }
 
     pub fn parse(contents: &str) -> io::Result<(Self, bool)> {
+        Self::parse_in(contents, None)
+    }
+
+    /// `volume` is the root of the private volume the file is on: its folders are named
+    /// relative to it.
+    pub fn parse_in(contents: &str, volume: Option<&Path>) -> io::Result<(Self, bool)> {
         let table: toml::Table = toml::from_str(contents)
             .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
         match table.get("version") {
@@ -563,7 +596,7 @@ impl FolderViews {
         };
         let mut views = Self::default();
         for value in folders {
-            let Some((key, entry, clean)) = parse_entry(value) else {
+            let Some((key, entry, clean)) = parse_entry(value, volume) else {
                 repaired = true;
                 continue;
             };
@@ -589,6 +622,11 @@ impl FolderViews {
     }
 
     pub fn to_toml(&self) -> io::Result<String> {
+        self.to_toml_in(None)
+    }
+
+    /// Leaves out the folders [`Self::parse_in`] could not read back from a file on `volume`.
+    pub fn to_toml_in(&self, volume: Option<&Path>) -> io::Result<String> {
         let mut entries: Vec<(&FolderKey, &Entry)> = self.entries.iter().collect();
         entries.sort_by(|(left_key, left), (right_key, right)| {
             right
@@ -599,17 +637,12 @@ impl FolderViews {
         let folder = entries
             .into_iter()
             .filter_map(|(key, entry)| {
-                let (volume, path) = match key {
-                    FolderKey::Path(path) => (None, path.to_str()?),
-                    FolderKey::Volume { uuid, relative } => {
-                        (Some(uuid.as_str()), relative.to_str()?)
-                    }
-                };
+                let (uuid, path) = key.to_stored(volume)?;
                 let sort = entry.view.sort.and_then(|(key, direction, comparison)| {
                     Some((key.stored_name()?, direction, comparison))
                 });
                 Some(StoredFolder {
-                    volume,
+                    volume: uuid,
                     path,
                     sort: sort.map(|(key, _, _)| key),
                     direction: sort.map(|(_, direction, _)| direction.stored_name()),
@@ -640,7 +673,7 @@ struct StoredFile<'a> {
 struct StoredFolder<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     volume: Option<&'a str>,
-    path: &'a str,
+    path: Cow<'a, str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     sort: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -659,13 +692,15 @@ struct StoredFolder<'a> {
 }
 
 /// The entry and whether it loaded without repairs.
-fn parse_entry(value: &toml::Value) -> Option<(FolderKey, Entry, bool)> {
+fn parse_entry(value: &toml::Value, volume: Option<&Path>) -> Option<(FolderKey, Entry, bool)> {
     let table = value.as_table()?;
     let path = Path::new(table.get("path")?.as_str()?);
-    let key = match table.get("volume") {
-        None => FolderKey::local(path)?,
-        Some(volume) => FolderKey::on_volume(volume.as_str()?, path)?,
-    };
+    let uuid = table
+        .get("volume")
+        .map(|uuid| uuid.as_str().ok_or(()))
+        .transpose()
+        .ok()?;
+    let key = FolderKey::stored(uuid, path, volume)?;
     let mut clean = true;
     let sort = match (table.get("sort"), table.get("direction")) {
         (None, None) => None,

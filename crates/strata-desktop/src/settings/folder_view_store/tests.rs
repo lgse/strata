@@ -206,6 +206,10 @@ fn a_private_volumes_folders_are_saved_on_the_volume_and_forgotten_with_it() {
                 "{system}"
             );
             assert!(on_volume().contains("kept-photos") && !on_volume().contains(DOWNLOADS.0));
+            assert!(
+                on_volume().contains("path = \"kept-photos\"") && !on_volume().contains(photos),
+                "moved from the system disk's file, named from the volume's root"
+            );
 
             // GIO lists the drive later.
             let listed = [RemovableRoot {

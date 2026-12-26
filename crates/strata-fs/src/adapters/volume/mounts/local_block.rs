@@ -5,7 +5,10 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use super::{Family, MountEntry, MountTable, family, is_remote_fs_type, is_virtual_fs_type};
+use super::{
+    Family, MountEntry, MountTable, family, is_encrypting_overlay, is_remote_fs_type,
+    is_virtual_fs_type,
+};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct LocalBlockMount {
@@ -59,31 +62,40 @@ impl MountTable {
     /// The mount point, device number and source of each mount a block device backs. A mount
     /// hidden under a later one at the same point is left out.
     pub(crate) fn block_backed(&self) -> Vec<(&Path, (u32, u32), &Path)> {
-        let mut active_by_point: HashMap<&Path, &MountEntry> = HashMap::new();
-        for entry in self.entries.iter() {
-            active_by_point.insert(entry.site.point.as_path(), entry);
-        }
-        active_by_point
+        self.active_by_point()
             .into_values()
             .filter_map(|entry| Some((entry.site.point.as_path(), block_backing(entry)?)))
             .map(|(point, (device, source))| (point, device, source))
             .collect()
     }
 
-    /// The device number and source of the block device behind the mount `path` is on.
+    /// The mount point of each stacked filesystem that encrypts what it stores, such as
+    /// gocryptfs or eCryptfs. A mount hidden under a later one at the same point is left out.
+    pub(crate) fn encrypting_overlays(&self) -> Vec<&Path> {
+        self.active_by_point()
+            .into_iter()
+            .filter(|(_, entry)| is_encrypting_overlay(&entry.mount_type.fs_type))
+            .map(|(point, _)| point)
+            .collect()
+    }
+
+    /// The device number and source of the block device behind the mount `path` is on. An
+    /// encrypting overlay is looked through: its files are stored on the mount below it.
     pub(crate) fn block_backing(&self, path: &Path) -> Option<((u32, u32), &Path)> {
-        block_backing(self.innermost(path)?)
+        block_backing(self.innermost_matching(path, |entry| {
+            !is_encrypting_overlay(&entry.mount_type.fs_type)
+        })?)
     }
 
     /// Mounted local block filesystems, deduplicated per backing block device so Btrfs subvolumes
     /// and bind mounts sharing one filesystem collapse to their shallowest mount point.
     pub fn local_block_mounts(&self) -> Vec<LocalBlockMount> {
-        let mut active_by_point: HashMap<&Path, &MountEntry> = HashMap::new();
-        for entry in self.entries.iter() {
-            active_by_point.insert(entry.site.point.as_path(), entry);
-        }
         let mut best_by_device: HashMap<BlockDeviceKey, LocalBlockMount> = HashMap::new();
-        for mount in active_by_point.into_values().filter_map(local_block_mount) {
+        for mount in self
+            .active_by_point()
+            .into_values()
+            .filter_map(local_block_mount)
+        {
             let key = block_device_key(mount.device, &mount.source);
             match best_by_device.get(&key) {
                 Some(best) if mount_point_order(&best.mount_point, &mount.mount_point).is_le() => {}
@@ -93,6 +105,14 @@ impl MountTable {
         let mut mounts: Vec<LocalBlockMount> = best_by_device.into_values().collect();
         mounts.sort_by(|left, right| mount_point_order(&left.mount_point, &right.mount_point));
         mounts
+    }
+
+    /// The mount each point shows: the last one mounted there.
+    fn active_by_point(&self) -> HashMap<&Path, &MountEntry> {
+        self.entries
+            .iter()
+            .map(|entry| (entry.site.point.as_path(), entry))
+            .collect()
     }
 }
 

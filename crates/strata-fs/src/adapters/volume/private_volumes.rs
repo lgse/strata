@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: MIT
 
-//! Mounted dm-crypt volumes that neither the home directory nor the root filesystem is on. What
-//! Strata derives from a file on one is kept in a folder on that volume, so locking the volume
-//! locks it too.
+//! Mounted encrypted volumes kept apart from the home directory: dm-crypt volumes that neither
+//! the home directory nor the root filesystem is on, and encrypting overlays such as gocryptfs
+//! or eCryptfs that do not hold the home directory. What Strata derives from a file on one is
+//! kept in a folder on that volume, so locking the volume locks it too. Nested volumes are each
+//! their own: a file belongs to the innermost one.
 
 #[cfg(test)]
 mod tests;
@@ -180,10 +182,32 @@ pub(super) fn refresh(table: &MountTable) {
     change(|state| state.mounted = mounted);
 }
 
-/// Mount points, in order, of the volumes with a dm-crypt layer that neither the home directory's
-/// volume nor the root filesystem's has. The root filesystem stays unlocked for the whole session
-/// and has no folder a user can write, so its own mapping is not one to keep data on.
+/// Mount points, in order, of the protected volumes: encrypting overlays that neither are nor
+/// hold the home directory, and the volumes of [`dm_crypt_volumes`].
 fn detect(
+    table: &MountTable,
+    sysfs: &Path,
+    home: &Path,
+    device_of_node: &dyn Fn(&Path) -> Option<Device>,
+) -> Vec<PathBuf> {
+    let mut protected = dm_crypt_volumes(table, sysfs, home, device_of_node);
+    protected.extend(
+        table
+            .encrypting_overlays()
+            .into_iter()
+            .filter(|point| !home.starts_with(point))
+            .map(Path::to_path_buf),
+    );
+    // The mount table lists them in no fixed order, and a reordering is not a change to announce.
+    protected.sort();
+    protected.dedup();
+    protected
+}
+
+/// Mount points of the volumes with a dm-crypt layer that neither the home directory's volume
+/// nor the root filesystem's has. The root filesystem stays unlocked for the whole session and
+/// has no folder a user can write, so its own mapping is not one to keep data on.
+fn dm_crypt_volumes(
     table: &MountTable,
     sysfs: &Path,
     home: &Path,
@@ -212,14 +236,11 @@ fn detect(
         .filter_map(|path| table.block_backing(path))
         .flat_map(|(device, source)| layers(device, source))
         .collect();
-    let mut private: Vec<PathBuf> = candidates
+    candidates
         .into_iter()
         .filter(|(_, layers)| !layers.is_subset(&system_layers))
         .map(|(point, _)| point.to_path_buf())
-        .collect();
-    // The mount table lists them in no fixed order, and a reordering is not a change to announce.
-    private.sort();
-    private
+        .collect()
 }
 
 fn device_of_node(node: &Path) -> Option<Device> {

@@ -2,6 +2,8 @@
 
 use std::{
     cell::RefCell,
+    ffi::OsStr,
+    os::unix::ffi::OsStrExt,
     path::{Path, PathBuf},
     rc::Rc,
     time::{SystemTime, UNIX_EPOCH},
@@ -14,7 +16,7 @@ use super::{
     path_match::{self, Frecency, PathMatcher, PathQuery},
     search::{SearchItem, fold_for_search},
 };
-use crate::adapters::private_volumes;
+use crate::adapters::{private_volumes, volume_paths};
 
 const HISTORY_VERSION: u32 = 1;
 const VOLUME_FILE_NAME: &str = "navigation-history.json";
@@ -94,7 +96,7 @@ impl NavigationHistory {
 
     pub fn open(path: PathBuf) -> Self {
         let entries = match std::fs::read(&path) {
-            Ok(contents) => load_entries(&contents),
+            Ok(contents) => load_entries(&contents, None),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
             Err(error) => {
                 tracing::warn!(%error, path = %path.display(), "folder history could not be read");
@@ -160,7 +162,7 @@ impl NavigationHistory {
             self.path.clone(),
             crate::storage::writer::Policy::State,
             "folder history could not be saved",
-            move || stored_entries(&entries),
+            move || stored_entries(&entries, None),
         );
     }
 
@@ -220,7 +222,9 @@ impl NavigationHistory {
         if volume.loaded {
             return;
         }
-        let saved = contents.map(load_entries).unwrap_or_default();
+        let saved = contents
+            .map(|contents| load_entries(contents, Some(root)))
+            .unwrap_or_default();
         for visited in std::mem::replace(&mut volume.entries, saved) {
             merge_entry(&mut volume.entries, visited);
         }
@@ -369,7 +373,7 @@ impl VolumeHistory {
             let Some(store) = private_volumes::Store::open(&root, true) else {
                 return;
             };
-            let saved = stored_entries(&entries).and_then(|contents| {
+            let saved = stored_entries(&entries, Some(&root)).and_then(|contents| {
                 crate::storage::atomic_write(&store.path().join(VOLUME_FILE_NAME), &contents)
             });
             if let Err(error) = saved {
@@ -459,7 +463,8 @@ fn prune_entries(entries: &mut Vec<HistoryEntry>, now: u64) {
     entries.truncate(MAX_ENTRIES);
 }
 
-fn load_entries(contents: &[u8]) -> Vec<HistoryEntry> {
+/// `volume` is the root of the private volume the file is on: its folders are named relative to it.
+fn load_entries(contents: &[u8], volume: Option<&Path>) -> Vec<HistoryEntry> {
     let Ok(stored) = serde_json::from_slice::<StoredHistory>(contents) else {
         return Vec::new();
     };
@@ -471,12 +476,9 @@ fn load_entries(contents: &[u8]) -> Vec<HistoryEntry> {
         if !stored.rank.is_finite() || stored.rank <= 0.0 {
             continue;
         }
-        let Some(path) = gio::File::for_uri(&stored.uri).path() else {
+        let Some(path) = entry_path(&stored.uri, volume).filter(|path| path.is_absolute()) else {
             continue;
         };
-        if !path.is_absolute() {
-            continue;
-        }
         merge_entry(
             &mut entries,
             HistoryEntry {
@@ -490,19 +492,43 @@ fn load_entries(contents: &[u8]) -> Vec<HistoryEntry> {
     entries
 }
 
-fn stored_entries(entries: &[HistoryEntry]) -> std::io::Result<Vec<u8>> {
+fn stored_entries(entries: &[HistoryEntry], volume: Option<&Path>) -> std::io::Result<Vec<u8>> {
     let stored = StoredHistory {
         version: HISTORY_VERSION,
         entries: entries
             .iter()
-            .map(|entry| StoredEntry {
-                uri: gio::File::for_path(&entry.path).uri().to_string(),
-                rank: entry.rank,
-                last_accessed: entry.last_accessed,
+            .filter_map(|entry| {
+                Some(StoredEntry {
+                    uri: stored_uri(&entry.path, volume)?,
+                    rank: entry.rank,
+                    last_accessed: entry.last_accessed,
+                })
             })
             .collect(),
     };
     serde_json::to_vec(&stored).map_err(std::io::Error::other)
+}
+
+/// A volume's file names a folder by its escaped path from the root, which has no URI scheme.
+fn stored_uri(path: &Path, volume: Option<&Path>) -> Option<String> {
+    let Some(root) = volume else {
+        return Some(gio::File::for_path(path).uri().to_string());
+    };
+    let relative = volume_paths::to_stored(root, path)?;
+    Some(glib::Uri::escape_bytes(relative.as_os_str().as_bytes(), Some("/")).to_string())
+}
+
+fn entry_path(uri: &str, volume: Option<&Path>) -> Option<PathBuf> {
+    if glib::Uri::peek_scheme(uri).is_some() {
+        let path = gio::File::for_uri(uri).path()?;
+        return match volume {
+            None => Some(path),
+            Some(root) => volume_paths::from_stored(root, &path),
+        };
+    }
+    let root = volume?;
+    let relative = glib::Uri::unescape_bytes(uri, Some("/")).ok()?;
+    volume_paths::from_stored(root, Path::new(OsStr::from_bytes(&relative)))
 }
 
 #[cfg(test)]

@@ -124,6 +124,82 @@ fn only_volumes_encrypted_apart_from_the_home_directory_are_detected() {
     }
 }
 
+#[test]
+fn encrypting_overlays_are_volumes_unless_they_hold_the_home_directory() {
+    let plain_home = "22 1 8:2 / / rw - ext4 /dev/sda2 rw\n";
+    let devices: &[(&str, Option<&str>, &[&str])] = &[
+        ("8:2", None, &[]),
+        ("8:17", None, &[]),
+        ("253:3", Some(VAULT_LUKS), &["8:17"]),
+    ];
+    for (name, mounts, expected) in [
+        (
+            "each encrypting overlay, at its mount point",
+            "40 22 0:60 / /home/me/Vault rw - fuse.gocryptfs /home/me/.vault rw\n\
+             41 22 0:61 / /mnt/cry rw - fuse.cryfs cryfs@/srv/cry rw\n\
+             42 22 0:62 / /mnt/secure rw - fuse.securefs securefs rw\n\
+             43 22 0:63 / /home/me/Enc rw - fuse.encfs encfs rw\n\
+             44 22 0:64 / /home/me/Private rw - ecryptfs /home/me/.Private rw\n"
+                .to_owned(),
+            vec![
+                "/home/me/Enc",
+                "/home/me/Private",
+                "/home/me/Vault",
+                "/mnt/cry",
+                "/mnt/secure",
+            ],
+        ),
+        (
+            "a mount point with an escaped name",
+            "40 22 0:60 / /home/me/My\\040Vault rw - fuse.gocryptfs /home/me/.v rw\n".to_owned(),
+            vec!["/home/me/My Vault"],
+        ),
+        (
+            "neither an eCryptfs home nor an eCryptfs /home holding it",
+            "40 22 0:60 / /home rw - ecryptfs /.home rw\n\
+             41 40 0:61 / /home/me rw - ecryptfs /home/.ecryptfs/me/.Private rw\n"
+                .to_owned(),
+            vec![],
+        ),
+        (
+            "not a FUSE filesystem that encrypts nothing",
+            "40 22 0:60 / /mnt/ssh rw - fuse.sshfs me@host: rw\n\
+             41 22 0:61 / /mnt/pool rw - fuse.mergerfs pool rw\n\
+             42 22 0:62 / /mnt/plain rw - fuse plain rw\n"
+                .to_owned(),
+            vec![],
+        ),
+        (
+            "not an overlay an ordinary mount covers",
+            "40 22 0:60 / /mnt/vault rw - fuse.gocryptfs /srv/.vault rw\n\
+             41 22 8:17 / /mnt/vault rw - ext4 /dev/sdb1 rw\n"
+                .to_owned(),
+            vec![],
+        ),
+        (
+            "a vault inside a LUKS drive, and the drive",
+            "30 22 253:3 / /mnt/drive rw - ext4 /dev/mapper/vault rw\n\
+             40 30 0:60 / /mnt/drive/vault rw - fuse.gocryptfs /mnt/drive/.vault rw\n"
+                .to_owned(),
+            vec!["/mnt/drive", "/mnt/drive/vault"],
+        ),
+        (
+            "not a LUKS /home under an eCryptfs home, which is the home directory's own",
+            "30 22 253:3 / /home rw - ext4 /dev/mapper/vault rw\n\
+             40 30 0:60 / /home/me rw - ecryptfs /home/.ecryptfs/me/.Private rw\n"
+                .to_owned(),
+            vec![],
+        ),
+    ] {
+        let expected: Vec<PathBuf> = expected.into_iter().map(PathBuf::from).collect();
+        assert_eq!(
+            detected(&format!("{plain_home}{mounts}"), devices),
+            expected,
+            "{name}"
+        );
+    }
+}
+
 fn mode_of(path: &Path) -> u32 {
     std::fs::symlink_metadata(path)
         .expect("metadata")
@@ -233,6 +309,50 @@ fn the_preference_takes_every_volume_away_and_gives_it_back() {
             drop(subscription);
             set_enabled(false);
             assert_eq!(changes.load(Ordering::SeqCst), 2);
+        },
+    );
+}
+
+#[test]
+fn a_vault_inside_an_encrypted_drive_is_a_volume_of_its_own() {
+    isolated_test(
+        "adapters::volume::private_volumes::tests::a_vault_inside_an_encrypted_drive_is_a_volume_of_its_own",
+        || {
+            let drive = tempfile::tempdir().expect("drive");
+            let vault = drive.path().join("vault");
+            let share = drive.path().join("share");
+            for folder in [&vault, &share] {
+                std::fs::create_dir_all(folder).expect("mount point");
+            }
+            let mountinfo = format!(
+                "22 1 8:2 / / rw - ext4 /dev/sda2 rw\n\
+                 30 22 253:3 / {drive} rw - ext4 /dev/mapper/vault rw\n\
+                 40 30 0:60 / {vault} rw - fuse.gocryptfs {drive}/.vault rw\n\
+                 41 30 0:61 / {share} rw - fuse.sshfs me@host: rw\n",
+                drive = drive.path().display(),
+                vault = vault.display(),
+                share = share.display(),
+            );
+            let roots = detected(
+                &mountinfo,
+                &[("8:17", None, &[]), ("253:3", Some(VAULT_LUKS), &["8:17"])],
+            );
+            assert_eq!(roots, [drive.path().to_path_buf(), vault.clone()]);
+            crate::adapters::volume::set_mountinfo_for_isolated_test(Some(mountinfo));
+            let _declared: Vec<DeclaredVolume> =
+                roots.iter().map(|root| declare_for_test(root)).collect();
+
+            assert_eq!(root_for(&vault.join("note")), Some(vault.clone()));
+            assert_eq!(
+                root_for(&drive.path().join("photo")).as_deref(),
+                Some(drive.path())
+            );
+            assert_eq!(
+                root_for(&share.join("file")),
+                None,
+                "a share mounted on the drive is not on it"
+            );
+            crate::adapters::volume::set_mountinfo_for_isolated_test(None);
         },
     );
 }
