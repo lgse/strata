@@ -657,3 +657,36 @@ jobs:
     secrets: inherit
     with:
       version: ${{ needs.prepare.outputs.version }}
+
+  nix:
+    name: Build the Nix package for the binary cache
+    needs: [prepare, release]
+    if: inputs.mode == 'stable'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/nix.yml
+    secrets:
+      CACHIX_AUTH_TOKEN: ${{ secrets.CACHIX_AUTH_TOKEN }}
+    with:
+      ref: v${{ needs.prepare.outputs.version }}
+
+  # After the cache holds the release, so a Nix user who follows `stable` downloads it instead
+  # of compiling it. Strata tells Nix installs about a release once this branch names it.
+  nix-stable:
+    name: Move the flake's stable branch to the release
+    needs: [prepare, nix]
+    if: inputs.mode == 'stable'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+
+    steps:
+      - name: Check out the release
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: v${{ needs.prepare.outputs.version }}
+          fetch-depth: 0
+
+      # Not forced: a release that is not ahead of the branch should fail here, loudly.
+      - name: Fast-forward the stable branch
+        run: git push origin HEAD:refs/heads/stable

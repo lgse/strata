@@ -90,84 +90,139 @@ The COPR package cannot open RAR archives, because COPR accepts only software un
 
 ### Nix and NixOS
 
-Build from source with Nix on `x86_64-linux` or `aarch64-linux`:
+Run or install Strata with Nix on `x86_64-linux` or `aarch64-linux`:
 
 ```bash
-nix run github:lgse/strata
-nix profile add github:lgse/strata
+nix run github:lgse/strata/stable
+nix profile add github:lgse/strata/stable
 ```
 
-For NixOS or Home Manager, add a flake input:
+The flake has three kinds of reference:
+
+| Reference | Follows |
+| --- | --- |
+| `github:lgse/strata/stable` | The latest stable release. The branch moves once that release's build is in the binary cache. |
+| `github:lgse/strata/v1.5.1` | One release, until you change the tag. |
+| `github:lgse/strata` | `main`: every merged change, released or not. |
+
+> The `stable` branch and the modules below arrive with the first release after 1.5.1.
+> Until then, use `github:lgse/strata`.
+
+For NixOS or Home Manager, add a flake input and pass `inputs` through
+`specialArgs` (NixOS) or `extraSpecialArgs` (Home Manager):
 
 ```nix
-inputs.strata.url = "github:lgse/strata";
+inputs.strata.url = "github:lgse/strata/stable";
 ```
 
+On NixOS, import the module and choose the integrations:
+
 ```nix
-{ inputs, pkgs, ... }:
+{ inputs, ... }:
 {
-  # Home Manager; use environment.systemPackages instead for NixOS.
-  home.packages = [ inputs.strata.packages.${pkgs.stdenv.hostPlatform.system}.default ];
-}
-```
+  imports = [ inputs.strata.nixosModules.default ];
 
-Pass `inputs` through `extraSpecialArgs` (Home Manager) or `specialArgs` (NixOS).
-Update the flake input and rebuild to upgrade. On NixOS, enable `services.gvfs.enable`
-for network shares and `services.udisks2.enable` for disk management.
-
-Non-free UnRAR support is omitted by default. Enable it from a package set that
-allows unfree software, such as one with `nixpkgs.config.allowUnfree = true;`:
-
-```nix
-pkgs.callPackage "${inputs.strata}/package.nix" { rarSupport = true; }
-```
-
-The Nix package builds with `STRATA_INTEGRATIONS=package`, so the desktop
-integrations that other installations set up from Settings or the command line
-(the file chooser portal, the FileManager1 service, and the udiskie unlock hook)
-come from your Nix configuration instead. Settings → General describes them as
-provided by the package, and `--install-portal`, `--uninstall-portal`,
-`--dismiss-portal-prompt`, `--install-udiskie-unlock`, and
-`--uninstall-udiskie-unlock` refuse. Those runtime installers would record the
-store path of the current build, which the next update or garbage collection
-invalidates; the derivations below follow the package through updates, rollbacks,
-and garbage collection.
-
-The package exposes `fileChooserPortal` (the `strata.portal` file and its D-Bus
-service) and `fileManagerService` (the `org.freedesktop.FileManager1` service).
-On NixOS:
-
-```nix
-{ inputs, pkgs, ... }:
-let
-  strata = inputs.strata.packages.${pkgs.stdenv.hostPlatform.system}.default;
-in
-{
-  environment.systemPackages = [ strata ];
-  xdg.portal.enable = true;
-  xdg.portal.extraPortals = [ strata.fileChooserPortal ];
-  xdg.portal.config.common."org.freedesktop.impl.portal.FileChooser" = [ "strata" "gtk" ];
-  services.dbus.packages = [ strata.fileManagerService ];
-}
-```
-
-Replace `gtk` with the chooser backend your desktop already uses, and keep
-Strata's FileManager1 service out of `services.dbus.packages` on a system whose
-desktop ships its own provider for that bus name unless Strata should answer
-"Open file location" everywhere. Home Manager has the same `xdg.portal` options;
-set `xdg.mimeApps.defaultApplications."inode/directory" = "io.github.lgse.Strata.desktop";`
-to make Strata the folder handler, and configure the udiskie unlock hook through
-`services.udiskie.settings`:
-
-```nix
-services.udiskie.settings = {
-  program_options = {
-    event_hook = [ (lib.getExe strata) "--udiskie-hook" "{event}" "{id_usage}" "{device_file}" "{id_uuid}" ];
-    password_prompt = false;
+  programs.strata = {
+    enable = true;
+    fileChooserPortal.enable = true;
+    fileManagerService.enable = true;
+    defaultFileManager = true;
   };
-  device_config = [ { is_luks = true; automount = false; } ];
+}
+```
+
+With Home Manager, the module is `inputs.strata.homeManagerModules.default` and
+takes the same options, plus `udiskieUnlock.enable`:
+
+```nix
+{ inputs, ... }:
+{
+  imports = [ inputs.strata.homeManagerModules.default ];
+
+  programs.strata = {
+    enable = true;
+    fileChooserPortal.enable = true;
+    defaultFileManager = true;
+    udiskieUnlock.enable = true;
+  };
+}
+```
+
+| Option | Default | Effect |
+| --- | --- | --- |
+| `enable` | `false` | Installs Strata. On NixOS it also turns on `services.gvfs` for network shares and `services.udisks2` for disks, unless you set them yourself. |
+| `package` | the flake's package | The package to install and to take the integration files from. |
+| `rarSupport` | `false` | Builds with the non-free UnRAR library. Your nixpkgs must allow unfree software, and Strata compiles locally. |
+| `fileChooserPortal.enable` | `false` | Makes Strata the file chooser of portal-aware applications. |
+| `fileChooserPortal.fallbackBackends` | `[ "*" ]` | The portal backends listed after `strata`; `*` accepts any installed one. |
+| `fileManagerService.enable` | `false` | Makes Strata answer "Open file location" as `org.freedesktop.FileManager1`. Leave it off when the desktop's own file manager should keep that name. |
+| `defaultFileManager` | `false` | Makes Strata the default application for folders. With Home Manager this turns on `xdg.mimeApps`, which then owns `mimeapps.list`. |
+| `udiskieUnlock.enable` (Home Manager) | `false` | Sends encrypted disks that udiskie finds to Strata's unlock prompt, and turns on `services.udiskie` unless you set it yourself. |
+
+The options exist because the Nix package builds with `STRATA_INTEGRATIONS=package`:
+Settings → General describes these integrations as provided by the package, and
+`--install-portal`, `--uninstall-portal`, `--dismiss-portal-prompt`,
+`--install-udiskie-unlock`, and `--uninstall-udiskie-unlock` refuse. Those runtime
+installers would record the store path of one build, which the next update or
+garbage collection invalidates; the modules follow the package through updates,
+rollbacks, and garbage collection.
+
+Without the modules, add the package yourself. It exposes the same integration
+files as `fileChooserPortal` and `fileManagerService` for `xdg.portal.extraPortals`
+and `services.dbus.packages`:
+
+```nix
+inputs.strata.packages.${pkgs.stdenv.hostPlatform.system}.default
+```
+
+#### Binary cache
+
+Compiling Strata takes about half an hour. The cache at `strata.cachix.org` holds
+the builds of `stable`, of each release from the first one after 1.5.1, and of the
+newest `main` commits, for both systems, so Nix downloads them instead.
+
+On NixOS, name the cache in your configuration. The flake cannot do it for a
+configuration that takes it as an input:
+
+```nix
+nix.settings = {
+  substituters = [ "https://strata.cachix.org" ];
+  trusted-public-keys = [ "strata.cachix.org-1:XQpDy5O4pFmh+obrlLbSOyYdUetActO5nHEb6RjitJk=" ];
 };
 ```
+
+Elsewhere, `nix run` and `nix profile add` ask whether to use the cache the flake
+names. Nix honors the answer only for a
+[trusted user](https://nix.dev/manual/nix/latest/command-ref/conf-file#conf-trusted-users);
+otherwise add the two values to `/etc/nix/nix.conf` as `extra-substituters` and
+`extra-trusted-public-keys`.
+
+The cache holds the package built against the flake's own nixpkgs. `rarSupport`,
+`follows`, and the overlay give a different build, which compiles on your machine.
+
+#### Updating
+
+Strata cannot update a Nix install, so **Settings → Updates** only reports a new
+release and shows its notes. It does so once the `stable` branch holds that
+release. Then update the input and rebuild, or upgrade the profile:
+
+```bash
+nix flake update strata
+nix profile upgrade strata
+```
+
+#### Your own nixpkgs
+
+By default the flake builds against the nixpkgs revision it locks. The alternatives
+below compile Strata on your machine:
+
+- `inputs.strata.inputs.nixpkgs.follows = "nixpkgs";` builds against your nixpkgs,
+  which must track `nixos-unstable`: Strata needs the Rust version in
+  [`Cargo.toml`](Cargo.toml) (`rust-version`), and evaluation stops with a message
+  when your nixpkgs has an older one.
+- `inputs.strata.overlays.default` adds `pkgs.strata`, built against the nixpkgs
+  the overlay is applied to. Pass it to the module with
+  `programs.strata.package = pkgs.strata;`.
 
 ### Interactive installation
 

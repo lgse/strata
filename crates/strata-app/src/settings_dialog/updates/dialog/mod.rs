@@ -321,7 +321,7 @@ pub(super) fn on_primary_press(app: &mut App, tx: &mut Tx) {
         dismiss_tx(app, tx);
         return;
     }
-    if method == UpdateMethod::Pacman {
+    if matches!(method, UpdateMethod::Pacman | UpdateMethod::Notify) {
         dismiss_tx(app, tx);
         return;
     }
