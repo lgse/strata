@@ -27,6 +27,8 @@ fn mermaid_math_and_svg_render_safely_and_reject_invalid_or_active_inputs() {
         (r"\begin{aligned}a&=b\\c&=d\end{aligned}", true),
         // Drawn as plain text: a PNG cannot carry the link.
         (r"\href{https://example.test}{x}", false),
+        // As long as the input limit allows, and within the output limit.
+        (&r"\frac{a+b}{c+d}+".repeat(250), true),
     ] {
         fs::write(&tex, src).expect("w");
         assert!(
@@ -42,6 +44,17 @@ fn mermaid_math_and_svg_render_safely_and_reject_invalid_or_active_inputs() {
         r"\require{html}",
         r"\def\x{\x}\x",
         "",
+        // Nested past RaTeX's depth limit.
+        &format!("{}x{}", "{".repeat(40), "}".repeat(40)),
+        // Each macro doubles the one before: a million tokens from 200 bytes.
+        &format!(
+            r"\def\a{{xx}}{}\t",
+            ('a'..'t')
+                .map(|c| format!(r"\def\{}{{\{c}\{c}}}", char::from(c as u8 + 1)))
+                .collect::<String>()
+        ),
+        // Within the input limit, past the output limit.
+        &"x".repeat(4000),
     ] {
         fs::write(&tex, bad).expect("w");
         assert!(math(&tex, true).is_err(), "{bad}");
@@ -95,5 +108,67 @@ fn mermaid_math_and_svg_render_safely_and_reject_invalid_or_active_inputs() {
         .expect("e");
     if let Err(e) = image(&broken, 256) {
         assert_ne!(e, re);
+    }
+}
+
+#[test]
+fn equations_lose_numbers_labels_and_colour_and_shaped_scripts_stay_source() {
+    let dir = tempfile::tempdir().expect("dir");
+    let tex = dir.path().join("e.tex");
+    let render = |src: &str| {
+        fs::write(&tex, src).expect("w");
+        math(&tex, true)
+    };
+
+    for (written, drawn_as) in [
+        (
+            r"\begin{equation}a=b\label{eq:1}\end{equation}",
+            r"\begin{equation*}a=b\end{equation*}",
+        ),
+        (
+            r"\begin{align}a&=b\label{one}\\c&=d\end{align}",
+            r"\begin{align*}a&=b\\c&=d\end{align*}",
+        ),
+        (
+            r"\begin{gather}a\\b\end{gather}",
+            r"\begin{gather*}a\\b\end{gather*}",
+        ),
+        (r"\textcolor{red}{x}+\color{yellow}y", "x+y"),
+        (r"x \mbox{ if } y", r"x \text{ if } y"),
+    ] {
+        assert!(
+            render(written).expect(written) == render(drawn_as).expect(drawn_as),
+            "{written}"
+        );
+    }
+    // A number the author wrote is kept.
+    assert!(
+        render(r"\begin{equation}a=b\tag{7}\end{equation}").expect("tag")
+            != render(r"\begin{equation}a=b\end{equation}").expect("plain")
+    );
+
+    let boxed = render(r"\fcolorbox{red}{yellow}{x+y}").expect("box");
+    let boxed = resvg::tiny_skia::Pixmap::decode_png(&boxed).expect("png");
+    let inked = |p: &&resvg::tiny_skia::PremultipliedColorU8| p.alpha() > 0;
+    assert!(
+        boxed
+            .pixels()
+            .iter()
+            .filter(inked)
+            .all(|p| p.red() == 0 && p.green() == 0 && p.blue() == 0),
+        "a coloured box keeps its text and frame in one colour"
+    );
+    assert!(
+        boxed.pixels().iter().filter(inked).count() * 2 < boxed.pixels().len(),
+        "the fill is left out"
+    );
+
+    for shaped in [
+        "\\text{\u{645}\u{631}\u{62d}\u{628}\u{627}}",
+        "\\text{\u{e2a}\u{e27}\u{e31}\u{e2a}\u{e14}\u{e35}}",
+        "x=\\text{\u{928}\u{92e}\u{938}\u{94d}\u{924}\u{947}}",
+        "\\text{\u{5e9}\u{5dc}\u{5d5}\u{5dd}}",
+    ] {
+        assert!(render(shaped).is_err(), "{shaped}");
     }
 }

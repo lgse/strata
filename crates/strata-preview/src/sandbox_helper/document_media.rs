@@ -48,13 +48,23 @@ pub(super) fn mermaid(path: &Path) -> Result<Vec<u8>, String> {
     svg(&source, 800).map(|rendered| rendered.png)
 }
 
+const INVALID_EQUATION: &str = "Invalid or unsupported LaTeX equation";
+/// RaTeX draws each glyph as its own outline, about 2.5 KiB apiece, so the largest equation the
+/// input limit allows needs more room than a Mermaid diagram.
+const EQUATION_SVG_LIMIT: usize = 8 * 1024 * 1024;
+/// Rules and box borders are 0.04 em thick; a `\colorbox` fill is at least 0.6 em each way.
+const FILL_MIN_EM: f64 = 0.2;
+
 pub(super) fn math(path: &Path, display: bool) -> Result<Vec<u8>, String> {
     let source = fs::read_to_string(path).map_err(|error| error.to_string())?;
     if source.len() > crate::services::document_media::MATH_INPUT_LIMIT {
         return Err("Equation input limit exceeded".into());
     }
-    const INVALID: &str = "Invalid or unsupported LaTeX equation";
-    let nodes = ratex_parser::parse(&source).map_err(|_| INVALID.to_owned())?;
+    if source.chars().any(needs_shaping) {
+        return Err(INVALID_EQUATION.into());
+    }
+    let nodes =
+        ratex_parser::parse(&plain_tex(&source)).map_err(|_| INVALID_EQUATION.to_owned())?;
     let style = if display {
         ratex_types::math_style::MathStyle::Display
     } else {
@@ -66,23 +76,81 @@ pub(super) fn math(path: &Path, display: bool) -> Result<Vec<u8>, String> {
     };
     let tree = ratex_layout::layout(&nodes, &layout);
     // The parser bounds recursion and macro expansion; this bounds drawing work.
-    ratex_layout::validate_layout(&tree).map_err(|_| INVALID.to_owned())?;
+    ratex_layout::validate_layout(&tree).map_err(|_| INVALID_EQUATION.to_owned())?;
+    let mut list = ratex_layout::to_display_list(&tree);
+    drop_colour(&mut list);
     let options = ratex_svg::SvgOptions {
-        // Points: 23 px per em, the size the earlier MathJax renderer produced.
+        // Points: 23 px per em, the size equations had before RaTeX.
         font_size: 17.25,
         padding: 0.0,
         embed_glyphs: true,
         ..Default::default()
     };
-    let result = ratex_svg::render_to_svg(&ratex_layout::to_display_list(&tree), &options);
-    if result.len() > 2 * 1024 * 1024 {
+    let result = ratex_svg::render_to_svg(&list, &options);
+    if result.len() > EQUATION_SVG_LIMIT {
         return Err("Equation output limit exceeded".into());
     }
     // Emoji become embedded PNG images, which `svg` drops; show the source instead.
     if result.contains("<image") {
-        return Err(INVALID.into());
+        return Err(INVALID_EQUATION.into());
     }
     svg(&result, 800).map(|rendered| rendered.png)
+}
+
+/// Rewrites what a document preview has no use for and RaTeX would reject or draw: `\label`
+/// (nothing here can refer to it), the equation numbers of the numbered environments (RaTeX
+/// restarts them at 1 in every block), and `\mbox`, which it does not know.
+fn plain_tex(source: &str) -> String {
+    let mut tex = String::with_capacity(source.len());
+    let mut rest = source;
+    while let Some(start) = rest.find(r"\label{") {
+        let Some(len) = rest[start..].find('}') else {
+            break;
+        };
+        tex.push_str(&rest[..start]);
+        rest = &rest[start + len + 1..];
+    }
+    tex.push_str(rest);
+    for name in ["equation", "align", "gather", "alignat"] {
+        for edge in ["begin", "end"] {
+            tex = tex.replace(
+                &format!(r"\{edge}{{{name}}}"),
+                &format!(r"\{edge}{{{name}*}}"),
+            );
+        }
+    }
+    tex.replace(r"\mbox{", r"\text{")
+}
+
+/// Scripts whose letters join or reorder. RaTeX places each character of `\text` on its own, so
+/// these come out unshaped; the source reads better.
+fn needs_shaping(c: char) -> bool {
+    matches!(
+        c,
+        // Hebrew and Arabic through the Indic scripts, Thai, Lao, Tibetan and Myanmar.
+        '\u{0590}'..='\u{109F}'
+        // Khmer and Mongolian.
+        | '\u{1780}'..='\u{18AF}'
+        // Hebrew and Arabic presentation forms.
+        | '\u{FB1D}'..='\u{FDFF}'
+        | '\u{FE70}'..='\u{FEFC}'
+    )
+}
+
+/// The app tints an equation to the theme by brightness, so an author's colours would only make
+/// parts of it faint. Draw everything in one colour and leave out coloured fills.
+fn drop_colour(list: &mut ratex_types::display_item::DisplayList) {
+    use ratex_types::display_item::DisplayItem;
+    list.items.retain(|item| {
+        !matches!(item, DisplayItem::Rect { width, height, .. } if width.min(*height) > FILL_MIN_EM)
+    });
+    for item in &mut list.items {
+        let (DisplayItem::GlyphPath { color, .. }
+        | DisplayItem::Line { color, .. }
+        | DisplayItem::Rect { color, .. }
+        | DisplayItem::Path { color, .. }) = item;
+        *color = ratex_types::color::Color::BLACK;
+    }
 }
 
 fn svg_options() -> usvg::Options<'static> {
