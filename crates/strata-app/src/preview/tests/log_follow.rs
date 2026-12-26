@@ -1,0 +1,68 @@
+// SPDX-License-Identifier: MIT
+
+use std::{fs, io::Write, path::Path};
+
+use strata_components::code_view::CodeState;
+use strata_core::model::Location;
+
+use super::*;
+use crate::{host::offscreen::Offscreen, test_support::hosted};
+
+const MODULE: &str = "preview::tests::log_follow";
+
+fn append(path: &Path, text: &str) {
+    fs::OpenOptions::new()
+        .append(true)
+        .open(path)
+        .unwrap()
+        .write_all(text.as_bytes())
+        .unwrap();
+}
+fn code(h: &Offscreen) -> Option<&CodeState> {
+    h.app().preview.viewer.code_state()
+}
+fn follows(h: &Offscreen) -> bool {
+    h.app().preview.loader.log_follow.is_some()
+}
+
+#[test]
+fn a_previewed_log_follows_appends_without_moving_a_reader_who_scrolled_up() {
+    hosted(
+        MODULE,
+        "a_previewed_log_follows_appends_without_moving_a_reader_who_scrolled_up",
+        |mut h| {
+            let lines: String = (0..200).map(|i| format!("line {i}\n")).collect();
+            let dir = listed_with(&mut h, &[("build.log", &lines), ("notes.txt", "notes\n")]);
+            let log = dir.path().join("build.log");
+            select(&mut h, &Location::local(&log));
+            wait_until(&mut h, |h| {
+                follows(h)
+                    && code(h).is_some_and(|c| {
+                        c.text().as_ref() == lines && c.at_end() && c.scroll_offset() > 0.0
+                    })
+            });
+
+            append(&log, "line 200\n");
+            wait_until(&mut h, |h| {
+                code(h).is_some_and(|c| c.text().ends_with("line 199\nline 200\n") && c.at_end())
+            });
+
+            upd(&mut h, |a, tx| {
+                a.preview.viewer.scroll_code_edge(false, tx);
+            });
+            wait_until(&mut h, |h| {
+                code(h).is_some_and(|c| c.scroll_offset() == 0.0)
+            });
+            append(&log, "line 201\n");
+            wait_until(&mut h, |h| {
+                code(h).is_some_and(|c| c.text().ends_with("line 201\n"))
+            });
+            assert_eq!(code(&h).map(CodeState::scroll_offset), Some(0.0));
+
+            select(&mut h, &Location::local(dir.path().join("notes.txt")));
+            wait_until(&mut h, |h| {
+                !follows(h) && code(h).is_some_and(|c| c.text().as_ref() == "notes\n")
+            });
+        },
+    );
+}

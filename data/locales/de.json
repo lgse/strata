@@ -709,6 +709,7 @@
   "Preview input is not a regular file": "Die Vorschauquelle ist keine reguläre Datei",
   "Preview limited to 16 images, diagrams, and equations": "Vorschau auf 16 Bilder, Diagramme und Gleichungen begrenzt",
   "Preview limited to the first 1 MB": "Vorschau auf das erste 1 MB begrenzt",
+  "Preview limited to the last 1 MB": "Vorschau auf das letzte 1 MB begrenzt",
   "Preview media": "Medienvorschau",
   "Preview panel": "Vorschaubereich",
   "Preview panel minimum width": "Mindestbreite des Vorschaubereichs",
