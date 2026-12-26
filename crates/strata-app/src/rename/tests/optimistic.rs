@@ -7,7 +7,7 @@ use strata_components::{
     collection::element::{LABEL, row_key},
     contract::EntryId,
 };
-use strata_core::model::Location;
+use strata_core::model::{FileEntry, Location};
 use strata_fs::{services::OperationEvent, test_support::operations::HeldOperations};
 
 use super::{press, replace_field, type_into_field};
@@ -130,7 +130,11 @@ fn run_optimistic(mut host: Offscreen) {
     let get = |h: &Offscreen, n: &str| {
         h.app()
             .browser()
-            .with_column_entries(0, |es| es.iter().find(|e| e.display_name == n).cloned())
+            .with_column_entries(0, |es| {
+                es.iter()
+                    .find(|e| e.display_name == n)
+                    .map(|e| FileEntry::clone(e))
+            })
             .flatten()
             .expect(n)
     };

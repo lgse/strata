@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
 
+use std::sync::Arc;
+
 use super::*;
 use crate::services::file_activity::{self, OperationScope};
 
@@ -18,7 +20,7 @@ impl Fixture {
         browser.navigate(loc("/fixture"));
         for e in &mut browser.state.borrow_mut().columns[0].entries {
             if e.is_directory() {
-                e.child_count = initial.clone();
+                Arc::make_mut(e).child_count = initial.clone();
             }
         }
         events.borrow_mut().clear();
@@ -165,6 +167,7 @@ fn operation_invalidation_stale_fill_rejection_tree_scope_and_post_op_listings()
     let dest = loc("/fixture/dest");
     f.browser.show_child(0, dest.clone());
     for e in &mut f.browser.state.borrow_mut().columns[1].entries {
+        let e = Arc::make_mut(e);
         e.location = dest.child(&e.native_name).expect("ok");
         e.child_count = MetadataValue::Known(26);
     }

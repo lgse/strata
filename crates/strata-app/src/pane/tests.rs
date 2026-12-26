@@ -68,7 +68,7 @@ impl Fixture {
     }
     fn rows(&self, f: &Location, ns: &[&str], k: EntryKind) -> Vec<Row> {
         ns.iter()
-            .map(|n| Row::of(&entry(f, n, k), &self.ids))
+            .map(|n| Row::of(entry(f, n, k), &self.ids))
             .collect()
     }
     fn added(&mut self, depth: usize, f: &Location, active: bool, reveal: bool) -> Applied {
@@ -153,7 +153,7 @@ fn column_visibility_truncation_hidden_updates_grouping_and_reset() {
 
     f.open(1, true);
     f.open(2, true);
-    let late = Row::of(&entry(&loc(0), "late", EntryKind::Directory), &f.ids);
+    let late = Row::of(entry(&loc(0), "late", EntryKind::Directory), &f.ids);
     f.apply(Change::Rows {
         depth: 0,
         edit: Edit::Insert(vec![(1, vec![late])]),

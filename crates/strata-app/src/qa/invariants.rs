@@ -124,7 +124,12 @@ impl Browsed {
 
     fn read(browser: &Browser, depth: usize) -> Option<Self> {
         let snapshot = browser.column_snapshot(depth)?;
-        let entries = browser.with_column_entries(depth, <[FileEntry]>::to_vec)?;
+        let entries = browser.with_column_entries(depth, |entries| {
+            entries
+                .iter()
+                .map(|entry| FileEntry::clone(entry))
+                .collect::<Vec<_>>()
+        })?;
         let cursor = browser.cursor_entry(depth).and_then(|cursor| {
             entries
                 .iter()

@@ -74,7 +74,7 @@ pub(super) fn compare_rows(left: &Row, right: &Row, plan: &PluginSortPlan) -> Or
             )
         })
         .then_with(|| compare_folders_first(left, right, plan.folders_first))
-        .then_with(|| compare_names(&left.name, &right.name, plan.name_comparison))
+        .then_with(|| compare_names(left.name_str(), right.name_str(), plan.name_comparison))
         .then_with(|| left.id.cmp(&right.id))
 }
 
@@ -82,7 +82,7 @@ fn cell_for<'a>(row: &Row, plan: &'a PluginSortPlan) -> Option<&'a ColumnCell> {
     plan.annotation
         .as_deref()?
         .items
-        .get(row.native_name())?
+        .get(row.native_name().as_ref())?
         .cells
         .get(&plan.column_id)
 }

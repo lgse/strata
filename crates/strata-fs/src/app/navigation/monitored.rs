@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
 
+use std::sync::Arc;
+
 use std::{cmp::Ordering, collections::HashSet};
 
 use crate::{
@@ -31,7 +33,7 @@ impl NavigationState {
         &mut self,
         depth: usize,
         watched: &Location,
-        entries: Vec<FileEntry>,
+        entries: Vec<Arc<FileEntry>>,
     ) -> Result<EntrySpliceApplication, ()> {
         let Some(column) = self
             .columns
@@ -249,7 +251,7 @@ impl NavigationState {
 }
 
 pub(super) fn remove_monitored_entry(
-    entries: &mut Vec<FileEntry>,
+    entries: &mut Vec<Arc<FileEntry>>,
     location: &Location,
     splices: &mut Vec<EntrySplice>,
 ) {
@@ -264,11 +266,12 @@ pub(super) fn remove_monitored_entry(
 }
 
 pub(super) fn upsert_monitored_entry(
-    entries: &mut Vec<FileEntry>,
+    entries: &mut Vec<Arc<FileEntry>>,
     entry: FileEntry,
     preferences: ViewPreferences,
     splices: &mut Vec<EntrySplice>,
 ) {
+    let entry = Arc::new(entry);
     if let Some(existing_position) = entries.iter().position(|e| e.location == entry.location) {
         let is_same_position = {
             let left_ok = existing_position == 0
@@ -297,8 +300,8 @@ pub(super) fn upsert_monitored_entry(
 }
 
 pub(super) fn insert_monitored_entry(
-    entries: &mut Vec<FileEntry>,
-    entry: FileEntry,
+    entries: &mut Vec<Arc<FileEntry>>,
+    entry: Arc<FileEntry>,
     preferences: ViewPreferences,
     splices: &mut Vec<EntrySplice>,
 ) {
@@ -323,7 +326,7 @@ pub(super) fn insert_monitored_entry(
 
 /// What one removal batch leaves of a column's entries.
 struct RemovedEntries {
-    retained: Vec<FileEntry>,
+    retained: Vec<Arc<FileEntry>>,
     locations: Vec<Location>,
     splices: Vec<EntrySplice>,
     retained_before_selected: usize,
@@ -331,7 +334,7 @@ struct RemovedEntries {
 
 impl RemovedEntries {
     fn split(
-        entries: Vec<FileEntry>,
+        entries: Vec<Arc<FileEntry>>,
         removals: &HashSet<Location>,
         selected_position: Option<usize>,
     ) -> Self {
@@ -343,7 +346,7 @@ impl RemovedEntries {
         };
         for (position, entry) in entries.into_iter().enumerate() {
             if removals.contains(&entry.location) {
-                split.remove(entry.location);
+                split.remove(entry.location.clone());
             } else {
                 split.retain(
                     entry,
@@ -371,7 +374,7 @@ impl RemovedEntries {
         }
     }
 
-    fn retain(&mut self, entry: FileEntry, before_selected: bool) {
+    fn retain(&mut self, entry: Arc<FileEntry>, before_selected: bool) {
         if before_selected {
             self.retained_before_selected += 1;
         }
@@ -459,7 +462,7 @@ impl<'a> MonitoredChange<'a> {
             .entries
             .iter()
             .find(|current| current.location == entry.location);
-        if existing == Some(&entry) {
+        if existing.is_some_and(|current| **current == entry) {
             return false;
         }
         if existing.is_none() {

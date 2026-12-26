@@ -3,6 +3,7 @@
 use std::{
     collections::{HashMap, HashSet},
     path::Path,
+    sync::Arc,
 };
 
 use crate::{
@@ -87,7 +88,9 @@ impl Browser {
                     .iter_mut()
                     .filter(|entry| entry.is_directory() && affected(&entry.location))
                     .map(|entry| {
-                        entry.child_count = MetadataValue::Unknown;
+                        if entry.child_count != MetadataValue::Unknown {
+                            Arc::make_mut(entry).child_count = MetadataValue::Unknown;
+                        }
                         entry.location.clone()
                     })
                     .collect::<HashSet<_>>();
@@ -247,7 +250,7 @@ fn filled_entries(
     state: &NavigationState,
     depth: usize,
     positions: &[usize],
-) -> Vec<(usize, FileEntry)> {
+) -> Vec<(usize, Arc<FileEntry>)> {
     positions
         .iter()
         .filter_map(|position| {

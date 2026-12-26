@@ -101,12 +101,12 @@ fn row<'a>(app: &'a App, rcx: &RowCx<'_>) -> Option<&'a Row> {
 }
 
 fn mode(app: &App, rcx: &RowCx<'_>) -> Cell {
-    let text = row(app, rcx).map(|row| details::mode_cell(row.facts()));
+    let text = row(app, rcx).map(|row| details::mode_cell(&row.facts()));
     Cell::text(text.unwrap_or_default())
 }
 
 fn size(app: &App, rcx: &RowCx<'_>) -> Cell {
-    let text = row(app, rcx).map(|row| details::size_cell(row.is_folder(), row.facts()));
+    let text = row(app, rcx).map(|row| details::size_cell(row.is_folder(), &row.facts()));
     Cell::text(text.unwrap_or_default())
 }
 
@@ -124,22 +124,22 @@ fn kind(app: &App, rcx: &RowCx<'_>) -> Cell {
 }
 
 fn modified(app: &App, rcx: &RowCx<'_>) -> Cell {
-    let text = row(app, rcx).map(|row| details::modified_cell(row.facts()));
+    let text = row(app, rcx).map(|row| details::modified_cell(&row.facts()));
     Cell::text(text.unwrap_or_default())
 }
 
 fn duration(app: &App, rcx: &RowCx<'_>) -> Cell {
-    let text = row(app, rcx).map(|row| details::duration_cell(row.is_folder(), row.facts()));
+    let text = row(app, rcx).map(|row| details::duration_cell(row.is_folder(), &row.facts()));
     Cell::text(text.unwrap_or_default())
 }
 
 fn dimensions(app: &App, rcx: &RowCx<'_>) -> Cell {
-    let text = row(app, rcx).map(|row| details::dimensions_cell(row.is_folder(), row.facts()));
+    let text = row(app, rcx).map(|row| details::dimensions_cell(row.is_folder(), &row.facts()));
     Cell::text(text.unwrap_or_default())
 }
 
 fn created(app: &App, rcx: &RowCx<'_>) -> Cell {
-    let text = row(app, rcx).map(|row| details::created_cell(row.facts()));
+    let text = row(app, rcx).map(|row| details::created_cell(&row.facts()));
     Cell::text(text.unwrap_or_default())
 }
 
@@ -153,11 +153,11 @@ pub(crate) fn cell_texts(
     let Some(row) = listing.row_at(index) else {
         return Vec::new();
     };
-    let facts = row.facts();
+    let facts = &row.facts();
     let item_ann = app
         .plugins
         .annotation_for(listing.location())
-        .and_then(|ann| ann.items.get(row.native_name()));
+        .and_then(|ann| ann.items.get(row.native_name().as_ref()));
     app.list
         .layout
         .visible()

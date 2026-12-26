@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-use std::{cell::RefCell, rc::Rc};
+use std::{cell::RefCell, rc::Rc, sync::Arc};
 
 use strata_core::model::FileEntry;
 use strata_fs::{
@@ -100,11 +100,11 @@ pub(crate) fn hold_deletes(browser: &Browser) {
 
 /// `browser` deletes its first column's entry `name` in the background, and never finishes.
 pub(crate) fn busy(browser: &Rc<Browser>, name: &str) {
-    let named = |entries: &[FileEntry]| {
+    let named = |entries: &[Arc<FileEntry>]| {
         entries
             .iter()
             .find(|entry| entry.display_name == name)
-            .cloned()
+            .map(|entry| FileEntry::clone(entry))
     };
     let entry = browser.with_column_entries(0, named).flatten();
     let entry = entry.expect("the entry is listed");
