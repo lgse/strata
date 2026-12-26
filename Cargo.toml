@@ -21,7 +21,7 @@ repository = "https://github.com/LGSE/strata"
 [workspace.dependencies]
 bzip2 = "0.6.1"
 cairo-rs = { version = "0.22.9", features = ["pdf", "png"] }
-calamine = { version = "0.39.0", features = ["chrono"] }
+calamine = { version = "0.40.0", features = ["chrono"] }
 cfb = "0.16.0"
 chrono = { version = "0.4", default-features = false }
 codepage = "0.1.3"
