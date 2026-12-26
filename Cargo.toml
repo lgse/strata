@@ -44,7 +44,7 @@ image = { version = "0.25.10", default-features = false, features = ["bmp", "gif
 kamadak-exif = "0.6.1"
 landlock = "0.4.7"
 libc = "0.2"
-lzma-rust2 = { version = "0.26.0", default-features = false, features = ["std", "xz"] }
+lzma-rust2 = { version = "0.27.0", default-features = false, features = ["std", "xz"] }
 mermaid-svg = "0.7.0"
 mlua = { version = "0.11", features = ["luau", "vendored", "serialize", "send"] }
 notify = "8.2"
