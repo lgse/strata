@@ -9,9 +9,12 @@ use std::{
 };
 
 use super::*;
-use crate::settings::{
-    folder_view_file::tests::{file, folder, isolated, saved, views, write_file},
-    lock_saves,
+use crate::{
+    adapters::private_volumes,
+    settings::{
+        folder_view_file::tests::{file, folder, isolated, saved, views, write_file},
+        lock_saves,
+    },
 };
 
 const DOWNLOADS: (&str, i32) = ("/home/me/Downloads", 96);
@@ -125,6 +128,105 @@ fn write_in_flight_adopt_merge_busy_and_unreadable_lifecycle() {
             assert!(path == folder_views_path() && error.kind() == io::ErrorKind::InvalidData);
             writer::settle();
             assert_eq!(file().as_deref(), Some("folder = ["));
+        },
+    );
+}
+
+fn save(store: &mut FolderViewStore) {
+    let Written::Saved { write, .. } = written(store, false) else {
+        panic!("the write did not reach the file");
+    };
+    store.finish_write(write);
+    writer::settle();
+}
+
+fn locks_and_unlocks(store: &mut FolderViewStore, root: &Path, on_volume: &dyn Fn() -> String) {
+    assert!(store.detach_volume(root) && !store.detach_volume(root));
+    let left = store.views().to_toml().expect("ok");
+    assert!(
+        !left.contains("kept-") && !store.views().has_unsaved(),
+        "{left}"
+    );
+    assert!(on_volume().contains("kept-photos"));
+
+    let read = settled(FolderViewStore::read_volume(root.to_path_buf()));
+    let keyed = VolumeRoot {
+        path: root.to_path_buf(),
+        uuid: Some("ABCD-1234".to_owned()),
+    };
+    assert!(store.attach_volume(keyed, read));
+    let back = store.views().to_toml().expect("ok");
+    assert!(
+        back.contains("kept-photos") && back.contains("kept-scans"),
+        "{back}"
+    );
+    assert!(!store.views().has_unsaved(), "nothing to move this time");
+
+    assert!(store.views_mut().prune_default_icons_size(128));
+    save(store);
+    assert!(!on_volume().contains("kept-photos") && on_volume().contains("kept-scans"));
+    assert!(!file().expect("ok").contains("kept-"));
+}
+
+#[test]
+fn a_private_volumes_folders_are_saved_on_the_volume_and_forgotten_with_it() {
+    let volume = tempfile::tempdir().expect("ok");
+    let photos = volume.path().join("kept-photos");
+    let photos = photos.to_str().expect("ok");
+    let on_drive =
+        "[[folder]]\nvolume = \"ABCD-1234\"\npath = \"kept-scans\"\nicons_size = 96\nused = 3\n\n";
+    // From before the volume kept its own: the system disk's file names its folders.
+    let before = format!(
+        "{}{}{on_drive}",
+        folder(DOWNLOADS.0, DOWNLOADS.1, 1),
+        folder(photos, 128, 2)
+    );
+    let root = volume.path().to_path_buf();
+    let on_volume = || {
+        let name = format!(".strata-{}", rustix::process::geteuid().as_raw());
+        std::fs::read_to_string(root.join(name).join("folder-views.toml")).unwrap_or_default()
+    };
+    isolated(
+        "settings::folder_view_store::tests::a_private_volumes_folders_are_saved_on_the_volume_and_forgotten_with_it",
+        Some(&before),
+        || {
+            let _declared = private_volumes::declare_for_test(&root);
+            let mut store = FolderViewStore::load();
+            let read = settled(FolderViewStore::read_volume(root.clone()));
+            assert!(read.is_none(), "the volume has no file yet");
+            let unkeyed = VolumeRoot {
+                path: root.clone(),
+                uuid: None,
+            };
+            assert!(!store.attach_volume(unkeyed, read) && store.views().has_unsaved());
+            save(&mut store);
+            let system = file().expect("ok");
+            assert!(
+                !system.contains("kept-photos") && system.contains(DOWNLOADS.0),
+                "{system}"
+            );
+            assert!(on_volume().contains("kept-photos") && !on_volume().contains(DOWNLOADS.0));
+
+            // GIO lists the drive later.
+            let listed = [RemovableRoot {
+                uuid: "ABCD-1234".to_owned(),
+                path: root.clone(),
+            }];
+            assert_eq!(store.learn_removable(&listed), std::slice::from_ref(&root));
+            assert!(store.learn_removable(&listed).is_empty());
+            save(&mut store);
+            assert!(!file().expect("ok").contains("kept-scans"));
+            assert!(on_volume().contains("kept-scans") && on_volume().contains("kept-photos"));
+
+            // Another process saved the system disk's file.
+            assert!(store.adopt(views(&folder(PICTURES.0, PICTURES.1, 9))));
+            let merged = store.views().to_toml().expect("ok");
+            assert!(
+                merged.contains("kept-photos") && merged.contains(PICTURES.0),
+                "{merged}"
+            );
+
+            locks_and_unlocks(&mut store, &root, &on_volume);
         },
     );
 }

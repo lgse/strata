@@ -1953,5 +1953,13 @@
   "Remove template": "Remover modelo",
   "This path is not a file.": "Este caminho não é um ficheiro.",
   "settings_keywords.document-templates": "modelos novo documento ativar desativar mostrar ocultar botão direito menu de contexto",
-  "settings_keywords.templates": "modelos novo documento ficheiro criar cópia botão direito menu de contexto"
+  "settings_keywords.templates": "modelos novo documento ficheiro criar cópia botão direito menu de contexto",
+  "PRIVACY": "PRIVACIDADE",
+  "Keep encrypted volumes' data on the volume": "Manter os dados dos volumes encriptados no próprio volume",
+  "Thumbnails, folder history and folder settings for files on a separately encrypted volume are saved in a private folder on that volume, not on the system disk. Locking the volume locks them too.": "As miniaturas, o histórico de pastas e as definições de pastas dos ficheiros num volume encriptado separadamente são guardados numa pasta privada nesse volume, não no disco do sistema. Bloquear o volume também os bloqueia.",
+  "Thumbnails on the system disk": "Miniaturas no disco do sistema",
+  "Remove the thumbnails already saved on the system disk for files on the encrypted volumes that are unlocked now.": "Remove as miniaturas já guardadas no disco do sistema para ficheiros nos volumes encriptados que estão desbloqueados agora.",
+  "Remove encrypted volumes' thumbnails from the system disk": "Remover do disco do sistema as miniaturas dos volumes encriptados",
+  "settings_keywords.encrypted-volume-data": "privacidade encriptado volume luks miniaturas histórico de pastas cache bloquear",
+  "settings_keywords.encrypted-volume-thumbnails": "privacidade encriptado volume luks miniaturas cache remover limpar disco do sistema"
 }

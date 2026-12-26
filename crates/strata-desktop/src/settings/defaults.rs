@@ -106,6 +106,7 @@ impl Default for Preferences {
             terminal_custom_command: String::new(),
             default_directory: None,
             restore_tabs: true,
+            encrypted_volume_data_on_volume: true,
             remember_folder_views: true,
             remember_folder_view_modes: false,
             folder_colors: HashMap::new(),

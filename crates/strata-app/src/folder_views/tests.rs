@@ -9,6 +9,8 @@ use strata_desktop::settings::{
     folder_views_path,
 };
 
+use strata_fs::adapters::private_volumes;
+
 use super::{Tick, Timer};
 use crate::{
     host::offscreen::Offscreen,
@@ -184,6 +186,53 @@ fn folder_views_timer_persistence_forget_all_exit_flush_and_cross_window_sync() 
                 second.run_until(PATIENCE, |h| listed(h, 0) == ["c.txt", "b.txt", "a.txt"]
                     && parked(h) == ["c.txt", "b.txt", "a.txt"])
             );
+        },
+    );
+}
+
+#[test]
+fn a_private_volumes_folder_sort_is_saved_on_the_volume_and_forgotten_while_it_is_locked() {
+    let name_down = (SortKey::Name, SortDirection::Descending, Default::default());
+    in_own_process(
+        "folder_views::tests::a_private_volumes_folder_sort_is_saved_on_the_volume_and_forgotten_while_it_is_locked",
+        &[],
+        || {
+            let volume = tempfile::tempdir().expect("volume");
+            for name in ["a.txt", "b.txt"] {
+                std::fs::write(volume.path().join(name), "x").expect("w");
+            }
+            let key = key_for_location(&Location::local(volume.path())).expect("key");
+            let on_volume = volume
+                .path()
+                .join(format!(".strata-{}", rustix::process::geteuid().as_raw()))
+                .join("folder-views.toml");
+            let kept_on_volume = || {
+                let saved = std::fs::read_to_string(&on_volume).ok()?;
+                FolderViews::parse(&saved).ok()?.0.view(&key).sort
+            };
+            let remembered = |host: &Offscreen| super::views(host.app()).view(&key).sort;
+
+            let unlocked = private_volumes::declare_for_test(volume.path());
+            let ui = UiThread::claim().expect("ui");
+            let mut host = Offscreen::new(ui, startup::load_settings());
+            host.app().open(Location::local(volume.path()));
+            assert!(host.run_until(PATIENCE, |h| listed(h, 0) == ["a.txt", "b.txt"]));
+            host.app()
+                .browser
+                .set_sort(0, SortKey::Name, SortDirection::Descending);
+            assert!(host.run_until(PATIENCE, |_| kept_on_volume() == Some(name_down)));
+            strata_core::storage::writer::settle();
+            assert_eq!(
+                sort_saved(volume.path()).flatten(),
+                None,
+                "on the system disk"
+            );
+
+            drop(unlocked);
+            assert!(host.run_until(PATIENCE, |h| remembered(h).is_none()));
+
+            let _unlocked = private_volumes::declare_for_test(volume.path());
+            assert!(host.run_until(PATIENCE, |h| remembered(h) == Some(name_down)));
         },
     );
 }

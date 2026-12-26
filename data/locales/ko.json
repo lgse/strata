@@ -1953,5 +1953,13 @@
   "Remove template": "템플릿 제거",
   "This path is not a file.": "이 경로는 파일이 아닙니다.",
   "settings_keywords.document-templates": "템플릿 새 문서 사용 사용 안 함 켜기 끄기 표시 숨기기 오른쪽 클릭 컨텍스트 메뉴",
-  "settings_keywords.templates": "템플릿 새 문서 파일 만들기 복사본 오른쪽 클릭 컨텍스트 메뉴"
+  "settings_keywords.templates": "템플릿 새 문서 파일 만들기 복사본 오른쪽 클릭 컨텍스트 메뉴",
+  "PRIVACY": "개인정보 보호",
+  "Keep encrypted volumes' data on the volume": "암호화된 볼륨의 데이터를 해당 볼륨에 보관",
+  "Thumbnails, folder history and folder settings for files on a separately encrypted volume are saved in a private folder on that volume, not on the system disk. Locking the volume locks them too.": "별도로 암호화된 볼륨에 있는 파일의 미리보기 이미지, 폴더 기록, 폴더 설정은 시스템 디스크가 아니라 해당 볼륨의 비공개 폴더에 저장됩니다. 볼륨을 잠그면 이 데이터도 함께 잠깁니다.",
+  "Thumbnails on the system disk": "시스템 디스크의 미리보기 이미지",
+  "Remove the thumbnails already saved on the system disk for files on the encrypted volumes that are unlocked now.": "지금 잠금 해제된 암호화된 볼륨의 파일에 대해 시스템 디스크에 이미 저장된 미리보기 이미지를 제거합니다.",
+  "Remove encrypted volumes' thumbnails from the system disk": "암호화된 볼륨의 미리보기 이미지를 시스템 디스크에서 제거",
+  "settings_keywords.encrypted-volume-data": "개인정보 보호 암호화 볼륨 luks 미리보기 이미지 폴더 기록 캐시 잠금",
+  "settings_keywords.encrypted-volume-thumbnails": "개인정보 보호 암호화 볼륨 luks 미리보기 이미지 캐시 제거 정리 시스템 디스크"
 }

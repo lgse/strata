@@ -75,6 +75,7 @@ not from another control that might be midway through synchronization.
 | Default sort key/direction | The sort for folders without their own; see [Per-folder sort and thumbnail size](#per-folder-sort-and-thumbnail-size). Set under **Settings → General → Browsing → Default sort**; open columns that follow the default re-sort live in every window. With per-folder settings off, an explicit field sort updates the default instead and existing columns keep their own sort. Camera Photos libraries open in column-local Device order (see below). |
 | Folders first | Application-wide: toggling it in any pane's sort menu re-sorts every open column in every window and applies to new columns. Recent keeps its fixed order. |
 | Remember sort and icon size per folder | On by default. Browsers and the portal chooser bind at construction, before Settings opens, and resolve each column's folder sort and the Icons or List folder's size live. Off restores the last-sort-wins defaults; saved folder values stay stored but unused. See [Per-folder sort and thumbnail size](#per-folder-sort-and-thumbnail-size). |
+| Keep encrypted volumes' data on the volume | On by default. Read when settings load, before any window or Settings opens, and live across windows: thumbnails, folder history and per-folder settings for files on a volume encrypted apart from the home directory are kept on that volume and dropped from memory when it locks. Off treats such a volume like any other folder. Saved as `encrypted_volume_data_on_volume`; set under **Settings → General → Privacy**. See [Encrypted volumes](#encrypted-volumes). |
 | Remember view per folder | Off by default, so Columns, Icons or List applies to every folder and window. On, choosing a view saves it for that folder only, and a folder takes its own view when it is opened. Turning it off returns every window to the default view; saved views stay stored but unused. See [Per-folder view](#per-folder-view). |
 | Default view | Columns by default. The view for folders without their own; with **Remember view per folder** off, the view every window shows. Changing it applies live across windows. See [Per-folder view](#per-folder-view). |
 | Type-to-search, opening search results directly | Keyboard/search actions read the current manager value at dispatch. |
@@ -312,6 +313,69 @@ A folder takes its own view when it is opened, including through Back, Forward a
 restored tab. Stepping through open columns never leaves Columns. Other tabs and windows
 already showing the folder keep their view until they open it again. A location that is
 not remembered, such as Trash or a server, keeps a chosen view only while it is shown.
+
+## Encrypted volumes
+
+A thumbnail, a visited-folder entry or a saved folder sort describes the files it came
+from. Kept on the system disk, it would stay readable after the volume holding those
+files is locked. With **Settings → General → Privacy → Keep encrypted volumes' data on
+the volume** on (the default), whatever Strata derives from a file stays on the volume
+the file is on.
+
+This covers every mounted volume that sits on a dm-crypt mapping, such as LUKS, that
+neither the home directory nor the root filesystem is on. A home directory on the
+same mapping, such as a fully encrypted system disk, changes nothing: that data already
+locks with the files. The root filesystem's own mapping does not count either: it stays
+unlocked for the whole session and has no folder a user can write. A mapping is
+recognised by the `CRYPT-` identifier that cryptsetup and systemd-cryptsetup give it, so
+one set up without it is not covered. Nor is encryption Strata cannot see through a
+device mapping, such as ZFS native encryption, fscrypt or gocryptfs.
+
+Each such volume gets a folder `.strata-<uid>` at its root, mode 0700, one per user.
+Strata uses it only when it is a real folder owned by the user on that volume, never a
+link. It holds:
+
+| Path | Contents |
+| --- | --- |
+| `thumbnails/large/` | Thumbnails of the volume's files, in place of `$XDG_CACHE_HOME/thumbnails/large`. |
+| `navigation-history.json` | The volume's visited folders, in place of the shared folder history. |
+| `folder-views.toml` | The volume's per-folder sort, sizes and views, in place of `$XDG_STATE_HOME/strata/folder-views.toml`. |
+
+Entries the system disk's history and folder-settings files already hold for a volume
+move to it the first time the volume is seen unlocked. Thumbnails already in the shared
+cache stay until **Thumbnails on the system disk → Remove** on the same page deletes
+them; it covers the volumes unlocked at that moment and leaves every other thumbnail
+alone.
+
+When a volume is locked or unmounted, its thumbnails, previews, visited folders and
+folder settings leave memory, so history search and folder jumps stop offering its
+folders until it is unlocked again. A volume that is read-only, or whose folder cannot
+be created, keeps all of this in memory only; nothing falls back to the system disk.
+Where only an administrator can write the volume's root, a `.strata-<uid>` folder made
+there beforehand and owned by the user is used as it is.
+Files the preview renderer writes on its way back, for these volumes, go to a
+memory-backed directory (the temporary directory when it is one, else
+`$XDG_RUNTIME_DIR` or `/dev/shm`) and are not written to the volume.
+
+Limits:
+
+- Folder settings and the thumbnails held in memory are matched by the path a folder
+  was opened through, so a link from an ordinary folder onto the volume is treated as
+  its ordinary path for those two (thumbnails on disk and folder history follow the
+  link).
+- History and folder settings name folders by their full path, so they apply only while
+  the volume is mounted at the same place. A drive GIO lists as removable is the
+  exception for folder settings, which are keyed by its identifier.
+- A volume is known a moment after it is mounted, once the mount table has settled. A
+  folder opened or a thumbnail made in that moment goes where an ordinary folder's would.
+- **Remove**, and forgetting all folder settings, reach only the volumes unlocked at
+  that moment.
+- A memory-backed directory can still be written to swap.
+- Session tabs, bookmarks, folder colors, custom icons and Send to destinations in
+  `settings.toml`, the entry Strata adds to the desktop's recent files when it opens a
+  file, and the scratch files of math and diagram blocks inside a document preview are
+  not covered. The portal chooser does not remember such a volume's folder as its last
+  one.
 
 ## Thumbnail workers
 

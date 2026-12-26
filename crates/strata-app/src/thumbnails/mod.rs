@@ -26,11 +26,13 @@ mod camera;
 mod kind;
 mod persist;
 mod viewer;
+mod volumes;
 
 use kind::Kind;
 
 use crate::listing::known;
 pub(crate) use viewer::{Viewer, drain_cancelled, drop_viewer, watch_operations};
+pub(crate) use volumes::watch as watch_volumes;
 
 /// How a file's thumbnail is produced, if it can have one.
 #[derive(Clone, Debug, Eq, PartialEq)]

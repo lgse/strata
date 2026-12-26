@@ -9,6 +9,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use super::private_volumes;
+
 pub const CANONICAL_MAX_EDGE: i32 = 256;
 /// Canonical PNG files are tens of kilobytes; anything past this is hostile or corrupt and is a miss without being read.
 const MAX_DISK_THUMBNAIL_BYTES: u64 = 2 * 1024 * 1024;
@@ -26,11 +28,8 @@ const RAW_RENDER_REVISION: &str = "1";
 
 pub fn lookup(path: &Path, mtime: i64) -> Option<Vec<u8>> {
     let (uri, name) = cache_key(path)?;
-    let dir = shared_cache_dir()?;
-    if is_inside_thumbnail_tree(path, &dir) {
-        return None;
-    }
-    let bytes = read_bounded(&dir.join(name))?;
+    let bucket = Bucket::of(path, false)?;
+    let bytes = read_bounded(&bucket.dir.join(name))?;
     let (width, height) = png_dimensions(&bytes)?;
     if width == 0 || height == 0 || width > MAX_CACHED_DIMENSION || height > MAX_CACHED_DIMENSION {
         return None;
@@ -58,17 +57,85 @@ pub fn store(path: &Path, mtime: i64, png: &[u8]) {
     let Some((uri, name)) = cache_key(path) else {
         return;
     };
-    let Some(dir) = shared_cache_dir() else {
+    let Some(bucket) = Bucket::of(path, true) else {
         return;
     };
-    if is_inside_thumbnail_tree(path, &dir) || ensure_cache_dir(&dir).is_err() {
+    if ensure_cache_dir(&bucket.dir).is_err() {
         return;
     }
     let raw = crate::sandbox::raw_metadata::is_raw(path);
     let Ok(tagged) = normalize_to_canonical(png, &uri, mtime, raw) else {
         return;
     };
-    let _ignored = crate::storage::atomic_write(&dir.join(name), &tagged);
+    let _ignored = crate::storage::atomic_write(&bucket.dir.join(name), &tagged);
+}
+
+/// Folders below `thumbnails`: `large/` and, for failures, `fail/<program>/`.
+const SHARED_CACHE_DEPTH: usize = 2;
+
+/// Takes every program's thumbnails of the private volumes' files, not only Strata's. Returns
+/// how many it deleted.
+pub fn remove_private_volume_thumbnails() -> usize {
+    let Some(tree) = shared_cache_dir().and_then(|bucket| Some(bucket.parent()?.to_path_buf()))
+    else {
+        return 0;
+    };
+    let mut removed = 0;
+    if !private_volumes::roots().is_empty() {
+        sweep_shared_cache(&tree, SHARED_CACHE_DEPTH, &mut removed);
+    }
+    removed
+}
+
+fn sweep_shared_cache(directory: &Path, depth: usize, removed: &mut usize) {
+    for entry in std::fs::read_dir(directory).into_iter().flatten().flatten() {
+        let path = entry.path();
+        let Ok(kind) = entry.file_type() else {
+            continue;
+        };
+        if kind.is_file() {
+            *removed += usize::from(remove_if_private(&path));
+        } else if kind.is_dir() && depth > 0 {
+            sweep_shared_cache(&path, depth - 1, removed);
+        }
+    }
+}
+
+fn remove_if_private(thumbnail: &Path) -> bool {
+    thumbnail_source(thumbnail)
+        .is_some_and(|source| private_volumes::resolved_root_for(&source).is_some())
+        && std::fs::remove_file(thumbnail).is_ok()
+}
+
+fn thumbnail_source(thumbnail: &Path) -> Option<PathBuf> {
+    let tags = read_thumb_tags(&read_bounded(thumbnail)?)?;
+    glib::filename_from_uri(&tags.uri)
+        .ok()
+        .map(|(path, _)| path)
+}
+
+struct Bucket {
+    dir: PathBuf,
+    _volume: Option<private_volumes::Store>,
+}
+
+impl Bucket {
+    /// `None` for a file on a private volume means its thumbnail stays in memory: the shared
+    /// cache is on the system disk, so it is never the fallback.
+    fn of(path: &Path, create: bool) -> Option<Self> {
+        let volume = match private_volumes::resolved_root_for(path) {
+            Some(root) => Some(private_volumes::Store::open(&root, create)?),
+            None => None,
+        };
+        let dir = match &volume {
+            Some(volume) => volume.path().join("thumbnails").join("large"),
+            None => shared_cache_dir()?,
+        };
+        (!is_inside_thumbnail_tree(path, &dir)).then_some(Self {
+            dir,
+            _volume: volume,
+        })
+    }
 }
 
 /// The digest is only a file name, where MD5's weakness is irrelevant; GLib keeps keys matching other spec-following applications.

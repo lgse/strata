@@ -1953,5 +1953,13 @@
   "Remove template": "移除範本",
   "This path is not a file.": "此路徑不是檔案。",
   "settings_keywords.document-templates": "範本 新增文件 啟用 停用 開啟 關閉 顯示 隱藏 右鍵 內容選單",
-  "settings_keywords.templates": "範本 新增文件 檔案 建立 副本 右鍵 內容選單"
+  "settings_keywords.templates": "範本 新增文件 檔案 建立 副本 右鍵 內容選單",
+  "PRIVACY": "隱私權",
+  "Keep encrypted volumes' data on the volume": "將加密磁碟區的資料保存在該磁碟區上",
+  "Thumbnails, folder history and folder settings for files on a separately encrypted volume are saved in a private folder on that volume, not on the system disk. Locking the volume locks them too.": "個別加密的磁碟區上檔案的縮圖、資料夾歷史記錄和資料夾設定會儲存在該磁碟區上的私人資料夾中，而不是系統磁碟上。鎖定該磁碟區時，這些資料也會一併鎖定。",
+  "Thumbnails on the system disk": "系統磁碟上的縮圖",
+  "Remove the thumbnails already saved on the system disk for files on the encrypted volumes that are unlocked now.": "移除已儲存在系統磁碟上、屬於目前已解鎖加密磁碟區中檔案的縮圖。",
+  "Remove encrypted volumes' thumbnails from the system disk": "從系統磁碟移除加密磁碟區的縮圖",
+  "settings_keywords.encrypted-volume-data": "隱私權 加密 磁碟區 luks 縮圖 資料夾歷史記錄 快取 鎖定",
+  "settings_keywords.encrypted-volume-thumbnails": "隱私權 加密 磁碟區 luks 縮圖 快取 移除 清理 系統磁碟"
 }

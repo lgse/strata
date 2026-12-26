@@ -327,10 +327,15 @@ impl Drop for Saved {
     }
 }
 
+fn apply_process_wide(preferences: &Preferences) {
+    strata_fs::adapters::private_volumes::set_enabled(preferences.encrypted_volume_data_on_volume);
+}
+
 impl Saved {
     pub(crate) fn load() -> Self {
         let (preferences, rune, saving) = strata_desktop::settings::load_rune();
         rust_i18n::set_locale(saving.startup_locale());
+        apply_process_wide(&preferences);
         let store = Store {
             preferences: preferences.clone(),
             transparency: rune.transparency,
@@ -565,6 +570,7 @@ impl Saved {
 
     /// Puts this window's values into the store, as the process's from now on.
     fn publish(&mut self, store: &mut Store) {
+        apply_process_wide(&self.preferences);
         store.preferences = self.preferences.clone();
         store.transparency = self.transparency;
         store.version += 1;

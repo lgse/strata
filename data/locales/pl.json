@@ -1953,5 +1953,13 @@
   "Remove template": "Usuń szablon",
   "This path is not a file.": "Ta ścieżka nie wskazuje pliku.",
   "settings_keywords.document-templates": "szablony nowy dokument włącz wyłącz pokaż ukryj prawy przycisk menu kontekstowe",
-  "settings_keywords.templates": "szablony nowy dokument plik utwórz kopia prawy przycisk menu kontekstowe"
+  "settings_keywords.templates": "szablony nowy dokument plik utwórz kopia prawy przycisk menu kontekstowe",
+  "PRIVACY": "PRYWATNOŚĆ",
+  "Keep encrypted volumes' data on the volume": "Przechowuj dane zaszyfrowanych woluminów na woluminie",
+  "Thumbnails, folder history and folder settings for files on a separately encrypted volume are saved in a private folder on that volume, not on the system disk. Locking the volume locks them too.": "Miniatury, historia folderów i ustawienia folderów dla plików na osobno zaszyfrowanym woluminie są zapisywane w prywatnym folderze na tym woluminie, a nie na dysku systemowym. Zablokowanie woluminu blokuje także je.",
+  "Thumbnails on the system disk": "Miniatury na dysku systemowym",
+  "Remove the thumbnails already saved on the system disk for files on the encrypted volumes that are unlocked now.": "Usuwa miniatury zapisane już na dysku systemowym dla plików z zaszyfrowanych woluminów, które są teraz odblokowane.",
+  "Remove encrypted volumes' thumbnails from the system disk": "Usuń miniatury zaszyfrowanych woluminów z dysku systemowego",
+  "settings_keywords.encrypted-volume-data": "prywatność zaszyfrowany wolumin luks miniatury historia folderów pamięć podręczna blokada",
+  "settings_keywords.encrypted-volume-thumbnails": "prywatność zaszyfrowany wolumin luks miniatury pamięć podręczna usuń wyczyść dysk systemowy"
 }

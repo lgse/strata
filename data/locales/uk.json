@@ -1953,5 +1953,13 @@
   "Remove template": "Прибрати шаблон",
   "This path is not a file.": "Цей шлях не веде до файлу.",
   "settings_keywords.document-templates": "шаблони новий документ увімкнути вимкнути показати сховати права кнопка контекстне меню",
-  "settings_keywords.templates": "шаблони новий документ файл створити копія права кнопка контекстне меню"
+  "settings_keywords.templates": "шаблони новий документ файл створити копія права кнопка контекстне меню",
+  "PRIVACY": "КОНФІДЕНЦІЙНІСТЬ",
+  "Keep encrypted volumes' data on the volume": "Зберігати дані зашифрованих томів на самому томі",
+  "Thumbnails, folder history and folder settings for files on a separately encrypted volume are saved in a private folder on that volume, not on the system disk. Locking the volume locks them too.": "Мініатюри, історія тек і налаштування тек для файлів на окремо зашифрованому томі зберігаються в приватній теці на цьому томі, а не на системному диску. Коли том заблоковано, заблоковано й їх.",
+  "Thumbnails on the system disk": "Мініатюри на системному диску",
+  "Remove the thumbnails already saved on the system disk for files on the encrypted volumes that are unlocked now.": "Вилучає мініатюри, уже збережені на системному диску для файлів із зашифрованих томів, які зараз розблоковано.",
+  "Remove encrypted volumes' thumbnails from the system disk": "Вилучити мініатюри зашифрованих томів із системного диска",
+  "settings_keywords.encrypted-volume-data": "конфіденційність приватність зашифрований том luks мініатюри історія тек кеш блокування",
+  "settings_keywords.encrypted-volume-thumbnails": "конфіденційність приватність зашифрований том luks мініатюри кеш вилучити очистити системний диск"
 }

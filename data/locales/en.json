@@ -1953,5 +1953,13 @@
   "Remove template": "Remove template",
   "This path is not a file.": "This path is not a file.",
   "settings_keywords.document-templates": "templates new document enable disable turn on off show hide right click context menu",
-  "settings_keywords.templates": "templates new document file create copy right click context menu"
+  "settings_keywords.templates": "templates new document file create copy right click context menu",
+  "PRIVACY": "PRIVACY",
+  "Keep encrypted volumes' data on the volume": "Keep encrypted volumes' data on the volume",
+  "Thumbnails, folder history and folder settings for files on a separately encrypted volume are saved in a private folder on that volume, not on the system disk. Locking the volume locks them too.": "Thumbnails, folder history and folder settings for files on a separately encrypted volume are saved in a private folder on that volume, not on the system disk. Locking the volume locks them too.",
+  "Thumbnails on the system disk": "Thumbnails on the system disk",
+  "Remove the thumbnails already saved on the system disk for files on the encrypted volumes that are unlocked now.": "Remove the thumbnails already saved on the system disk for files on the encrypted volumes that are unlocked now.",
+  "Remove encrypted volumes' thumbnails from the system disk": "Remove encrypted volumes' thumbnails from the system disk",
+  "settings_keywords.encrypted-volume-data": "privacy encrypted volume luks thumbnails folder history cache lock",
+  "settings_keywords.encrypted-volume-thumbnails": "privacy encrypted volume luks thumbnails cache remove clean system disk"
 }

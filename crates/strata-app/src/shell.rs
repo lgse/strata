@@ -908,6 +908,7 @@ impl Window {
         let keys = Live::registered(saved, first_window_reports().as_deref());
         let thumbnail_share = thumbnail_budget::Share::join(&events.later());
         let thumbnail_operations = crate::thumbnails::watch_operations(&events.later());
+        crate::thumbnails::watch_volumes(&events.later());
         let thumbnails = thumbnail_store(saved);
         let preview = settings.theme_preview();
         let text_scale = crate::theme::initial_text_scale();

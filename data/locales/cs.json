@@ -1953,5 +1953,13 @@
   "Remove template": "Odebrat šablonu",
   "This path is not a file.": "Tato cesta nevede k souboru.",
   "settings_keywords.document-templates": "šablony nový dokument povolit zakázat zobrazit skrýt pravé tlačítko kontextová nabídka",
-  "settings_keywords.templates": "šablony nový dokument soubor vytvořit kopie pravé tlačítko kontextová nabídka"
+  "settings_keywords.templates": "šablony nový dokument soubor vytvořit kopie pravé tlačítko kontextová nabídka",
+  "PRIVACY": "SOUKROMÍ",
+  "Keep encrypted volumes' data on the volume": "Uchovávat data šifrovaných svazků na svazku",
+  "Thumbnails, folder history and folder settings for files on a separately encrypted volume are saved in a private folder on that volume, not on the system disk. Locking the volume locks them too.": "Miniatury, historie složek a nastavení složek pro soubory na samostatně šifrovaném svazku se ukládají do soukromé složky na tomto svazku, ne na systémový disk. Zamknutím svazku se zamknou i ony.",
+  "Thumbnails on the system disk": "Miniatury na systémovém disku",
+  "Remove the thumbnails already saved on the system disk for files on the encrypted volumes that are unlocked now.": "Odebere miniatury, které už byly uloženy na systémový disk pro soubory na šifrovaných svazcích, které jsou teď odemčené.",
+  "Remove encrypted volumes' thumbnails from the system disk": "Odebrat miniatury šifrovaných svazků ze systémového disku",
+  "settings_keywords.encrypted-volume-data": "soukromí šifrovaný svazek luks miniatury historie složek mezipaměť zamknout",
+  "settings_keywords.encrypted-volume-thumbnails": "soukromí šifrovaný svazek luks miniatury mezipaměť odebrat vyčistit systémový disk"
 }

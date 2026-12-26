@@ -1953,5 +1953,13 @@
   "Remove template": "Rimuovi modello",
   "This path is not a file.": "Questo percorso non è un file.",
   "settings_keywords.document-templates": "modelli nuovo documento attiva disattiva mostra nascondi clic destro menu contestuale",
-  "settings_keywords.templates": "modelli nuovo documento file crea copia clic destro menu contestuale"
+  "settings_keywords.templates": "modelli nuovo documento file crea copia clic destro menu contestuale",
+  "PRIVACY": "PRIVACY",
+  "Keep encrypted volumes' data on the volume": "Conserva i dati dei volumi cifrati sul volume",
+  "Thumbnails, folder history and folder settings for files on a separately encrypted volume are saved in a private folder on that volume, not on the system disk. Locking the volume locks them too.": "Le miniature, la cronologia delle cartelle e le impostazioni delle cartelle dei file su un volume cifrato separatamente vengono salvate in una cartella privata su quel volume, non sul disco di sistema. Bloccando il volume si bloccano anche questi dati.",
+  "Thumbnails on the system disk": "Miniature sul disco di sistema",
+  "Remove the thumbnails already saved on the system disk for files on the encrypted volumes that are unlocked now.": "Rimuove le miniature già salvate sul disco di sistema per i file dei volumi cifrati attualmente sbloccati.",
+  "Remove encrypted volumes' thumbnails from the system disk": "Rimuovi dal disco di sistema le miniature dei volumi cifrati",
+  "settings_keywords.encrypted-volume-data": "privacy riservatezza cifrato volume luks miniature cronologia cartelle cache blocca",
+  "settings_keywords.encrypted-volume-thumbnails": "privacy riservatezza cifrato volume luks miniature cache rimuovi pulisci disco di sistema"
 }

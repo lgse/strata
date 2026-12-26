@@ -1953,5 +1953,13 @@
   "Remove template": "Ta bort mall",
   "This path is not a file.": "Den här sökvägen är inte en fil.",
   "settings_keywords.document-templates": "mallar nytt dokument aktivera inaktivera på av visa dölj högerklick snabbmeny",
-  "settings_keywords.templates": "mallar nytt dokument fil skapa kopia högerklick snabbmeny"
+  "settings_keywords.templates": "mallar nytt dokument fil skapa kopia högerklick snabbmeny",
+  "PRIVACY": "INTEGRITET",
+  "Keep encrypted volumes' data on the volume": "Behåll krypterade volymers data på volymen",
+  "Thumbnails, folder history and folder settings for files on a separately encrypted volume are saved in a private folder on that volume, not on the system disk. Locking the volume locks them too.": "Miniatyrbilder, mapphistorik och mappinställningar för filer på en separat krypterad volym sparas i en privat mapp på den volymen, inte på systemdisken. När volymen låses är de också låsta.",
+  "Thumbnails on the system disk": "Miniatyrbilder på systemdisken",
+  "Remove the thumbnails already saved on the system disk for files on the encrypted volumes that are unlocked now.": "Tar bort de miniatyrbilder som redan har sparats på systemdisken för filer på de krypterade volymer som är upplåsta nu.",
+  "Remove encrypted volumes' thumbnails from the system disk": "Ta bort krypterade volymers miniatyrbilder från systemdisken",
+  "settings_keywords.encrypted-volume-data": "integritet sekretess krypterad volym luks miniatyrbilder mapphistorik cache lås",
+  "settings_keywords.encrypted-volume-thumbnails": "integritet sekretess krypterad volym luks miniatyrbilder cache ta bort rensa systemdisk"
 }

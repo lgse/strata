@@ -1953,5 +1953,13 @@
   "Remove template": "Xóa mẫu",
   "This path is not a file.": "Đường dẫn này không phải là tệp.",
   "settings_keywords.document-templates": "mẫu tài liệu mới bật tắt hiện ẩn chuột phải menu ngữ cảnh",
-  "settings_keywords.templates": "mẫu tài liệu mới tệp tạo bản sao chuột phải menu ngữ cảnh"
+  "settings_keywords.templates": "mẫu tài liệu mới tệp tạo bản sao chuột phải menu ngữ cảnh",
+  "PRIVACY": "QUYỀN RIÊNG TƯ",
+  "Keep encrypted volumes' data on the volume": "Giữ dữ liệu của phân vùng được mã hóa trên chính phân vùng đó",
+  "Thumbnails, folder history and folder settings for files on a separately encrypted volume are saved in a private folder on that volume, not on the system disk. Locking the volume locks them too.": "Hình thu nhỏ, lịch sử thư mục và cài đặt thư mục của các tệp trên một phân vùng được mã hóa riêng được lưu trong một thư mục riêng tư trên phân vùng đó, không lưu trên ổ đĩa hệ thống. Khi khóa phân vùng, chúng cũng được khóa theo.",
+  "Thumbnails on the system disk": "Hình thu nhỏ trên ổ đĩa hệ thống",
+  "Remove the thumbnails already saved on the system disk for files on the encrypted volumes that are unlocked now.": "Xóa các hình thu nhỏ đã lưu trên ổ đĩa hệ thống của các tệp nằm trên những phân vùng được mã hóa đang mở khóa.",
+  "Remove encrypted volumes' thumbnails from the system disk": "Xóa hình thu nhỏ của phân vùng được mã hóa khỏi ổ đĩa hệ thống",
+  "settings_keywords.encrypted-volume-data": "quyền riêng tư mã hóa phân vùng luks hình thu nhỏ lịch sử thư mục bộ nhớ đệm khóa",
+  "settings_keywords.encrypted-volume-thumbnails": "quyền riêng tư mã hóa phân vùng luks hình thu nhỏ bộ nhớ đệm xóa dọn dẹp ổ đĩa hệ thống"
 }

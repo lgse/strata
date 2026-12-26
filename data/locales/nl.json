@@ -1953,5 +1953,13 @@
   "Remove template": "Sjabloon verwijderen",
   "This path is not a file.": "Dit pad is geen bestand.",
   "settings_keywords.document-templates": "sjablonen nieuw document inschakelen uitschakelen tonen verbergen rechtermuisknop contextmenu",
-  "settings_keywords.templates": "sjablonen nieuw document bestand maken kopie rechtermuisknop contextmenu"
+  "settings_keywords.templates": "sjablonen nieuw document bestand maken kopie rechtermuisknop contextmenu",
+  "PRIVACY": "PRIVACY",
+  "Keep encrypted volumes' data on the volume": "Gegevens van versleutelde volumes op het volume bewaren",
+  "Thumbnails, folder history and folder settings for files on a separately encrypted volume are saved in a private folder on that volume, not on the system disk. Locking the volume locks them too.": "Miniaturen, mapgeschiedenis en mapinstellingen voor bestanden op een apart versleuteld volume worden opgeslagen in een privémap op dat volume, niet op de systeemschijf. Als je het volume vergrendelt, zijn ook die vergrendeld.",
+  "Thumbnails on the system disk": "Miniaturen op de systeemschijf",
+  "Remove the thumbnails already saved on the system disk for files on the encrypted volumes that are unlocked now.": "Verwijdert de miniaturen die al op de systeemschijf zijn opgeslagen voor bestanden op de versleutelde volumes die nu ontgrendeld zijn.",
+  "Remove encrypted volumes' thumbnails from the system disk": "Miniaturen van versleutelde volumes van de systeemschijf verwijderen",
+  "settings_keywords.encrypted-volume-data": "privacy versleuteld volume luks miniaturen mapgeschiedenis cache vergrendelen",
+  "settings_keywords.encrypted-volume-thumbnails": "privacy versleuteld volume luks miniaturen cache verwijderen opschonen systeemschijf"
 }

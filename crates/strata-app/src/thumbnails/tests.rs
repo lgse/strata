@@ -58,7 +58,30 @@ fn red(w: u32) -> Outcome {
         rgba: [255, 0, 0, 255].repeat((w * w) as usize),
     }
 }
-pub(super) fn encode_png(w: u32, h: u32) -> Vec<u8> {
+pub(crate) fn pngs_in(directory: &std::path::Path) -> usize {
+    std::fs::read_dir(directory).map_or(0, |entries| {
+        entries
+            .flatten()
+            .filter(|entry| entry.path().extension().is_some_and(|ext| ext == "png"))
+            .count()
+    })
+}
+/// Off the interface thread, as file calls must be.
+pub(crate) fn cache_thumbnail(file: &std::path::Path) {
+    let png = encode_png(48, 32);
+    std::thread::scope(|scope| {
+        scope.spawn(|| thumbnail_cache::store(file, 1, &png));
+    });
+}
+pub(crate) fn has_cached_thumbnail(file: &std::path::Path) -> bool {
+    std::thread::scope(|scope| {
+        scope
+            .spawn(|| thumbnail_cache::lookup(file, 1).is_some())
+            .join()
+            .unwrap()
+    })
+}
+pub(crate) fn encode_png(w: u32, h: u32) -> Vec<u8> {
     let mut png = Vec::new();
     image::RgbaImage::from_pixel(w, h, image::Rgba([40, 160, 210, 255]))
         .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)

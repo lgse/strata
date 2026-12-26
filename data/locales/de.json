@@ -1953,5 +1953,13 @@
   "Remove template": "Vorlage entfernen",
   "This path is not a file.": "Dieser Pfad ist keine Datei.",
   "settings_keywords.document-templates": "Vorlagen neues Dokument aktivieren deaktivieren ein aus anzeigen ausblenden Rechtsklick Kontextmenü",
-  "settings_keywords.templates": "Vorlagen neues Dokument Datei erstellen Kopie Rechtsklick Kontextmenü"
+  "settings_keywords.templates": "Vorlagen neues Dokument Datei erstellen Kopie Rechtsklick Kontextmenü",
+  "PRIVACY": "DATENSCHUTZ",
+  "Keep encrypted volumes' data on the volume": "Daten verschlüsselter Volumes auf dem Volume behalten",
+  "Thumbnails, folder history and folder settings for files on a separately encrypted volume are saved in a private folder on that volume, not on the system disk. Locking the volume locks them too.": "Miniaturansichten, Ordnerverlauf und Ordnereinstellungen für Dateien auf einem separat verschlüsselten Volume werden in einem privaten Ordner auf diesem Volume gespeichert, nicht auf dem Systemlaufwerk. Wird das Volume gesperrt, sind auch sie gesperrt.",
+  "Thumbnails on the system disk": "Miniaturansichten auf dem Systemlaufwerk",
+  "Remove the thumbnails already saved on the system disk for files on the encrypted volumes that are unlocked now.": "Entfernt die Miniaturansichten, die bereits auf dem Systemlaufwerk für Dateien auf den jetzt entsperrten verschlüsselten Volumes gespeichert wurden.",
+  "Remove encrypted volumes' thumbnails from the system disk": "Miniaturansichten verschlüsselter Volumes vom Systemlaufwerk entfernen",
+  "settings_keywords.encrypted-volume-data": "Datenschutz Privatsphäre verschlüsselt Volume luks Miniaturansichten Ordnerverlauf Cache sperren",
+  "settings_keywords.encrypted-volume-thumbnails": "Datenschutz Privatsphäre verschlüsselt Volume luks Miniaturansichten Cache entfernen bereinigen Systemlaufwerk"
 }

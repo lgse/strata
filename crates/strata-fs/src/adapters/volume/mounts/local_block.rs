@@ -56,6 +56,25 @@ impl MountTable {
             })
     }
 
+    /// The mount point, device number and source of each mount a block device backs. A mount
+    /// hidden under a later one at the same point is left out.
+    pub(crate) fn block_backed(&self) -> Vec<(&Path, (u32, u32), &Path)> {
+        let mut active_by_point: HashMap<&Path, &MountEntry> = HashMap::new();
+        for entry in self.entries.iter() {
+            active_by_point.insert(entry.site.point.as_path(), entry);
+        }
+        active_by_point
+            .into_values()
+            .filter_map(|entry| Some((entry.site.point.as_path(), block_backing(entry)?)))
+            .map(|(point, (device, source))| (point, device, source))
+            .collect()
+    }
+
+    /// The device number and source of the block device behind the mount `path` is on.
+    pub(crate) fn block_backing(&self, path: &Path) -> Option<((u32, u32), &Path)> {
+        block_backing(self.innermost(path)?)
+    }
+
     /// Mounted local block filesystems, deduplicated per backing block device so Btrfs subvolumes
     /// and bind mounts sharing one filesystem collapse to their shallowest mount point.
     pub fn local_block_mounts(&self) -> Vec<LocalBlockMount> {
@@ -86,6 +105,12 @@ fn local_block_mount(entry: &MountEntry) -> Option<LocalBlockMount> {
         device: entry.device,
         fs_type: entry.mount_type.fs_type.clone(),
     })
+}
+
+fn block_backing(entry: &MountEntry) -> Option<((u32, u32), &Path)> {
+    let source = entry.source.as_deref()?;
+    (is_device_node(source) && is_local_block_fs_type(&entry.mount_type.fs_type))
+        .then_some((entry.device, source))
 }
 
 fn is_local_block_fs_type(fs_type: &str) -> bool {
