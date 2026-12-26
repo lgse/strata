@@ -261,21 +261,21 @@ the values that equal the defaults at that point. **Forget all folder settings**
 clears every saved value.
 
 Local folders are keyed by path and folders on removable drives by filesystem UUID
-plus their path inside the drive, so values survive remounting; drives read through
-a FUSE driver for local disks (`fuseblk`, such as ntfs-3g or exfat-fuse) and FUSE
-filesystems that layer local storage (such as mergerfs, gocryptfs or bindfs) count
-as local. Remote shares, other FUSE filesystems, Trash, Recent, Camera Photos, and
-paths that are not valid UTF-8 are not remembered: their sort stays with the open
-column, also when the column is rebuilt because a folder open after it was
-removed, and a size change lasts while the folder is shown. Renames and moves
-performed in Strata, including undo and redo, carry a folder's values and those of
-the folders inside it, following the Replace, Merge, Trash, Put back, and undo
-rules of folder colors (see [Consumers and intentional
+plus their path inside the drive, so values survive remounting. Network shares and
+FUSE filesystems mounted on a folder, such as an SMB or NFS share in `/etc/fstab` or
+an sshfs mount, are keyed by path like local folders, so their values apply while
+the share is mounted at the same place. Network locations opened through GVfs,
+Trash, Recent, Camera Photos, and paths that are not valid UTF-8 are not remembered:
+their sort stays with the open column, also when the column is rebuilt because a
+folder open after it was removed, and a size change lasts while the folder is shown.
+Renames and moves performed in Strata, including undo and redo, carry a folder's
+values and those of the folders inside it, following the Replace, Merge, Trash, Put
+back, and undo rules of folder colors (see [Consumers and intentional
 scopes](#consumers-and-intentional-scopes)); permanently deleting in Strata,
 including a deletion moved to the background, drops them. Opening a local folder
-that was deleted also drops them, but only when its parent still lists other
-entries and holds no mount points, so the folders of a drive that is not mounted
-yet keep their values. Changes made by other applications leave entries that the
+that was deleted also drops them, but only when its parent still lists other entries
+and holds no mount points, so the folders of a drive that is not mounted yet keep
+their values. Changes made by other applications leave entries that the
 least-recently-used limit of 5,000 folders eventually evicts; opening a folder
 counts as using it, while re-sorting open columns does not.
 
@@ -312,7 +312,8 @@ default is the one view every window shows, and choosing a view anywhere changes
 A folder takes its own view when it is opened, including through Back, Forward and a
 restored tab. Stepping through open columns never leaves Columns. Other tabs and windows
 already showing the folder keep their view until they open it again. A location that is
-not remembered, such as Trash or a server, keeps a chosen view only while it is shown.
+not remembered, such as Trash or a server opened through GVfs, keeps a chosen view only
+while it is shown.
 
 ## Encrypted volumes
 
