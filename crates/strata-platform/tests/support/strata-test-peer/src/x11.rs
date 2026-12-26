@@ -122,6 +122,7 @@ struct DropPolicy {
     preferred: Action,
     read_all: bool,
     ask_answer: Option<Action>,
+    unnamed_finish: bool,
 }
 
 struct DropIn {
@@ -443,6 +444,7 @@ impl X {
                 preferred,
                 read_all,
                 ask_answer,
+                unnamed_finish,
             } => {
                 self.drop_policy = (!mimes.is_empty()).then_some(DropPolicy {
                     mimes,
@@ -450,6 +452,7 @@ impl X {
                     preferred,
                     read_all,
                     ask_answer,
+                    unnamed_finish,
                 });
                 out::ok(id);
                 Ok(())
@@ -1220,8 +1223,9 @@ impl X {
                     other => other,
                 };
                 if last {
+                    let unnamed = self.drop_policy.as_ref().is_some_and(|p| p.unnamed_finish);
                     let action_atom = action
-                        .filter(|_| accepted)
+                        .filter(|_| accepted && !unnamed)
                         .map_or(x11rb::NONE, |a| self.action_atom(a));
                     self.message(
                         source,

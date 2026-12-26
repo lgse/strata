@@ -425,3 +425,6 @@ impl InPort for WlIn {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

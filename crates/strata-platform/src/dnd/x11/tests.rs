@@ -70,3 +70,33 @@ fn finish_suppresses_pre_drop_hover_and_sends_post_drop_reply() {
     );
     assert!(incoming.is_none());
 }
+
+#[test]
+fn only_a_named_action_ends_a_version_five_drop_moved() {
+    use DragAction::{Copy, Link, Move};
+    for (version, accepted, named, last_status, want) in [
+        (5, true, Some(Move), Some(Move), DragOutcome::Moved),
+        (5, true, Some(Link), Some(Move), DragOutcome::Linked),
+        (5, true, Some(Copy), Some(Move), DragOutcome::Copied),
+        // Accepted, but the target does not say what it did with the data.
+        (5, true, None, Some(Move), DragOutcome::Copied),
+        (5, false, Some(Move), Some(Move), DragOutcome::Cancelled),
+        (5, false, None, None, DragOutcome::Cancelled),
+        // Before version 5 the message carries neither field.
+        (4, false, None, Some(Move), DragOutcome::Moved),
+        (4, false, None, Some(Link), DragOutcome::Linked),
+        (4, false, None, None, DragOutcome::Copied),
+    ] {
+        let finished = Finished {
+            version,
+            accepted,
+            named,
+            last_status,
+        };
+        assert_eq!(
+            finished.outcome(),
+            want,
+            "{version} {accepted} {named:?} {last_status:?}"
+        );
+    }
+}
