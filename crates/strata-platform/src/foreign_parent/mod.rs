@@ -2,9 +2,12 @@
 
 //! Foreign parenting shim for XDG portal dialogs (`wayland:<xdg-foreign>` / `x11:<xid>`).
 //!
-//! Rune supports initial transient hints. The shim also handles reparenting mapped
-//! windows, reporting invalid parents and notifying the caller when a Wayland parent is lost.
-//! ([anomalyco/rune#524](https://github.com/anomalyco/rune/issues/524)).
+//! Rune parents a window it creates ([anomalyco/rune#524](https://github.com/anomalyco/rune/issues/524)),
+//! but gives no notice when an imported Wayland parent goes away after the window has mapped
+//! ([anomalyco/rune#10647](https://github.com/anomalyco/rune/issues/10647)). Hearing that takes
+//! the shim's own `zxdg_imported_v2`, so the shim does the parenting too. It also parents a
+//! window that is already mapped, reports why a parent was refused, and on X11 sets the dialog
+//! window type and reasserts the modal hint under XWayland. It sets no modal hint on Wayland.
 //!
 //! Call [`release`] from `on_close` and [`shutdown`] on the UI thread before the event loop
 //! ends (or from `App::on_display_close`) so `zxdg_imported_v2` handles tear down while Rune's
