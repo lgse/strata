@@ -154,8 +154,8 @@ fn spawn_helper(
     if !input.is_file() {
         return Err("Preview input is not a regular file".into());
     }
-    let output =
-        PrivateOutput::create().map_err(|error| crate::error_text::io_error_message(&error))?;
+    let output = PrivateOutput::create_for(&input)
+        .map_err(|error| crate::error_text::io_error_message(&error))?;
     let current = std::env::current_exe().map_err(|error| error.to_string())?;
     let running = PathBuf::from(format!("/proc/{}/exe", std::process::id()));
     let executable = resolve_renderer_executable(&current, &running, output.path())?;

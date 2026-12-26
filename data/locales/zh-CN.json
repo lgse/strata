@@ -1953,5 +1953,13 @@
   "Remove template": "移除模板",
   "This path is not a file.": "此路径不是文件。",
   "settings_keywords.document-templates": "模板 新建文档 启用 禁用 打开 关闭 显示 隐藏 右键 上下文菜单",
-  "settings_keywords.templates": "模板 新建文档 文件 创建 副本 右键 上下文菜单"
+  "settings_keywords.templates": "模板 新建文档 文件 创建 副本 右键 上下文菜单",
+  "PRIVACY": "隐私",
+  "Keep encrypted volumes' data on the volume": "将加密卷的数据保存在该卷上",
+  "Thumbnails, folder history and folder settings for files on a separately encrypted volume are saved in a private folder on that volume, not on the system disk. Locking the volume locks them too.": "单独加密的卷上文件的缩略图、文件夹历史记录和文件夹设置会保存在该卷上的私有文件夹中，而不是系统磁盘上。锁定该卷时，这些数据也会一并锁定。",
+  "Thumbnails on the system disk": "系统磁盘上的缩略图",
+  "Remove the thumbnails already saved on the system disk for files on the encrypted volumes that are unlocked now.": "移除已保存在系统磁盘上、属于当前已解锁加密卷中文件的缩略图。",
+  "Remove encrypted volumes' thumbnails from the system disk": "从系统磁盘移除加密卷的缩略图",
+  "settings_keywords.encrypted-volume-data": "隐私 加密 卷 luks 缩略图 文件夹历史 缓存 锁定",
+  "settings_keywords.encrypted-volume-thumbnails": "隐私 加密 卷 luks 缩略图 缓存 移除 清理 系统磁盘"
 }

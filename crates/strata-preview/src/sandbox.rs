@@ -43,12 +43,12 @@ pub use operation::{
     CoverFormat, DocumentFormat, ImageRenderEdge, MediaPreviewBackend, PDF_PASSWORD_PROTECTED,
     ParseOperation, PdfPreviewError, PdfRenderSize,
 };
-pub use output::png_dimensions;
 #[cfg(test)]
 use output::{OutputError, prune_orphaned_private_outputs};
 use output::{
     PrivateOutput, archive_output_error, read_metadata, read_private_output, valid_output,
 };
+pub use output::{keep_outputs_in_memory, png_dimensions};
 pub(crate) use process::Renderer;
 use process::{
     kill_renderer, monitor_renderer, spawn_renderer, terminate, wait_for_renderer,
@@ -458,7 +458,8 @@ fn parse_canonical(
         return result.map(browser_output);
     }
     let output = Arc::new(
-        PrivateOutput::create().map_err(|error| crate::error_text::io_error_message(&error))?,
+        PrivateOutput::create_for(input)
+            .map_err(|error| crate::error_text::io_error_message(&error))?,
     );
     let mut child = spawn_sandboxed(&request, &output)?;
     let timeout = renderer_timeout(operation);

@@ -1953,5 +1953,13 @@
   "Remove template": "Quitar plantilla",
   "This path is not a file.": "Esta ruta no es un archivo.",
   "settings_keywords.document-templates": "plantillas documento nuevo activar desactivar mostrar ocultar clic derecho menú contextual",
-  "settings_keywords.templates": "plantillas documento nuevo archivo crear copia clic derecho menú contextual"
+  "settings_keywords.templates": "plantillas documento nuevo archivo crear copia clic derecho menú contextual",
+  "PRIVACY": "PRIVACIDAD",
+  "Keep encrypted volumes' data on the volume": "Guardar los datos de los volúmenes cifrados en el propio volumen",
+  "Thumbnails, folder history and folder settings for files on a separately encrypted volume are saved in a private folder on that volume, not on the system disk. Locking the volume locks them too.": "Las miniaturas, el historial de carpetas y los ajustes de carpetas de los archivos de un volumen cifrado por separado se guardan en una carpeta privada de ese volumen, no en el disco del sistema. Al bloquear el volumen, también quedan bloqueados.",
+  "Thumbnails on the system disk": "Miniaturas en el disco del sistema",
+  "Remove the thumbnails already saved on the system disk for files on the encrypted volumes that are unlocked now.": "Elimina las miniaturas ya guardadas en el disco del sistema de archivos que están en los volúmenes cifrados desbloqueados ahora.",
+  "Remove encrypted volumes' thumbnails from the system disk": "Eliminar del disco del sistema las miniaturas de los volúmenes cifrados",
+  "settings_keywords.encrypted-volume-data": "privacidad cifrado volumen luks miniaturas historial de carpetas caché bloquear",
+  "settings_keywords.encrypted-volume-thumbnails": "privacidad cifrado volumen luks miniaturas caché eliminar limpiar disco del sistema"
 }

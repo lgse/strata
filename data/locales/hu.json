@@ -1953,5 +1953,13 @@
   "Remove template": "Sablon eltávolítása",
   "This path is not a file.": "Ez az útvonal nem egy fájlra mutat.",
   "settings_keywords.document-templates": "sablonok új dokumentum engedélyez letilt be ki megjelenít elrejt helyi menü",
-  "settings_keywords.templates": "sablonok új dokumentum fájl létrehozás másolat helyi menü"
+  "settings_keywords.templates": "sablonok új dokumentum fájl létrehozás másolat helyi menü",
+  "PRIVACY": "ADATVÉDELEM",
+  "Keep encrypted volumes' data on the volume": "A titkosított kötetek adatai a köteten maradnak",
+  "Thumbnails, folder history and folder settings for files on a separately encrypted volume are saved in a private folder on that volume, not on the system disk. Locking the volume locks them too.": "A külön titkosított köteten lévő fájlok bélyegképei, mappaelőzményei és mappabeállításai a kötet egy privát mappájába kerülnek, nem a rendszerlemezre. A kötet zárolásával ezek is zárolódnak.",
+  "Thumbnails on the system disk": "Bélyegképek a rendszerlemezen",
+  "Remove the thumbnails already saved on the system disk for files on the encrypted volumes that are unlocked now.": "Eltávolítja a rendszerlemezre már elmentett bélyegképeket a most feloldott titkosított köteteken lévő fájlokról.",
+  "Remove encrypted volumes' thumbnails from the system disk": "Titkosított kötetek bélyegképeinek eltávolítása a rendszerlemezről",
+  "settings_keywords.encrypted-volume-data": "adatvédelem titkosított kötet luks bélyegképek mappaelőzmények gyorsítótár zárolás",
+  "settings_keywords.encrypted-volume-thumbnails": "adatvédelem titkosított kötet luks bélyegképek gyorsítótár eltávolítás tisztítás rendszerlemez"
 }

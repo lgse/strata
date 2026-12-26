@@ -625,6 +625,14 @@ impl ThumbnailStore {
         true
     }
 
+    /// Drops `key`'s pixels and stops its render, as when what it shows may no longer be kept.
+    /// A view that still wants the thumbnail asks for it again.
+    pub fn forget(&mut self, key: ThumbKey) {
+        let inner = self.inner.get_mut();
+        inner.cancel(key);
+        inner.evict(key);
+    }
+
     /// Turns thumbnails on or off.
     pub fn set_enabled(&mut self, on: bool) -> bool {
         let inner = self.inner.get_mut();

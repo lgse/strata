@@ -1953,5 +1953,13 @@
   "Remove template": "テンプレートを削除",
   "This path is not a file.": "このパスはファイルではありません。",
   "settings_keywords.document-templates": "テンプレート 新しいドキュメント 有効 無効 オン オフ 表示 非表示 右クリック コンテキストメニュー",
-  "settings_keywords.templates": "テンプレート 新しいドキュメント ファイル 作成 コピー 右クリック コンテキストメニュー"
+  "settings_keywords.templates": "テンプレート 新しいドキュメント ファイル 作成 コピー 右クリック コンテキストメニュー",
+  "PRIVACY": "プライバシー",
+  "Keep encrypted volumes' data on the volume": "暗号化ボリュームのデータをそのボリュームに保存",
+  "Thumbnails, folder history and folder settings for files on a separately encrypted volume are saved in a private folder on that volume, not on the system disk. Locking the volume locks them too.": "個別に暗号化されたボリューム上のファイルのサムネイル、フォルダー履歴、フォルダー設定は、システムディスクではなく、そのボリューム上の専用フォルダーに保存されます。ボリュームをロックすると、これらもロックされます。",
+  "Thumbnails on the system disk": "システムディスク上のサムネイル",
+  "Remove the thumbnails already saved on the system disk for files on the encrypted volumes that are unlocked now.": "現在ロック解除されている暗号化ボリューム上のファイルについて、システムディスクに保存済みのサムネイルを削除します。",
+  "Remove encrypted volumes' thumbnails from the system disk": "暗号化ボリュームのサムネイルをシステムディスクから削除",
+  "settings_keywords.encrypted-volume-data": "プライバシー 暗号化 ボリューム luks サムネイル フォルダー履歴 キャッシュ ロック",
+  "settings_keywords.encrypted-volume-thumbnails": "プライバシー 暗号化 ボリューム luks サムネイル キャッシュ 削除 クリーンアップ システムディスク"
 }

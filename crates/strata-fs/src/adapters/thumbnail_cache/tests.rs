@@ -10,8 +10,9 @@ use std::{
 };
 
 use super::{
-    cache_key, ensure_cache_dir, lookup, normalize_to_canonical, png_dimensions, read_thumb_tags,
-    set_cache_dir_override, shared_cache_dir, store,
+    cache_key, ensure_cache_dir, lookup, normalize_to_canonical, png_dimensions, private_volumes,
+    read_thumb_tags, remove_private_volume_thumbnails, set_cache_dir_override, shared_cache_dir,
+    store,
 };
 use crate::test_support::TestMutex;
 
@@ -517,4 +518,84 @@ fn canonical_encoding_preserves_alpha_and_strips_foreign_chunks() {
         .expect("non-raw PNG should normalize");
     let plain_tags = read_thumb_tags(&normalized_plain).expect("non-raw PNG must carry Thumb tags");
     assert_eq!(plain_tags.raw_render, None);
+}
+
+fn volume_bucket(volume: &Path) -> PathBuf {
+    volume
+        .join(format!(".strata-{}", rustix::process::geteuid().as_raw()))
+        .join("thumbnails")
+        .join("large")
+}
+
+fn files_in(directory: &Path) -> usize {
+    std::fs::read_dir(directory).map_or(0, Iterator::count)
+}
+
+#[test]
+fn a_private_volumes_thumbnails_stay_on_the_volume() {
+    let (_guard, shared) = BucketGuard::unique("private-volume");
+    let volume = tempfile::tempdir().expect("volume");
+    let _declared = private_volumes::declare_for_test(volume.path());
+    let picture = volume.path().join("picture.png");
+    std::fs::write(&picture, b"source").expect("source");
+    let (_, name) = cache_key(&picture).expect("key");
+
+    store(&picture, 7, &solid_png(64, 32));
+    let kept = volume_bucket(volume.path());
+    assert!(kept.join(&name).is_file() && files_in(&shared) == 0);
+    assert_eq!(
+        lookup(&picture, 7).as_deref().and_then(png_dimensions),
+        Some((256, 128))
+    );
+
+    // Reached through a link in an ordinary folder, the file is still the volume's.
+    let ordinary = unique_source("private-volume-link");
+    let linked = ordinary.join("shortcut").join("picture.png");
+    symlink(volume.path(), ordinary.join("shortcut")).expect("link");
+    store(&linked, 7, &solid_png(64, 32));
+    assert!(lookup(&linked, 7).is_some());
+    assert!(files_in(&kept) == 2 && files_in(&shared) == 0);
+}
+
+#[test]
+fn a_volume_that_cannot_be_written_never_falls_back_to_the_shared_cache() {
+    let (_guard, shared) = BucketGuard::unique("private-volume-read-only");
+    let volume = tempfile::tempdir().expect("volume");
+    let _declared = private_volumes::declare_for_test(volume.path());
+    let picture = volume.path().join("picture.png");
+    std::fs::write(&picture, b"source").expect("source");
+    std::fs::set_permissions(volume.path(), std::fs::Permissions::from_mode(0o555))
+        .expect("read-only");
+
+    store(&picture, 7, &solid_png(64, 32));
+    let nowhere = lookup(&picture, 7).is_none() && files_in(&shared) == 0;
+    std::fs::set_permissions(volume.path(), std::fs::Permissions::from_mode(0o755))
+        .expect("writable");
+    assert!(nowhere && !volume_bucket(volume.path()).exists());
+}
+
+#[test]
+fn removal_takes_only_the_private_volumes_thumbnails_out_of_the_shared_cache() {
+    let (_guard, shared) = BucketGuard::unique("private-volume-removal");
+    let volume = tempfile::tempdir().expect("volume");
+    let ordinary = unique_source("private-volume-removal");
+    let (secret, plain) = (volume.path().join("secret.png"), ordinary.join("plain.png"));
+    // Cached before the volume counted as private, as an earlier version did.
+    store(&secret, 7, &solid_png(64, 32));
+    store(&plain, 7, &solid_png(64, 32));
+    // Another program's failure entry, two folders down.
+    let failed = shared
+        .parent()
+        .expect("tree")
+        .join("fail")
+        .join("other-app");
+    std::fs::create_dir_all(&failed).expect("fail folder");
+    let (_, name) = cache_key(&secret).expect("key");
+    std::fs::copy(shared.join(&name), failed.join(&name)).expect("failure entry");
+    assert_eq!(remove_private_volume_thumbnails(), 0, "no such volume yet");
+
+    let _declared = private_volumes::declare_for_test(volume.path());
+    assert_eq!(remove_private_volume_thumbnails(), 2);
+    assert!(!shared.join(&name).exists() && !failed.join(&name).exists());
+    assert!(lookup(&plain, 7).is_some());
 }

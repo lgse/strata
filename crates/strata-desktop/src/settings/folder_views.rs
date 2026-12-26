@@ -80,6 +80,32 @@ impl FolderKey {
     }
 }
 
+/// A mounted volume, encrypted apart from the home directory, whose folders' values are kept in
+/// a file on the volume itself.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct VolumeRoot {
+    pub path: PathBuf,
+    /// What its folders are keyed by while GIO lists it as a removable drive.
+    pub uuid: Option<String>,
+}
+
+impl VolumeRoot {
+    pub(super) fn holds(&self, key: &FolderKey) -> bool {
+        match key {
+            FolderKey::Path(path) => path.starts_with(&self.path),
+            FolderKey::Volume { uuid, .. } => self.uuid.as_deref() == Some(uuid),
+        }
+    }
+}
+
+/// The volume among `roots` that keeps `key`'s value: the innermost, for one inside another.
+pub(super) fn keeper<'a>(roots: &'a [VolumeRoot], key: &FolderKey) -> Option<&'a VolumeRoot> {
+    roots
+        .iter()
+        .filter(|root| root.holds(key))
+        .max_by_key(|root| root.path.as_os_str().len())
+}
+
 /// TOML keeps paths as strings, so only UTF-8 paths of plain names are remembered.
 fn plain_names(mut components: Components<'_>) -> bool {
     components.as_path().to_str().is_some()
@@ -351,6 +377,92 @@ impl FolderViews {
         }
         self.evict_to(FOLDER_VIEWS_LIMIT);
         true
+    }
+
+    /// The values `keep` accepts with their unsaved changes, for the one file that holds them.
+    pub fn only(&self, keep: impl Fn(&FolderKey) -> bool) -> Self {
+        let kept = |edits: &HashMap<FolderKey, u64>| {
+            edits
+                .iter()
+                .filter(|(key, _)| keep(key))
+                .map(|(key, edit)| (key.clone(), *edit))
+                .collect()
+        };
+        Self {
+            entries: self
+                .entries
+                .iter()
+                .filter(|(key, _)| keep(key))
+                .map(|(key, entry)| (key.clone(), *entry))
+                .collect(),
+            clock: self.clock,
+            changed: kept(&self.changed),
+            touched: kept(&self.touched),
+            cleared: self.cleared,
+            edits: self.edits,
+        }
+    }
+
+    /// Both files' values in one, after [`Self::only`] split them.
+    pub fn joined(mut self, other: Self) -> Self {
+        self.entries.extend(other.entries);
+        self.changed.extend(other.changed);
+        self.touched.extend(other.touched);
+        self.clock = self.clock.max(other.clock);
+        self.edits = self.edits.max(other.edits);
+        self.cleared = self.cleared.max(other.cleared);
+        self.evict_to(FOLDER_VIEWS_LIMIT);
+        self
+    }
+
+    /// Takes in what a volume's own file holds, when the volume is mounted. A value `held`
+    /// accepts that came from the system disk's file moves to the volume's with the next
+    /// write. Returns whether a folder's value changed.
+    pub fn attach(&mut self, held: impl Fn(&FolderKey) -> bool, saved: Option<Self>) -> bool {
+        let here: Vec<FolderKey> = self
+            .entries
+            .keys()
+            .filter(|key| held(key))
+            .cloned()
+            .collect();
+        for key in here {
+            self.edits += 1;
+            let on_volume = saved
+                .as_ref()
+                .is_some_and(|saved| saved.entries.contains_key(&key));
+            let marks = if on_volume {
+                &mut self.touched
+            } else {
+                &mut self.changed
+            };
+            marks.insert(key, self.edits);
+        }
+        let Some(saved) = saved.filter(|_| self.cleared.is_none()) else {
+            return false;
+        };
+        self.clock = self.clock.max(saved.clock);
+        let unmoved: Vec<_> = saved
+            .entries
+            .into_iter()
+            .filter(|(key, _)| held(key) && !self.changed.contains_key(key))
+            .collect();
+        unmoved.into_iter().fold(false, |changed, (key, entry)| {
+            let differs = self
+                .entries
+                .insert(key, entry)
+                .is_none_or(|previous| previous.view != entry.view);
+            changed | differs
+        })
+    }
+
+    /// Drops the values `held` accepts when their volume is locked or unmounted. They stay in
+    /// the volume's file, so this is not a change to save.
+    pub fn detach(&mut self, held: impl Fn(&FolderKey) -> bool) -> bool {
+        let before = self.entries.len();
+        self.entries.retain(|key, _| !held(key));
+        self.changed.retain(|key, _| !held(key));
+        self.touched.retain(|key, _| !held(key));
+        self.entries.len() != before
     }
 
     pub fn merged_over(&self, saved: Self) -> Self {

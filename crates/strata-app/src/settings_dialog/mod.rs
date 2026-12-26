@@ -54,6 +54,7 @@ mod library;
 mod notice;
 mod pages;
 mod plugins;
+mod privacy;
 mod responsive;
 mod search_index;
 mod slider_field;
@@ -272,6 +273,7 @@ pub(crate) struct SettingsDialog {
     extras: extras::ExtrasState,
     diagnostics: diagnostics::DiagnosticsState,
     desktop_integration: desktop_integration::DesktopIntegrationState,
+    thumbnail_removal: privacy::Removal,
     stacked_shield: ClosingShield,
     #[cfg(test)]
     folder_picker: Option<folder_picker::FolderPickerOverride>,
@@ -377,6 +379,7 @@ impl SettingsDialog {
             extras: extras::ExtrasState::new(later.clone()),
             diagnostics: diagnostics::DiagnosticsState::new(later.clone()),
             desktop_integration: desktop_integration::DesktopIntegrationState::new(later),
+            thumbnail_removal: privacy::Removal::default(),
             stacked_shield: ClosingShield::new(STACKED_CLOSING_SHIELD_KEY),
             #[cfg(test)]
             folder_picker: None,

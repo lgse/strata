@@ -362,6 +362,8 @@ pub struct Preferences {
     #[serde(default = "default_enabled")]
     pub restore_tabs: bool,
     #[serde(default = "default_enabled")]
+    pub encrypted_volume_data_on_volume: bool,
+    #[serde(default = "default_enabled")]
     pub remember_folder_views: bool,
     #[serde(default)]
     pub remember_folder_view_modes: bool,

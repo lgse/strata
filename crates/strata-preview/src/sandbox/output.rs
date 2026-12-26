@@ -7,7 +7,7 @@ use std::{
     io::{self, Read},
     path::{Path, PathBuf},
     sync::{
-        Once,
+        Mutex, OnceLock, PoisonError,
         atomic::{AtomicU64, Ordering},
     },
     thread,
@@ -167,13 +167,59 @@ pub(super) struct PrivateOutput {
     _lock: rustix::fd::OwnedFd,
 }
 
+static KEPT_IN_MEMORY: OnceLock<fn(&Path) -> bool> = OnceLock::new();
+
+/// From now on, what is rendered from a file `is_private` accepts never touches a disk on its
+/// way back from the renderer.
+pub fn keep_outputs_in_memory(is_private: fn(&Path) -> bool) {
+    let _ = KEPT_IN_MEMORY.set(is_private);
+}
+
+const TMPFS_MAGIC: u64 = 0x0102_1994;
+const RAMFS_MAGIC: u64 = 0x8584_58f6;
+
+fn is_memory_backed(directory: &Path) -> bool {
+    rustix::fs::statfs(directory)
+        .is_ok_and(|stat| matches!(stat.f_type as u64, TMPFS_MAGIC | RAMFS_MAGIC))
+}
+
+/// The temporary directory when no disk backs it, else the session's runtime directory or
+/// shared memory.
+fn memory_directory() -> io::Result<PathBuf> {
+    [
+        Some(std::env::temp_dir()),
+        std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from),
+        Some(PathBuf::from("/dev/shm")),
+    ]
+    .into_iter()
+    .flatten()
+    .find(|directory| is_memory_backed(directory))
+    .ok_or_else(|| io::Error::new(io::ErrorKind::Unsupported, "no memory-backed directory"))
+}
+
 impl PrivateOutput {
     pub(super) fn create() -> io::Result<Self> {
-        static SWEEP: Once = Once::new();
-        SWEEP.call_once(|| {
-            thread::spawn(|| prune_orphaned_private_outputs(&std::env::temp_dir()));
-        });
-        Self::create_in(&std::env::temp_dir())
+        Self::create_swept(std::env::temp_dir())
+    }
+
+    /// Where the renderer of `input` writes: nowhere on a disk when the file is private.
+    pub(super) fn create_for(input: &Path) -> io::Result<Self> {
+        match KEPT_IN_MEMORY.get() {
+            Some(is_private) if is_private(input) => Self::create_swept(memory_directory()?),
+            _ => Self::create(),
+        }
+    }
+
+    fn create_swept(parent: PathBuf) -> io::Result<Self> {
+        static SWEPT: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+        let mut swept = SWEPT.lock().unwrap_or_else(PoisonError::into_inner);
+        if !swept.contains(&parent) {
+            swept.push(parent.clone());
+            let orphaned = parent.clone();
+            thread::spawn(move || prune_orphaned_private_outputs(&orphaned));
+        }
+        drop(swept);
+        Self::create_in(&parent)
     }
 
     pub(super) fn create_in(parent: &Path) -> io::Result<Self> {

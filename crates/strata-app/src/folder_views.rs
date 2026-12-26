@@ -2,10 +2,13 @@
 
 use std::{
     cell::{Cell, Ref, RefCell},
+    collections::HashSet,
+    path::PathBuf,
     rc::Rc,
     time::Duration,
 };
 
+use gio::prelude::VolumeMonitorExt;
 use rune::Tx;
 use strata_core::{
     model::{FolderSort, LoadHandle, Location, SortOptions},
@@ -16,14 +19,14 @@ use strata_desktop::settings::{
     FolderViewStore, Preferences, UnreadableAtStartup, Written,
     folder_sort_policy::{self, DefaultSort},
     folder_view_policy,
-    folder_views::{FolderViews, TakenViews, key_for_location},
+    folder_views::{FolderViews, TakenViews, VolumeRoot, key_for_location},
     folder_views_path, parse_preferences,
     save_notice::NoticeProblem,
     settings_path, sort_preferences,
     trashed::TrashedValues,
 };
 use strata_fs::{
-    adapters::{Watched, probes, watch},
+    adapters::{Watched, private_volumes, probes, watch, with_mount_snapshot},
     app::{Browser, FolderSortResolver},
     services::ItemIdentity,
 };
@@ -45,6 +48,9 @@ struct Shared {
     sorts: Cell<u64>,
     /// Every window's queue, to wake the others when the values change.
     windows: RefCell<Vec<WeakLater<App>>>,
+    /// The volumes whose own files are being read.
+    reading: RefCell<HashSet<PathBuf>>,
+    _volumes: private_volumes::Subscription,
 }
 
 thread_local! {
@@ -64,11 +70,14 @@ impl Shared {
                     revision: Cell::new(0),
                     sorts: Cell::new(0),
                     windows: RefCell::default(),
+                    reading: RefCell::default(),
+                    _volumes: follow_volumes(),
                 });
                 *shared = Rc::downgrade(&fresh);
                 fresh
             })
         });
+        shared.sync_volumes();
         let mut windows = shared.windows.borrow_mut();
         windows.retain(WeakLater::is_live);
         windows.push(later.downgrade());
@@ -97,6 +106,114 @@ impl Shared {
         }
         crate::host::queues::wake_pending();
     }
+}
+
+impl Shared {
+    fn live() -> Option<Rc<Self>> {
+        SHARED.with(|shared| shared.borrow().upgrade())
+    }
+
+    /// Forgets the folders of volumes locked or unmounted since, and reads the file of each
+    /// volume that now keeps its folders' values itself.
+    fn sync_volumes(&self) {
+        let roots = private_volumes::roots();
+        let (forgot, learned) = {
+            let mut store = self.store.borrow_mut();
+            let gone: Vec<PathBuf> = store
+                .volumes()
+                .iter()
+                .map(|volume| volume.path.clone())
+                .filter(|path| !roots.contains(path))
+                .collect();
+            let mut forgot = false;
+            for path in &gone {
+                forgot |= store.detach_volume(path);
+            }
+            let learned = with_mount_snapshot(|snapshot| store.learn_removable(snapshot.removable));
+            (forgot, learned)
+        };
+        if forgot {
+            tell_windows(false);
+        }
+        let known: Vec<PathBuf> = self
+            .store
+            .borrow()
+            .volumes()
+            .iter()
+            .map(|volume| volume.path.clone())
+            .collect();
+        for root in roots {
+            if (known.contains(&root) && !learned.contains(&root))
+                || !self.reading.borrow_mut().insert(root.clone())
+            {
+                continue;
+            }
+            glib::MainContext::default().spawn_local(read_volume(root));
+        }
+    }
+}
+
+async fn read_volume(root: PathBuf) {
+    let saved = FolderViewStore::read_volume(root.clone()).await;
+    let Some(shared) = Shared::live() else {
+        return;
+    };
+    shared.reading.borrow_mut().remove(&root);
+    if !private_volumes::roots().contains(&root) {
+        return;
+    }
+    let uuid = with_mount_snapshot(|snapshot| {
+        snapshot
+            .removable
+            .iter()
+            .find(|removable| removable.path == root)
+            .map(|removable| removable.uuid.clone())
+    });
+    let volume = VolumeRoot { path: root, uuid };
+    let changed = shared.store.borrow_mut().attach_volume(volume, saved);
+    let owed = shared.store.borrow().views().has_unsaved();
+    if changed || owed {
+        tell_windows(owed);
+    }
+}
+
+/// The values moved without a window's doing: every window reads them again, and one writes
+/// what is `owed` to the files.
+fn tell_windows(owed: bool) {
+    let Some(later) = Shared::any_window() else {
+        return;
+    };
+    later.then(move |app: &mut App, tx: &mut Tx| {
+        let kept = app.window.folder_views_mut();
+        kept.sorts_moved();
+        kept.moved();
+        if owed {
+            kept.schedule(SAVE_DELAY, tx);
+        }
+        follow_sorts_moved(app);
+        true
+    });
+    crate::host::queues::wake_pending();
+}
+
+fn follow_volumes() -> private_volumes::Subscription {
+    thread_local! {
+        static MOUNTS_FOLLOWED: Cell<bool> = const { Cell::new(false) };
+    }
+    let sync = || {
+        if let Some(shared) = Shared::live() {
+            shared.sync_volumes();
+        }
+    };
+    // GIO lists a mount after the mount table shows it, and only then gives its folders' key.
+    if !cfg!(test) && !MOUNTS_FOLLOWED.replace(true) {
+        let monitor = gio::VolumeMonitor::get();
+        monitor.connect_mount_added(move |_, _| sync());
+        monitor.connect_mount_changed(move |_, _| sync());
+    }
+    private_volumes::subscribe(move || {
+        glib::MainContext::default().invoke(sync);
+    })
 }
 
 fn follow_others(app: &mut App, _: &mut Tx) -> bool {

@@ -14,7 +14,7 @@ use strata_core::{
 use strata_fs::services::MetadataUpdate;
 use strata_preview::sandbox::{Cancellation, metadata::MediaMetadata};
 
-use super::{Job, Made, Target, room, submit, target};
+use super::{Job, Made, Source, Target, room, submit, target, volumes};
 use crate::{App, slots::Later};
 
 /// Requeues thumbnails stopped by a file operation when its fence lifts.
@@ -161,6 +161,10 @@ impl Viewer {
         let cancellation = Cancellation::default();
         self.pending.insert(sent.ticket, cancellation.clone());
         let later = self.later.clone();
+        let file = match &target.source {
+            Source::File(path) => Some(path.clone()),
+            Source::Camera(_) => None,
+        };
         submit(Job {
             target,
             edge: request.step.px(),
@@ -168,6 +172,9 @@ impl Viewer {
             done: Box::new(move |made: Made| {
                 later.then(move |app: &mut App, tx: &mut Tx| {
                     let clock = tx.clock();
+                    if let (Some(path), Outcome::Ready { .. }) = (&file, &made.outcome) {
+                        volumes::note(path, sent.ticket.key());
+                    }
                     let (requeued, locate) = {
                         let (viewer, store) = parts(app);
                         let locate = viewer.locate;

@@ -1953,5 +1953,13 @@
   "Remove template": "Retirer le modèle",
   "This path is not a file.": "Ce chemin n’est pas un fichier.",
   "settings_keywords.document-templates": "modèles nouveau document activer désactiver afficher masquer clic droit menu contextuel",
-  "settings_keywords.templates": "modèles nouveau document fichier créer copie clic droit menu contextuel"
+  "settings_keywords.templates": "modèles nouveau document fichier créer copie clic droit menu contextuel",
+  "PRIVACY": "CONFIDENTIALITÉ",
+  "Keep encrypted volumes' data on the volume": "Conserver les données des volumes chiffrés sur le volume",
+  "Thumbnails, folder history and folder settings for files on a separately encrypted volume are saved in a private folder on that volume, not on the system disk. Locking the volume locks them too.": "Les miniatures, l’historique des dossiers et les paramètres des dossiers des fichiers d’un volume chiffré séparément sont enregistrés dans un dossier privé sur ce volume, et non sur le disque système. Verrouiller le volume les verrouille aussi.",
+  "Thumbnails on the system disk": "Miniatures sur le disque système",
+  "Remove the thumbnails already saved on the system disk for files on the encrypted volumes that are unlocked now.": "Supprime les miniatures déjà enregistrées sur le disque système pour les fichiers des volumes chiffrés actuellement déverrouillés.",
+  "Remove encrypted volumes' thumbnails from the system disk": "Supprimer du disque système les miniatures des volumes chiffrés",
+  "settings_keywords.encrypted-volume-data": "confidentialité vie privée chiffré volume luks miniatures historique des dossiers cache verrouiller",
+  "settings_keywords.encrypted-volume-thumbnails": "confidentialité vie privée chiffré volume luks miniatures cache supprimer nettoyer disque système"
 }

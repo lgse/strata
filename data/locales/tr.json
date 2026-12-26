@@ -1953,5 +1953,13 @@
   "Remove template": "Şablonu kaldır",
   "This path is not a file.": "Bu yol bir dosya değil.",
   "settings_keywords.document-templates": "şablonlar yeni belge etkinleştir devre dışı aç kapat göster gizle sağ tık bağlam menüsü",
-  "settings_keywords.templates": "şablonlar yeni belge dosya oluştur kopya sağ tık bağlam menüsü"
+  "settings_keywords.templates": "şablonlar yeni belge dosya oluştur kopya sağ tık bağlam menüsü",
+  "PRIVACY": "GİZLİLİK",
+  "Keep encrypted volumes' data on the volume": "Şifreli birimlerin verilerini birimin üzerinde tut",
+  "Thumbnails, folder history and folder settings for files on a separately encrypted volume are saved in a private folder on that volume, not on the system disk. Locking the volume locks them too.": "Ayrı olarak şifrelenmiş bir birimdeki dosyaların küçük resimleri, klasör geçmişi ve klasör ayarları sistem diskine değil, o birimdeki özel bir klasöre kaydedilir. Birim kilitlendiğinde bunlar da kilitlenir.",
+  "Thumbnails on the system disk": "Sistem diskindeki küçük resimler",
+  "Remove the thumbnails already saved on the system disk for files on the encrypted volumes that are unlocked now.": "Şu anda kilidi açık olan şifreli birimlerdeki dosyalar için sistem diskine daha önce kaydedilmiş küçük resimleri kaldırır.",
+  "Remove encrypted volumes' thumbnails from the system disk": "Şifreli birimlerin küçük resimlerini sistem diskinden kaldır",
+  "settings_keywords.encrypted-volume-data": "gizlilik şifreli birim luks küçük resimler klasör geçmişi önbellek kilitle",
+  "settings_keywords.encrypted-volume-thumbnails": "gizlilik şifreli birim luks küçük resimler önbellek kaldır temizle sistem diski"
 }

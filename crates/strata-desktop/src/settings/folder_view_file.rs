@@ -6,8 +6,14 @@ use std::{
     time::Duration,
 };
 
-use super::{folder_views::FolderViews, lock_saves, read_state_file};
-use crate::storage::{file_stamp, writer};
+use super::{
+    folder_views::{FolderKey, FolderViews, VolumeRoot},
+    lock_saves, read_state_file,
+};
+use crate::{
+    adapters::private_volumes,
+    storage::{file_stamp, writer},
+};
 
 const FILE_NAME: &str = "folder-views.toml";
 /// Another process saves in milliseconds; one stopped mid-save must not hold up exit.
@@ -50,7 +56,34 @@ pub enum FolderViewsSave {
     Failed(io::Error),
 }
 
-pub fn save_folder_views(path: &Path, snapshot: FolderViews, exit: bool) -> FolderViewsSave {
+/// Reads the file `root` keeps on the volume itself, on the calling thread.
+pub fn load_volume_folder_views(root: &Path) -> Option<FolderViews> {
+    let store = private_volumes::Store::open(root, false)?;
+    let contents = read_state_file(&store.path().join(FILE_NAME)).ok()??;
+    FolderViews::parse(&contents).ok().map(|(views, _)| views)
+}
+
+/// Best effort: a volume that cannot be written keeps its folders' values in memory only.
+pub fn save_volume_folder_views(root: &VolumeRoot, snapshot: FolderViews) {
+    let Some(store) = private_volumes::Store::open(&root.path, true) else {
+        return;
+    };
+    let path = store.path().join(FILE_NAME);
+    // Waits for another process like the save at exit: nothing asks for this one again.
+    if let FolderViewsSave::Failed(error) =
+        save_folder_views(&path, snapshot, true, |key| root.holds(key))
+    {
+        tracing::debug!(%error, "a volume's folder settings could not be saved");
+    }
+}
+
+/// `belongs` tells which of the file's own values stay: the rest are another file's to hold.
+pub fn save_folder_views(
+    path: &Path,
+    snapshot: FolderViews,
+    exit: bool,
+    belongs: impl Fn(&FolderKey) -> bool,
+) -> FolderViewsSave {
     let lock = lock_saves(path, if exit { EXIT_LOCK_WAIT } else { Duration::ZERO });
     if let Err(error) = &lock {
         if error.kind() == io::ErrorKind::WouldBlock && !exit {
@@ -60,7 +93,7 @@ pub fn save_folder_views(path: &Path, snapshot: FolderViews, exit: bool) -> Fold
     }
     let saved = match read_state_file(path).and_then(|contents| {
         contents
-            .map(|contents| FolderViews::parse(&contents).map(|(views, _)| views))
+            .map(|contents| FolderViews::parse(&contents).map(|(views, _)| views.only(&belongs)))
             .transpose()
     }) {
         Ok(saved) => saved,

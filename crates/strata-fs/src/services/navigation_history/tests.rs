@@ -103,3 +103,74 @@ fn history_persistence_frecency_recency_exclusions_and_jump_queries() {
     assert!(!jump("sta").is_empty() && jump("'sta").is_empty());
     assert_eq!(paths(jh.recent_excluding("notes strata", None)), [notes]);
 }
+
+fn volume_file(volume: &Path) -> PathBuf {
+    volume
+        .join(format!(".strata-{}", rustix::process::geteuid().as_raw()))
+        .join(VOLUME_FILE_NAME)
+}
+
+fn flushed(file: &Path) -> String {
+    assert!(crate::storage::writer::flush(
+        std::time::Duration::from_secs(10)
+    ));
+    std::fs::read_to_string(file).unwrap_or_default()
+}
+
+fn visited(history: &NavigationHistory) -> std::collections::BTreeSet<PathBuf> {
+    history
+        .search_at("", 100)
+        .into_iter()
+        .map(|item| item.path)
+        .collect()
+}
+
+#[test]
+fn a_private_volumes_folders_are_kept_on_the_volume_and_leave_with_it() {
+    let dir = tempfile::tempdir().expect("ok");
+    let system = dir.path().join("history.json");
+    let volume = tempfile::tempdir().expect("ok");
+    let kept = volume_file(volume.path());
+    let plain = PathBuf::from("/work/visited-plain");
+    let (docs, taxes) = (
+        volume.path().join("visited-docs"),
+        volume.path().join("visited-taxes"),
+    );
+    let everything = [plain.clone(), docs.clone(), taxes.clone()].into();
+    let history = NavigationHistory::open(system.clone());
+    history.record_at(&plain, 10);
+    // From before the volume kept its own: the system disk's file names its folder.
+    history.record_at(&docs, 20);
+    assert!(flushed(&system).contains("visited-docs"));
+
+    let _declared = private_volumes::declare_for_test(volume.path());
+    let roots = [volume.path().to_path_buf()];
+    assert_eq!(history.follow(&roots), roots);
+    assert!(history.follow(&roots).is_empty());
+    assert!(!flushed(&system).contains("visited-docs"));
+    // A visit before the volume's file is read must not replace that file.
+    history.record_at(&taxes, 30);
+    assert!(flushed(&kept).is_empty());
+    history.loaded(volume.path(), None);
+    let on_volume = flushed(&kept);
+    assert!(
+        on_volume.contains("visited-docs")
+            && on_volume.contains("visited-taxes")
+            && !on_volume.contains("visited-plain"),
+        "{on_volume}"
+    );
+    assert!(!flushed(&system).contains("visited-taxes"));
+    assert_eq!(visited(&history), everything);
+
+    // Locked: the folders leave memory and stay on the volume.
+    assert!(history.follow(&[]).is_empty());
+    assert_eq!(visited(&history), [plain.clone()].into());
+    history.record_at(&taxes, 40);
+    assert!(!flushed(&system).contains("visited-taxes"));
+
+    // Unlocked in a later session.
+    let later = NavigationHistory::open(system);
+    assert_eq!(later.follow(&roots), roots);
+    later.loaded(volume.path(), read_volume_file(volume.path()).as_deref());
+    assert_eq!(visited(&later), everything);
+}

@@ -58,7 +58,7 @@ fn load_save_merge_lock_and_unreadable_protection() {
             assert!(none.is_empty() && failure.is_none() && file().is_none());
 
             assert!(matches!(
-                save_folder_views(&path, views(&ours), false),
+                save_folder_views(&path, views(&ours), false, |_| true),
                 FolderViewsSave::Saved(None)
             ));
             let (loaded, failure) = load_folder_views();
@@ -67,7 +67,7 @@ fn load_save_merge_lock_and_unreadable_protection() {
             let music = folder("/home/me/Music", 64, 3);
             write_file(&format!("{ours}{music}"));
             let FolderViewsSave::Saved(Some(merged)) =
-                save_folder_views(&path, changed(&ours), false)
+                save_folder_views(&path, changed(&ours), false, |_| true)
             else {
                 panic!("expected merged values");
             };
@@ -78,12 +78,12 @@ fn load_save_merge_lock_and_unreadable_protection() {
             write_file(&pictures);
             let lock = lock_saves(&path, Duration::ZERO).expect("ok");
             assert!(matches!(
-                save_folder_views(&path, changed(&pictures), false),
+                save_folder_views(&path, changed(&pictures), false, |_| true),
                 FolderViewsSave::Busy
             ));
             assert_eq!(file().as_deref(), Some(pictures.as_str()));
             assert!(matches!(
-                save_folder_views(&path, changed(&pictures), true),
+                save_folder_views(&path, changed(&pictures), true, |_| true),
                 FolderViewsSave::Saved(None)
             ));
             assert!(saved().is_empty());
@@ -97,7 +97,7 @@ fn load_save_merge_lock_and_unreadable_protection() {
                     loaded.is_empty() && failure.expect("ok").kind() == io::ErrorKind::InvalidData
                 );
                 let FolderViewsSave::Failed(err) =
-                    save_folder_views(&path, changed(&pictures), false)
+                    save_folder_views(&path, changed(&pictures), false, |_| true)
                 else {
                     panic!("unreadable file must not be overwritten");
                 };

@@ -524,3 +524,45 @@ fn write_failure_and_folder_views_notices_route_deduplicate_and_rearm_across_win
         },
     );
 }
+
+#[test]
+fn encrypted_volume_data_follows_the_saved_choice_and_live_changes() {
+    in_proc(
+        "encrypted_volume_data_follows_the_saved_choice_and_live_changes",
+        || {
+            use strata_fs::adapters::private_volumes;
+
+            use crate::thumbnails::tests::{cache_thumbnail, pngs_in};
+
+            write_settings("encrypted_volume_data_on_volume = false\n");
+            let volume = tempfile::tempdir().unwrap();
+            let _unlocked = private_volumes::declare_for_test(volume.path());
+            let on_volume = volume
+                .path()
+                .join(format!(".strata-{}", rustix::process::geteuid().as_raw()))
+                .join("thumbnails/large");
+            let on_system_disk =
+                std::path::PathBuf::from(std::env::var_os("XDG_CACHE_HOME").unwrap())
+                    .join("thumbnails/large");
+            let cache = |name: &str| {
+                let photo = volume.path().join(name);
+                std::fs::write(&photo, b"raw").unwrap();
+                cache_thumbnail(&photo);
+                (pngs_in(&on_volume), pngs_in(&on_system_disk))
+            };
+
+            let ui = UiThread::claim().unwrap();
+            let mut first = Offscreen::new(ui, startup::load_settings());
+            let mut second = Offscreen::new(ui, shell::share_settings(first.app()));
+            assert_eq!(cache("saved-off.png"), (0, 1), "before Settings opens");
+
+            change(&mut second, |p| p.encrypted_volume_data_on_volume = true);
+            assert!(reads(&mut first, |p| p.encrypted_volume_data_on_volume));
+            assert_eq!(cache("on.png"), (1, 1));
+
+            change(&mut first, |p| p.encrypted_volume_data_on_volume = false);
+            assert!(reads(&mut second, |p| !p.encrypted_volume_data_on_volume));
+            assert_eq!(cache("off-again.png"), (1, 2));
+        },
+    );
+}
