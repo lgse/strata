@@ -144,7 +144,7 @@ fn spawn_helper(
     operation: ParseOperation,
     start_tick: Option<u32>,
     cancellation: &Cancellation,
-) -> Result<(Renderer, PrivateOutput, Hold), String> {
+) -> Result<(Renderer, Option<PrivateOutput>, Hold), String> {
     let input = source
         .path
         .canonicalize()
@@ -154,6 +154,42 @@ fn spawn_helper(
     if !input.is_file() {
         return Err("Preview input is not a regular file".into());
     }
+    let backend = if matches!(operation, ParseOperation::PreviewMedia(_)) {
+        source.backend
+    } else {
+        MediaPreviewBackend::Software
+    };
+    let mut trailing = Vec::new();
+    if let Some(start_tick) = start_tick {
+        trailing.push(start_tick.to_string());
+        trailing.extend(
+            source
+                .known_audio_duration_us
+                .map(|duration_us| duration_us.to_string()),
+        );
+    }
+    let devices = gpu_devices(Path::new("/dev"), backend);
+    let run = SandboxCommand {
+        input: &input,
+        // Media goes to the helper's standard output.
+        output: Path::new(""),
+        operation,
+        value: 0,
+        media_backend: backend,
+        devices: &devices,
+        trailing,
+    };
+    if crate::flatpak::is_sandboxed() {
+        let request = run
+            .flatpak()
+            .map_err(|error| super::sandbox_start_failed(&error))?;
+        if cancellation.is_cancelled() {
+            return Err("Preview cancelled".into());
+        }
+        let child =
+            spawn_in_flatpak(request).map_err(|error| super::sandbox_start_failed(&error))?;
+        return Ok((child, None, hold));
+    }
     let output = PrivateOutput::create_for(&input)
         .map_err(|error| crate::error_text::io_error_message(&error))?;
     let current = std::env::current_exe().map_err(|error| error.to_string())?;
@@ -161,28 +197,7 @@ fn spawn_helper(
     let executable = resolve_renderer_executable(&current, &running, output.path())?;
     let bwrap = crate::trusted_command::resolve_unprivileged("bwrap")
         .map_err(|error| super::sandbox_unavailable(&error))?;
-    let backend = if matches!(operation, ParseOperation::PreviewMedia(_)) {
-        source.backend
-    } else {
-        MediaPreviewBackend::Software
-    };
-    let devices = gpu_devices(Path::new("/dev"), backend);
-    let mut command = sandbox_command(
-        &bwrap,
-        &executable,
-        &input,
-        output.path(),
-        operation,
-        0,
-        backend,
-        &devices,
-    );
-    if let Some(start_tick) = start_tick {
-        command.arg(start_tick.to_string());
-        if let Some(duration_us) = source.known_audio_duration_us {
-            command.arg(duration_us.to_string());
-        }
-    }
+    let mut command = run.bubblewrap(&bwrap, &executable);
     command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -192,7 +207,7 @@ fn spawn_helper(
     }
     let child =
         spawn_renderer(&mut command).map_err(|error| super::sandbox_start_failed(&error))?;
-    Ok((child, output, hold))
+    Ok((child, Some(output), hold))
 }
 
 fn consume_error(

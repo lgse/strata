@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! Spawning, monitoring and terminating the bubblewrap renderer process.
+//! Spawning, monitoring and terminating the sandboxed renderer process.
 
 use std::{
     io,
@@ -14,12 +14,18 @@ use rustix::{
     process::{Pid, Signal, kill_process_group},
 };
 
-use super::Cancellation;
+use super::{Cancellation, flatpak};
 
 const NAMESPACE_WAIT: Duration = Duration::from_secs(1);
+const WAIT_QUANTUM: Duration = Duration::from_millis(20);
+
+enum Process {
+    Bubblewrap(Child),
+    Flatpak(flatpak::Instance),
+}
 
 pub struct Renderer {
-    pub(super) child: Child,
+    process: Process,
     pub(super) init: Option<rustix::fd::OwnedFd>,
     namespace_reported: bool,
     /// Held open so bubblewrap's closing write to the info pipe cannot raise SIGPIPE.
@@ -31,7 +37,10 @@ pub struct Renderer {
 
 impl Renderer {
     pub(super) fn id(&self) -> u32 {
-        self.child.id()
+        match &self.process {
+            Process::Bubblewrap(child) => child.id(),
+            Process::Flatpak(instance) => instance.id(),
+        }
     }
 
     pub(super) fn namespace_reported(&self) -> bool {
@@ -44,16 +53,45 @@ impl Renderer {
             .to_owned()
     }
 
-    pub(super) fn stdout(&mut self) -> Option<std::process::ChildStdout> {
-        self.child.stdout.take()
+    pub(super) fn stdout(&mut self) -> Option<rustix::fd::OwnedFd> {
+        match &mut self.process {
+            Process::Bubblewrap(child) => child.stdout.take().map(Into::into),
+            Process::Flatpak(instance) => instance.stdout(),
+        }
     }
 
     pub(super) fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
-        let status = self.child.try_wait()?;
+        let status = match &mut self.process {
+            Process::Bubblewrap(child) => child.try_wait()?,
+            Process::Flatpak(instance) => instance.try_wait()?,
+        };
         if status.is_some() {
             self.await_namespace();
         }
         Ok(status)
+    }
+
+    fn wait_step(&self, pidfd: Option<&rustix::fd::OwnedFd>, deadline: Instant) {
+        match &self.process {
+            Process::Bubblewrap(_) => wait_step(pidfd, deadline),
+            Process::Flatpak(instance) => instance.wait_step(
+                deadline
+                    .saturating_duration_since(Instant::now())
+                    .min(WAIT_QUANTUM),
+            ),
+        }
+    }
+
+    /// Waits for a killed renderer. Only the portal can report a Flatpak sandbox's exit, so that
+    /// wait is bounded.
+    pub(super) fn reap(&mut self) {
+        match &mut self.process {
+            Process::Bubblewrap(child) => {
+                let _waited = child.wait();
+            }
+            Process::Flatpak(instance) => instance.wait_until(Instant::now() + NAMESPACE_WAIT),
+        }
+        self.await_namespace();
     }
 
     pub(super) fn await_namespace(&mut self) {
@@ -89,11 +127,22 @@ pub(super) fn spawn_renderer(command: &mut Command) -> io::Result<Renderer> {
         rustix::process::pidfd_open(pid, rustix::process::PidfdFlags::empty()).ok()
     });
     Ok(Renderer {
-        child,
+        process: Process::Bubblewrap(child),
         init,
         namespace_reported,
         _info: Some(info),
         info_report: report,
+    })
+}
+
+pub(super) fn spawn_in_flatpak(request: flatpak::Request) -> io::Result<Renderer> {
+    Ok(Renderer {
+        process: Process::Flatpak(flatpak::Instance::spawn(request)?),
+        init: None,
+        // The portal's reply means that the sandbox was started.
+        namespace_reported: true,
+        _info: None,
+        info_report: Vec::new(),
     })
 }
 
@@ -175,7 +224,7 @@ pub(super) fn child_pidfd(child: &Child) -> Option<rustix::fd::OwnedFd> {
 
 fn wait_step(pidfd: Option<&rustix::fd::OwnedFd>, deadline: Instant) {
     let remaining = deadline.saturating_duration_since(Instant::now());
-    let quantum = remaining.min(Duration::from_millis(20));
+    let quantum = remaining.min(WAIT_QUANTUM);
     let Some(pidfd) = pidfd else {
         thread::sleep(quantum);
         return;
@@ -216,7 +265,10 @@ pub(super) fn monitor_renderer(
 ) -> Result<ExitStatus, String> {
     let started = Instant::now();
     let deadline = started + wall_time_limit;
-    let pidfd = child_pidfd(&child.child);
+    let pidfd = match &child.process {
+        Process::Bubblewrap(child) => child_pidfd(child),
+        Process::Flatpak(_) => None,
+    };
     loop {
         if cancellation.is_cancelled() {
             return Err("Preview cancelled".to_owned());
@@ -227,7 +279,7 @@ pub(super) fn monitor_renderer(
         progress();
         match child.try_wait() {
             Ok(Some(status)) => return Ok(status),
-            Ok(None) => wait_step(pidfd.as_ref(), deadline),
+            Ok(None) => child.wait_step(pidfd.as_ref(), deadline),
             Err(error) => {
                 return Err(format!("Unable to monitor the preview renderer: {error}"));
             }
@@ -236,18 +288,21 @@ pub(super) fn monitor_renderer(
 }
 
 pub(super) fn kill_renderer(renderer: &mut Renderer) {
-    if let Ok(raw_pid) = i32::try_from(renderer.id())
+    let child = match &mut renderer.process {
+        Process::Bubblewrap(child) => child,
+        Process::Flatpak(instance) => return instance.kill(),
+    };
+    if let Ok(raw_pid) = i32::try_from(child.id())
         && let Some(process_group) = Pid::from_raw(raw_pid)
     {
         let _killed = kill_process_group(process_group, Signal::KILL);
     }
     // bwrap is also the PID-namespace init process, so descendants that create a new
     // process group still die with it.
-    let _killed = renderer.child.kill();
+    let _killed = child.kill();
 }
 
 pub(super) fn terminate(renderer: &mut Renderer) {
     kill_renderer(renderer);
-    let _waited = renderer.child.wait();
-    renderer.await_namespace();
+    renderer.reap();
 }

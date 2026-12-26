@@ -139,3 +139,35 @@ fn drive_dispatches_drains_bodies_propagates_errors_and_isolates_bwrap_command()
     }
     assert!(joined.trim_end().ends_with(" 0"));
 }
+
+#[test]
+fn a_flatpak_extraction_sees_only_the_archive_and_keeps_the_password_off_its_command_line() {
+    let archive = Path::new("/home/user/photos.rar");
+    for password in [None, Some("secret")] {
+        let request = rar_extraction_in_flatpak(archive, password).expect("request");
+        let command = request
+            .arguments
+            .iter()
+            .map(|argument| argument.to_string_lossy())
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert!(command.contains("--as=2147483648 --cpu=120 --fsize=0 -- "));
+        let end = match password {
+            Some(_) => "extract-rar /home/user/photos.rar 0",
+            None => "extract-rar /home/user/photos.rar",
+        };
+        assert!(command.ends_with(end), "{command}");
+        assert!(!command.contains("secret"));
+        assert_eq!(request.readable, [archive]);
+        assert!(request.writable.is_empty() && request.capture_stdout && !request.share_gpu);
+
+        let staged = request.stdin.map(|secret| {
+            let mut staged = String::new();
+            fs::File::from(secret)
+                .read_to_string(&mut staged)
+                .expect("password");
+            staged
+        });
+        assert_eq!(staged.as_deref(), password);
+    }
+}

@@ -9,6 +9,7 @@ rust_i18n::i18n!(
 
 pub mod error_text;
 pub mod file_activity;
+pub mod flatpak;
 pub mod i18n;
 pub mod logging;
 pub mod metrics;

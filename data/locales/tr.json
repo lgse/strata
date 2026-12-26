@@ -1366,6 +1366,8 @@
   "Thumbnails reuse sandboxed worker processes.": "Küçük resimler korumalı alandaki işçi süreçlerini yeniden kullanır.",
   "The kernel doesn't support Landlock ABI 3, so each thumbnail starts its own sandbox and loads more slowly.": "Çekirdek Landlock ABI 3'ü desteklemiyor, bu yüzden her küçük resim kendi korumalı alanını başlatıyor ve daha yavaş yükleniyor.",
   "The system blocks nested user namespaces, for example through AppArmor, so each thumbnail starts its own sandbox and loads more slowly.": "Sistem iç içe kullanıcı ad alanlarını engelliyor, örneğin AppArmor aracılığıyla, bu yüzden her küçük resim kendi korumalı alanını başlatıyor ve daha yavaş yükleniyor.",
+  "Flatpak couldn't start the preview sandbox.": "Flatpak, önizleme korumalı alanını başlatamadı.",
+  "Flatpak starts a separate sandbox for each thumbnail, so thumbnails load more slowly.": "Flatpak her küçük resim için ayrı bir korumalı alan başlatıyor, bu yüzden küçük resimler daha yavaş yükleniyor.",
   "A sandboxed worker couldn't render a sample image.": "Korumalı alandaki bir işçi örnek bir görüntüyü işleyemedi.",
   "A sample file was processed correctly.": "Örnek bir dosya doğru işlendi.",
   "A sample file couldn't be processed.": "Örnek bir dosya işlenemedi.",

@@ -672,6 +672,8 @@ static NAMESPACES_RESTRICTED: AtomicBool = AtomicBool::new(false);
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum WorkerSupport {
     Available,
+    /// Flatpak forbids the namespaces that separate one worker's jobs.
+    Flatpak,
     LandlockUnavailable,
     /// Discovered when a supervisor starts; it holds for the rest of the process.
     NamespacesRestricted,
@@ -679,6 +681,9 @@ pub enum WorkerSupport {
 
 pub fn worker_support() -> WorkerSupport {
     static LANDLOCK_SUPPORTED: OnceLock<bool> = OnceLock::new();
+    if crate::flatpak::is_sandboxed() {
+        return WorkerSupport::Flatpak;
+    }
     let landlock = *LANDLOCK_SUPPORTED.get_or_init(|| {
         let supported = worker::supported();
         if !supported {

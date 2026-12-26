@@ -1366,6 +1366,8 @@
   "Thumbnails reuse sandboxed worker processes.": "Miniatury korzystają z ponownie używanych procesów roboczych działających w piaskownicy.",
   "The kernel doesn't support Landlock ABI 3, so each thumbnail starts its own sandbox and loads more slowly.": "Jądro nie obsługuje Landlock ABI 3, więc każda miniatura wymaga uruchomienia osobnej piaskownicy i ładuje się wolniej.",
   "The system blocks nested user namespaces, for example through AppArmor, so each thumbnail starts its own sandbox and loads more slowly.": "System blokuje zagnieżdżone przestrzenie nazw użytkownika, na przykład przez AppArmor, więc każda miniatura wymaga uruchomienia osobnej piaskownicy i ładuje się wolniej.",
+  "Flatpak couldn't start the preview sandbox.": "Flatpak nie zdołał uruchomić piaskownicy podglądu.",
+  "Flatpak starts a separate sandbox for each thumbnail, so thumbnails load more slowly.": "Flatpak uruchamia osobną piaskownicę dla każdej miniatury, więc miniatury ładują się wolniej.",
   "A sandboxed worker couldn't render a sample image.": "Proces roboczy działający w piaskownicy nie zdołał wyrenderować przykładowego obrazu.",
   "A sample file was processed correctly.": "Przykładowy plik został przetworzony poprawnie.",
   "A sample file couldn't be processed.": "Nie można przetworzyć przykładowego pliku.",

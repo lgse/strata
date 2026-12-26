@@ -7,7 +7,7 @@ use std::{
 
 use crate::services::MediaPreviewSize;
 
-use super::{MediaPreviewBackend, ParseOperation, PdfRenderSize, sandbox_command, valid_output};
+use super::{MediaPreviewBackend, ParseOperation, PdfRenderSize, SandboxCommand, valid_output};
 
 mod command_and_gpu;
 mod lifecycle_and_output;
@@ -21,6 +21,24 @@ const PDF_PREVIEW: ParseOperation = ParseOperation::PreviewPdf(PdfRenderSize {
     height: 800,
 });
 
+fn run<'a>(
+    input: &'a str,
+    operation: ParseOperation,
+    value: i32,
+    media_backend: MediaPreviewBackend,
+    devices: &'a [PathBuf],
+) -> SandboxCommand<'a> {
+    SandboxCommand {
+        input: Path::new(input),
+        output: Path::new("/tmp/private-output"),
+        operation,
+        value,
+        media_backend,
+        devices,
+        trailing: Vec::new(),
+    }
+}
+
 fn cmd(
     input: &str,
     op: ParseOperation,
@@ -28,16 +46,8 @@ fn cmd(
     backend: MediaPreviewBackend,
     devices: &[PathBuf],
 ) -> Command {
-    sandbox_command(
-        Path::new("/usr/bin/bwrap"),
-        Path::new("/tmp/strata"),
-        Path::new(input),
-        Path::new("/tmp/private-output"),
-        op,
-        value,
-        backend,
-        devices,
-    )
+    run(input, op, value, backend, devices)
+        .bubblewrap(Path::new("/usr/bin/bwrap"), Path::new("/tmp/strata"))
 }
 
 fn args_of(c: &Command) -> Vec<String> {

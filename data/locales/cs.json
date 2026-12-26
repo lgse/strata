@@ -1366,6 +1366,8 @@
   "Thumbnails reuse sandboxed worker processes.": "Miniatury opakovaně využívají izolované procesy.",
   "The kernel doesn't support Landlock ABI 3, so each thumbnail starts its own sandbox and loads more slowly.": "Jádro nepodporuje Landlock ABI 3, takže každá miniatura spouští vlastní sandbox a načítá se pomaleji.",
   "The system blocks nested user namespaces, for example through AppArmor, so each thumbnail starts its own sandbox and loads more slowly.": "Systém blokuje vnořené uživatelské jmenné prostory, například pomocí AppArmoru, takže každá miniatura spouští vlastní sandbox a načítá se pomaleji.",
+  "Flatpak couldn't start the preview sandbox.": "Flatpaku se nepodařilo spustit sandbox náhledů.",
+  "Flatpak starts a separate sandbox for each thumbnail, so thumbnails load more slowly.": "Flatpak spouští pro každou miniaturu samostatný sandbox, takže se miniatury načítají pomaleji.",
   "A sandboxed worker couldn't render a sample image.": "Izolovaný proces nedokázal vykreslit ukázkový obrázek.",
   "A sample file was processed correctly.": "Ukázkový soubor se zpracoval správně.",
   "A sample file couldn't be processed.": "Ukázkový soubor se nepodařilo zpracovat.",
