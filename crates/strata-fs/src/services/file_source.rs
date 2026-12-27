@@ -570,6 +570,8 @@ pub enum StampAnswer {
 
 #[derive(Clone, Debug)]
 pub enum DirectoryEvent {
+    /// The load waited for a slow mount and only starts reading now.
+    WaitEnded { request_id: RequestId },
     Stamp {
         request_id: RequestId,
         stamp: Box<DirectoryStamp>,

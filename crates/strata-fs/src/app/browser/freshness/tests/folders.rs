@@ -153,6 +153,7 @@ impl Folders {
 
     pub(super) fn run_queued_loads(&self) {
         for (req, emit) in self.queued_loads.take() {
+            emit(DirectoryEvent::WaitEnded { request_id: req.id });
             if self.begin_load(&req, &emit) {
                 self.finish_load(&req, &emit);
             }
