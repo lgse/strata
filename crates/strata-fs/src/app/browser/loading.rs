@@ -33,6 +33,7 @@ pub(super) enum OpenLoad {
 impl Browser {
     pub(super) fn handle_directory_event(self: &Rc<Self>, event: DirectoryEvent) {
         match event {
+            DirectoryEvent::WaitEnded { request_id } => self.restart_listing_clock(request_id),
             DirectoryEvent::Stamp { request_id, stamp } => {
                 self.watch_answered_folder(request_id, Some(&stamp));
                 self.record_stamp(request_id, *stamp);
