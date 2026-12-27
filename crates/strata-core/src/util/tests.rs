@@ -15,7 +15,7 @@ fn utc(y: i32, mo: i32, d: i32, h: i32, mi: i32) -> glib::DateTime {
 fn dates_follow_app_language_without_system_locales() {
     strata_test_support::isolated_test(
         "util::tests::dates_follow_app_language_without_system_locales",
-        std::iter::empty::<(&str, &str)>(),
+        [("LC_ALL", ""), ("LC_TIME", "C"), ("TZ", "UTC")],
         || true,
         || {
             let (m, now) = (utc(2026, 9, 7, 14, 30), utc(2026, 9, 9, 14, 30));
@@ -29,12 +29,25 @@ fn dates_follow_app_language_without_system_locales() {
             ] {
                 rust_i18n::set_locale(loc);
                 assert_eq!(modified_date_at(&m, &now, DateFormat::Long), long);
+                assert_eq!(
+                    modified_date_at(&m, &now, DateFormat::System),
+                    "09/07/26 14:30:00"
+                );
                 assert_eq!(modified_date_at(&m, &now, DateFormat::Relative), wd);
                 assert_eq!(
                     modified_date_at(&m, &now, DateFormat::Iso8601),
                     "2026-09-07 14:30"
                 );
             }
+            let tokyo = glib::TimeZone::from_identifier(Some("Asia/Tokyo")).expect("ok");
+            assert_eq!(
+                modified_date_at(
+                    &m,
+                    &now.to_timezone(&tokyo).expect("ok"),
+                    DateFormat::System
+                ),
+                "09/07/26 23:30:00"
+            );
         },
     );
 }
@@ -45,9 +58,11 @@ fn parsing_boundaries_dst_timezones_and_cached_local_clock() {
         ("relative", DateFormat::Relative),
         (" Iso ", DateFormat::Iso8601),
         ("long", DateFormat::Long),
+        ("system", DateFormat::System),
+        ("custom", DateFormat::Custom("%Y".into())),
         ("bad", DateFormat::Relative),
     ] {
-        assert_eq!(DateFormat::parse(raw), exp);
+        assert_eq!(DateFormat::parse(raw, "%Y"), exp);
     }
 
     let now = utc(2026, 9, 8, 0, 0);
@@ -141,15 +156,27 @@ fn parsing_boundaries_dst_timezones_and_cached_local_clock() {
         "2026-09-06 23:30"
     );
 
+    assert_eq!(
+        modified_date_at(
+            &utc(2026, 12, 27, 14, 35),
+            &now,
+            DateFormat::Custom("%d.%m.%Y %H:%M".into())
+        ),
+        "27.12.2026 14:35"
+    );
+    for bad in ["", "abc", "%%", "%Q", "%Y%", "%Y\n", "%Y%n", "%Y\0"] {
+        assert!(super::custom_date_example(bad).is_none(), "{bad:?}");
+    }
+    assert!(super::custom_date_example("%Y %%").is_some_and(|s| s.ends_with(" %")));
     let local_now = glib::DateTime::now_local().expect("ok");
     for fmt in [DateFormat::Relative, DateFormat::Iso8601, DateFormat::Long] {
-        set_date_format(fmt);
+        set_date_format(fmt.clone());
         for off in [-3600, 300, 3 * 86_400, 400 * 86_400] {
             let secs = local_now.to_unix() - off;
             let m = glib::DateTime::from_unix_local(secs).expect("ok");
             assert_eq!(
                 modified_date_for_seconds(secs, DateDisplay::Preferred),
-                modified_date_at(&m, &local_now, fmt)
+                modified_date_at(&m, &local_now, fmt.clone())
             );
         }
     }

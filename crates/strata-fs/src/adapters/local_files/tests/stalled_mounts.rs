@@ -26,7 +26,7 @@ fn stalled_mounts_coalesce_isolate_symlinks_reject_gvfs_and_relist_cleanly()
 -> Result<(), Box<dyn Error>> {
     let _serial = serial();
 
-    // Repeated loads of a stuck folder coalesce, trip Stalled, time out 3rd, and recover.
+    // Repeated loads of a stuck folder coalesce.
     let root = tempfile::tempdir()?;
     fs::write(root.path().join("file"), b"content")?;
     let gate = Gate::default();
@@ -35,24 +35,11 @@ fn stalled_mounts_coalesce_isolate_symlinks_reject_gvfs_and_relist_cleanly()
     let h1 = load_into(&ev, root.path(), 1);
     drain_until(|| gate.reached());
     let h2 = load_into(&ev, root.path(), 2);
-    drain_until(|| {
-        mount_lanes::responsiveness(root.path()) == mount_lanes::Responsiveness::Stalled
-    });
-    let h3 = load_into(&ev, root.path(), 3);
-    drain_until(|| outcome_of(&ev, 3).is_some());
-    assert!(
-        outcome_of(&ev, 3) == timed_out()
-            && outcome_of(&ev, 1).is_none()
-            && scope.count(FsOp::FolderStamp) == 1
-    );
     gate.release();
     drain_until(|| outcome_of(&ev, 1).is_some() && outcome_of(&ev, 2).is_some());
     assert!(outcome_of(&ev, 1) == Some(Ok(1)) && outcome_of(&ev, 2) == Some(Ok(1)));
-    assert_eq!(
-        mount_lanes::responsiveness(root.path()),
-        mount_lanes::Responsiveness::Answering
-    );
-    drop((h1, h2, h3));
+    assert_eq!(scope.count(FsOp::FolderStamp), 1);
+    drop((h1, h2));
 
     // Queued load during active read runs afresh after the first finishes.
     let d = tempfile::tempdir()?;
@@ -118,7 +105,8 @@ fn stalled_mounts_coalesce_isolate_symlinks_reject_gvfs_and_relist_cleanly()
     sg.release();
     drain_until(|| outcome_of(&ev, 2).is_some());
 
-    // Stopped GVfs backend refuses loads & async validation while answering backend proceeds.
+    // A GVfs backend that stopped refuses loads & async validation once it counts as not
+    // responding, while an answering backend proceeds.
     let stopped = Location::uri("sftp://strata-stopped-backend.invalid/share");
     let answering = Location::uri("sftp://strata-answering-backend.invalid/share");
     let stuck = mount_lanes::admit_remote(
@@ -165,7 +153,7 @@ fn stalled_mounts_coalesce_isolate_symlinks_reject_gvfs_and_relist_cleanly()
     assert!(outcome_of(&ev, 1) == timed_out() && outcome_of(&ev, 2) != timed_out());
     assert_eq!(
         LocalFileSource.responsiveness(&stopped),
-        Responsiveness::Stalled
+        Responsiveness::NotResponding
     );
     assert_eq!(
         LocalFileSource.responsiveness(&answering),
@@ -222,6 +210,94 @@ fn stalled_mounts_coalesce_isolate_symlinks_reject_gvfs_and_relist_cleanly()
     drain_until(|| answers.borrow().len() == 3);
     assert_eq!(hscope.count(FsOp::FolderStamp), 1);
     Ok(())
+}
+
+fn drain_until_slow(mount: &Location) {
+    drain_until(|| LocalFileSource.responsiveness(mount) == Responsiveness::Stalled);
+}
+
+fn wait_ended(events: &Events, id: u64) -> bool {
+    events.borrow().iter().any(
+        |event| matches!(event, DirectoryEvent::WaitEnded { request_id } if request_id.0 == id),
+    )
+}
+
+fn drain_for(time: Duration) {
+    let since = Instant::now();
+    drain_until(|| since.elapsed() > time);
+}
+
+#[test]
+fn only_the_last_folder_opened_on_a_slow_mount_loads_once_it_answers() -> Result<(), Box<dyn Error>>
+{
+    let _serial = serial();
+    let mount = tempfile::tempdir()?;
+    let folder = |name: &str| mount.path().join(name);
+    for name in ["passed", "wanted"] {
+        fs::create_dir(folder(name))?;
+        fs::write(folder(name).join("file"), b"content")?;
+    }
+    let gate = Gate::default();
+    let scope = gated_stamps(mount.path(), &gate);
+    let ev = Events::default();
+    let checked = Rc::new(RefCell::new(None));
+    let _slow = load_into(&ev, mount.path(), 1);
+    drain_until(|| gate.reached());
+    drain_until_slow(&Location::local(mount.path()));
+
+    let passed = load_into(&ev, &folder("passed"), 2);
+    let _wanted = load_into(&ev, &folder("wanted"), 3);
+    let _check = LocalFileSource.validate_location_async(Location::local(folder("wanted")), {
+        let checked = checked.clone();
+        Rc::new(move |result| *checked.borrow_mut() = Some(result))
+    });
+    drain_for(Duration::from_millis(250));
+    drop(passed);
+    assert_eq!((outcome_of(&ev, 3), checked.borrow().clone()), (None, None));
+    assert_eq!(
+        scope.count(FsOp::FolderStamp),
+        1,
+        "a waiting load took a worker"
+    );
+
+    gate.release();
+    drain_until(|| outcome_of(&ev, 3).is_some() && checked.borrow().is_some());
+    assert_eq!(outcome_of(&ev, 3), Some(Ok(1)));
+    assert!(wait_ended(&ev, 3) && !wait_ended(&ev, 1));
+    assert_eq!(*checked.borrow(), Some(Ok(())));
+    assert_eq!(outcome_of(&ev, 2), None);
+    Ok(())
+}
+
+#[test]
+fn a_folder_opened_on_a_slow_gvfs_backend_waits_for_it() {
+    let _serial = serial();
+    let folder = Location::uri("sftp://strata-slow-backend.invalid/share");
+    let slow = mount_lanes::admit_remote(
+        mount_lanes::authority(folder.uri_value().unwrap_or_default()),
+        mount_lanes::Class::Interactive,
+    )
+    .expect("admit");
+    drain_until_slow(&folder);
+    let ev = Events::default();
+    let checked = Rc::new(RefCell::new(None));
+    let _load = LocalFileSource.enumerate(directory_request(folder.clone()), recorder(&ev));
+    let _check = LocalFileSource.validate_location_async(folder, {
+        let checked = checked.clone();
+        Rc::new(move |result| *checked.borrow_mut() = Some(result))
+    });
+    drain_for(Duration::from_millis(250));
+    assert!(outcome_of(&ev, 1).is_none() && checked.borrow().is_none());
+
+    slow.progress().beat();
+    drop(slow);
+    drain_until(|| outcome_of(&ev, 1).is_some() && checked.borrow().is_some());
+    assert!(wait_ended(&ev, 1));
+    assert_ne!(
+        outcome_of(&ev, 1),
+        timed_out(),
+        "the backend was never asked"
+    );
 }
 
 #[test]

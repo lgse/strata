@@ -158,6 +158,9 @@ See [the performance baseline](docs/performance-baseline.md) for recorded result
 See the [architecture principles](docs/architecture.md) before making structural changes.
 Track planned work in GitHub issues rather than committed task checklists.
 
+For interface changes, see the [UI style guide](docs/ui-style-guide.md) for
+illustrated examples of layout, focus and feedback in Strata’s file views and dialogs.
+
 For user-visible PRs, upload sanitized before/after screenshots or a short video
 to the Visual evidence section, through GitHub's description editor or with
 `gh pr create`/`gh pr edit --attach <file>`. Keep review captures and reports out

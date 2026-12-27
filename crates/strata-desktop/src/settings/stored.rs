@@ -116,9 +116,16 @@ pub fn configured_hardware_acceleration(
 }
 
 impl Preferences {
+    pub fn date_format(&self) -> crate::util::DateFormat {
+        crate::util::DateFormat::parse(&self.date_format, &self.custom_date_format)
+    }
+
     /// Brings loaded values back within the ranges, column sets and sidebar sections the interface
     /// accepts.
     pub fn normalize_loaded(&mut self) {
+        if crate::util::custom_date_example(&self.custom_date_format).is_none() {
+            self.custom_date_format = super::defaults::default_custom_date_format();
+        }
         self.preview_volume = normalized_volume(self.preview_volume);
         self.search_time_limit =
             normalized_search_limit(self.search_time_limit, &SEARCH_TIME_LIMIT_CHOICES);

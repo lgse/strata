@@ -129,7 +129,7 @@ impl List {
                 table.sideways_feed().clone(),
             )),
         ));
-        let date_format = DateFormat::parse(&settings.date_format);
+        let date_format = settings.date_format();
         let layout = columns::layout(settings);
         let fills = Fills::new(columns::fill_details(&layout));
         Self {
@@ -142,8 +142,8 @@ impl List {
             headings: columns::Headings::translated(),
             menu_labels: columns::menu_labels(),
             fills,
-            date_format,
             relative_dates: date_format == DateFormat::Relative,
+            date_format,
             dates: dates::Dates::default(),
             thumbs: thumbs::Thumbs::new(setup.later.clone()),
             size: size::Size::new(settings),
@@ -171,8 +171,8 @@ impl List {
     }
 
     pub(crate) fn sync_date_format(&mut self, format: DateFormat) {
-        self.date_format = format;
         self.relative_dates = format == DateFormat::Relative;
+        self.date_format = format;
     }
 
     pub(crate) fn is_relative_dates(&self) -> bool {

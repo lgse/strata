@@ -7,6 +7,12 @@
 {"expect":{"state":{"target":{"role":"radio menu item","name":"Relative"},"checked":true}},"variants":["date-format"]}
 {"wait":{"present":{"role":"radio menu item","name":"ISO 8601"}},"message":"the 'ISO 8601' option","variants":["date-format"]}
 {"expect":{"state":{"target":{"role":"radio menu item","name":"ISO 8601"},"checked":false}},"variants":["date-format"]}
+{"expect":{"state":{"target":{"role":"radio menu item","name":"System locale"},"checked":false}},"variants":["date-format"]}
+{"click":{"role":"radio menu item","name":"Custom"},"variants":["date-format"]}
+{"wait":{"pref":{"key":"date_format","value":"custom"}},"message":"the custom format to be selected","variants":["date-format"]}
+{"reveal":{"role":"toggle button","name":"Modified date format"},"variants":["date-format"]}
+{"open_menu":{"role":"toggle button","name":"Modified date format"},"until":{"present":{"role":"radio menu item","name":"Custom"}},"open_states":["checked","pressed"],"message":"the custom date format option","variants":["date-format"]}
+{"expect":{"state":{"target":{"role":"radio menu item","name":"Custom"},"checked":true}},"variants":["date-format"]}
 {"activate":{"role":"button","name":"Settings"},"variants":["drag-drop"]}
 {"wait":{"presented":{"role":"toggle button","name":"Modified date format","rendered":false}},"message":"the General settings page","variants":["drag-drop"]}
 {"reveal":{"role":"toggle button","name":"Drag & drop to another device"},"variants":["drag-drop"]}

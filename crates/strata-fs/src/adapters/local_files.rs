@@ -478,19 +478,21 @@ impl FileSource for LocalFileSource {
     ) -> LoadHandle {
         if let Some(path) = location.native_path().map(Path::to_path_buf) {
             let task = glib::MainContext::default().spawn_local(async move {
+                mount_lanes::wait_while_slow(&path).await;
                 emit(super::local_operations::probes::folder(&path).await);
             });
             return LoadHandle::new(move || task.abort());
         }
         let uri = location.uri_value().unwrap_or_default().to_owned();
         let task = glib::MainContext::default().spawn_local(async move {
+            let authority = mount_lanes::authority(&uri);
+            mount_lanes::wait_while_remote_slow(&authority).await;
             let query = gio::File::for_uri(&uri).query_info_future(
                 "standard::type",
                 gio::FileQueryInfoFlags::NONE,
                 glib::Priority::DEFAULT,
             );
-            let laned =
-                mount_lanes::run_remote(mount_lanes::authority(&uri), Class::Interactive, query);
+            let laned = mount_lanes::run_remote(authority, Class::Interactive, query);
             emit(match laned.await {
                 Ok(result) => uri_validation_result(&location, result),
                 Err(refused) => Err(super::local_operations::probes::unavailable(refused)),

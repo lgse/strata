@@ -477,13 +477,18 @@ impl NativeReport<'_> {
         request: DirectoryRequest,
         path: PathBuf,
     ) -> Option<(NativeEnumeration, bool)> {
-        let deadline = self.started + request.time_budget;
         let listing = format!(
             "listing with metadata {} up to {}, in the background {}",
             request.include_metadata, request.max_entries, request.background
         );
         let class = native_lane_class(request.background);
         let folder = path.clone();
+        if !request.background && mount_lanes::wait_while_slow(&folder).await {
+            (self.emit)(DirectoryEvent::WaitEnded {
+                request_id: self.request_id,
+            });
+        }
+        let deadline = Instant::now() + request.time_budget;
         let (stamped, stamp) = oneshot::channel();
         let work =
             mount_lanes::run_joined_in(&folder, listing, class, move |progress, cancellable| {

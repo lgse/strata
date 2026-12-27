@@ -193,7 +193,7 @@ pub(super) fn cells_version(app: &App, rcx: &RowCx<'_>) -> u64 {
         .listing()
         .map_or(0, |listing| app.plugins.annotation_rev(listing.location()))
         .hash(&mut hasher);
-    app.list.date_format.as_str().hash(&mut hasher);
+    app.list.date_format.hash(&mut hasher);
     if app.list.relative_dates {
         app.list.dates.epoch().hash(&mut hasher);
     }
