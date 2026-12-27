@@ -6,7 +6,7 @@ use std::{cell::Cell, io::ErrorKind, path::PathBuf, rc::Rc};
 
 use rune::Tx;
 use strata_components::code_view::CodeState;
-use strata_core::{i18n::tr, model::FileEntry};
+use strata_core::{file_activity::is_refusal, i18n::tr, model::FileEntry};
 use strata_fs::services::{LOG_POLL_INTERVAL, LogCursor, LogStep, is_log_name};
 
 use super::{load::TEXT_BYTE_LIMIT, viewer::Viewer};
@@ -83,8 +83,8 @@ fn spawn(
                 Ok(step) => {
                     later.then(move |app: &mut App, tx: &mut Tx| apply(app, generation, step, tx))
                 }
-                // A rotation can leave no file for a moment.
-                Err(error) if error.kind() == ErrorKind::NotFound => {}
+                // A rotation can leave no file for a moment, and a file operation can hold it.
+                Err(error) if error.kind() == ErrorKind::NotFound || is_refusal(&error) => {}
                 Err(error) => {
                     tracing::debug!(%error, "stopped following log");
                     return;
@@ -142,7 +142,9 @@ fn apply(app: &mut App, generation: u64, step: LogStep, tx: &mut Tx) -> bool {
         show_window(code, held, true, tx);
         return true;
     }
-    code.append_text(&held, TEXT_BYTE_LIMIT);
+    if code.append_text(&held, TEXT_BYTE_LIMIT) {
+        code.set_notices(clipped_notices(true));
+    }
     if following {
         code.scroll_to_edge(true, tx);
     }
@@ -151,10 +153,14 @@ fn apply(app: &mut App, generation: u64, step: LogStep, tx: &mut Tx) -> bool {
 
 fn show_window(code: &mut CodeState, text: String, clipped: bool, tx: &mut Tx) {
     code.set_text(text);
-    code.set_notices(if clipped {
+    code.set_notices(clipped_notices(clipped));
+    code.scroll_to_edge(true, tx);
+}
+
+fn clipped_notices(clipped: bool) -> Vec<String> {
+    if clipped {
         vec![tr("Preview limited to the last 1 MB")]
     } else {
         Vec::new()
-    });
-    code.scroll_to_edge(true, tx);
+    }
 }

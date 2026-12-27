@@ -13,7 +13,6 @@ use std::{
 
 use super::{file_activity, normalize_preview_text};
 
-/// How often a followed log is checked for growth.
 pub const LOG_POLL_INTERVAL: Duration = Duration::from_millis(500);
 
 /// A log file preview follows as it grows, judged by name alone.
@@ -39,7 +38,6 @@ pub enum LogStep {
     Restarted(LogWindow),
 }
 
-/// Where a followed log was last read up to.
 #[derive(Debug)]
 pub struct LogCursor {
     path: PathBuf,
@@ -92,16 +90,18 @@ impl LogCursor {
     fn read_window(&mut self) -> io::Result<LogWindow> {
         let mut file = file_activity::open(&self.path)?;
         let metadata = file.metadata()?;
-        let start = metadata.len().saturating_sub(self.window as u64);
-        file.seek(SeekFrom::Start(start))?;
-        let mut bytes = Vec::new();
-        file.take(self.window as u64).read_to_end(&mut bytes)?;
-        if start == 0 && (bytes.starts_with(&[0xFF, 0xFE]) || bytes.starts_with(&[0xFE, 0xFF])) {
+        let mut mark = Vec::with_capacity(2);
+        file.by_ref().take(2).read_to_end(&mut mark)?;
+        if matches!(mark[..], [0xFF, 0xFE] | [0xFE, 0xFF]) {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 "UTF-16 logs are not followed",
             ));
         }
+        let start = metadata.len().saturating_sub(self.window as u64);
+        file.seek(SeekFrom::Start(start))?;
+        let mut bytes = Vec::new();
+        file.take(self.window as u64).read_to_end(&mut bytes)?;
         self.identity = identity(&metadata);
         self.offset = start + bytes.len() as u64;
         self.carry.clear();
@@ -110,7 +110,9 @@ impl LogCursor {
             bytes
                 .iter()
                 .position(|&byte| byte == b'\n')
-                .map_or(0, |newline| newline + 1)
+                .map(|newline| newline + 1)
+                .filter(|&line| line < bytes.len())
+                .unwrap_or(0)
         } else {
             0
         };

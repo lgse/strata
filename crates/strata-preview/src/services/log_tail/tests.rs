@@ -48,6 +48,15 @@ fn window_starts_at_a_whole_line_and_appends_follow() {
         LogStep::Appended("fourth\n".into())
     );
 
+    let (_, long_line) = LogCursor::open(&path, 5).expect("open inside the last line");
+    assert_eq!(
+        long_line,
+        LogWindow {
+            text: "urth\n".into(),
+            clipped: true
+        }
+    );
+
     let (_, whole) = LogCursor::open(&path, 1024).expect("open whole");
     assert_eq!(
         whole,
@@ -114,10 +123,13 @@ fn truncation_rotation_and_bursts_restart_from_the_last_window() {
 fn utf16_logs_and_missing_files_are_not_followed() {
     let dir = tempfile::tempdir().expect("tempdir");
     let path = dir.path().join("wide.log");
-    fs::write(&path, [0xFF, 0xFE, b'a', 0]).expect("write");
-    assert_eq!(
-        LogCursor::open(&path, 1024).expect_err("utf-16").kind(),
-        io::ErrorKind::InvalidData
-    );
+    fs::write(&path, [0xFF, 0xFE, b'a', 0, b'b', 0]).expect("write");
+    for window in [1024, 4] {
+        assert_eq!(
+            LogCursor::open(&path, window).expect_err("utf-16").kind(),
+            io::ErrorKind::InvalidData,
+            "window of {window}"
+        );
+    }
     assert!(LogCursor::open(&dir.path().join("gone.log"), 1024).is_err());
 }

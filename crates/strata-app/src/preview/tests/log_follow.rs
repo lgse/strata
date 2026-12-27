@@ -5,7 +5,7 @@ use std::{fs, io::Write, path::Path};
 use strata_components::code_view::CodeState;
 use strata_core::model::Location;
 
-use super::*;
+use super::{super::load::TEXT_BYTE_LIMIT, *};
 use crate::{host::offscreen::Offscreen, test_support::hosted};
 
 const MODULE: &str = "preview::tests::log_follow";
@@ -63,6 +63,38 @@ fn a_previewed_log_follows_appends_without_moving_a_reader_who_scrolled_up() {
             wait_until(&mut h, |h| {
                 !follows(h) && code(h).is_some_and(|c| c.text().as_ref() == "notes\n")
             });
+        },
+    );
+}
+
+#[test]
+fn a_followed_log_that_outgrows_the_limit_says_so() {
+    hosted(
+        MODULE,
+        "a_followed_log_that_outgrows_the_limit_says_so",
+        |mut h| {
+            let line = format!("{}\n", "x".repeat(1023));
+            let lines = line.repeat(TEXT_BYTE_LIMIT / line.len());
+            let dir = listed_with(&mut h, &[("build.log", &lines)]);
+            let log = dir.path().join("build.log");
+            select(&mut h, &Location::local(&log));
+            wait_until(&mut h, |h| {
+                follows(h) && code(h).is_some_and(|c| c.at_end() && c.scroll_offset() > 0.0)
+            });
+            let says_limited = |h: &mut Offscreen| {
+                h.runtime().elements().iter().any(|e| {
+                    e.text
+                        .as_deref()
+                        .is_some_and(|t| t.contains("Preview limited to the last 1 MB"))
+                })
+            };
+            assert!(!says_limited(&mut h));
+
+            append(&log, "newest\n");
+            wait_until(&mut h, |h| {
+                code(h).is_some_and(|c| c.text().ends_with("newest\n") && c.at_end())
+            });
+            assert!(says_limited(&mut h));
         },
     );
 }
