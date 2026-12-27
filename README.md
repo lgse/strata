@@ -1100,6 +1100,7 @@ ship those files itself. See [distribution packaging](docs/packaging.md#building
 
 Start with [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request. Deeper references:
 
+- [UI style guide](docs/ui-style-guide.md)
 - [Keyboard navigation](docs/keyboard-navigation.md)
 - [Keymap](docs/keymap.md)
 - [Preview panel and column layout](docs/preview-panel-layout.md)
