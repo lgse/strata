@@ -33,12 +33,29 @@ For example, a selected file should keep its focus ring when the pointer crosses
 
 **Let the parent align its children.** Define common edges for labels, values and actions. Use `look.space` for gaps and let the parent own the gap between siblings. Keep a description near its title and leave more space between unrelated groups.
 
-| Element | Alignment rule |
-| --- | --- |
-| Settings row | Align titles, descriptions and errors on the leading edge. Align the outer frames of switches, pickers and steppers on the trailing edge. |
-| Text and icons | Align adjacent text on its baseline. Center an icon against the line it describes and a switch against the entire label block, including wrapped text. |
-| Toolbar and sidebar | Center glyphs in stable targets. Keep a common icon column and label start even when an item lacks an icon. |
-| Lists and grids | Align headings with their data and numeric values by the trailing digit. Give thumbnails a common frame, preserve their aspect ratio and align captions across each row. |
+### Alignment examples
+
+The guides mark the relationships to preserve as the font, density or window size changes. The measurements belong to the screenshots.
+
+**Settings rows.** Align titles, descriptions and errors on the leading edge. Center each switch against its full text block, including any wrapped lines.
+
+![Guides connect each switch to the vertical center of its label and description.](https://github.com/user-attachments/assets/dff252e8-2319-4d8b-911b-5b16155dbbdb)
+
+**Mixed controls.** Align the outer frames on the trailing edge. The last segment of a segmented control sits inside its frame, so using that segment as the guide would shift the whole control.
+
+![A picker, segmented control, switch and stepper end on the same vertical guide.](https://github.com/user-attachments/assets/64fdc031-57ee-43c2-b235-749c2011c525)
+
+**Toolbar.** Center breadcrumbs, separators and buttons along the same horizontal line. Align adjacent text on its baseline and center each glyph inside its target.
+
+![A horizontal guide runs through the breadcrumb bar, toolbar icons and window controls.](https://github.com/user-attachments/assets/30fa2829-5a32-4740-9baa-4bf45a74643a)
+
+**Sidebars.** Give header and navigation icons a common centerline, even when their shapes differ. Reserve the icon slot on rows without an icon so the labels stay aligned.
+
+![Vertical guides show how the browser toggle lines up with place icons and how Settings search lines up with navigation icons.](https://github.com/user-attachments/assets/5c53d596-75b7-4790-9993-a8475839273e)
+
+### Lists and grids
+
+Align headings with their data and numeric values by the trailing digit. Give thumbnails a common frame, preserve their aspect ratio and align captions across each row.
 
 **Make room for the task.** Use the [density settings](../crates/strata-kit/src/density.rs) for chrome and content. Let text wrap, stack a control under its label or reflow the grid before actions collide. Let the body scroll while the current location and essential actions stay reachable.
 
