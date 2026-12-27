@@ -357,6 +357,7 @@ fn date_format_and_video_backend_sync_live_views() {
         run_live_sync,
     );
 }
+
 fn check_custom_date(host: &mut Offscreen) {
     click(host, "header-settings");
     click(host, "settings-choice-date-format-toggle");

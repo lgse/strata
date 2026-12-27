@@ -39,6 +39,15 @@ fn dates_follow_app_language_without_system_locales() {
                     "2026-09-07 14:30"
                 );
             }
+            let tokyo = glib::TimeZone::from_identifier(Some("Asia/Tokyo")).expect("ok");
+            assert_eq!(
+                modified_date_at(
+                    &m,
+                    &now.to_timezone(&tokyo).expect("ok"),
+                    DateFormat::System
+                ),
+                "09/07/26 23:30:00"
+            );
         },
     );
 }
