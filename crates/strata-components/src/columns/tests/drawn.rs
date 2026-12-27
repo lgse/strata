@@ -208,7 +208,7 @@ fn pulse_in_col(
 
 fn paints_focus_ring(rt: &Runtime<Host>, row_key: &str) -> bool {
     let [rx, ry, rw, rh] = rect_of(rt, row_key);
-    rt.instances.iter().any(|i| {
+    crate::test_paint::drawn(rt).iter().any(|i| {
         i.params[1] == rune::render::KIND_RECT
             && i.fill[3] == 0.0
             && i.border[3] > 0.5
@@ -495,7 +495,7 @@ fn open_path_and_parent_row_fills_hover_and_context_menu() {
 
     let r0 = row_in_col(&rt, &col0, EntryId::new(1)).unwrap().rect;
     let painted_alpha = |rt: &Runtime<Host>| {
-        rt.instances
+        crate::test_paint::drawn(rt)
             .iter()
             .find(|i| {
                 i.params[1] == rune::render::KIND_RECT

@@ -3,9 +3,9 @@
 //! Foreign parenting shim for XDG portal dialogs (`wayland:<xdg-foreign>` / `x11:<xid>`).
 //!
 //! Rune parents a window it creates ([anomalyco/rune#524](https://github.com/anomalyco/rune/issues/524)),
-//! but gives no notice when an imported Wayland parent goes away after the window has mapped
-//! ([anomalyco/rune#10647](https://github.com/anomalyco/rune/issues/10647)). Hearing that takes
-//! the shim's own `zxdg_imported_v2`, so the shim does the parenting too. It also parents a
+//! and reports Wayland parent loss after mapping via `on_transient_parent_lost`
+//! ([anomalyco/rune#10647](https://github.com/anomalyco/rune/issues/10647)). Use only one
+//! parenting path to avoid importing a handle twice. This shim also parents a
 //! window that is already mapped, reports why a parent was refused, and on X11 sets the dialog
 //! window type and reasserts the modal hint under XWayland. It sets no modal hint on Wayland.
 //!

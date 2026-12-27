@@ -8,11 +8,14 @@ use crate::App;
 
 const PRUNE_THRESHOLD: usize = 131_072;
 
-pub(super) fn prune_if_needed(app: &App) {
-    if !can_prune(app) {
+pub(super) fn prune_if_needed(app: &mut App) {
+    if !app.window.ids_prune_pending || !can_prune(app) {
         return;
     }
-    prune_now(app);
+    app.window.ids_prune_pending = false;
+    if app.window.ids.len() > PRUNE_THRESHOLD {
+        prune_now(app);
+    }
 }
 
 fn prune_now(app: &App) {
@@ -29,9 +32,8 @@ fn prune_now(app: &App) {
 }
 
 fn can_prune(app: &App) -> bool {
-    let over_threshold = app.window.ids.len() > PRUNE_THRESHOLD;
     let idle = app.window.events.is_empty() && !app.window.tabs.has_held_updates();
-    over_threshold && idle && !crate::dnd::is_dragging(app) && !crate::dnd::has_incoming_drag(app)
+    idle && !crate::dnd::is_dragging(app) && !crate::dnd::has_incoming_drag(app)
 }
 
 fn collect_live_ids(app: &App, keep: &mut HashSet<EntryId>) {

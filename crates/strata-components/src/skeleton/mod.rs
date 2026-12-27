@@ -68,6 +68,7 @@ fn shell(key: &str, label: &str, look: &Look, body: El) -> El {
         .w_full()
         .h_full()
         .clip_soft(0.0)
+        .inert()
         .a11y_hidden()
         .child(body);
     if look.animations {
@@ -78,7 +79,6 @@ fn shell(key: &str, label: &str, look: &Look, body: El) -> El {
         .w_full()
         .h_full()
         .clip_soft(0.0)
-        .inert()
         .child(visual);
     if !label.is_empty() {
         root = root

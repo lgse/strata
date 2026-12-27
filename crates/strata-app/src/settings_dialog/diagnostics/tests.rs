@@ -30,7 +30,7 @@ use super::{
 use crate::{
     clipboard,
     host::offscreen::Offscreen,
-    settings_dialog::tests::{click, has_state, press},
+    settings_dialog::tests::{assert_keyboard_stepped_aside, click, has_state, press},
     test_support::{
         PATIENCE, hosted, hosted_after,
         view::{self, idle},
@@ -95,6 +95,7 @@ fn run_populates_rows_copies_report_reruns_and_cancels_on_close() {
 
             click(&mut host, "settings-diagnostics-run");
             assert!(host.app().settings_dialog.diagnostics.running);
+            assert_keyboard_stepped_aside(&host);
             let t = host.tree();
             assert!(
                 has_state(

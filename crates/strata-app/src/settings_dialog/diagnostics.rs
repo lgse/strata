@@ -26,7 +26,10 @@ pub(super) use view::build;
 
 use crate::{
     App,
-    settings_dialog::install_command::{self, COPY_FEEDBACK_SECS as COMMAND_COPY_FEEDBACK_SECS},
+    settings_dialog::{
+        install_command::{self, COPY_FEEDBACK_SECS as COMMAND_COPY_FEEDBACK_SECS},
+        step_aside,
+    },
     slots::{Later, WeakLater},
     terminal::Emulator,
 };
@@ -164,11 +167,12 @@ pub(super) fn poll(app: &mut App, clock: f64, tx: &mut Tx) -> bool {
     changed
 }
 
-pub(super) fn start(app: &mut App, _tx: &mut Tx) {
-    let state = &mut app.settings_dialog.diagnostics;
-    if state.running {
+pub(super) fn start(app: &mut App, tx: &mut Tx) {
+    if app.settings_dialog.diagnostics.running {
         return;
     }
+    step_aside(app, tx);
+    let state = &mut app.settings_dialog.diagnostics;
     state.generation = state.generation.saturating_add(1);
     let generation = state.generation;
     state.active_generation.store(generation, Ordering::Release);

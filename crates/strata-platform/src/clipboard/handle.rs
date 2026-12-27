@@ -101,6 +101,16 @@ fn run<S: 'static>(id: u64, job: Job, s: &mut S, tx: &mut Tx) -> bool {
             hub::pump();
             core.drain(s, tx)
         }
+        Job::RuneRead {
+            mime,
+            options,
+            reply,
+        } => {
+            tx.read_clipboard_format_with::<S>(mime, options, move |_, result, _| {
+                let _ = reply.send(result);
+            });
+            true
+        }
         Job::Read { id, result } => core.deliver(id, result, s, tx),
     }
 }

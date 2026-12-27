@@ -208,13 +208,11 @@ pub(crate) fn run_with(
             crate::plugins::shutdown();
             crate::file_providers::shutdown();
             crate::dnd::shutdown();
-            let _ = foreign_parent::shutdown();
         })
         .on_display_close(|| {
             crate::plugins::shutdown();
             crate::file_providers::shutdown();
             crate::dnd::shutdown();
-            let _ = foreign_parent::shutdown();
         });
     let daemon_handle = daemon_app.handle();
     if let Some(started) = hooks.started.take() {
@@ -253,7 +251,7 @@ pub(crate) fn run_with(
     let ran = daemon_app
         .init(move || Daemon::new(ui, initial_settings, inbox, service))
         .try_run();
-    let _ = foreign_parent::shutdown();
+    crate::dnd::shutdown();
     strata_core::storage::writer::flush_at_exit();
     ran
 }
@@ -263,10 +261,6 @@ fn cancel_chooser_window(token: &str) {
     if let Some((_, handle)) = entry {
         handle.update_if(crate::chooser::cancel);
     }
-}
-
-fn lost_parent(app: &mut App, tx: &mut Tx) {
-    crate::chooser::cancel(app, tx);
 }
 
 /// A chooser window closing, by its close button or after its request finished.
@@ -279,7 +273,6 @@ fn close_chooser(app: &mut App, tx: &mut Tx) {
     let Some(token) = app.chooser.token() else {
         return;
     };
-    foreign_parent::release(&token);
     WINDOWS.with(|windows| {
         windows.borrow_mut().remove(&token);
     });
@@ -308,13 +301,23 @@ fn chooser_app(request: &ChooserRequest, state_size: (f32, f32), dnd: Dnd<App>) 
         poll: chooser_poll,
         on_close: close_chooser,
     });
+    let app = match &parent {
+        Parent::Wayland(export) if visible => {
+            // Bind loss to this chooser, not a token that a later request can reuse.
+            let child = app.handle();
+            app.transient_for(rune::TransientParent::wayland_xdg_foreign(export.as_str()))
+                .modal(modal)
+                .on_transient_parent_lost(move || child.update_if(crate::chooser::cancel))
+        }
+        _ => app,
+    };
     let handle = app.handle();
     app.on_window(move |window: &WindowHandle| {
         chooser_window::attach_window(window, &handle);
         crate::dnd::attach(&dnd, window, &handle);
-        let options = Options::new().modal(modal).on_lost(lost_parent);
-        let _ = foreign_parent::apply(window, &handle, &parent, options);
         if !visible {
+            // X11 also needs the dialog type, fallback placement and XWayland modal repair.
+            let _ = foreign_parent::apply(window, &handle, &parent, Options::new().modal(modal));
             window.show();
         }
     })

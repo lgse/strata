@@ -978,7 +978,7 @@ fn name_color_tints_labels_across_selection_and_active_path_and_preserves_matche
             .find(|e| !e.exiting && e.key.as_deref() == Some(LABEL) && e.path.contains(&needle))
             .expect("label");
         let [x, y, w, h] = label.rect;
-        rt.instances
+        crate::test_paint::drawn(rt)
             .iter()
             .filter(|i| {
                 i.params[1] == rune::render::KIND_GLYPH

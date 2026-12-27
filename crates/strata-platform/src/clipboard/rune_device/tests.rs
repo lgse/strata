@@ -12,7 +12,7 @@ use crate::clipboard::files::{GNOME_COPIED_FILES, KDE_CUT_SELECTION, URI_LIST};
 use crate::clipboard::hub::{Job, Posters};
 use crate::transfer::{SourceSpec, Writer};
 
-use super::{RuneDevice, RuneEvent, RuneOps};
+use super::{ClipboardReadError, ClipboardReadOptions, RuneDevice, RuneEvent, RuneOps};
 
 type FormatsHook = Box<dyn FnMut(&mut FakeState) -> Vec<String> + Send>;
 type ReadHook = Box<dyn FnMut(&mut FakeState, &str) -> Option<Vec<u8>> + Send>;
@@ -229,10 +229,17 @@ impl RuneOps for FakeRuneOps {
         result
     }
 
-    fn read_format(&self, mime: &str) -> Option<Vec<u8>> {
+    fn read_format(
+        &self,
+        mime: &str,
+        options: ClipboardReadOptions,
+    ) -> Result<Vec<u8>, ClipboardReadError> {
         self.read_count.fetch_add(1, Ordering::SeqCst);
         if let Some(rx) = self.read_delay.lock().unwrap().take() {
-            let _ = rx.lock().unwrap().recv();
+            rx.lock()
+                .unwrap()
+                .recv_timeout(options.idle_timeout.unwrap())
+                .map_err(|_| ClipboardReadError::TimedOut)?;
         }
         let mut st = self.state.lock().unwrap();
         if let Some(mut hook) = st.read_hook.take() {
@@ -240,9 +247,9 @@ impl RuneOps for FakeRuneOps {
             if st.read_hook.is_none() {
                 st.read_hook = Some(hook);
             }
-            return res;
+            return options.apply_to_bytes(res);
         }
-        st.payloads.get(mime).cloned().flatten()
+        options.apply_to_bytes(st.payloads.get(mime).cloned().flatten())
     }
 
     fn write_formats(&self, offer: ClipboardOffer) -> Result<(), CopyError> {
@@ -480,6 +487,27 @@ fn push_lost_does_not_drop_in_flight_takeover_selection_or_invalidate_token() {
 }
 
 #[test]
+fn a_stalled_window_cannot_start_a_clipboard_transfer_after_the_worker_times_out() {
+    let (send, queued) = mpsc::channel();
+    let posters = Posters::default();
+    posters.set(
+        1,
+        Arc::new(move |job| send.send(job).unwrap()),
+        Arc::new(AtomicBool::new(false)),
+    );
+    let ops = super::SystemRuneOps(posters);
+    let options = ClipboardReadOptions::new().idle_timeout(Duration::from_millis(20));
+    assert_eq!(
+        ops.read_format(URI_LIST, options),
+        Err(ClipboardReadError::TimedOut)
+    );
+    let Job::RuneRead { options, .. } = queued.try_recv().unwrap() else {
+        panic!("expected a clipboard read");
+    };
+    assert!(options.is_cancelled());
+}
+
+#[test]
 fn read_offer_binds_to_token_enforces_limits_and_distinguishes_errors() {
     let ops = FakeRuneOps::new();
     ops.set_initial(
@@ -528,11 +556,10 @@ fn read_offer_binds_to_token_enforces_limits_and_distinguishes_errors() {
         ),
         Err(ReadError::TimedOut)
     );
-    // Rune returns None on a still-current offered MIME -> Platform (not NothingOffered).
-    assert!(matches!(
+    assert_eq!(
         handle.read_offer(token, "application/octet-stream", Limits::default()),
-        Err(ReadError::Platform(_))
-    ));
+        Err(ReadError::NothingOffered)
+    );
     // Slow read exceeds caller's idle -> TimedOut.
     let release = ops.block_next_read();
     let short_idle = Limits {

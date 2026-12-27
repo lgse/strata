@@ -58,7 +58,7 @@ pub(in crate::settings_dialog) fn load_button(app: &App) -> El {
             label: tr(label),
             accessible: tr(label),
             disabled: state.browse == Browse::Loading,
-            on_press: Rc::new(|app, tx| browse(app, tx)),
+            on_press: Rc::new(browse),
         },
     )
 }

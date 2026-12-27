@@ -87,7 +87,7 @@ fn review_panel(look: &Look, review: &Review) -> El {
             label: tr("Install"),
             accessible: rust_i18n::t!("Install %{name}", name = entry.shown_name()).into_owned(),
             primary: true,
-            on_press: Rc::new(|app, tx| install_integration(app, tx)),
+            on_press: Rc::new(install_integration),
         },
     );
     col()

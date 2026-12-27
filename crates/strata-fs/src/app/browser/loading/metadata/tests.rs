@@ -117,6 +117,11 @@ fn metadata_fill_routing_token_validation_reentrancy_and_positioning() {
                     updates: vec![u],
                 });
         } else {
+            // A delayed thumbnail must not update the row now occupying its old position.
+            let before = f.browser.entry_at(0, 0).expect("alpha");
+            f.browser
+                .apply_thumbnail_metadata(0, 0, upd(f.entry("beta").location, 41));
+            assert_eq!(f.browser.entry_at(0, 0), Some(before));
             f.browser.apply_thumbnail_metadata(0, 1, u);
         }
         assert_eq!(f.browser.active_location(), Some(loc("/replacement")));

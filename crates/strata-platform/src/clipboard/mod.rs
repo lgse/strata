@@ -4,13 +4,13 @@
 //!
 //! Rune ships multi-MIME offers, reads by MIME type, loss and change notices, and X11
 //! clipboard-manager hand-off ([anomalyco/rune#523](https://github.com/anomalyco/rune/issues/523)).
-//! It still lacks read limits the caller sets, with typed errors
-//! ([anomalyco/rune#10646](https://github.com/anomalyco/rune/issues/10646)): a read is capped at a
-//! fixed 32 MiB and every failure reads as no data. It also lacks taking back an offer
-//! ([#12136](https://github.com/anomalyco/rune/issues/12136)) and a change notice that says which
-//! selection changed, what it offers and whether the app owns it
-//! ([#12137](https://github.com/anomalyco/rune/issues/12137)). Not yet tracked upstream: a hand-off
-//! wait the caller sets, `PRIMARY` writes other than text, and file-manager `Files` helpers.
+//! Rune also supports bounded reads with typed errors
+//! ([#10646](https://github.com/anomalyco/rune/issues/10646)), withdrawing an offer
+//! ([#12136](https://github.com/anomalyco/rune/issues/12136)) and detailed change notices
+//! ([#12137](https://github.com/anomalyco/rune/issues/12137)). Still needed: copy-specific withdrawal
+//! ([#12840](https://github.com/anomalyco/rune/issues/12840)), multi-MIME `PRIMARY` writes
+//! ([#12841](https://github.com/anomalyco/rune/issues/12841)), a caller-set X11 hand-off timeout
+//! ([#12842](https://github.com/anomalyco/rune/issues/12842)) and file-manager `Files` helpers.
 //! Copies stay in the shim with reads: an offer made through Rune would reach the shim as another
 //! app's, and a cut would lose its marks.
 //!

@@ -40,7 +40,7 @@ pub(in crate::settings_dialog) use view::build;
 
 use crate::{
     App,
-    settings_dialog::{close_settings, extras},
+    settings_dialog::{close_settings, extras, step_aside},
     shell,
 };
 use install::{
@@ -713,6 +713,9 @@ struct RowCheckSpec {
 }
 
 pub(super) fn start_check(app: &mut App, force: bool, tx: &mut Tx) {
+    if force {
+        step_aside(app, tx);
+    }
     let (check_for_updates_on, selected) = shell::live_update_preferences(app);
     coordinator::record_observed_preferences((check_for_updates_on, selected));
     let generation = coordinator::begin_row_check(selected);
@@ -799,6 +802,7 @@ pub(super) fn on_action_press(app: &mut App, tx: &mut Tx) {
             } else {
                 *finalizing = true;
             }
+            step_aside(app, tx);
         }
         UpdatePhase::Available { .. } => handle_available_action(app, tx),
         UpdatePhase::Idle

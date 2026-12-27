@@ -36,7 +36,7 @@ pub(super) use offered::{
 };
 pub(super) use plugin_list::{automatic_row, list_notice, load_button, moved_notes, update_all};
 
-use super::PageId;
+use super::{PageId, step_aside};
 use crate::{App, shell, slots::Later};
 
 /// How the community list files a plugin.
@@ -299,8 +299,9 @@ pub(super) fn page_shown(app: &mut App) {
     }
 }
 
-fn browse(app: &mut App, tx: &Tx) {
-    load(app, Some(tx.focus_visible() || tx.by_keys()));
+fn browse(app: &mut App, tx: &mut Tx) {
+    let ring = step_aside(app, tx);
+    load(app, Some(ring));
 }
 
 /// `asked_with` is whether the keyboard asked, when the user did; nobody did otherwise, and

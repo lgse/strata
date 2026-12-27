@@ -181,7 +181,6 @@ pub(super) fn overlays<S: 'static>(
                 .role("tooltip")
                 .max_w(max_w)
                 .absolute(x, caption_y)
-                .inert()
                 .paint_order(1),
         );
     }

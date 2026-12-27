@@ -17,6 +17,7 @@ use strata_preview::sandbox::MediaPreviewBackend;
 use super::{COMPACT_SEARCH_KEY, COMPACT_SEARCH_POPOVER_KEY, PageId, SettingsDialog};
 
 mod focus_return;
+pub(super) use focus_return::assert_keyboard_stepped_aside;
 
 use crate::{
     App,

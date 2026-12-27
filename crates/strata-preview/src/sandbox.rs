@@ -50,7 +50,7 @@ use output::{
     PrivateOutput, archive_output_error, read_metadata, read_private_output, valid_output,
 };
 pub use output::{keep_outputs_in_memory, png_dimensions, staging_directory};
-pub(crate) use process::Renderer;
+pub(crate) use process::{Renderer, child_pidfd, wait_step};
 use process::{
     kill_renderer, monitor_renderer, spawn_in_flatpak, spawn_renderer, terminate,
     wait_for_renderer, wait_for_renderer_reporting,
