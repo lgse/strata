@@ -91,7 +91,7 @@ fn results_label_version(app: &App, rcx: &RowCx<'_>) -> u64 {
         .and_then(|hits| hits.row_at(rcx.index))
         .and_then(|row| row.facts().modified);
     modified.hash(&mut hasher);
-    app.list.date_format.as_str().hash(&mut hasher);
+    app.list.date_format.hash(&mut hasher);
     if app.list.relative_dates {
         app.list.dates.epoch().hash(&mut hasher);
     }

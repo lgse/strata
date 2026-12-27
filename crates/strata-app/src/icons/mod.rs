@@ -87,7 +87,7 @@ impl Icons {
             resolved: Resolved::new(size::source(settings, 0)),
             thumbs: Viewer::new(setup.later.clone(), part::locate),
             fills: Fills::new(Details::All),
-            date_format: DateFormat::parse(&settings.date_format),
+            date_format: settings.date_format(),
             dates: Dates::default(),
         }
     }

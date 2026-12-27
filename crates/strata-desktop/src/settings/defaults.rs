@@ -102,6 +102,7 @@ impl Default for Preferences {
             cross_volume_drop_strategy: default_cross_volume_drop_strategy(),
             open_folder_after_drop: false,
             date_format: default_date_format(),
+            custom_date_format: default_custom_date_format(),
             release_channel: default_release_channel(),
             terminal: default_terminal(),
             terminal_custom_command: String::new(),
@@ -215,6 +216,10 @@ pub fn default_full_volume() -> f64 {
 
 pub fn default_icons_thumbnail_size() -> i32 {
     super::DEFAULT_ICONS_THUMBNAIL_SIZE
+}
+
+pub fn default_custom_date_format() -> String {
+    "%d.%m.%Y %H:%M".to_owned()
 }
 
 pub fn default_date_format() -> String {

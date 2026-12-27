@@ -177,7 +177,7 @@ impl Part for List {
 
     fn tab_shown(app: &mut App, tx: &mut Tx) {
         let saved = shell::preferences(app).clone();
-        let format = strata_core::util::DateFormat::parse(&saved.date_format);
+        let format = saved.date_format();
         crate::list::sync_plugin_columns(app);
         app.list.sync_date_format(format);
         single::sync_worn::<Self>(app);

@@ -22,7 +22,7 @@ use strata_fs::{
 use crate::{App, filter, shell, slots::Listener};
 
 /// Cheap inputs to `poll`; if unchanged and no browser event landed, `poll` is a no-op.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(PartialEq, Eq)]
 struct PollKey {
     depth: usize,
     request_id: Option<RequestId>,
@@ -106,7 +106,7 @@ pub(super) fn poll(app: &mut App, clock: f64) -> bool {
     let key = poll_key(app, depth, filter_counts, clock);
     if !app.footer.counted.heard
         && app.footer.counted.listing.is_some()
-        && app.footer.counted.last_poll == Some(key)
+        && app.footer.counted.last_poll.as_ref() == Some(&key)
     {
         return false;
     }

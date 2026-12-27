@@ -161,7 +161,7 @@ impl Columns {
     fn with_setup(setup: &Setup<'_>) -> Self {
         let settings: &Preferences = setup.settings;
         let mut listings = Listings::translated(setup.worn.clone());
-        listings.sync_date_format(DateFormat::parse(&settings.date_format));
+        listings.sync_date_format(settings.date_format());
         Self {
             listings,
             state: {

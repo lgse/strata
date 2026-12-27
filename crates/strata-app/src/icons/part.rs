@@ -196,7 +196,7 @@ impl Part for Icons {
     }
 
     fn tab_shown(app: &mut App, tx: &mut Tx) {
-        let format = DateFormat::parse(&crate::shell::preferences(app).date_format);
+        let format = crate::shell::preferences(app).date_format();
         app.icons.sync_date_format(format);
         sync_worn(app);
         single::restore_scroll::<Self>(app, tx);

@@ -1,25 +1,31 @@
 // SPDX-License-Identifier: MIT
 
+mod system_date;
 pub mod ui_thread;
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::model::{FileEntry, MetadataValue};
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, Hash, PartialEq, Eq)]
 pub enum DateFormat {
     #[default]
     Relative,
     Iso8601,
     Long,
+    System,
+    Custom(Arc<str>),
 }
 
 impl DateFormat {
-    pub fn parse(value: &str) -> Self {
+    pub fn parse(value: &str, pattern: &str) -> Self {
         match value.trim().to_ascii_lowercase().as_str() {
             "iso" | "iso8601" | "iso-8601" => Self::Iso8601,
             "long" => Self::Long,
+            "system" => Self::System,
+            "custom" => Self::Custom(pattern.into()),
             _ => Self::Relative,
         }
     }
@@ -29,15 +35,30 @@ impl DateFormat {
             Self::Relative => "relative",
             Self::Iso8601 => "iso",
             Self::Long => "long",
+            Self::System => "system",
+            Self::Custom(_) => "custom",
         }
     }
+}
 
-    fn absolute_pattern(&self) -> String {
-        match self {
-            Self::Long => crate::i18n::tr("dates.long"),
-            Self::Relative | Self::Iso8601 => "%Y-%m-%d %H:%M".to_owned(),
-        }
+/// Only accept single-line patterns that actually include a date or time field.
+pub fn custom_date_example(pattern: &str) -> Option<String> {
+    if pattern.len() > 128 || pattern.chars().any(char::is_control) {
+        return None;
     }
+    // GLib silently drops incomplete trailing directives, including a lone '%'.
+    let fields = pattern.replace("%%", "");
+    let (_, tail) = fields.rsplit_once('%')?;
+    if tail
+        .trim_start_matches(['-', '_', '0', '^', '#', ':', 'O', 'E'])
+        .is_empty()
+    {
+        return None;
+    }
+    let now = glib::DateTime::now_local().ok()?;
+    let example = now.format(pattern).ok()?;
+    (!example.chars().any(char::is_control) && !example.trim().is_empty())
+        .then(|| example.to_string())
 }
 
 #[derive(Clone, Copy)]
@@ -81,16 +102,16 @@ impl LocalClock {
 
 thread_local! {
     // Avoid manager lookups on every row render.
-    static MODIFIED_DATE_FORMAT: Cell<DateFormat> = const { Cell::new(DateFormat::Relative) };
+    static MODIFIED_DATE_FORMAT: RefCell<DateFormat> = const { RefCell::new(DateFormat::Relative) };
     static LOCAL_CLOCK: RefCell<Option<LocalClock>> = const { RefCell::new(None) };
 }
 
 pub fn set_date_format(format: DateFormat) {
-    MODIFIED_DATE_FORMAT.with(|current| current.set(format));
+    MODIFIED_DATE_FORMAT.set(format);
 }
 
 pub fn date_format() -> DateFormat {
-    MODIFIED_DATE_FORMAT.with(Cell::get)
+    MODIFIED_DATE_FORMAT.with_borrow(Clone::clone)
 }
 
 fn with_local_clock<R>(f: impl FnOnce(&LocalClock) -> R) -> Option<R> {
@@ -114,9 +135,13 @@ fn format_iso8601(date: &glib::DateTime) -> String {
     )
 }
 
-fn format_absolute(date: &glib::DateTime, format: DateFormat) -> String {
+fn format_absolute(date: &glib::DateTime, format: &DateFormat) -> String {
     match format {
-        DateFormat::Long => localized_date(date, &format.absolute_pattern()),
+        DateFormat::Long => localized_date(date, &crate::i18n::tr("dates.long")),
+        DateFormat::System => system_date::format(date).unwrap_or_else(|| format_iso8601(date)),
+        DateFormat::Custom(pattern) => date
+            .format(pattern.as_ref())
+            .map_or_else(|_| format_iso8601(date), |s| s.to_string()),
         DateFormat::Relative | DateFormat::Iso8601 => format_iso8601(date),
     }
 }
@@ -203,21 +228,21 @@ pub fn modified_date_for_seconds(seconds: i64, display: DateDisplay) -> String {
             };
             match format {
                 DateFormat::Relative => localized_date(&modified, &crate::i18n::tr("dates.full")),
-                _ => format_absolute(&modified, format),
+                _ => format_absolute(&modified, &format),
             }
         }
         DateDisplay::Preferred if format == DateFormat::Relative => {
             relative_from_clock(seconds, clock)
         }
         DateDisplay::Preferred => local_date_from_unix(seconds, &clock.tz)
-            .map_or_else(|| "—".to_owned(), |dt| format_absolute(&dt, format)),
+            .map_or_else(|| "—".to_owned(), |dt| format_absolute(&dt, &format)),
     }) {
         return formatted;
     }
     let Ok(modified) = glib::DateTime::from_unix_local(seconds) else {
         return "—".to_owned();
     };
-    format_absolute(&modified, format)
+    format_absolute(&modified, &format)
 }
 
 pub fn localized_date(date: &glib::DateTime, pattern: &str) -> String {
@@ -273,7 +298,7 @@ fn modified_date_at(modified: &glib::DateTime, now: &glib::DateTime, format: Dat
     let converted = modified.to_timezone(&now.timezone());
     let modified = converted.as_ref().unwrap_or(modified);
     if format != DateFormat::Relative {
-        return format_absolute(modified, format);
+        return format_absolute(modified, &format);
     }
 
     let span = now.difference(modified).0;
