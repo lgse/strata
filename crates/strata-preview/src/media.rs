@@ -41,11 +41,11 @@ pub fn audio_bytes(header: Header, tick: u32) -> usize {
 }
 
 pub fn seek_tick(time_us: u64, duration_us: u64) -> u32 {
-    (time_us
+    // Inverse of timestamp()'s truncation: greatest tick whose floored timestamp <= us.
+    let us = time_us
         .min(duration_us.saturating_sub(1))
-        .min(MAX_DURATION_US - 1)
-        * u64::from(FPS)
-        / 1_000_000) as u32
+        .min(MAX_DURATION_US - 1);
+    (((us + 1) * u64::from(FPS) - 1) / 1_000_000) as u32
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -7,7 +7,7 @@ use std::{
 };
 
 use super::{
-    InstallSource, ManagedInstall, ensure_self_managed, marker_path_for_executable,
+    InstallSource, ManagedInstall, Provider, ensure_self_managed, marker_path_for_executable,
     replaced_executable_path,
 };
 use crate::services::Channel;
@@ -17,6 +17,39 @@ fn load(contents: &str) -> InstallSource {
     let path = dir.path().join("install-source.toml");
     std::fs::write(&path, contents).expect("ok");
     InstallSource::load(&path)
+}
+
+// A provider other than the AUR is never offered an AUR helper, whatever else it lists.
+#[test]
+fn a_marker_provider_picks_the_instruction_and_the_aur_target() {
+    for (marker, provider, instruction) in [
+        (
+            "manager = \"pacman\"\npackage = \"strata-bin\"\naur_helpers = [\"yay\"]\n",
+            Provider::Aur,
+            "Update Strata with: yay -Syu strata-bin",
+        ),
+        (
+            "provider = \"nix\"\nmanager = \"Nix\"\npackage = \"strata\"\naur_helpers = [\"yay\"]\n",
+            Provider::Nix,
+            "Update the Strata flake input and rebuild.",
+        ),
+        (
+            "provider = \"copr\"\nmanager = \"dnf\"\npackage = \"strata\"\naur_helpers = [\"yay\"]\n",
+            Provider::Other,
+            "Update Strata through dnf.",
+        ),
+    ] {
+        let source = load(marker);
+        let managed = source.managed().expect("ok");
+        assert_eq!(
+            (
+                managed.provider(),
+                managed.update_instruction_with(|_| true).as_str(),
+                managed.aur_update_target_with(|_| true).is_some()
+            ),
+            (provider, instruction, provider == Provider::Aur)
+        );
+    }
 }
 
 #[test]

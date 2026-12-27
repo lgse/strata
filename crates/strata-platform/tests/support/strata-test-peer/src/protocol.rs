@@ -88,6 +88,9 @@ pub enum Command {
         read_all: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         ask_answer: Option<Action>,
+        /// X11: accept a drop but name no action in `XdndFinished`.
+        #[serde(default)]
+        unnamed_finish: bool,
     },
     DropProxy,
     /// Exports the peer's window for another client to parent to ([`Exported`]).

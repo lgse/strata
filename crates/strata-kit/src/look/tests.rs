@@ -45,7 +45,13 @@ fn ladder_thumbnails_hashing_and_tooltip_width_fallback() {
 
     let look = Look::fallback(true);
     let largest = *look.thumbnails.sizes().last().unwrap();
-    for pt in std::iter::once(16.0).chain(look.tiles.steps().iter().copied()) {
+    for pt in look
+        .row_icons
+        .steps()
+        .iter()
+        .chain(look.tiles.steps())
+        .copied()
+    {
         for scale in [1.0, 1.5, 2.0] {
             let px = pt * scale;
             let class = look.thumbnails.sizes()[look.thumbnails.for_size(px)];

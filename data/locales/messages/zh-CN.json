@@ -727,9 +727,13 @@
   "Switch to Columns, Icons, or List": "切换到分栏、图标或列表视图",
   "Terminal “%{program}” could not be started: %{error}": "无法启动终端“%{program}”：%{error}",
   "Terminal “%{program}” was not found on your PATH": "在 PATH 中找不到终端“%{program}”",
+  "SSH client “%{program}” was not found on your PATH": "在 PATH 中找不到 SSH 客户端“%{program}”",
   "Compact · %{px} px": "紧凑 · %{px}px",
   "Airy · %{px} px": "宽松 · %{px}px",
   "Custom · %{px} px": "自定义 · %{px}px",
+  "Default · %{px} px": "默认 · %{px}px",
+  "Medium · %{px} px": "中 · %{px}px",
+  "Large · %{px} px": "大 · %{px}px",
   "Text size: %{size}px": "文字大小：%{size}px",
   "That attempt wasn’t accepted. Try again.": "验证未通过。请重试。",
   "The %{scheme}:// backend isn't installed on this system, so %{scheme}:// locations can't be opened. Install the matching GVfs backend from your distribution, then try again.": "此系统未安装 %{scheme}:// 后端，因此无法打开 %{scheme}:// 位置。请从发行版安装对应的 GVfs 后端，然后重试。",
@@ -897,6 +901,7 @@
   "Up to date — version %{value1}": "已是最新版本：%{value1}",
   "Update %{name}": "更新 %{name}",
   "Update Strata through %{manager}.": "可通过 %{manager} 更新 Strata。",
+  "Update the Strata flake input and rebuild.": "更新 Strata 的 flake 输入，然后重新构建。",
   "Update Strata with an AUR helper, for example: %{command}": "可使用 AUR 助手更新 Strata，例如：%{command}",
   "Update Strata with: %{command}": "使用以下命令更新 Strata：%{command}",
   "Update available: <a href=\"%{value1}\">v%{value2}</a>": "有可用更新：<a href=\"%{value1}\">v%{value2}</a>",
@@ -939,6 +944,7 @@
   "package is not available in the configured repositories": "已配置的软件源中没有该软件包",
   "package repository returned an invalid version": "软件源返回的版本无效",
   "package repository version has no matching stable release": "软件源中的版本没有对应的稳定版",
+  "the flake's stable branch names no release version": "flake 的 stable 分支没有可用的版本号",
   "prlimit wasn't found at %{path}, so no thumbnails or previews can be shown.": "在 %{path} 找不到 prlimit，无法显示缩略图和预览。",
   "The preview sandbox runtime path wasn't found at %{path}. Check STRATA_SANDBOX_ROOT.": "未在 %{path} 找到预览沙盒的运行时路径。请检查 STRATA_SANDBOX_ROOT。",
   "the AUR packaging marker contains an invalid package name": "AUR 打包标记中的软件包名无效",
@@ -1253,5 +1259,7 @@
   "Connect Anyway": "仍然连接",
   "The server’s certificate couldn’t be verified. Ask the server administrator for a valid certificate before trying again.": "无法验证服务器证书。重试前，请向服务器管理员索取有效的证书。",
   "The server requires a client certificate, which Strata can’t provide.": "服务器要求提供客户端证书，但 Strata 无法提供。",
-  "A secure connection couldn’t be established. Check that the server supports FTPS or HTTPS for WebDAV.": "无法建立安全连接。请检查服务器是否支持 FTPS，或 WebDAV 所需的 HTTPS。"
+  "A secure connection couldn’t be established. Check that the server supports FTPS or HTTPS for WebDAV.": "无法建立安全连接。请检查服务器是否支持 FTPS，或 WebDAV 所需的 HTTPS。",
+  "Matches Omarchy's window corners. A change here applies only to %{theme}.": "与 Omarchy 的窗口圆角一致。此处的更改仅适用于 %{theme}。",
+  "Overridden for %{theme}. Reset to match the theme.": "已为 %{theme} 单独设置。重置即可与主题保持一致。"
 }

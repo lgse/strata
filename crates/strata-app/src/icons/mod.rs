@@ -6,10 +6,11 @@ use strata_components::{
     icons_grid::{IconsGridState, autoscroll_background},
     scroll::{Autoscroll, AutoscrollPointer},
 };
-use strata_core::{i18n::tr, model::Location, util::DateFormat};
+use strata_core::{i18n::tr, util::DateFormat};
 use strata_desktop::settings::Preferences;
 
 use crate::{
+    appearance::thumbnail_size::{Resolved, points},
     fills::{Details, Fills},
     list::dates::Dates,
     single::{Made, Single},
@@ -45,12 +46,7 @@ pub(crate) struct Icons {
     autoscroll: Autoscroll,
     /// The tile size in points, from 32 to 256 (`size.rs`).
     size: f32,
-    sized_for: Option<Location>,
-    /// The folder views' revision the size was last read at: a change there is read again.
-    sized_at: u64,
-    /// `(remember_folder_views, icons_thumbnail_size)` when the size was last resolved.
-    sized_policy: (bool, i32),
-    resolved: f32,
+    resolved: Resolved<f32>,
     /// The grid's viewer in the window's thumbnails.
     thumbs: Viewer,
     /// The metadata fills of the rows near the viewport, with the icon details the tiles show.
@@ -87,14 +83,8 @@ impl Icons {
             single,
             grid,
             autoscroll,
-            size: size::tile_size(settings.icons_thumbnail_size),
-            sized_for: None,
-            sized_at: 0,
-            sized_policy: (
-                settings.remember_folder_views,
-                settings.icons_thumbnail_size,
-            ),
-            resolved: size::tile_size(settings.icons_thumbnail_size),
+            size: points(settings.icons_thumbnail_size),
+            resolved: Resolved::new(size::source(settings, 0)),
             thumbs: Viewer::new(setup.later.clone(), part::locate),
             fills: Fills::new(Details::All),
             date_format: DateFormat::parse(&settings.date_format),

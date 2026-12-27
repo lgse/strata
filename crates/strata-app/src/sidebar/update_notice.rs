@@ -230,7 +230,7 @@ fn update_tooltip(release: &ReleaseMetadata, method: UpdateMethod) -> String {
         UpdateMethod::InPlace => {
             rust_i18n::t!("Install Strata v%{value1}", value1 = release.version).into_owned()
         }
-        UpdateMethod::Aur => rust_i18n::t!(
+        UpdateMethod::Aur | UpdateMethod::Notify => rust_i18n::t!(
             "Strata v%{value1} is available through %{value2}",
             value1 = release.version,
             value2 = InstallSource::detect()

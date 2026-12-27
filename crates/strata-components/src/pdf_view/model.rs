@@ -44,14 +44,6 @@ impl PdfDocument {
         }
     }
 
-    /// Page `page`'s own size, for a host that knows it before rendering.
-    pub fn with_size(mut self, page: usize, size: [f32; 2]) -> Self {
-        if let Some(s) = self.sizes.get_mut(page) {
-            *s = sane(size);
-        }
-        self
-    }
-
     pub fn pages(&self) -> usize {
         self.pages
     }

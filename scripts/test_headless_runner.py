@@ -32,6 +32,19 @@ class HeadlessRunnerTests(unittest.TestCase):
             )
             self.assertEqual(res.returncode, 0, res.stderr)
 
+    def test_naming_a_package_or_target_builds_only_that(self):
+        for arguments, scope in (
+            ("", "--workspace --all-targets"),
+            ("services::operations --no-run", "--workspace --all-targets"),
+            ("-p strata-fs", "--all-targets"),
+            ("--package=strata-fs --test=window", ""),
+            ("-p strata-app --lib i18n::", ""),
+            ("--lib", "--workspace"),
+            ("i18n:: -- -p --lib", "--workspace --all-targets"),
+        ):
+            with self.subTest(arguments):
+                self.assertEqual(RUNNER.default_scope(arguments.split()), scope.split())
+
     def test_headless_isolation_and_test_tmpdir_validation(self):
         def run(inherited):
             with tempfile.TemporaryDirectory() as home_root:

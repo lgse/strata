@@ -1,16 +1,24 @@
 // SPDX-License-Identifier: MIT
 
 use std::{
+    borrow::Cow,
     collections::{BTreeMap, HashMap},
     io,
+    ops::RangeInclusive,
     path::{Component, Components, Path, PathBuf},
 };
 
 use serde::Serialize;
 
-use crate::model::{SortDirection, SortKey, rebase_path};
+use crate::{
+    adapters::volume_paths,
+    model::{SortDirection, SortKey, rebase_path},
+};
 
-use super::{MAX_ICONS_THUMBNAIL_SIZE, MIN_ICONS_THUMBNAIL_SIZE};
+use super::{
+    MAX_ICONS_THUMBNAIL_SIZE, MAX_ROW_THUMBNAIL_SIZE, MIN_ICONS_THUMBNAIL_SIZE,
+    MIN_ROW_THUMBNAIL_SIZE,
+};
 
 mod keys;
 pub use keys::key_for_location;
@@ -34,6 +42,29 @@ pub enum FolderKey {
 impl FolderKey {
     fn local(path: &Path) -> Option<Self> {
         local_path(path).map(Self::Path)
+    }
+
+    /// `volume` is the root of the private volume whose file names `path`, relative to it.
+    fn stored(uuid: Option<&str>, path: &Path, volume: Option<&Path>) -> Option<Self> {
+        match (uuid, volume) {
+            (Some(uuid), _) => Self::on_volume(uuid, path),
+            (None, None) => Self::local(path),
+            (None, Some(root)) => Self::local(&volume_paths::from_stored(root, path)?),
+        }
+    }
+
+    /// Its `volume` and `path` fields in the file [`Self::stored`] reads.
+    fn to_stored(&self, volume: Option<&Path>) -> Option<(Option<&str>, Cow<'_, str>)> {
+        match (self, volume) {
+            (Self::Path(path), None) => Some((None, Cow::Borrowed(path.to_str()?))),
+            (Self::Path(path), Some(root)) => {
+                let relative = volume_paths::to_stored(root, path)?;
+                Some((None, Cow::Owned(relative.to_str()?.to_owned())))
+            }
+            (Self::Volume { uuid, relative }, _) => {
+                Some((Some(uuid), Cow::Borrowed(relative.to_str()?)))
+            }
+        }
     }
 
     fn on_volume(uuid: &str, relative: &Path) -> Option<Self> {
@@ -76,6 +107,31 @@ impl FolderKey {
     }
 }
 
+/// A mounted volume whose folders' values are kept in a file on the volume itself.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct VolumeRoot {
+    pub path: PathBuf,
+    /// What its folders are keyed by while GIO lists it as a removable drive.
+    pub uuid: Option<String>,
+}
+
+impl VolumeRoot {
+    pub(super) fn holds(&self, key: &FolderKey) -> bool {
+        match key {
+            FolderKey::Path(path) => path.starts_with(&self.path),
+            FolderKey::Volume { uuid, .. } => self.uuid.as_deref() == Some(uuid),
+        }
+    }
+}
+
+/// The innermost volume keeps the value, for one inside another.
+pub(super) fn keeper<'a>(roots: &'a [VolumeRoot], key: &FolderKey) -> Option<&'a VolumeRoot> {
+    roots
+        .iter()
+        .filter(|root| root.holds(key))
+        .max_by_key(|root| root.path.as_os_str().len())
+}
+
 /// TOML keeps paths as strings, so only UTF-8 paths of plain names are remembered.
 fn plain_names(mut components: Components<'_>) -> bool {
     components.as_path().to_str().is_some()
@@ -88,15 +144,30 @@ fn local_path(path: &Path) -> Option<PathBuf> {
         .then(|| path.components().collect())
 }
 
+/// The view `name` stands for, by the names `browser_mode` accepts.
+pub fn known_view_mode(name: &str) -> Option<&'static str> {
+    match name {
+        "columns" => Some("columns"),
+        "icons" | "grid" => Some("icons"),
+        "list" | "explorer" => Some("list"),
+        _ => None,
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct FolderView {
     pub sort: Option<crate::model::SortOptions>,
+    pub view_mode: Option<&'static str>,
     pub icons_size: Option<i32>,
+    pub list_size: Option<i32>,
 }
 
 impl FolderView {
     fn is_empty(&self) -> bool {
-        self.sort.is_none() && self.icons_size.is_none()
+        self.sort.is_none()
+            && self.view_mode.is_none()
+            && self.icons_size.is_none()
+            && self.list_size.is_none()
     }
 }
 
@@ -229,6 +300,23 @@ impl FolderViews {
         })
     }
 
+    pub fn prune_default_list_size(&mut self, size: i32) -> bool {
+        self.update_all(|view| {
+            if view.list_size == Some(size) {
+                view.list_size = None;
+            }
+        })
+    }
+
+    pub fn prune_default_view_mode(&mut self, mode: &str) -> bool {
+        let default = known_view_mode(mode);
+        self.update_all(|view| {
+            if view.view_mode == default {
+                view.view_mode = None;
+            }
+        })
+    }
+
     fn update_all(&mut self, mut change: impl FnMut(&mut FolderView)) -> bool {
         let mut changed = Vec::new();
         self.entries.retain(|key, entry| {
@@ -317,6 +405,89 @@ impl FolderViews {
         true
     }
 
+    /// The kept values carry their unsaved changes.
+    pub fn only(&self, keep: impl Fn(&FolderKey) -> bool) -> Self {
+        let kept = |edits: &HashMap<FolderKey, u64>| {
+            edits
+                .iter()
+                .filter(|(key, _)| keep(key))
+                .map(|(key, edit)| (key.clone(), *edit))
+                .collect()
+        };
+        Self {
+            entries: self
+                .entries
+                .iter()
+                .filter(|(key, _)| keep(key))
+                .map(|(key, entry)| (key.clone(), *entry))
+                .collect(),
+            clock: self.clock,
+            changed: kept(&self.changed),
+            touched: kept(&self.touched),
+            cleared: self.cleared,
+            edits: self.edits,
+        }
+    }
+
+    pub fn joined(mut self, other: Self) -> Self {
+        self.entries.extend(other.entries);
+        self.changed.extend(other.changed);
+        self.touched.extend(other.touched);
+        self.clock = self.clock.max(other.clock);
+        self.edits = self.edits.max(other.edits);
+        self.cleared = self.cleared.max(other.cleared);
+        self.evict_to(FOLDER_VIEWS_LIMIT);
+        self
+    }
+
+    /// A value `held` accepts that came from the system disk's file moves to the volume's with
+    /// the next write. Returns whether a folder's value changed.
+    pub fn attach(&mut self, held: impl Fn(&FolderKey) -> bool, saved: Option<Self>) -> bool {
+        let here: Vec<FolderKey> = self
+            .entries
+            .keys()
+            .filter(|key| held(key))
+            .cloned()
+            .collect();
+        for key in here {
+            self.edits += 1;
+            let on_volume = saved
+                .as_ref()
+                .is_some_and(|saved| saved.entries.contains_key(&key));
+            let marks = if on_volume {
+                &mut self.touched
+            } else {
+                &mut self.changed
+            };
+            marks.insert(key, self.edits);
+        }
+        let Some(saved) = saved.filter(|_| self.cleared.is_none()) else {
+            return false;
+        };
+        self.clock = self.clock.max(saved.clock);
+        let unmoved: Vec<_> = saved
+            .entries
+            .into_iter()
+            .filter(|(key, _)| held(key) && !self.changed.contains_key(key))
+            .collect();
+        unmoved.into_iter().fold(false, |changed, (key, entry)| {
+            let differs = self
+                .entries
+                .insert(key, entry)
+                .is_none_or(|previous| previous.view != entry.view);
+            changed | differs
+        })
+    }
+
+    /// The dropped values stay in the volume's file, so this is not a change to save.
+    pub fn detach(&mut self, held: impl Fn(&FolderKey) -> bool) -> bool {
+        let before = self.entries.len();
+        self.entries.retain(|key, _| !held(key));
+        self.changed.retain(|key, _| !held(key));
+        self.touched.retain(|key, _| !held(key));
+        self.entries.len() != before
+    }
+
     pub fn merged_over(&self, saved: Self) -> Self {
         let mut merged = if self.cleared.is_some() {
             Self::default()
@@ -396,6 +567,12 @@ impl FolderViews {
     }
 
     pub fn parse(contents: &str) -> io::Result<(Self, bool)> {
+        Self::parse_in(contents, None)
+    }
+
+    /// `volume` is the root of the private volume the file is on: its folders are named
+    /// relative to it.
+    pub fn parse_in(contents: &str, volume: Option<&Path>) -> io::Result<(Self, bool)> {
         let table: toml::Table = toml::from_str(contents)
             .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
         match table.get("version") {
@@ -419,7 +596,7 @@ impl FolderViews {
         };
         let mut views = Self::default();
         for value in folders {
-            let Some((key, entry, clean)) = parse_entry(value) else {
+            let Some((key, entry, clean)) = parse_entry(value, volume) else {
                 repaired = true;
                 continue;
             };
@@ -445,6 +622,11 @@ impl FolderViews {
     }
 
     pub fn to_toml(&self) -> io::Result<String> {
+        self.to_toml_in(None)
+    }
+
+    /// Leaves out the folders [`Self::parse_in`] could not read back from a file on `volume`.
+    pub fn to_toml_in(&self, volume: Option<&Path>) -> io::Result<String> {
         let mut entries: Vec<(&FolderKey, &Entry)> = self.entries.iter().collect();
         entries.sort_by(|(left_key, left), (right_key, right)| {
             right
@@ -455,23 +637,20 @@ impl FolderViews {
         let folder = entries
             .into_iter()
             .filter_map(|(key, entry)| {
-                let (volume, path) = match key {
-                    FolderKey::Path(path) => (None, path.to_str()?),
-                    FolderKey::Volume { uuid, relative } => {
-                        (Some(uuid.as_str()), relative.to_str()?)
-                    }
-                };
+                let (uuid, path) = key.to_stored(volume)?;
                 let sort = entry.view.sort.and_then(|(key, direction, comparison)| {
                     Some((key.stored_name()?, direction, comparison))
                 });
                 Some(StoredFolder {
-                    volume,
+                    volume: uuid,
                     path,
                     sort: sort.map(|(key, _, _)| key),
                     direction: sort.map(|(_, direction, _)| direction.stored_name()),
                     natural_sort: sort.map(|(_, _, comparison)| comparison.natural),
                     case_sensitive_sort: sort.map(|(_, _, comparison)| comparison.case_sensitive),
+                    view_mode: entry.view.view_mode,
                     icons_size: entry.view.icons_size,
+                    list_size: entry.view.list_size,
                     used: entry.used,
                 })
             })
@@ -494,7 +673,7 @@ struct StoredFile<'a> {
 struct StoredFolder<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     volume: Option<&'a str>,
-    path: &'a str,
+    path: Cow<'a, str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     sort: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -504,18 +683,24 @@ struct StoredFolder<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     case_sensitive_sort: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    view_mode: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     icons_size: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    list_size: Option<i32>,
     used: u64,
 }
 
 /// The entry and whether it loaded without repairs.
-fn parse_entry(value: &toml::Value) -> Option<(FolderKey, Entry, bool)> {
+fn parse_entry(value: &toml::Value, volume: Option<&Path>) -> Option<(FolderKey, Entry, bool)> {
     let table = value.as_table()?;
     let path = Path::new(table.get("path")?.as_str()?);
-    let key = match table.get("volume") {
-        None => FolderKey::local(path)?,
-        Some(volume) => FolderKey::on_volume(volume.as_str()?, path)?,
-    };
+    let uuid = table
+        .get("volume")
+        .map(|uuid| uuid.as_str().ok_or(()))
+        .transpose()
+        .ok()?;
+    let key = FolderKey::stored(uuid, path, volume)?;
     let mut clean = true;
     let sort = match (table.get("sort"), table.get("direction")) {
         (None, None) => None,
@@ -534,21 +719,26 @@ fn parse_entry(value: &toml::Value) -> Option<(FolderKey, Entry, bool)> {
             sort.map(|(key, direction)| (key, direction, comparison))
         }
     };
-    let icons_size = match table.get("icons_size") {
+    let view_mode = match table.get("view_mode") {
         None => None,
-        Some(toml::Value::Integer(size)) => {
-            let clamped = (*size).clamp(
-                i64::from(MIN_ICONS_THUMBNAIL_SIZE),
-                i64::from(MAX_ICONS_THUMBNAIL_SIZE),
-            );
-            clean &= clamped == *size;
-            i32::try_from(clamped).ok()
-        }
-        Some(_) => {
-            clean = false;
-            None
+        Some(value) => {
+            let known = value.as_str().and_then(known_view_mode);
+            clean &= known.is_some();
+            known
         }
     };
+    let (icons_size, valid) = parse_size(
+        table,
+        "icons_size",
+        MIN_ICONS_THUMBNAIL_SIZE..=MAX_ICONS_THUMBNAIL_SIZE,
+    );
+    clean &= valid;
+    let (list_size, valid) = parse_size(
+        table,
+        "list_size",
+        MIN_ROW_THUMBNAIL_SIZE..=MAX_ROW_THUMBNAIL_SIZE,
+    );
+    clean &= valid;
     let used = match table.get("used") {
         None => 0,
         Some(toml::Value::Integer(used)) if *used >= 0 => *used as u64,
@@ -557,7 +747,12 @@ fn parse_entry(value: &toml::Value) -> Option<(FolderKey, Entry, bool)> {
             0
         }
     };
-    let view = FolderView { sort, icons_size };
+    let view = FolderView {
+        sort,
+        view_mode,
+        icons_size,
+        list_size,
+    };
     if view.is_empty() {
         return None;
     }
@@ -566,6 +761,18 @@ fn parse_entry(value: &toml::Value) -> Option<(FolderKey, Entry, bool)> {
 
 #[cfg(test)]
 mod tests;
+
+/// The size, kept within `range`, and whether it loaded without repairs.
+fn parse_size(table: &toml::Table, name: &str, range: RangeInclusive<i32>) -> (Option<i32>, bool) {
+    match table.get(name) {
+        None => (None, true),
+        Some(toml::Value::Integer(size)) => {
+            let clamped = (*size).clamp(i64::from(*range.start()), i64::from(*range.end()));
+            (i32::try_from(clamped).ok(), clamped == *size)
+        }
+        Some(_) => (None, false),
+    }
+}
 
 fn parse_comparison(table: &toml::Table) -> (crate::model::NameComparison, bool) {
     let mut comparison = crate::model::NameComparison::default();

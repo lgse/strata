@@ -7,7 +7,7 @@ use std::{
     io::{self, Read},
     path::{Path, PathBuf},
     sync::{
-        Once,
+        Mutex, OnceLock, PoisonError,
         atomic::{AtomicU64, Ordering},
     },
     thread,
@@ -167,13 +167,107 @@ pub(super) struct PrivateOutput {
     _lock: rustix::fd::OwnedFd,
 }
 
+static KEPT_IN_MEMORY: OnceLock<fn(&Path) -> bool> = OnceLock::new();
+
+/// From now on, the renderer of a file `is_private` accepts writes only to a memory-backed
+/// directory, or not at all when there is none.
+pub fn keep_outputs_in_memory(is_private: fn(&Path) -> bool) {
+    let _ = KEPT_IN_MEMORY.set(is_private);
+}
+
+const TMPFS_MAGIC: u64 = 0x0102_1994;
+const RAMFS_MAGIC: u64 = 0x8584_58f6;
+
+fn is_memory_backed(directory: &Path) -> bool {
+    rustix::fs::statfs(directory)
+        .is_ok_and(|stat| matches!(stat.f_type as u64, TMPFS_MAGIC | RAMFS_MAGIC))
+}
+
+fn is_kept_in_memory(input: &Path) -> bool {
+    KEPT_IN_MEMORY
+        .get()
+        .is_some_and(|is_private| is_private(input))
+}
+
+/// Flatpak's sub-sandboxes see none of the app's memory-backed directories, `/tmp` included.
+fn flatpak_directory() -> io::Result<PathBuf> {
+    let directory = glib::user_cache_dir().join("strata").join("previews");
+    fs::create_dir_all(&directory)?;
+    Ok(directory)
+}
+
+/// Where to put a copy of `source`, or of data that has no file, for the renderer to read.
+pub fn staging_directory(source: Option<&Path>) -> io::Result<PathBuf> {
+    static STAGING: Mutex<Option<PrivateOutput>> = Mutex::new(None);
+    if !crate::flatpak::is_sandboxed() {
+        return Ok(std::env::temp_dir());
+    }
+    if source.is_some_and(is_kept_in_memory) {
+        return Err(no_memory_backed_directory());
+    }
+    // Kept for the whole process: its lock tells the next run's sweep that it is in use.
+    let mut staging = STAGING.lock().unwrap_or_else(PoisonError::into_inner);
+    let directory = match staging.take() {
+        Some(directory) => directory,
+        None => PrivateOutput::create()?,
+    };
+    Ok(staging.insert(directory).path().to_owned())
+}
+
+fn no_memory_backed_directory() -> io::Error {
+    io::Error::new(io::ErrorKind::Unsupported, "no memory-backed directory")
+}
+
+pub(super) fn memory_directory(in_flatpak: bool) -> io::Result<PathBuf> {
+    if in_flatpak {
+        return Err(no_memory_backed_directory());
+    }
+    first_memory_backed(
+        [
+            Some(std::env::temp_dir()),
+            std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from),
+            Some(PathBuf::from("/dev/shm")),
+        ]
+        .into_iter()
+        .flatten(),
+    )
+}
+
+pub(super) fn first_memory_backed(
+    mut candidates: impl Iterator<Item = PathBuf>,
+) -> io::Result<PathBuf> {
+    candidates
+        .find(|directory| is_memory_backed(directory))
+        .ok_or_else(no_memory_backed_directory)
+}
+
 impl PrivateOutput {
     pub(super) fn create() -> io::Result<Self> {
-        static SWEEP: Once = Once::new();
-        SWEEP.call_once(|| {
-            thread::spawn(|| prune_orphaned_private_outputs(&std::env::temp_dir()));
-        });
-        Self::create_in(&std::env::temp_dir())
+        Self::create_swept(if crate::flatpak::is_sandboxed() {
+            flatpak_directory()?
+        } else {
+            std::env::temp_dir()
+        })
+    }
+
+    pub(super) fn create_for(input: &Path) -> io::Result<Self> {
+        if is_kept_in_memory(input) {
+            Self::create_swept(memory_directory(crate::flatpak::is_sandboxed())?)
+        } else {
+            Self::create()
+        }
+    }
+
+    fn create_swept(parent: PathBuf) -> io::Result<Self> {
+        static SWEPT: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+        let mut swept = SWEPT.lock().unwrap_or_else(PoisonError::into_inner);
+        if !swept.contains(&parent) {
+            swept.push(parent.clone());
+            let orphaned = parent.clone();
+            thread::spawn(move || prune_orphaned_private_outputs(&orphaned));
+        }
+        drop(swept);
+        Self::create_in(&parent)
     }
 
     pub(super) fn create_in(parent: &Path) -> io::Result<Self> {

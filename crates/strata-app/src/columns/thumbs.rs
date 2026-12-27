@@ -9,8 +9,9 @@ use strata_components::{
     thumbnails::{Step, ThumbnailStore, ViewerId, Viewport, icon_slot},
 };
 use strata_core::model::Location;
-use strata_kit::{look::Look, slots::collection::row_icon_box};
+use strata_kit::look::Look;
 
+use super::size;
 use crate::{App, fills::ScrollSettle, listing::Column, shell, slots::Later, thumbnails::Viewer};
 
 #[derive(Default, Clone)]
@@ -148,16 +149,8 @@ impl Thumbs {
         }
     }
 
-    /// GTK's 1.307692 rem file icon: 17 points at 13 point text.
-    pub(super) fn icon_points(look: &Look) -> f32 {
-        (look.kit.ty.ui.size * 17.0 / 13.0)
-            .round()
-            .max(row_icon_box(look, look.row.columns))
-            .min(look.row.columns)
-    }
-
-    pub(super) fn step(&self, look: &Look) -> Step {
-        Step::for_tile(look, Self::icon_points(look), self.scale.get())
+    pub(super) fn step(&self, look: &Look, chosen: Option<f32>) -> Step {
+        Step::for_tile(look, size::icon_points(look, chosen), self.scale.get())
     }
 
     /// Whether column `depth` is currently deferring thumbnail handles mid-thumb-drag.
@@ -167,8 +160,9 @@ impl Thumbs {
             .map_or(dragging, |column| column.is_deferring(dragging))
     }
 
-    pub(super) fn icon(&self, look: &Look, depth: usize) -> Slot<App> {
-        icon_slot(shell::thumbnails, self.step(look), Self::icon_points(look))
+    pub(super) fn icon(&self, look: &Look, chosen: Option<f32>, depth: usize) -> Slot<App> {
+        let points = size::icon_points(look, chosen);
+        icon_slot(shell::thumbnails, self.step(look, chosen), points)
             .dim_files()
             .dragging(move |app: &App| {
                 let dragging = app
@@ -212,7 +206,7 @@ fn parts(app: &mut App) -> (&mut Viewer, &mut ThumbnailStore) {
 
 pub(super) fn poll(app: &mut App, clock: f64, tx: &mut Tx) -> bool {
     let open = app.columns.open();
-    let step = app.columns.thumbs.step(&app.look);
+    let step = app.columns.thumbs.step(&app.look, size::chosen(app));
     let store = app.window.thumbnails_mut();
     let state = &app.columns.state;
     let thumbs = &mut app.columns.thumbs;

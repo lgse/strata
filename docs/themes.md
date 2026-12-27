@@ -1,6 +1,6 @@
 # Themes
 
-Strata styles the interface with nine semantic color tokens. Bundled themes are the fallback on any Linux desktop; Tokyo Night is the default, and Azure Glow is used when a saved theme ID is not recognized. Settings presents all 95 bundled themes in one searchable, light/dark-filterable scrolling catalog.
+Strata styles the interface with nine semantic color tokens. Bundled themes are the fallback on any Linux desktop; Tokyo Night is the default, and Azure Glow is used when a saved theme ID is not recognized. Settings presents all 96 bundled themes in one searchable, light/dark-filterable scrolling catalog.
 
 ## System light/dark mode
 
@@ -74,6 +74,12 @@ The configurator derives a new file's ID from the theme name, lowercased, keepin
 
 Theme files may be symlinks into a dotfiles repository. The configurator never replaces an existing theme: when the ID matches a bundled theme or a loaded custom theme, or `<theme-id>.toml` already exists, whether it loaded or not (for example an invalid file or a link to a missing or broken dotfile), the new theme is saved as the next free `<theme-id>-2.toml`, `<theme-id>-3.toml`, and so on. Saving a theme named `Dracula` therefore creates `dracula-2.toml` and leaves the bundled Dracula theme in place.
 
+### Snow
+
+A theme file can add `snow = true` to let snow fall over the window. Flakes in the theme's text colour drift down and gather into a shallow drift along the bottom edge, below the footer's text, reaching its full depth over about three minutes. The snow never takes clicks, hover, drops or focus, and screen readers skip it. With **Reduce motion** on, animations turned off, or the desktop asking for reduced motion, the flakes stand still over a drift that has already settled. The bundled **Christmas** theme turns snow on.
+
+`snow` takes `true` or `false` and defaults to `false`; any other value stops the file from loading. Editing it updates open windows live, like any other key, so removing the line or setting it to `false` clears the snow. Themes made in the configurator never set it.
+
 ## Live updates
 
 Strata watches `~/.config/strata/themes/` while it runs, along with the directory of each file a `.toml` symlink there points to, so a theme kept in a dotfiles repository also updates live when its target is rewritten. When a theme file changes, the custom themes are read again; if the theme currently selected resolves to different colors, it is re-applied to every open window, including icon colors and code-preview syntax colors. No restart is needed.
@@ -133,7 +139,7 @@ From then on, every matugen run recolors open windows. Shells that run user matu
 
 ## Syntax colors
 
-All 95 bundled themes include explicit code-preview palettes. Tinted Base16 palettes map `base0E` to keywords, `base0B` to strings, `base09` to constants, `base0A` to types, and `base0C` to preprocessor directives. Catppuccin and Tokyo Night use the pinned `catppuccin-mocha` and `tokyo-night-dark` syntax palettes; Azure Glow and Omarchy Light have original curated palettes.
+All 96 bundled themes include explicit code-preview palettes. Tinted Base16 palettes map `base0E` to keywords, `base0B` to strings, `base09` to constants, `base0A` to types, and `base0C` to preprocessor directives. Catppuccin and Tokyo Night use the pinned `catppuccin-mocha` and `tokyo-night-dark` syntax palettes; Azure Glow, Christmas and Omarchy Light have original curated palettes.
 
 Under **Settings → Appearance → Add theme**, the syntax color pickers start with the selected theme's colors. Each picker previews changes immediately in open code previews; Cancel restores the selected theme, and Add theme saves all five syntax colors with the interface palette. Closing Settings by any route (Escape, Close settings, a click outside it, or closing the window) discards an unsaved preview the same way. Opening the editor again starts from the selected theme's colors. Changing text size or glow while previewing keeps the preview until it is cancelled or saved. **Dim text / comments** controls comments as well as dim interface text. Markdown headings continue to use the accent color.
 
@@ -173,6 +179,8 @@ Under **Settings → Appearance → Follow Omarchy**, **Omarchy variant** offers
 Lighter and Darker use the theme's colors as authored; Darker only changes which surface each area uses. Contrast keeps the theme's surfaces and selection and raises text to 7:1, dim text, accents, and errors to 4.5:1, and borders to 3:1 against the window, pane, hover, and selection surfaces, adapting preview syntax colors to 4.5:1. A mid-tone surface is darkened or lightened only when no foreground could reach the text target on it. These are semantic-token targets, not a guarantee for every composited or disabled widget state.
 
 The choice is remembered separately for each Omarchy theme, saved under `[omarchy_variants]` in Strata's `settings.toml` keyed by theme name (for example `tokyo-night = "lighter"`). It applies before Settings opens and live across windows, menus, dialogs, icons, and previews. Switching Omarchy themes restores the variant last chosen for that theme, or Darker for a theme without one. Turning off Follow Omarchy disables the selector but remembers its value; bundled and custom themes are unaffected.
+
+Corners follow too: while following Omarchy, Strata's corner roundness matches the window corner radius Hyprland has in effect, with an optional override per Omarchy theme. See [Omarchy corners](preferences.md#omarchy-corners).
 
 Syntax colors follow Quattro's named `magenta`, `green`, `orange`, `cyan`, and `yellow` colors. Older terminal palettes can supply `color5` for keywords, `color2` for strings, `color9` for constants, and `color3` for types. Missing colors retain the existing source-palette or derived fallback. Quattro values load in the same canonical hex form as custom theme files; unparsable values count as missing.
 

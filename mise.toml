@@ -33,6 +33,17 @@ raw_args = true
 run = '''
 #!/usr/bin/env bash
 set -euo pipefail
+# Cargo ignores `-p` beside `--workspace`, and `--lib` beside `--all-targets`, so leave those
+# out when asked for less (default_scope in scripts/test-headless.py does the same).
+packages=(--workspace) targets=(--all-targets)
+for argument in "$@"; do
+  case "$argument" in
+    --) break ;;
+    -p* | --package | --package=*) packages=() ;;
+    --lib | --bin | --bin=* | --bins | --test | --test=* | --tests) targets=() ;;
+    --example | --example=* | --examples | --bench | --bench=* | --benches) targets=() ;;
+  esac
+done
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 env -u DISPLAY -u WAYLAND_SOCKET -u XDG_RUNTIME_DIR \
@@ -47,7 +58,7 @@ env -u DISPLAY -u WAYLAND_SOCKET -u XDG_RUNTIME_DIR \
   XDG_DATA_HOME="$tmp/data" \
   XDG_CACHE_HOME="$tmp/cache" \
   XDG_STATE_HOME="$tmp/state" \
-  cargo test --workspace --all-targets --all-features --locked "$@"
+  cargo test "${packages[@]}" "${targets[@]}" --all-features --locked "$@"
 '''
 
 [tasks.test-rune]

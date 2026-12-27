@@ -271,11 +271,18 @@ impl St {
                 Ok(())
             }
             Command::DropAccept {
+                unnamed_finish: true,
+                ..
+            } => Err(
+                "a finish that names no action is XDND's; a Wayland target always names one".into(),
+            ),
+            Command::DropAccept {
                 mimes,
                 actions,
                 preferred,
                 read_all,
                 ask_answer,
+                unnamed_finish: false,
             } => {
                 self.drop_policy = (!mimes.is_empty()).then_some(data::DropPolicy {
                     mimes,

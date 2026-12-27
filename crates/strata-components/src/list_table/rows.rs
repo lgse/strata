@@ -12,6 +12,7 @@ use super::column::{CellColor, CellContent};
 use super::resolve::Resolved;
 use crate::collection::element::{ContentSlot, Region, RowCx, dim_hidden};
 use crate::contract::Point;
+use crate::row_size::RowSize;
 
 /// The key of a row's cell in column `id`, under its row (`row-{entry}/cell-{id}`).
 pub fn cell_key(id: &str) -> String {
@@ -26,10 +27,11 @@ pub(super) struct Fonts {
     muted: Color,
     pad: f32,
     gap: f32,
+    icon: f32,
 }
 
 impl Fonts {
-    pub(super) fn of(look: &Look) -> Self {
+    pub(super) fn of(look: &Look, icon: f32) -> Self {
         let kit = &look.kit;
         Self {
             text: kit.ty.ui_compact,
@@ -38,6 +40,7 @@ impl Fonts {
             muted: kit.c.text_muted,
             pad: tokens::cell_pad(look),
             gap: tokens::NAME_GAP,
+            icon,
         }
     }
 }
@@ -49,12 +52,12 @@ pub(super) fn content<S: 'static>(
 ) -> ContentSlot<S> {
     let (version_shared, build_shared) = (shared.clone(), shared.clone());
     let (version_resolved, build_resolved) = (resolved.clone(), resolved.clone());
-    let pad_bits = fonts.pad.to_bits();
+    let size_bits = [fonts.pad, fonts.icon].map(f32::to_bits);
     ContentSlot::new(
         move |s: &S, rcx: &RowCx<'_>| {
             let mut h = std::hash::DefaultHasher::new();
             version_resolved.fingerprint.hash(&mut h);
-            pad_bits.hash(&mut h);
+            size_bits.hash(&mut h);
             rune::text::font_epoch().hash(&mut h);
             if let Some(f) = &version_shared.cells_version {
                 f(s, rcx).hash(&mut h);
@@ -84,7 +87,7 @@ impl Fonts {
         {
             return None;
         }
-        let room = (width - tokens::NAME_PAD - tokens::icon_size(rcx.look) - self.gap).max(0.0);
+        let room = (width - tokens::NAME_PAD - self.icon - self.gap).max(0.0);
         let truncated = || rune::text::advance(shown_name, self.text) > room + 0.5;
         provide(s, rcx, &truncated)
             .filter(|tip| !tip.is_empty())
@@ -190,7 +193,14 @@ fn justify(e: El, a: Align) -> El {
     }
 }
 
-pub(super) fn region(resolved: &Resolved, look: &Look, name: &str, local: Point) -> Region {
+/// The row a point is tested against.
+pub(super) struct HitRow<'a> {
+    pub look: &'a Look,
+    pub size: RowSize,
+    pub name: &'a str,
+}
+
+pub(super) fn region(resolved: &Resolved, hit: &HitRow<'_>, local: Point) -> Region {
     let x = local.x - resolved.lead;
     let Some(p) = resolved.column_at(x) else {
         return Region::Gutter;
@@ -198,21 +208,24 @@ pub(super) fn region(resolved: &Resolved, look: &Look, name: &str, local: Point)
     if !p.primary {
         return Region::Gutter;
     }
-    let inner_h = tokens::row_height(look);
-    let icon_size = tokens::icon_size(look);
+    let RowSize {
+        height,
+        icon: icon_size,
+    } = hit.size;
     let icon = icon_size + tokens::NAME_GAP;
     let at = x - p.x - tokens::NAME_PAD;
     if at < icon {
-        return if at >= 0.0 && in_centered_band(local.y, inner_h, icon_size) {
+        return if at >= 0.0 && in_centered_band(local.y, height, icon_size) {
             Region::Content
         } else {
             Region::Gutter
         };
     }
-    let (drawn, text_h) = rune::text::measure(name, &[], look.kit.ty.ui_compact, None);
+    let font = hit.look.kit.ty.ui_compact;
+    let (drawn, text_h) = rune::text::measure(hit.name, &[], font, None);
     let room = (p.w - tokens::NAME_PAD - icon).max(0.0);
-    let label_h = text_h.max(look.kit.ty.ui_compact.line_height);
-    if at < icon + drawn.min(room) && in_centered_band(local.y, inner_h, label_h) {
+    let label_h = text_h.max(font.line_height);
+    if at < icon + drawn.min(room) && in_centered_band(local.y, height, label_h) {
         Region::Name
     } else {
         Region::Gutter

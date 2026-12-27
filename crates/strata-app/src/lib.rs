@@ -57,6 +57,7 @@ mod error_dialog;
 mod file_providers;
 mod filter;
 mod footer;
+mod hyprland;
 mod icons;
 mod interface_font;
 mod leftovers;
@@ -88,6 +89,7 @@ mod settings_dialog;
 mod shelf;
 mod shortcuts;
 mod sidebar;
+mod snow;
 mod sort;
 mod tab_strip;
 mod tenxer;
@@ -158,6 +160,7 @@ slots::parts! {
     // Error and informational dialogs paint above Settings and every other modal.
     error_dialog: error_dialog::ErrorDialog,
     tenxer_fx: tenxer_fx::TenxerFxOverlay,
+    snow: snow::Snowfall,
 }
 
 pub use launch::run;

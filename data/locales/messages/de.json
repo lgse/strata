@@ -727,9 +727,13 @@
   "Switch to Columns, Icons, or List": "Zu Spalten, Symbolen oder Liste wechseln",
   "Terminal “%{program}” could not be started: %{error}": "Terminal „%{program}“ konnte nicht gestartet werden: %{error}",
   "Terminal “%{program}” was not found on your PATH": "Terminal „%{program}“ wurde in Ihrem PATH nicht gefunden",
+  "SSH client “%{program}” was not found on your PATH": "SSH-Client „%{program}“ wurde in Ihrem PATH nicht gefunden",
   "Compact · %{px} px": "Kompakt · %{px} px",
   "Airy · %{px} px": "Luftig · %{px} px",
   "Custom · %{px} px": "Benutzerdefiniert · %{px} px",
+  "Default · %{px} px": "Standard · %{px} px",
+  "Medium · %{px} px": "Mittel · %{px} px",
+  "Large · %{px} px": "Groß · %{px} px",
   "Text size: %{size}px": "Textgröße: %{size} px",
   "That attempt wasn’t accepted. Try again.": "Dieser Versuch wurde nicht akzeptiert. Versuchen Sie es erneut.",
   "The %{scheme}:// backend isn't installed on this system, so %{scheme}:// locations can't be opened. Install the matching GVfs backend from your distribution, then try again.": "Das Backend für %{scheme}:// ist auf diesem System nicht installiert, daher können %{scheme}://-Speicherorte nicht geöffnet werden. Installieren Sie das passende GVfs-Backend Ihrer Distribution und versuchen Sie es dann erneut.",
@@ -897,6 +901,7 @@
   "Up to date — version %{value1}": "Aktuell — Version %{value1}",
   "Update %{name}": "%{name} aktualisieren",
   "Update Strata through %{manager}.": "Aktualisieren Sie Strata über %{manager}.",
+  "Update the Strata flake input and rebuild.": "Aktualisieren Sie den Flake-Input von Strata und bauen Sie neu.",
   "Update Strata with an AUR helper, for example: %{command}": "Strata mit einem AUR-Helfer aktualisieren, zum Beispiel: %{command}",
   "Update Strata with: %{command}": "Strata aktualisieren mit: %{command}",
   "Update available: <a href=\"%{value1}\">v%{value2}</a>": "Update verfügbar: <a href=\"%{value1}\">v%{value2}</a>",
@@ -939,6 +944,7 @@
   "package is not available in the configured repositories": "Paket ist in den konfigurierten Repositories nicht verfügbar",
   "package repository returned an invalid version": "Paket-Repository hat eine ungültige Version zurückgegeben",
   "package repository version has no matching stable release": "zur Version im Paket-Repository gibt es keine passende stabile Version",
+  "the flake's stable branch names no release version": "der stable-Branch des Flakes nennt keine Release-Version",
   "prlimit wasn't found at %{path}, so no thumbnails or previews can be shown.": "prlimit wurde unter %{path} nicht gefunden, daher können keine Miniaturansichten oder Vorschauen angezeigt werden.",
   "The preview sandbox runtime path wasn't found at %{path}. Check STRATA_SANDBOX_ROOT.": "Der Laufzeitpfad der Vorschau-Sandbox wurde unter %{path} nicht gefunden. Prüfen Sie STRATA_SANDBOX_ROOT.",
   "the AUR packaging marker contains an invalid package name": "die AUR-Paketmarkierung enthält einen ungültigen Paketnamen",
@@ -1253,5 +1259,7 @@
   "Connect Anyway": "Trotzdem verbinden",
   "The server’s certificate couldn’t be verified. Ask the server administrator for a valid certificate before trying again.": "Das Zertifikat des Servers konnte nicht überprüft werden. Bitten Sie den Serveradministrator um ein gültiges Zertifikat, bevor Sie es erneut versuchen.",
   "The server requires a client certificate, which Strata can’t provide.": "Der Server verlangt ein Client-Zertifikat, das Strata nicht bereitstellen kann.",
-  "A secure connection couldn’t be established. Check that the server supports FTPS or HTTPS for WebDAV.": "Es konnte keine sichere Verbindung hergestellt werden. Prüfen Sie, ob der Server FTPS bzw. HTTPS für WebDAV unterstützt."
+  "A secure connection couldn’t be established. Check that the server supports FTPS or HTTPS for WebDAV.": "Es konnte keine sichere Verbindung hergestellt werden. Prüfen Sie, ob der Server FTPS bzw. HTTPS für WebDAV unterstützt.",
+  "Matches Omarchy's window corners. A change here applies only to %{theme}.": "Entspricht den Fensterecken von Omarchy. Eine Änderung hier gilt nur für %{theme}.",
+  "Overridden for %{theme}. Reset to match the theme.": "Für %{theme} überschrieben. Zurücksetzen, um dem Theme zu folgen."
 }

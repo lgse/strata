@@ -727,9 +727,13 @@
   "Switch to Columns, Icons, or List": "열, 아이콘 또는 목록으로 전환",
   "Terminal “%{program}” could not be started: %{error}": "터미널 “%{program}”을(를) 시작할 수 없습니다: %{error}",
   "Terminal “%{program}” was not found on your PATH": "PATH에서 터미널 “%{program}”을(를) 찾을 수 없습니다",
+  "SSH client “%{program}” was not found on your PATH": "PATH에서 SSH 클라이언트 “%{program}”을(를) 찾을 수 없습니다",
   "Compact · %{px} px": "컴팩트 · %{px}px",
   "Airy · %{px} px": "여유롭게 · %{px}px",
   "Custom · %{px} px": "사용자 지정 · %{px}px",
+  "Default · %{px} px": "기본값 · %{px}px",
+  "Medium · %{px} px": "중간 · %{px}px",
+  "Large · %{px} px": "크게 · %{px}px",
   "Text size: %{size}px": "텍스트 크기: %{size}px",
   "That attempt wasn’t accepted. Try again.": "인증되지 않았습니다. 다시 시도하세요.",
   "The %{scheme}:// backend isn't installed on this system, so %{scheme}:// locations can't be opened. Install the matching GVfs backend from your distribution, then try again.": "이 시스템에 %{scheme}:// 백엔드가 설치되어 있지 않아 %{scheme}:// 위치를 열 수 없습니다. 배포판에서 해당 GVfs 백엔드를 설치한 후 다시 시도하세요.",
@@ -897,6 +901,7 @@
   "Up to date — version %{value1}": "최신 버전 — 버전 %{value1}",
   "Update %{name}": "%{name} 업데이트",
   "Update Strata through %{manager}.": "%{manager}을(를) 통해 Strata를 업데이트하세요.",
+  "Update the Strata flake input and rebuild.": "Strata flake 입력을 업데이트한 다음 다시 빌드하세요.",
   "Update Strata with an AUR helper, for example: %{command}": "AUR 도우미로 Strata를 업데이트하세요. 예: %{command}",
   "Update Strata with: %{command}": "Strata 업데이트 명령: %{command}",
   "Update available: <a href=\"%{value1}\">v%{value2}</a>": "업데이트 사용 가능: <a href=\"%{value1}\">v%{value2}</a>",
@@ -939,6 +944,7 @@
   "package is not available in the configured repositories": "구성된 저장소에 패키지가 없습니다",
   "package repository returned an invalid version": "패키지 저장소가 잘못된 버전을 반환했습니다",
   "package repository version has no matching stable release": "패키지 저장소 버전과 일치하는 안정 릴리스가 없습니다",
+  "the flake's stable branch names no release version": "flake의 stable 브랜치에 릴리스 버전이 없습니다",
   "prlimit wasn't found at %{path}, so no thumbnails or previews can be shown.": "%{path}에서 prlimit을 찾을 수 없어 썸네일과 미리 보기를 표시할 수 없습니다.",
   "The preview sandbox runtime path wasn't found at %{path}. Check STRATA_SANDBOX_ROOT.": "미리 보기 샌드박스 런타임 경로를 %{path}에서 찾을 수 없습니다. STRATA_SANDBOX_ROOT를 확인하세요.",
   "the AUR packaging marker contains an invalid package name": "AUR 패키징 마커의 패키지 이름이 잘못되었습니다",
@@ -1253,5 +1259,7 @@
   "Connect Anyway": "그래도 연결",
   "The server’s certificate couldn’t be verified. Ask the server administrator for a valid certificate before trying again.": "서버 인증서를 확인할 수 없습니다. 다시 시도하기 전에 서버 관리자에게 유효한 인증서를 요청하세요.",
   "The server requires a client certificate, which Strata can’t provide.": "서버에 클라이언트 인증서가 필요하지만 Strata는 제공할 수 없습니다.",
-  "A secure connection couldn’t be established. Check that the server supports FTPS or HTTPS for WebDAV.": "보안 연결을 설정할 수 없습니다. 서버가 FTPS 또는 WebDAV용 HTTPS를 지원하는지 확인하세요."
+  "A secure connection couldn’t be established. Check that the server supports FTPS or HTTPS for WebDAV.": "보안 연결을 설정할 수 없습니다. 서버가 FTPS 또는 WebDAV용 HTTPS를 지원하는지 확인하세요.",
+  "Matches Omarchy's window corners. A change here applies only to %{theme}.": "Omarchy의 창 모서리에 맞춥니다. 여기서 변경하면 %{theme}에만 적용됩니다.",
+  "Overridden for %{theme}. Reset to match the theme.": "%{theme}에 대해 재정의되었습니다. 테마에 맞추려면 초기화하세요."
 }

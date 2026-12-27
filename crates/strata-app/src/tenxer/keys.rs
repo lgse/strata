@@ -419,7 +419,8 @@ pub(super) fn listing_keys(app: &mut App, press: &KeyPress, tx: &mut Tx) -> Opti
         .or_else(|| verbs::prompt_keys(app, press, tx))
         .or_else(|| file_keys(app, press, tx))
         .or_else(|| verbs::file_verbs(app, press, tx))
-        .or_else(|| alt_navigation(app, press, tx));
+        .or_else(|| alt_navigation(app, press, tx))
+        .or_else(|| thumbnail_keys(app, press, tx));
     if outcome.is_some() {
         return outcome;
     }
@@ -476,13 +477,18 @@ fn alt_navigation(app: &mut App, press: &KeyPress, tx: &mut Tx) -> Option<Outcom
     }
 }
 
+fn thumbnail_keys(app: &mut App, press: &KeyPress, tx: &mut Tx) -> Option<Outcome> {
+    let command = if press.is(THUMBNAILS_LARGER) {
+        "thumbnails-larger"
+    } else if press.is(THUMBNAILS_SMALLER) {
+        "thumbnails-smaller"
+    } else {
+        return None;
+    };
+    Some(commands::run(app, command, On::Focus, tx))
+}
+
 fn icons_keys(app: &mut App, press: &KeyPress, tx: &mut Tx) -> Option<Outcome> {
-    if press.is(THUMBNAILS_LARGER) {
-        return Some(commands::run(app, "thumbnails-larger", On::Focus, tx));
-    }
-    if press.is(THUMBNAILS_SMALLER) {
-        return Some(commands::run(app, "thumbnails-smaller", On::Focus, tx));
-    }
     if press.is(BACKSPACE) {
         return Some(commands::run(app, "navigate-up", On::Focus, tx));
     }

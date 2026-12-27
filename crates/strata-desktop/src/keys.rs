@@ -41,15 +41,6 @@ pub const SHORTCUT_MODIFIERS: Modifiers = Modifiers::CONTROL_MASK
     .union(Modifiers::SHIFT_MASK)
     .union(Modifiers::SUPER_MASK);
 
-pub const TEXT_EDITING: [(Command, &str); 6] = [
-    (bindings::COPY, "clipboard.copy"),
-    (bindings::CUT, "clipboard.cut"),
-    (bindings::PASTE, "clipboard.paste"),
-    (bindings::SELECT_ALL, "selection.select-all"),
-    (bindings::UNDO, "text.undo"),
-    (bindings::REDO, "text.redo"),
-];
-
 pub const DIRECT_IN_DEFAULT: [Command; 28] = [
     bindings::OPEN_WITH,
     bindings::MOVE_TO,

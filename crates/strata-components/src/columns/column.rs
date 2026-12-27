@@ -348,7 +348,7 @@ fn release_resize<S: 'static>(
 fn autofit<S: 'static>(sh: &Rc<Shared<S>>, s: &mut S, depth: usize, scale: f32, tx: &mut Tx) {
     let w = {
         let p = (sh.parts)(s);
-        let drawn = fit::content_width(p.sources, p.state, p.look, depth);
+        let drawn = fit::content_width(&p, depth, sh.row_size(s).icon);
         width::fitted(drawn, scale, p.state.cap())
     };
     let p = (sh.parts_mut)(s);

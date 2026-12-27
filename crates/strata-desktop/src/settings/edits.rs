@@ -7,15 +7,20 @@ use crate::{
     services::{Channel, InstallSource, ManagedInstall, SearchLimits},
 };
 
-use super::{MAX_ICONS_THUMBNAIL_SIZE, MIN_ICONS_THUMBNAIL_SIZE, OmarchyVariant, Preferences};
+use super::{
+    CornerRoundness, MAX_ICONS_THUMBNAIL_SIZE, MIN_ICONS_THUMBNAIL_SIZE, OmarchyVariant,
+    Preferences, clamp_row_thumbnail_size,
+};
 
 /// The keys another Strata process can change that this process adopts as defaults.
-pub const ADOPTED_DEFAULT_KEYS: [&str; 5] = [
+pub const ADOPTED_DEFAULT_KEYS: [&str; 7] = [
     "sort_key",
     "sort_direction",
     "natural_sort",
     "case_sensitive_sort",
     "icons_thumbnail_size",
+    "list_thumbnail_size",
+    "columns_thumbnail_size",
 ];
 
 /// Session state needed to repair loaded theme and mode choices at startup.
@@ -66,6 +71,20 @@ impl Preferences {
                 .insert(active_theme.to_owned(), variant);
         }
         true
+    }
+
+    /// Sets the roundness kept for `active_theme`, or with `None` lets it match Omarchy again.
+    pub fn set_omarchy_corner_roundness(
+        &mut self,
+        active_theme: &str,
+        roundness: Option<CornerRoundness>,
+    ) -> bool {
+        let kept = &mut self.omarchy_corner_roundness;
+        let before = match roundness {
+            Some(roundness) => kept.insert(active_theme.to_owned(), roundness),
+            None => kept.remove(active_theme),
+        };
+        before != roundness
     }
 
     pub fn migrate_active_omarchy_theme(&mut self, theme: &str) -> String {
@@ -128,12 +147,16 @@ impl Preferences {
         let size = saved
             .icons_thumbnail_size
             .clamp(MIN_ICONS_THUMBNAIL_SIZE, MAX_ICONS_THUMBNAIL_SIZE);
+        let list_size = saved.list_thumbnail_size.map(clamp_row_thumbnail_size);
+        let columns_size = saved.columns_thumbnail_size.map(clamp_row_thumbnail_size);
         let current = (
             self.sort_key.as_str(),
             self.sort_direction.as_str(),
             self.natural_sort,
             self.case_sensitive_sort,
             self.icons_thumbnail_size,
+            self.list_thumbnail_size,
+            self.columns_thumbnail_size,
         );
         let incoming = (
             saved.sort_key.as_str(),
@@ -141,6 +164,8 @@ impl Preferences {
             saved.natural_sort,
             saved.case_sensitive_sort,
             size,
+            list_size,
+            columns_size,
         );
         if current == incoming {
             return false;
@@ -150,6 +175,8 @@ impl Preferences {
         self.natural_sort = saved.natural_sort;
         self.case_sensitive_sort = saved.case_sensitive_sort;
         self.icons_thumbnail_size = size;
+        self.list_thumbnail_size = list_size;
+        self.columns_thumbnail_size = columns_size;
         true
     }
 }

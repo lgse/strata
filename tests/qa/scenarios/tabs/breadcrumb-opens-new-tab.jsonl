@@ -1,4 +1,4 @@
-{"scenario":"breadcrumb-opens-new-tab","modes":["columns","list"],"quality":{"impact":2,"coverage":3,"criticality":3,"diagnostic":4,"score":23,"note":"Middle-click on a crumb opens its folder in a new selected tab, original kept; only GUI pointer route, intent unit-tested"}}
+{"scenario":"breadcrumb-opens-new-tab","modes":["columns","list"],"quality":{"impact":2,"coverage":3,"criticality":3,"diagnostic":4,"score":23,"note":"Middle-click and context menu open the clicked ancestor in a selected tab, original kept; also checks the window action"}}
 {"select":{"entry":"documents","dir":"$root"}}
 {"key":"Return","modes":["list"]}
 {"wait":{"directory":"documents"},"message":"the original tab to be working in 'documents'"}
@@ -10,3 +10,8 @@
 {"wait":{"all":[{"directory":"$root"},{"state":{"target":{"role":"page tab","name":"$root"},"selected":true}}]},"message":"middle-clicking the root breadcrumb opens it in a new tab"}
 {"key":"ctrl+shift+1"}
 {"wait":{"all":[{"directory":"documents"},{"state":{"target":{"role":"page tab","name":"documents"},"selected":true}}]},"message":"the original tab stays in 'documents'"}
+{"settle":{"role":"button","name":"$root"}}
+{"click":{"role":"button","name":"$root"},"button":3}
+{"wait":{"all":[{"menu_items":{"contains":["Open in New Tab","Open in New Window"]}},{"present":{"role":"check menu item","name":"documents"}},{"present":{"role":"check menu item","name":"$root"}}]},"message":"the clicked ancestor offers both open actions alongside the folder hierarchy"}
+{"click":{"menu_item":"Open in New Tab"}}
+{"wait":{"all":[{"directory":"$root"},{"compare":{"left":{"count":{"role":"page tab"}},"op":"==","right":3}}]},"message":"the menu opens the ancestor in a third tab rather than reusing either existing tab"}

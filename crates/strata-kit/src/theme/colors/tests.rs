@@ -22,6 +22,7 @@ fn appearance_thresholds_and_utf8_locations() {
                 syntax: SourceColors::default(),
             },
             source: Source::Custom,
+            snow: false,
         }
     };
     assert!(theme_on("#e0e0e0").is_light() && !theme_on("#a0a0a0").is_light());

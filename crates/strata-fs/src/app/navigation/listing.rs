@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
 
+use std::sync::Arc;
+
 use std::collections::{HashMap, HashSet};
 
 use crate::{
@@ -134,8 +136,9 @@ impl NavigationState {
     pub fn apply_batch(
         &mut self,
         request_id: RequestId,
-        entries: Vec<FileEntry>,
+        entries: Vec<impl Into<Arc<FileEntry>>>,
     ) -> Option<(usize, Vec<EntryInsertion>)> {
+        let entries = shared(entries);
         let (depth, column) = self.column_for_request_mut(request_id)?;
         let preferences = column.preferences;
         let selected_location = column.cursor_location();
@@ -166,15 +169,15 @@ impl NavigationState {
     pub fn install_snapshot(
         &mut self,
         request_id: RequestId,
-        entries: Vec<FileEntry>,
+        entries: Vec<impl Into<Arc<FileEntry>>>,
     ) -> Option<usize> {
-        self.install_snapshot_with_uniqueness(request_id, entries, None)
+        self.install_snapshot_with_uniqueness(request_id, shared(entries), None)
     }
 
     pub(crate) fn install_snapshot_with_uniqueness(
         &mut self,
         request_id: RequestId,
-        entries: Vec<FileEntry>,
+        entries: Vec<Arc<FileEntry>>,
         unique_locations: Option<bool>,
     ) -> Option<usize> {
         let (depth, column) = self.column_for_request_mut(request_id)?;
@@ -250,7 +253,7 @@ impl NavigationState {
 
 impl ColumnState {
     /// A full fill (Select All) must not grow to cover newly listed entries.
-    fn exclude_new_from_full_fill(&mut self, entries: &[FileEntry]) {
+    fn exclude_new_from_full_fill(&mut self, entries: &[Arc<FileEntry>]) {
         if !self.selected_locations.is_all() {
             return;
         }
@@ -449,4 +452,9 @@ impl ColumnState {
                 .position(|entry| self.selected_locations.contains(&entry.location));
         }
     }
+}
+
+/// Owned entries become shared; already shared ones are collected in place.
+fn shared(entries: Vec<impl Into<Arc<FileEntry>>>) -> Vec<Arc<FileEntry>> {
+    entries.into_iter().map(Into::into).collect()
 }

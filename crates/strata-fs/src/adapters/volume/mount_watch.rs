@@ -19,7 +19,7 @@ use rustix::{
     io::Errno,
 };
 
-use super::{MountTable, mount_capabilities::forget_mount_capabilities};
+use super::{MountTable, mount_capabilities::forget_mount_capabilities, private_volumes};
 
 const SETTLE: Duration = Duration::from_millis(50);
 
@@ -236,6 +236,9 @@ fn subscribers() -> &'static Mutex<Vec<(u64, SubscriberCallback)>> {
 
 fn on_mount_table_changed() {
     forget_mount_capabilities();
+    if let Some(Some(watcher)) = WATCHER.get() {
+        private_volumes::refresh(&watcher.latest());
+    }
     let callbacks: Vec<SubscriberCallback> = subscribers()
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
@@ -279,7 +282,12 @@ fn watcher() -> Option<&'static Watcher> {
             #[cfg(not(any(test, feature = "test-support")))]
             crate::util::ui_thread::assert_off();
             match Mountinfo::open() {
-                Ok(source) => Some(Watcher::start(source, on_mount_table_changed)),
+                Ok(source) => {
+                    let watcher = Watcher::start(source, on_mount_table_changed);
+                    // Before the first listing, so nothing is cached ahead of the answer.
+                    private_volumes::refresh(&watcher.latest());
+                    Some(watcher)
+                }
                 Err(error) => {
                     tracing::warn!(%error, "could not watch the mount table");
                     None

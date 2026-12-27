@@ -31,7 +31,7 @@ fn hit_row(id: EntryId, path: &str, name: &str) -> Row {
         listable: MetadataValue::Unknown,
         recent_uri: None,
     };
-    Row::of_with_id(&entry, id)
+    Row::of_with_id(entry.clone(), id)
 }
 
 #[test]

@@ -50,6 +50,26 @@ fn load_page(
 }
 
 #[test]
+fn previews_of_a_private_volumes_files_leave_the_cache_when_it_locks() {
+    let volume = tempfile::tempdir().expect("volume");
+    let secret = volume.path().join("secret.png");
+    let (kept, forgotten) = (
+        cache_key("/elsewhere/plain.png", 1),
+        cache_key(secret.to_str().expect("utf-8"), 1),
+    );
+    let cached = |key: &PreviewCacheKey| PREVIEW_CACHE.with(|cache| cache.borrow_mut().get(key));
+    let unlocked = private_volumes::declare_for_test(volume.path());
+    forget_gone_volumes();
+    for key in [&kept, &forgotten] {
+        PREVIEW_CACHE.with(|cache| cache.borrow_mut().insert(key.clone(), raster(vec![1, 2])));
+    }
+
+    drop(unlocked);
+    forget_gone_volumes();
+    assert!(cached(&kept).is_some() && cached(&forgotten).is_none());
+}
+
+#[test]
 fn preview_cache_stores_evicts_lru_replaces_and_accounts_bytes() {
     let mut cache = PreviewCache {
         entries: HashMap::new(),

@@ -321,11 +321,6 @@ impl PdfState {
         self.queue.text_budget = text;
     }
 
-    /// Bytes held: images, then text layers.
-    pub fn held_bytes(&self) -> (usize, usize) {
-        (self.queue.image_bytes(), self.queue.text_bytes())
-    }
-
     /// The zoom level: 1 is fitted width, up to 4.
     pub fn level(&self) -> f32 {
         self.level

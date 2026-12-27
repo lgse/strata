@@ -67,6 +67,7 @@ struct PreparingKey {
 #[derive(Clone)]
 struct PreparingTask {
     key: PreparingKey,
+    send_to_root: Option<send_to::SendToRoot>,
     op_id: OpId,
     cancellable: gio::Cancellable,
 }
@@ -81,6 +82,7 @@ pub(crate) struct Transfer {
 
 pub(crate) struct ProgressDock {
     ops: dock::Ops,
+    waiting: Vec<OpId>,
 }
 
 impl Transfer {
@@ -230,6 +232,7 @@ impl Part for ProgressDock {
     fn new(_: &Setup<'_>) -> Self {
         Self {
             ops: dock::Ops::default(),
+            waiting: Vec::new(),
         }
     }
 
@@ -246,6 +249,11 @@ impl Part for ProgressDock {
         }
         if cancelled {
             shell::settle(app, tx);
+        }
+        if !app.progress_dock.waiting.is_empty() && !crate::conflict_dialog::is_open(app) {
+            let mut waiting = std::mem::take(&mut app.progress_dock.waiting);
+            waiting.retain(|&id| !try_prepare(app, id));
+            app.progress_dock.waiting = waiting;
         }
         let ticked = app.progress_dock.ops.dock.tick(clock, tx);
         if ticked {
@@ -346,6 +354,19 @@ fn queue_transfer_event(
         BrowserEvent::FlushingToDevice => {
             queue_for_tab(later, tab, move |app, tx| {
                 dock::on_flushing(app, tab, None, tx)
+            });
+            true
+        }
+        BrowserEvent::MoveInProgress => {
+            queue_for_tab(later, tab, |app, _| {
+                error_dialog::show(
+                    app,
+                    Error::new(
+                        tr("Another operation is active"),
+                        tr("Wait for the running operation to finish, then try again."),
+                    ),
+                );
+                true
             });
             true
         }
@@ -964,16 +985,19 @@ fn begin_transfer_request_for(app: &mut App, origin_tab: TabKey, req: TransferRe
     let op_id = dock::start_preparing(
         &mut app.progress_dock.ops,
         origin_tab,
-        key.move_sources,
+        dock::PreparingKind::Transfer {
+            moving: key.move_sources,
+        },
         PreparingRow::for_folder(info, &key.destination),
     );
     let task = PreparingTask {
         key,
+        send_to_root,
         op_id,
         cancellable: gio::Cancellable::new(),
     };
     shell::tabs::with_tab_transfer(app, origin_tab, |_, transfer| {
-        transfer.push_preparing(task.clone());
+        transfer.push_preparing(task);
     });
     let later = shell::window_later(app);
     later.then(|_, tx| {
@@ -981,22 +1005,45 @@ fn begin_transfer_request_for(app: &mut App, origin_tab: TabKey, req: TransferRe
         false
     });
     crate::host::queues::wake_pending();
+    if !try_prepare(app, op_id) {
+        app.progress_dock.waiting.push(op_id);
+    }
+}
+
+fn transfer_blocked(browser: &Browser) -> bool {
+    browser.has_foreground_operation() && browser.backgroundable_operation().is_none()
+}
+
+// Only the head probes for conflicts, after any preceding move has changed the destination.
+fn try_prepare(app: &mut App, op_id: OpId) -> bool {
+    let Some(tab) = app.progress_dock.ops.preparing_owner(op_id) else {
+        return true; // Cancelled or closed.
+    };
+    let task = shell::tabs::with_tab_transfer(app, tab, |browser, transfer| {
+        transfer
+            .preparing
+            .first()
+            .filter(|first| first.op_id == op_id && !transfer_blocked(browser))
+            .cloned()
+    });
+    let Some(Some(task)) = task else {
+        return false;
+    };
+    let later = shell::window_later(app);
     glib::MainContext::default().spawn_local(async move {
-        let prepared = prepare_transfer_targets(&task, send_to_root).await;
+        let prepared = prepare_transfer_targets(&task).await;
         later.then(move |app, tx| {
             finish_preparing(app, &task, prepared, tx);
             true
         });
         crate::host::queues::wake_pending();
     });
+    true
 }
 
-async fn prepare_transfer_targets(
-    task: &PreparingTask,
-    send_to_root: Option<send_to::SendToRoot>,
-) -> PreparedTransfer {
+async fn prepare_transfer_targets(task: &PreparingTask) -> PreparedTransfer {
     let move_sources = task.key.move_sources;
-    let (destination, remembered) = match send_to_root {
+    let (destination, remembered) = match task.send_to_root.clone() {
         Some(device) => match device.destination().await {
             Ok((resolved, remembered)) => (resolved, remembered),
             Err(message) => return PreparedTransfer::DestinationUnavailable(message),
@@ -1040,7 +1087,12 @@ async fn prepare_transfer_targets(
 /// Starts a modal `"Preparing items…"` dialog entry for a tab and schedules a poll so
 /// its reveal delay timer arms immediately.
 pub(crate) fn start_preparing_dialog(app: &mut App, tab: TabKey, row: PreparingRow) -> OpId {
-    let op_id = dock::start_preparing(&mut app.progress_dock.ops, tab, true, row);
+    let op_id = dock::start_preparing(
+        &mut app.progress_dock.ops,
+        tab,
+        dock::PreparingKind::Replay,
+        row,
+    );
     let later = shell::window_later(app);
     later.then(|_, tx| {
         tx.wake_after(std::time::Duration::ZERO);
@@ -1120,6 +1172,14 @@ fn ready_targets(
 fn finish_preparing(app: &mut App, task: &PreparingTask, prepared: PreparedTransfer, tx: &mut Tx) {
     let key = &task.key;
     let origin_tab = key.origin_tab;
+    // A move can have started while the asynchronous target probe was in flight.
+    if matches!(prepared, PreparedTransfer::Ready { .. })
+        && shell::tabs::tab_browser(app, origin_tab)
+            .is_some_and(|browser| transfer_blocked(browser))
+    {
+        app.progress_dock.waiting.push(task.op_id);
+        return;
+    }
     let taken = shell::tabs::with_tab_transfer(app, origin_tab, |_, transfer| {
         transfer.take_preparing(task.op_id)
     });

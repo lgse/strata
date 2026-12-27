@@ -15,7 +15,8 @@ use crate::{
     shell,
     test_support::{
         PATIENCE, fixture, hosted_after, send_key,
-        view::{Shape, all, idle, open, press, shift, text, wheel_held},
+        sizes::{assert_back_restores, assert_notice, ctrl_alt, ctrl_shift, saved_size},
+        view::{Shape, all, hosted_with, idle, open, press, shift, wheel_held},
     },
     transfer,
 };
@@ -27,24 +28,8 @@ const ICONS: Shape = Shape {
     entry: "grid-cell",
 };
 
-fn ctrl_alt() -> Mods {
-    Mods {
-        ctrl: true,
-        cmd: true,
-        alt: true,
-        ..Mods::default()
-    }
-}
 fn size(host: &Offscreen) -> f32 {
     host.app().icons.size
-}
-fn saved_size() -> Option<i64> {
-    std::fs::read_to_string(strata_core::storage::config_directory().join("settings.toml"))
-        .ok()?
-        .parse::<toml::Table>()
-        .ok()?
-        .get("icons_thumbnail_size")?
-        .as_integer()
 }
 fn seed_folder_size(folder: &Path, px: i32) {
     let key = key_for_location(&Location::local(folder)).expect("key");
@@ -61,22 +46,6 @@ fn folder_saved(folder: &Path) -> Option<Option<i32>> {
             .icons_size,
     )
 }
-fn assert_notice(host: &Offscreen, px: i32) {
-    let want = format!("Thumbnail size: {px}px");
-    let notices = transfer::dock_notices(host.app());
-    assert!(notices.len() == 1 && notices[0].text == want && !notices[0].check);
-    let texts: Vec<_> = all(&host.tree(), &|n| {
-        n["role"] == "status"
-            && n["key"]
-                .as_str()
-                .is_some_and(|k| k.starts_with("dock-notice-"))
-    })
-    .into_iter()
-    .map(|n| text(n, "name"))
-    .collect();
-    assert_eq!(texts, vec![want]);
-}
-
 #[test]
 fn icons_size_shortcuts_wheel_per_folder_persistence_and_silent_popover() {
     let shown = || -> PathBuf { strata_core::storage::config_directory().join("shown") };
@@ -110,7 +79,7 @@ fn icons_size_shortcuts_wheel_per_folder_persistence_and_silent_popover() {
             assert!(
                 size(&host) == 128.0
                     && host.run_until(PATIENCE, |_| folder_saved(folder.path()) == Some(Some(128)))
-                    && saved_size() == Some(96)
+                    && saved_size("icons_thumbnail_size") == Some(96)
             );
 
             press(&mut host, Key::Command('0'), ctrl_alt());
@@ -125,7 +94,7 @@ fn icons_size_shortcuts_wheel_per_folder_persistence_and_silent_popover() {
             open(&mut host, ICONS, folder.path());
             assert_eq!(size(&host), 112.0);
 
-            // 2) forget_all & default change repaint; popover slider & reset stay silent.
+            // 2) forget_all & default change repaint; popover slider & its Default stay silent.
             idle(&mut host);
             let mut tx = Tx::default();
             folder_views::forget_all(host.app_mut(), &mut tx);
@@ -136,14 +105,14 @@ fn icons_size_shortcuts_wheel_per_folder_persistence_and_silent_popover() {
 
             host.step_virtual(1.5);
             host.runtime()
-                .update(|_: &mut App, tx: &mut Tx| tx.focus("icons-thumbnail-size", true));
+                .update(|_: &mut App, tx: &mut Tx| tx.focus("header-appearance", true));
             idle(&mut host);
             press(&mut host, Key::Enter, Mods::default());
             assert!(host.run_until(PATIENCE, |h| {
-                !all(&h.tree(), &|n| n["key"] == "icons-thumbnail-slider").is_empty()
+                !all(&h.tree(), &|n| n["key"] == "appearance-thumbnail-size").is_empty()
             }));
-            let b =
-                all(&host.tree(), &|n| n["key"] == "icons-thumbnail-slider")[0]["bounds"].clone();
+            let b = all(&host.tree(), &|n| n["key"] == "appearance-thumbnail-size")[0]["bounds"]
+                .clone();
             let (x, y, w, h) = (
                 b[0].as_f64().unwrap() as f32,
                 b[1].as_f64().unwrap() as f32,
@@ -156,11 +125,15 @@ fn icons_size_shortcuts_wheel_per_folder_persistence_and_silent_popover() {
             host.runtime().pointer_up(x + w * 0.75, y + h / 2.0);
             idle(&mut host);
             assert!(size(&host) > 64.0 && transfer::dock_notices(host.app()).is_empty());
-            host.runtime()
-                .update(|_: &mut App, tx: &mut Tx| tx.focus("icons-thumbnail-reset", true));
+            host.runtime().update(|_: &mut App, tx: &mut Tx| {
+                tx.focus("appearance-thumbnail-size-snap-0", true)
+            });
             idle(&mut host);
             press(&mut host, Key::Enter, Mods::default());
             assert!(size(&host) == 64.0 && transfer::dock_notices(host.app()).is_empty());
+            press(&mut host, Key::Escape, Mods::default());
+            host.runtime()
+                .update(|_: &mut App, tx: &mut Tx| tx.focus(crate::icons::VIEW, true));
 
             // 3) Global mode: Ctrl+Alt+=/−/0, 10xer +/-/=, Ctrl+Shift+wheel, clamp & notice expiry.
             host.runtime().update(|a, _| {
@@ -185,21 +158,26 @@ fn icons_size_shortcuts_wheel_per_folder_persistence_and_silent_popover() {
                 assert_eq!(size(&host), exp as f32);
                 assert_notice(&host, exp);
             }
-            wheel_held(
-                &mut host,
-                -120.0,
-                Mods {
-                    ctrl: true,
-                    cmd: true,
-                    shift: true,
-                    ..Mods::default()
-                },
-            );
+            wheel_held(&mut host, -120.0, ctrl_shift());
             host.step_virtual(0.0);
-            assert!(size(&host) == 64.0 && host.run_until(PATIENCE, |_| saved_size() == Some(64)));
+            assert!(
+                size(&host) == 64.0
+                    && host.run_until(PATIENCE, |_| saved_size("icons_thumbnail_size") == Some(64))
+            );
             assert_notice(&host, 64);
             host.step_virtual(1.3);
             assert!(transfer::dock_notices(host.app()).is_empty());
         },
+    );
+}
+
+#[test]
+fn back_to_a_folder_of_another_icons_size_restores_its_selection_and_scroll() {
+    hosted_with(
+        MODULE,
+        "icons",
+        String::new(),
+        "back_to_a_folder_of_another_icons_size_restores_its_selection_and_scroll",
+        |mut host| assert_back_restores(&mut host, |app| &app.icons.single.pane),
     );
 }

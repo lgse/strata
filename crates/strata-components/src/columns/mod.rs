@@ -26,4 +26,4 @@ pub use badge::SubtleBadge;
 pub use intent::ColumnsIntent;
 pub use sources::ColumnSources;
 pub use state::{ColumnState, ColumnsState, Focus, Opening};
-pub use view::{ColumnsLabels, ColumnsParts, ColumnsPartsMut, ColumnsView, HeaderCx};
+pub use view::{ColumnsLabels, ColumnsParts, ColumnsPartsMut, ColumnsView, HeaderCx, ROW_GAP_Y};

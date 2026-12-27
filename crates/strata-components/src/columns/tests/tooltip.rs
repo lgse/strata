@@ -1,13 +1,18 @@
 // SPDX-License-Identifier: MIT
 
 use std::borrow::Cow;
+use std::cell::Cell;
+use std::rc::Rc;
 
 use rune::{Cx, Env, Runtime, Tx, col, el};
 use strata_kit::look::Look;
 
 use super::super::keys::BADGE;
 use super::super::*;
-use crate::collection::element::{ICON, LABEL, NameMatches, RowMarks, Slot};
+use crate::collection::element::{
+    Ctx, Flow, ICON, LABEL, NameMatches, PointerController, PointerInput, PointerPhase, Region,
+    RowMarks, Slot,
+};
 use crate::collection::selection::Listing;
 use crate::contract::{EntryId, EntryKind, EntrySource, ListEntry, ListSource};
 use crate::scroll::Autoscroll;
@@ -60,6 +65,33 @@ struct Host {
     look: Look,
     marks: RowMarks,
     renaming: Option<EntryId>,
+    icon: Option<f32>,
+}
+
+fn view_of(s: &Host) -> ColumnsView<Host> {
+    let mut cv = ColumnsView::new(
+        |s: &Host| ColumnsParts {
+            sources: &s.sources,
+            state: &s.columns,
+            look: &s.look,
+        },
+        |s: &mut Host| ColumnsPartsMut {
+            sources: &s.sources,
+            state: &mut s.columns,
+            look: &s.look,
+        },
+    )
+    .marks(|s: &Host, _, _| s.marks)
+    .collection(|_, _, c| {
+        c.rename(
+            |s: &Host| s.renaming,
+            Slot::pure(|_, _| el().key("rename-editor").w(120.0).h(20.0)),
+        )
+    });
+    if let Some(px) = s.icon {
+        cv = cv.row_icon_size(move |_, _| px);
+    }
+    cv
 }
 
 fn runtime(entries: Vec<ListEntry>, date: Option<&str>, badge: Option<&str>) -> Runtime<Host> {
@@ -83,31 +115,11 @@ fn runtime(entries: Vec<ListEntry>, date: Option<&str>, badge: Option<&str>) -> 
         look,
         marks: RowMarks::default(),
         renaming: None,
+        icon: None,
     };
     let mut rt = Runtime::new(
         host,
-        |s: &Host, cx: &mut Cx<Host>| {
-            let cv = ColumnsView::new(
-                |s: &Host| ColumnsParts {
-                    sources: &s.sources,
-                    state: &s.columns,
-                    look: &s.look,
-                },
-                |s: &mut Host| ColumnsPartsMut {
-                    sources: &s.sources,
-                    state: &mut s.columns,
-                    look: &s.look,
-                },
-            )
-            .marks(|s: &Host, _, _| s.marks)
-            .collection(|_, _, c| {
-                c.rename(
-                    |s: &Host| s.renaming,
-                    Slot::pure(|_, _| el().key("rename-editor").w(120.0).h(20.0)),
-                )
-            });
-            col().size(340.0, 300.0).child(cv.build(s, cx))
-        },
+        |s: &Host, cx: &mut Cx<Host>| col().size(340.0, 300.0).child(view_of(s).build(s, cx)),
         (340.0, 300.0),
         Env::new(false, 1.0),
     );
@@ -251,6 +263,69 @@ fn columns_tooltips_updates_regions_widening_and_suppression() {
     rt.frame(1.0 / 60.0);
     let (wi, wy) = part_mid(&rt, "row-2", ICON);
     assert_eq!(hover_at(&mut rt, wi, wy), None);
+}
+
+/// Notes the part of the row each press lands on.
+struct RegionSpy(Rc<Cell<Option<Region>>>);
+
+impl PointerController for RegionSpy {
+    fn pointer(&mut self, input: &PointerInput, _: &mut Ctx<'_>) -> Flow {
+        if input.phase == PointerPhase::Down {
+            self.0.set(Some(input.hit.region));
+        }
+        Flow::Handled
+    }
+}
+
+#[test]
+fn zoomed_icons_move_name_fit_truncation_tooltips_and_hit_regions() {
+    let look = Look::fallback(false);
+    let mut name = String::from("report");
+    // Leaves room for a 16 point icon in the 300 point column, not for a 64 point one.
+    while rune::text::advance(&name, look.kit.ty.ui_compact) < 225.0 {
+        name.push('a');
+    }
+    let entry = ListEntry::new(EntryId::new(1), name.clone(), EntryKind::File, "");
+    let mut rt = runtime(vec![entry], None, None);
+    let fit = |s: &Host| {
+        let parts = ColumnsParts {
+            sources: &s.sources,
+            state: &s.columns,
+            look: &s.look,
+        };
+        let icon = view_of(s).sh.row_size(s).icon;
+        super::super::fit::content_width(&parts, 0, icon)
+    };
+    let pressed = Rc::new(Cell::new(None));
+    rt.state
+        .columns
+        .column_mut(0)
+        .unwrap()
+        .collection
+        .controllers
+        .pointer = Some(Box::new(RegionSpy(pressed.clone())));
+    let press = |rt: &mut Runtime<Host>, x: f32| {
+        let y = part_mid(rt, "row-1", ICON).1;
+        rt.pointer_down(x, y);
+        rt.frame(1.0 / 60.0);
+        rt.pointer_up(x, y);
+        rt.frame(1.0 / 60.0);
+        pressed.take()
+    };
+    let normal = fit(&rt.state);
+    assert_eq!(hover_row(&mut rt, "row-1"), None);
+    assert_eq!(press(&mut rt, 60.0), Some(Region::Name));
+
+    // The icon alone changes: the row's memo must see it.
+    rt.update(|s, _| s.icon = Some(64.0));
+    rt.frame(1.0 / 60.0);
+    assert_eq!(
+        hover_row(&mut rt, "row-1"),
+        Some(crate::tooltip::wrappable(&name).into_owned())
+    );
+    assert!((fit(&rt.state) - normal - (64.0 - look.icon_size.md)).abs() < 0.01);
+    assert_eq!(press(&mut rt, 60.0), Some(Region::Content));
+    assert_eq!(press(&mut rt, 120.0), Some(Region::Name));
 }
 
 fn sampled_text_offsets(rt: &Runtime<Host>, row: &str) -> (bool, Vec<usize>) {

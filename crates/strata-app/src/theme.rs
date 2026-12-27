@@ -5,7 +5,8 @@ use std::path::PathBuf;
 use rune::Tx;
 use strata_core::storage;
 use strata_desktop::settings::{
-    FileIconColors, Preferences, ThemeAvailability, TransparencyPreferences, settings_path,
+    CornerRoundness, FileIconColors, Preferences, ThemeAvailability, TransparencyPreferences,
+    settings_path,
 };
 use strata_kit::{
     fonts::FAMILIES,
@@ -18,12 +19,14 @@ use strata_kit::{
 
 use crate::{App, interface_font, settings::Saved, slots::Later};
 
+mod corners;
 pub(crate) mod custom;
 mod omarchy;
 mod overrides;
 mod system_appearance;
 mod watch;
 
+use corners::WindowCorners;
 pub(crate) use omarchy::OmarchyRead;
 use omarchy::{
     OmarchyState, OmarchyWatcher, omarchy_state_dir, omarchy_theme_of, read_omarchy_snapshot,
@@ -95,11 +98,20 @@ pub(crate) enum OmarchyAdoption {
     RemovedWhileFollowing,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RoundnessSource {
+    Saved,
+    /// Matches the corner radius Hyprland gives windows.
+    Omarchy,
+    ThemeOverride,
+}
+
 /// Holds the loaded theme catalog, user overrides, Omarchy state, and desktop light/dark monitor
 /// for the window.
 pub(crate) struct ThemeEngine {
     library: Library,
     omarchy: Option<OmarchyState>,
+    corners: WindowCorners,
     overrides: Overrides,
     overrides_read_failed: bool,
     system: SystemAppearance,
@@ -178,6 +190,10 @@ impl ThemeEngine {
             state.slug =
                 settings.mutate_in_place(|prefs| prefs.migrate_active_omarchy_theme(&state.slug));
         }
+        let mut corners = WindowCorners::new(later.downgrade());
+        if omarchy.is_some() {
+            corners.follow_at_startup();
+        }
         let available = ThemeAvailability {
             omarchy: omarchy.is_some(),
             settings_file_exists: settings_path().exists(),
@@ -195,6 +211,7 @@ impl ThemeEngine {
         Self {
             library,
             omarchy,
+            corners,
             overrides,
             overrides_read_failed,
             system,
@@ -379,11 +396,39 @@ impl ThemeEngine {
         }
     }
 
-    fn omarchy_theme(&self, saved: &Preferences) -> Option<Theme> {
+    fn followed_omarchy(&self, saved: &Preferences) -> Option<&OmarchyState> {
         if self.system_dark_override().is_some() || saved.mode != "omarchy" {
             return None;
         }
-        let state = self.omarchy.as_ref()?;
+        self.omarchy.as_ref()
+    }
+
+    pub(crate) fn followed_omarchy_slug(&self, saved: &Preferences) -> Option<&str> {
+        self.followed_omarchy(saved)
+            .map(|state| state.slug.as_str())
+    }
+
+    pub(crate) fn corner_roundness(
+        &self,
+        saved: &Preferences,
+    ) -> (CornerRoundness, RoundnessSource) {
+        if let Some(slug) = self.followed_omarchy_slug(saved) {
+            if let Some(kept) = saved.omarchy_corner_roundness.get(slug) {
+                return (*kept, RoundnessSource::ThemeOverride);
+            }
+            if let Some(matched) = self.corners.roundness() {
+                return (matched, RoundnessSource::Omarchy);
+            }
+        }
+        (saved.corner_roundness, RoundnessSource::Saved)
+    }
+
+    pub(crate) fn adopt_window_radius(&mut self, radius: u32) -> bool {
+        self.corners.adopt(radius)
+    }
+
+    fn omarchy_theme(&self, saved: &Preferences) -> Option<Theme> {
+        let state = self.followed_omarchy(saved)?;
         omarchy_theme_of(state, saved.omarchy_variant(Some(&state.slug)))
     }
 
@@ -421,7 +466,7 @@ impl ThemeEngine {
             .unwrap_or_else(|| self.resolved_theme(saved));
         let dark_bg = theme.dark_background();
         let text_size = u16::try_from(saved.text_size.root_font_px()).unwrap_or(u16::MAX);
-        let roundness = u16::try_from(saved.corner_roundness.percent()).unwrap_or(u16::MAX);
+        let roundness = u16::try_from(self.corner_roundness(saved).0.percent()).unwrap_or(u16::MAX);
         let t = ctx.transparency.normalized();
         let transparency = TransparencyParams {
             enabled: t.enabled,
@@ -565,12 +610,17 @@ impl ThemeEngine {
     ) -> OmarchyAdoption {
         match read {
             OmarchyRead::Present(mut state) => {
-                state.slug = settings
-                    .mutate_in_place(|prefs| prefs.migrate_active_omarchy_theme(&state.slug));
+                // Any edit first takes in other windows' changes, which would then never redraw
+                // this window.
+                if settings.preferences().legacy_omarchy_variant.is_some() {
+                    state.slug = settings
+                        .mutate_in_place(|prefs| prefs.migrate_active_omarchy_theme(&state.slug));
+                }
                 if self.omarchy.as_ref() == Some(&state) {
                     return OmarchyAdoption::Unchanged;
                 }
                 self.omarchy = Some(state);
+                self.corners.follow();
                 OmarchyAdoption::Changed
             }
             OmarchyRead::TransientInvalid => OmarchyAdoption::Unchanged,

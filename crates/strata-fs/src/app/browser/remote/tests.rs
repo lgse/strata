@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
 
+use std::sync::Arc;
+
 use std::{cell::RefCell, rc::Rc};
 
 use super::*;
@@ -174,7 +176,7 @@ fn camera_priority_shared_timer_capped_drains_supersession_and_reentrancy() {
         ) && let Some(b) = weak.upgrade()
         {
             seen.set(true);
-            b.accumulate_batch(req, 0, vec![entry(9_999)]);
+            b.accumulate_batch(req, 0, vec![Arc::new(entry(9_999))]);
             b.remote.borrow_mut().clear();
         }
     });

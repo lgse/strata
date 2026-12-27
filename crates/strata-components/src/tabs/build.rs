@@ -133,11 +133,6 @@ impl<'a, S: 'static> BrowserTabs<'a, S> {
         self
     }
 
-    pub fn new_tab_button(mut self, on: bool) -> Self {
-        self.new_tab = on;
-        self
-    }
-
     pub fn labels(mut self, labels: TabsLabels) -> Self {
         self.labels = labels;
         self

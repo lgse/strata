@@ -727,9 +727,13 @@
   "Switch to Columns, Icons, or List": "Cambiar a Columnas, Iconos o Lista",
   "Terminal “%{program}” could not be started: %{error}": "No se pudo iniciar la terminal «%{program}»: %{error}",
   "Terminal “%{program}” was not found on your PATH": "No se encontró la terminal «%{program}» en tu PATH",
+  "SSH client “%{program}” was not found on your PATH": "No se encontró el cliente SSH «%{program}» en tu PATH",
   "Compact · %{px} px": "Compacta · %{px} px",
   "Airy · %{px} px": "Amplia · %{px} px",
   "Custom · %{px} px": "Personalizada · %{px} px",
+  "Default · %{px} px": "Predeterminada · %{px} px",
+  "Medium · %{px} px": "Mediano · %{px} px",
+  "Large · %{px} px": "Grande · %{px} px",
   "Text size: %{size}px": "Tamaño del texto: %{size} px",
   "That attempt wasn’t accepted. Try again.": "Ese intento no fue aceptado. Inténtalo de nuevo.",
   "The %{scheme}:// backend isn't installed on this system, so %{scheme}:// locations can't be opened. Install the matching GVfs backend from your distribution, then try again.": "El componente %{scheme}:// no está instalado en este sistema, así que no se pueden abrir ubicaciones %{scheme}://. Instala el componente GVfs correspondiente de tu distribución y vuelve a intentarlo.",
@@ -897,6 +901,7 @@
   "Up to date — version %{value1}": "Actualizado — versión %{value1}",
   "Update %{name}": "Actualizar %{name}",
   "Update Strata through %{manager}.": "Actualiza Strata mediante %{manager}.",
+  "Update the Strata flake input and rebuild.": "Actualiza la entrada flake de Strata y reconstruye.",
   "Update Strata with an AUR helper, for example: %{command}": "Actualiza Strata con un asistente de AUR, por ejemplo: %{command}",
   "Update Strata with: %{command}": "Actualiza Strata con: %{command}",
   "Update available: <a href=\"%{value1}\">v%{value2}</a>": "Actualización disponible: <a href=\"%{value1}\">v%{value2}</a>",
@@ -939,6 +944,7 @@
   "package is not available in the configured repositories": "el paquete no está disponible en los repositorios configurados",
   "package repository returned an invalid version": "el repositorio de paquetes devolvió una versión no válida",
   "package repository version has no matching stable release": "la versión del repositorio de paquetes no tiene una versión estable correspondiente",
+  "the flake's stable branch names no release version": "la rama stable del flake no indica ninguna versión publicada",
   "prlimit wasn't found at %{path}, so no thumbnails or previews can be shown.": "No se encontró prlimit en %{path}, así que no se pueden mostrar miniaturas ni vistas previas.",
   "The preview sandbox runtime path wasn't found at %{path}. Check STRATA_SANDBOX_ROOT.": "No se encontró la ruta de ejecución del entorno aislado de vista previa en %{path}. Comprueba STRATA_SANDBOX_ROOT.",
   "the AUR packaging marker contains an invalid package name": "el marcador de empaquetado de AUR contiene un nombre de paquete no válido",
@@ -1253,5 +1259,7 @@
   "Connect Anyway": "Conectar de todos modos",
   "The server’s certificate couldn’t be verified. Ask the server administrator for a valid certificate before trying again.": "No se pudo verificar el certificado del servidor. Pide al administrador del servidor un certificado válido antes de volver a intentarlo.",
   "The server requires a client certificate, which Strata can’t provide.": "El servidor requiere un certificado de cliente, que Strata no puede proporcionar.",
-  "A secure connection couldn’t be established. Check that the server supports FTPS or HTTPS for WebDAV.": "No se pudo establecer una conexión segura. Comprueba que el servidor admita FTPS, o HTTPS para WebDAV."
+  "A secure connection couldn’t be established. Check that the server supports FTPS or HTTPS for WebDAV.": "No se pudo establecer una conexión segura. Comprueba que el servidor admita FTPS, o HTTPS para WebDAV.",
+  "Matches Omarchy's window corners. A change here applies only to %{theme}.": "Coincide con las esquinas de ventana de Omarchy. Un cambio aquí solo se aplica a %{theme}.",
+  "Overridden for %{theme}. Reset to match the theme.": "Personalizado para %{theme}. Restablécelo para que coincida con el tema."
 }

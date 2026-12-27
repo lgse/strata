@@ -357,7 +357,7 @@ fn available_presentation(
     let label = match method {
         UpdateMethod::InPlace if returns_to_stable => "Return to stable",
         UpdateMethod::InPlace => "Install update",
-        UpdateMethod::Pacman => "Check again",
+        UpdateMethod::Pacman | UpdateMethod::Notify => "Check again",
         UpdateMethod::Aur => aur_update_action_label(managed),
         UpdateMethod::Omarchy => "Open Omarchy Update",
     };

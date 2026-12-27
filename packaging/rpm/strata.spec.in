@@ -8,7 +8,7 @@ Version:        @VERSION@
 Release:        @RELEASE@%{?dist}
 Summary:        Fast, keyboard-first file manager for Linux
 
-# Strata is MIT. Bundled assets: MathJax (Apache-2.0), JetBrains Mono (OFL-1.1),
+# Strata is MIT. Bundled assets: KaTeX fonts and JetBrains Mono (OFL-1.1),
 # Lucide (ISC), Catppuccin icons and Tinted Theming (MIT). The remaining terms
 # come from the statically linked Rust crates; LICENSE.dependencies lists each one.
 License:        @LICENSE@
@@ -114,8 +114,9 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/io.github.lgse.Strata
 %license LICENSE THIRD_PARTY_LICENSES.md LICENSE.dependencies cargo-vendor.txt
 %license data/licenses/Catppuccin-VSCode-Icons-MIT.txt
 %license data/licenses/JetBrainsMono-OFL-1.1.txt
+%license data/licenses/KaTeX-Fonts-OFL-1.1.txt
 %license data/licenses/Lucide-ISC.txt
-%license data/licenses/MathJax-Apache-2.0.txt
+%license data/licenses/Apache-2.0.txt
 %license data/licenses/Tinted-Theming-MIT.txt
 %doc README.md docs/portal-file-chooser.md
 %{_bindir}/strata

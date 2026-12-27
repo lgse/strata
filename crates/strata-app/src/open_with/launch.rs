@@ -15,7 +15,7 @@ use strata_core::{
 use strata_fs::{
     adapters::{
         AliasTarget, CONTENT_TYPE_ATTRIBUTES, content_type_of, gio_file_for_location,
-        location_for_file, resolve_alias,
+        location_for_file, private_volumes, resolve_alias,
     },
     child_environment::restore_launch_context,
     services::{WebLink, has_link_extension},
@@ -521,7 +521,7 @@ fn launch_with_recent_registration(
 fn schedule_recent_files(files: &[gio::File], fallback_mime: Option<String>) {
     let candidates: Vec<gio::File> = files
         .iter()
-        .filter(|file| !file.has_uri_scheme("recent"))
+        .filter(|file| recorded_in_recent_files(file))
         .cloned()
         .collect();
     if candidates.is_empty() {
@@ -553,6 +553,15 @@ fn schedule_recent_files(files: &[gio::File], fallback_mime: Option<String>) {
             register_recent_file(file.uri().to_string(), mime);
         }
     });
+}
+
+/// The history is on the system disk, where a private volume's files are never named.
+pub(super) fn recorded_in_recent_files(file: &gio::File) -> bool {
+    !file.has_uri_scheme("recent")
+        && !(file.has_uri_scheme("file")
+            && file
+                .path()
+                .is_some_and(|path| private_volumes::root_for(&path).is_some()))
 }
 
 fn register_recent_file(uri: String, mime: String) {

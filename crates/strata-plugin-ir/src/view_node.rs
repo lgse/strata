@@ -71,16 +71,6 @@ impl EdgeInsets {
             left: value,
         }
     }
-
-    #[must_use]
-    pub const fn symmetric(vertical: f32, horizontal: f32) -> Self {
-        Self {
-            top: vertical,
-            right: horizontal,
-            bottom: vertical,
-            left: horizontal,
-        }
-    }
 }
 
 /// Cross-axis alignment for layout containers.

@@ -727,9 +727,13 @@
   "Switch to Columns, Icons, or List": "カラム、アイコン、リスト表示に切り替え",
   "Terminal “%{program}” could not be started: %{error}": "ターミナル「%{program}」を起動できませんでした: %{error}",
   "Terminal “%{program}” was not found on your PATH": "PATH にターミナル「%{program}」が見つかりません",
+  "SSH client “%{program}” was not found on your PATH": "PATH に SSH クライアント「%{program}」が見つかりません",
   "Compact · %{px} px": "コンパクト · %{px}px",
   "Airy · %{px} px": "ゆったり · %{px}px",
   "Custom · %{px} px": "カスタム · %{px}px",
+  "Default · %{px} px": "デフォルト · %{px}px",
+  "Medium · %{px} px": "中 · %{px}px",
+  "Large · %{px} px": "大 · %{px}px",
   "Text size: %{size}px": "文字サイズ: %{size}px",
   "That attempt wasn’t accepted. Try again.": "認証されませんでした。もう一度お試しください。",
   "The %{scheme}:// backend isn't installed on this system, so %{scheme}:// locations can't be opened. Install the matching GVfs backend from your distribution, then try again.": "このシステムには %{scheme}:// のバックエンドがインストールされていないため、%{scheme}:// の場所を開けません。ディストリビューションの対応する GVfs バックエンドをインストールしてから、もう一度お試しください。",
@@ -897,6 +901,7 @@
   "Up to date — version %{value1}": "最新です — バージョン %{value1}",
   "Update %{name}": "%{name} を更新",
   "Update Strata through %{manager}.": "%{manager}で Strata を更新してください。",
+  "Update the Strata flake input and rebuild.": "Strata の flake 入力を更新して、再ビルドしてください。",
   "Update Strata with an AUR helper, for example: %{command}": "AUR ヘルパーで Strata を更新してください。例: %{command}",
   "Update Strata with: %{command}": "Strata の更新方法: %{command}",
   "Update available: <a href=\"%{value1}\">v%{value2}</a>": "更新があります: <a href=\"%{value1}\">v%{value2}</a>",
@@ -939,6 +944,7 @@
   "package is not available in the configured repositories": "設定済みのリポジトリにパッケージがありません",
   "package repository returned an invalid version": "パッケージリポジトリが無効なバージョンを返しました",
   "package repository version has no matching stable release": "パッケージリポジトリのバージョンに対応する安定版リリースがありません",
+  "the flake's stable branch names no release version": "flake の stable ブランチにリリースバージョンがありません",
   "prlimit wasn't found at %{path}, so no thumbnails or previews can be shown.": "%{path} に prlimit が見つからないため、サムネイルやプレビューを表示できません。",
   "The preview sandbox runtime path wasn't found at %{path}. Check STRATA_SANDBOX_ROOT.": "プレビューサンドボックスのランタイムパスが %{path} に見つかりません。STRATA_SANDBOX_ROOT を確認してください。",
   "the AUR packaging marker contains an invalid package name": "AUR パッケージマーカーのパッケージ名が無効です",
@@ -1253,5 +1259,7 @@
   "Connect Anyway": "このまま接続",
   "The server’s certificate couldn’t be verified. Ask the server administrator for a valid certificate before trying again.": "サーバーの証明書を検証できませんでした。再試行する前に、サーバー管理者に有効な証明書を依頼してください。",
   "The server requires a client certificate, which Strata can’t provide.": "サーバーがクライアント証明書を要求していますが、Strata は提供できません。",
-  "A secure connection couldn’t be established. Check that the server supports FTPS or HTTPS for WebDAV.": "安全な接続を確立できませんでした。サーバーが FTPS、または WebDAV の場合は HTTPS に対応しているか確認してください。"
+  "A secure connection couldn’t be established. Check that the server supports FTPS or HTTPS for WebDAV.": "安全な接続を確立できませんでした。サーバーが FTPS、または WebDAV の場合は HTTPS に対応しているか確認してください。",
+  "Matches Omarchy's window corners. A change here applies only to %{theme}.": "Omarchy のウィンドウの角に合わせています。ここでの変更は %{theme} にのみ適用されます。",
+  "Overridden for %{theme}. Reset to match the theme.": "%{theme} 用に上書きされています。リセットするとテーマに合わせます。"
 }

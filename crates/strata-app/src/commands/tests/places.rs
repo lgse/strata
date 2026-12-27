@@ -184,7 +184,12 @@ fn middle_clicks_and_place_menus_open_tabs_windows_or_reveal_across_views() {
                 click(&mut h, &crumb, PointerButton::Middle, ctrl);
                 assert_eq!(take_windows(), std::slice::from_ref(&root));
                 assert_eq!(tabs(h.app()).len(), 1);
-                mclick(&mut h, &crumb);
+                for label in ["Open in New Window", "Open in New Tab"] {
+                    click(&mut h, &crumb, PointerButton::Secondary, Mods::default());
+                    let row = menu_row(&mut h, label);
+                    click(&mut h, &row, PointerButton::Primary, Mods::default());
+                }
+                assert_eq!(take_windows(), std::slice::from_ref(&root));
                 assert_new_tab(&mut h, 2, &root, first, &documents);
 
                 mclick(&mut h, "sidebar-place-home");

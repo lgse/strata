@@ -131,7 +131,7 @@ pub(super) fn replace(app: &mut App, found: &[SearchItem], generation: u64) {
     for item in found {
         let entry = crate::filter::entry_of(item);
         let id = app.palette.ids.of(&entry.location);
-        rows.push(Row::of_with_id(&entry, id));
+        rows.push(Row::of_with_id(entry.clone(), id));
         entries.insert(id, entry);
     }
     let thumbs = &mut app.palette.thumbs;

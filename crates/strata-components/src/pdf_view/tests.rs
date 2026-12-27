@@ -301,7 +301,7 @@ fn queue_priority_caps_cancellation_stale_replies_zoom_and_budgets() {
     (q.image_budget, q.text_budget) = (4 * 500 * 666 * 4, 0);
     assert!(
         q.enforce(&want(8..9, 8), |p| p == 0)
-            && q.image_bytes() <= q.image_budget
+            && q.image_bytes <= q.image_budget
             && q.slots[8].held.is_some()
             && q.slots[0].held.is_none()
             && q.slots[0].layer.is_some()

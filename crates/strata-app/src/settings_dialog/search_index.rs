@@ -143,6 +143,20 @@ const TARGETS: &[TargetDef] = &[
         "browsing per folder sort order thumbnail size view state",
     ),
     row!(
+        "folder-view-modes",
+        "general",
+        "browsing",
+        "Remember view per folder",
+        "browsing per folder view mode columns icons list remember",
+    ),
+    row!(
+        "default-view",
+        "general",
+        "browsing",
+        "Default view",
+        "browsing view mode columns icons list per folder",
+    ),
+    row!(
         "default-sort",
         "general",
         "browsing",
@@ -332,6 +346,20 @@ const TARGETS: &[TargetDef] = &[
         "startup launch session reopen tabs",
     ),
     row!(
+        "encrypted-volume-data",
+        "general",
+        "privacy",
+        "Keep encrypted volumes' data on the volume",
+        "privacy encrypted volume luks thumbnails folder history cache lock",
+    ),
+    row!(
+        "encrypted-volume-thumbnails",
+        "general",
+        "privacy",
+        "Thumbnails on the system disk",
+        "privacy encrypted volume luks thumbnails cache remove clean system disk",
+    ),
+    row!(
         "system-light-dark-mode",
         "theme",
         "theme-source",
@@ -392,7 +420,7 @@ const TARGETS: &[TargetDef] = &[
         "theme",
         "shape",
         "Corner roundness",
-        "appearance corners radius rounded square shape borders",
+        "appearance corners radius rounded square shape borders omarchy hyprland override reset",
     ),
     row!(
         "scrollbar-expand-on-hover",
@@ -628,6 +656,7 @@ pub(super) fn section_heading(section: &str) -> Option<&'static str> {
         "window-buttons" => Some("WINDOW BUTTONS"),
         "desktop-integration" => Some("DESKTOP INTEGRATION"),
         "startup" => Some("STARTUP"),
+        "privacy" => Some("PRIVACY"),
         "theme-source" => Some("THEME"),
         "text-group" => Some("TEXT"),
         "shape" => Some("SHAPE"),

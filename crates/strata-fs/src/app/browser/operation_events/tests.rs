@@ -65,6 +65,14 @@ fn stale_filtering_cancel_gating_observer_reentrancy_and_weak_drop() {
     cb(op_tfail(id, Vec::new(), "f"));
     assert!(!browser.transfer_cancel_pending.get() && browser.can_start_operation());
 
+    let moving = browser.begin_operation();
+    browser.transfer_operation.set(Some(true));
+    assert!(!browser.can_start_operation() && browser.try_begin_operation().is_none());
+    assert!(browser.is_current_operation(moving));
+    assert!(has_ev!(events, BrowserEvent::MoveInProgress));
+    browser.operation_callback(moving, false, HashSet::new())(op_failed(moving, "move"));
+    assert!(browser.can_start_operation());
+
     // 3. Progress observer can supersede op; finish observer navigation suppresses reveal; held callback doesn't retain Browser.
     let (browser, events, _) = scripted_browser(ScriptedSource::manual(vec![], vec![]));
     let id = browser.begin_operation();

@@ -131,6 +131,8 @@ impl Preferences {
         self.icons_thumbnail_size = self
             .icons_thumbnail_size
             .clamp(MIN_ICONS_THUMBNAIL_SIZE, MAX_ICONS_THUMBNAIL_SIZE);
+        self.list_thumbnail_size = self.list_thumbnail_size.map(clamp_row_thumbnail_size);
+        self.columns_thumbnail_size = self.columns_thumbnail_size.map(clamp_row_thumbnail_size);
         self.chooser_column_width = self.chooser_column_width.filter(|width| *width > 0);
         self.chooser_size = self
             .chooser_size

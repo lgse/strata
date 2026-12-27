@@ -42,6 +42,32 @@ fn watched_browser(watched: bool, location: Location) -> (Rc<Browser>, Rc<Cell<u
 }
 
 #[test]
+fn a_created_item_is_listed_while_the_monitor_stays_silent() {
+    let _serial = lock_async();
+    type CreateFn = fn(&Rc<Browser>, Location);
+    let creations: [(&str, CreateFn); 2] = [
+        ("new folder", Browser::create_new_folder),
+        ("new file", Browser::create_new_file),
+    ];
+    for (name, create) in creations {
+        let fixture = tempfile::tempdir().expect("ok");
+        let folder = Location::local(fixture.path());
+        let (browser, loads) = watched_browser(true, folder.clone());
+        browser.set_operation_provider(Rc::new(crate::adapters::LocalOperationProvider));
+        let events = observe_events(&browser);
+        create(&browser, folder.clone());
+        pump_until(|| has_ev!(events, BrowserEvent::EntryCreated { .. }));
+        assert_eq!(column_names(&browser, 0), [name]);
+
+        // The monitor's own report, when it does come, adds no second row.
+        let entry = browser.entry_at(0, 0).expect("ok");
+        browser.handle_monitored_change(0, &folder, DirectoryChange::Upsert(entry));
+        assert_eq!(column_names(&browser, 0), [name]);
+        assert_eq!(loads.get(), 1, "{name}");
+    }
+}
+
+#[test]
 fn creation_validation_direct_remove_cancellation_and_unmonitored_refresh() {
     assert_eq!(
         deletion_parent_location(&uri("trash:///photo.jpg")),

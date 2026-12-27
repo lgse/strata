@@ -1,12 +1,12 @@
 # strata-platform
 
 Linux platform shims for [Rune](https://github.com/anomalyco/rune) apps: the Wayland and X11
-pieces Rune does not ship yet. Of Rune's crates it depends on `rune` only, and each shim adds
+pieces Rune does not ship yet, or ships only in part. Of Rune's crates it depends on `rune` only, and each shim adds
 optional dependencies of its own behind its own cargo feature. Its API carries no app-specific
 names.
 
 In Strata's workspace the crate is a workspace member pinned to the same Rune rev as the root
-`Cargo.toml` (`0edfd6a9febd696281aa652f12e9025f325a66c9`). Most shims correspond to upstream
+`Cargo.toml` (`bbdb4d9051e490a1ba48528fb8f05663371868a7`). Most shims correspond to upstream
 Rune asks and are deprecated once Rune ships the capability natively; the GLib shims are outside
 Rune's scope.
 
@@ -14,11 +14,11 @@ Rune's scope.
 
 None is enabled by default. Verify feature isolation with `mise run compile-features`.
 
-| Feature | Module | What Rune lacks on Linux | Upstream issue |
+| Feature | Module | What the shim covers, and what Rune still lacks on Linux | Upstream issue |
 | --- | --- | --- | --- |
-| `dnd` | `dnd` | System drag and drop: Wayland (`wl_data_device`) and X11 (XDND) drag sources and drop targets with arbitrary MIME types (lazy writers), copy/move/ask/link actions, image or snapshot icons, outcomes, and typed intra-app payloads. | [#171](https://github.com/anomalyco/rune/issues/171), [#526](https://github.com/anomalyco/rune/issues/526), [#532](https://github.com/anomalyco/rune/issues/532) |
-| `clipboard` | `clipboard` | Custom MIME types, multi-format writes, typed reads with limits, app API for `PRIMARY`, change/loss notices, file-manager `Files` formats, and X11 clipboard-manager hand-off on exit, over Wayland data control, Rune's own `wl_data_device` where data control is missing (GNOME), or X11 selections. | [#523](https://github.com/anomalyco/rune/issues/523), [#10646](https://github.com/anomalyco/rune/issues/10646) (`PRIMARY` API, `Files` helpers and taking back a `wl_data_device` offer unfiled upstream) |
-| `foreign-parent` | `foreign_parent` | Parenting a portal/dialog window to another app's exported `wayland:` (`zxdg_importer_v2`) or `x11:` (`WM_TRANSIENT_FOR` / `_NET_WM_STATE_MODAL`) handle before mapping. | [#524](https://github.com/anomalyco/rune/issues/524) |
+| `dnd` | `dnd` | System drag and drop on Wayland (`wl_data_device`) and X11 (XDND): drag sources and drop targets with arbitrary MIME types (lazy writers), copy/move/ask/link actions, image or snapshot icons, outcomes, and typed intra-app payloads. Rune now ships drag sources with custom MIME data, the four actions, drag images, outcomes and in-app payload drags, and drop targets for local files and text. Rune distinguishes inferred moves, negotiates X11 target actions and can start a drag from an app-owned press. The shim still needs bounded reads of arbitrary external MIME types and non-`file://` URIs. Source and target stay in the shim together: two data devices on one window can refuse a drag ([#10115](https://github.com/anomalyco/rune/issues/10115)), and the shim's target recognizes its own source. | [#10645](https://github.com/anomalyco/rune/issues/10645); shipped: [#10644](https://github.com/anomalyco/rune/issues/10644), [#12139](https://github.com/anomalyco/rune/issues/12139) (X11 target actions), [#12138](https://github.com/anomalyco/rune/issues/12138) (starting a drag from the app) ([#171](https://github.com/anomalyco/rune/issues/171), [#526](https://github.com/anomalyco/rune/issues/526) and [#532](https://github.com/anomalyco/rune/issues/532) shipped) |
+| `clipboard` | `clipboard` | Multi-format copies and typed reads with limits, `PRIMARY`, change/loss notices, file-manager `Files` formats, and X11 clipboard-manager hand-off on exit, over Wayland data control, Rune's own `wl_data_device` where data control is missing (GNOME), or X11 selections. Rune now ships multi-format and lazy offers with custom MIME types, reads by MIME type (`PRIMARY` included), loss and change notices, and X11 hand-off. Rune also supports bounded reads with typed errors, withdrawing an offer and detailed change notices. Keep reads and ownership together until peer tests cover cut state, background transfers and shutdown. The shim also provides a configurable hand-off wait, non-text `PRIMARY` writes and `Files` helpers. | Shipped: [#10646](https://github.com/anomalyco/rune/issues/10646), [#12136](https://github.com/anomalyco/rune/issues/12136) (taking back an offer), [#12137](https://github.com/anomalyco/rune/issues/12137) (detailed change notices) (the hand-off wait, non-text `PRIMARY` writes and `Files` helpers unfiled upstream; [#523](https://github.com/anomalyco/rune/issues/523) shipped) |
+| `foreign-parent` | `foreign_parent` | Parenting a portal/dialog window to another app's exported `wayland:` (`zxdg_importer_v2`) or `x11:` (`WM_TRANSIENT_FOR` / `_NET_WM_STATE_MODAL`) handle. Rune now parents a window it creates itself (`TransientParent`). `on_transient_parent_lost` now reports Wayland parent loss after mapping. Keep a single import until the native path passes chooser cancellation and teardown tests. The shim also sets the X11 dialog window type, reasserts the modal hint under XWayland, centers the window when an X11 parent is invalid, and can parent a window that is already mapped. | Shipped: [#10647](https://github.com/anomalyco/rune/issues/10647) ([#524](https://github.com/anomalyco/rune/issues/524) shipped) |
 | `single-instance` | `single_instance` | Extends Rune's `org.freedesktop.Application` (`Activate`/`Open`, shipped in `#22`) with opt-in `org.freedesktop.FileManager1`, arbitrary `OsString` (byte-string) arguments and forwarded `cwd`, activation tokens, and `org.gtk.Application` `CommandLine` wire interop with remote exit status. | [#22](https://github.com/anomalyco/rune/issues/22) (base `org.freedesktop.Application` shipped; `FileManager1`, `OsString`/`cwd`, and `CommandLine` extensions unfiled upstream) |
 | `glib-bridge` | `glib_bridge` | Dedicated GLib `GMainContext` worker thread for GIO async operations, signals, and monitors, delivering results back for `poll`. | Outside Rune's scope |
 | `glib-loop` | `glib_loop` | Embedding the UI thread's GLib `GMainContext` into Rune's loop via a descriptor-waiting helper thread and `AppHandle::update_if` so covered Wayland windows keep dispatching immediately without polling. | Outside Rune's scope |
@@ -41,7 +41,7 @@ accepted it ([#10115](https://github.com/anomalyco/rune/issues/10115)).
 
 | Workspace | Rune rev | Rust |
 | --- | --- | --- |
-| `strata` | [`0edfd6a9febd696281aa652f12e9025f325a66c9`](https://github.com/anomalyco/rune/commit/0edfd6a9febd696281aa652f12e9025f325a66c9) | 1.99.1 |
+| `strata` | [`bbdb4d9051e490a1ba48528fb8f05663371868a7`](https://github.com/anomalyco/rune/commit/bbdb4d9051e490a1ba48528fb8f05663371868a7) | 1.99.1 |
 
 ## Shim lifecycle
 

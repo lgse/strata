@@ -5,7 +5,7 @@ use std::sync::OnceLock;
 use toml::de::DeValue;
 
 use super::color::readable;
-use super::colors::{Location, Source, Theme, parse_document, read_table};
+use super::colors::{Location, Source, Theme, parse_document, read_snow, read_table};
 
 #[cfg(test)]
 mod tests;
@@ -54,6 +54,7 @@ pub(crate) fn parse(src: &str) -> Result<Vec<Theme>, String> {
             name,
             colors,
             source: Source::Bundled,
+            snow: read_snow(src, table).map_err(|e| e.to_string())?,
         });
     }
     themes.sort_by_key(|t| t.name.to_lowercase());

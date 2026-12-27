@@ -78,6 +78,7 @@ mod filter_listing;
 mod focus_ring;
 mod follow;
 mod held_operation;
+mod log_follow;
 mod media;
 mod media_audio_sync;
 mod media_drag;

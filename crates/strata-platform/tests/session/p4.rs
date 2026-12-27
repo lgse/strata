@@ -53,11 +53,17 @@ fn close(s: &Session, p: &Proc, key: &str, release: bool) -> Value {
     cl
 }
 
-fn quit(mut p: Proc, shutdown: bool) {
+/// Quits the probe and returns everything it reported in its lifetime.
+fn quit(mut p: Proc, shutdown: bool) -> Vec<Value> {
     let at = p.line_count();
     p.send_line(&json!({"cmd": "quit", "shutdown": shutdown}).to_string());
     assert!(p.wait_exit().success());
     p.wait_json_from(at, "exit", |v| v["ev"] == "exit");
+    let lines = p.lines();
+    let said = lines
+        .iter()
+        .filter_map(|line| serde_json::from_str(line).ok());
+    said.collect()
 }
 
 fn ok(v: &Value) {
@@ -153,7 +159,11 @@ fn wayland_parenting_fallbacks_parent_exit_and_quit() {
         p.wait_json_from(at, "lost", |v| v["ev"] == "lost" && v["key"] == "c2");
         assert!(node(&s.tree(), c2.id).is_some());
         assert_eq!(close(&s, &p, "c2", true)["released"], false);
-        quit(p, rel);
+        // Once for the window that was open, and nothing for the one closed before, whether
+        // or not its parent was released.
+        let said = quit(p, rel);
+        let lost: Vec<_> = said.iter().filter(|v| v["ev"] == "lost").collect();
+        assert!(matches!(lost[..], [v] if v["key"] == "c2"), "{lost:?}");
     }
 }
 

@@ -53,6 +53,7 @@ use crate::contract::{
     CollectionGeometry, Dnd, DropAction, DropHover, DropOffer, DropZone, Dropped, EntryId,
     EntrySource, Point, Rect,
 };
+use crate::row_size::SizeFn;
 use crate::scroll::BarLook;
 
 const REENTER: std::time::Duration = std::time::Duration::from_millis(100);
@@ -61,7 +62,6 @@ type GetFn<S> = Rc<dyn Fn(&S) -> (&dyn EntrySource, &CollectionState)>;
 type GetMutFn<S> = Rc<dyn Fn(&mut S) -> (&dyn EntrySource, &mut CollectionState)>;
 type LookFn<S> = Rc<dyn Fn(&S) -> &Look>;
 type ReadFn<S, T> = Rc<dyn Fn(&S) -> T>;
-type RowHeightFn<S> = Rc<dyn Fn(&S, &Look) -> f32>;
 type RegionFn<S> = Rc<dyn Fn(&S, usize, Point) -> Region>;
 type PartFn<S> = Rc<dyn Fn(&S) -> Option<El>>;
 type RenameFn<S> = (ReadFn<S, Option<EntryId>>, Slot<S>);
@@ -92,7 +92,7 @@ pub(crate) struct Config<S> {
     name: Option<String>,
     description: Option<String>,
     roles: Roles,
-    row_height: RowHeightFn<S>,
+    row_height: SizeFn<S>,
     row_gap_y: f32,
     row_insets: Option<(f32, f32)>,
     lines: Rc<dyn Lines>,
@@ -104,6 +104,7 @@ pub(crate) struct Config<S> {
     bare_items: bool,
     on_drop: Option<row::DropFn<S>>,
     icon: Option<Slot<S>>,
+    icon_points: Option<SizeFn<S>>,
     label: Option<Slot<S>>,
     name_color: Option<NameColorSlot<S>>,
     content: Option<ContentSlot<S>>,
@@ -144,6 +145,14 @@ impl<S> Config<S> {
     /// The row height for `s`.
     fn row_height_of(&self, s: &S) -> f32 {
         (self.row_height)(s, (self.look)(s))
+    }
+
+    /// The side of a row's icon, as the default icon draws it and the default regions read it.
+    fn icon_points_of(&self, s: &S) -> f32 {
+        let look = (self.look)(s);
+        self.icon_points
+            .as_ref()
+            .map_or(look.icon_size.md, |f| f(s, look))
     }
 
     /// A row's leading inset and its highlight's inner side padding.
@@ -195,6 +204,7 @@ impl<S: 'static> Collection<S> {
                 bare_items: false,
                 on_drop: None,
                 icon: None,
+                icon_points: None,
                 label: None,
                 name_color: None,
                 content: None,
@@ -327,6 +337,12 @@ impl<S: 'static> Collection<S> {
     /// The icon or thumbnail part.
     pub fn icon(mut self, slot: impl Into<Slot<S>>) -> Self {
         self.cfg.icon = Some(slot.into());
+        self
+    }
+
+    /// The icon part's side, `icon_size.md` by default. A content slot's version must cover it.
+    pub fn icon_points(mut self, points: impl Fn(&S, &Look) -> f32 + 'static) -> Self {
+        self.cfg.icon_points = Some(Rc::new(points));
         self
     }
 
@@ -675,6 +691,10 @@ impl<S: 'static> Collection<S> {
                 move |s: &S, line| row::build_line(&build_cfg, &frame, &build_map, s, line),
             )
             .virtual_rows_version(((cfg.version)(s), per, len, map.fingerprint()))
+            // Hit-testing takes every line as this tall: Rune must not keep a scrolled-out
+            // line at the height it had before a zoom.
+            .virtual_row_heights(move |_: &S, _| row_height)
+            .virtual_row_heights_version(row_height.to_bits())
             .on_visible_rows(move |s: &mut S, r| {
                 route::on_visible(&visible_cfg, s, r, &visible_map, shown)
             });

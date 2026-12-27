@@ -101,11 +101,6 @@ impl<S: 'static> SearchPalette<S> {
         self
     }
 
-    pub fn reveal_keys(mut self, chords: Vec<Chord>) -> Self {
-        self.reveal = chords;
-        self
-    }
-
     pub fn thumbnails(mut self, store: fn(&S) -> &ThumbnailStore, step: Step) -> Self {
         self.thumbs = Some((store, step));
         self

@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
 
+use std::sync::Arc;
+
 use super::*;
 use crate::app::browser::{
     loading::LoadCompletion,
@@ -55,7 +57,7 @@ fn staged_sort_worker_stale_filtering_failure_orphan_and_background_publish() {
         if failed {
             browser.fail_staged_sort(task(RequestId(1)));
         } else {
-            browser.finish_staged_sort(task(RequestId(1)), vec![batch_entry("stale")]);
+            browser.finish_staged_sort(task(RequestId(1)), vec![Arc::new(batch_entry("stale"))]);
         }
         // The stale worker publishes nothing: the monitor's removal notice is all there is.
         let removed = batch_entry("removed").location;
@@ -66,7 +68,10 @@ fn staged_sort_worker_stale_filtering_failure_orphan_and_background_publish() {
         assert!(browser.column_snapshot(0).expect("ok").loading);
         browser.finish_staged_sort(
             task(RequestId(2)),
-            vec![batch_entry("kept"), batch_entry("removed")],
+            vec![
+                Arc::new(batch_entry("kept")),
+                Arc::new(batch_entry("removed")),
+            ],
         );
         assert_eq!(column_names(&browser, 0), ["added", "kept"]);
         let snap = browser.column_snapshot(0).expect("ok");
@@ -93,7 +98,7 @@ fn staged_sort_worker_stale_filtering_failure_orphan_and_background_publish() {
     let (browser, events, _) = scripted_browser(ScriptedSource::manual(vec![], vec![]));
     install_sort(&browser, RequestId(1));
     browser.state.borrow_mut().columns.clear();
-    browser.finish_staged_sort(task(RequestId(1)), vec![batch_entry("orphan")]);
+    browser.finish_staged_sort(task(RequestId(1)), vec![Arc::new(batch_entry("orphan"))]);
     assert!(browser.column_snapshot(0).is_none() && events.borrow().is_empty());
 
     // Large reversed batch sorts in background and publishes sorted rows before LoadFinished.

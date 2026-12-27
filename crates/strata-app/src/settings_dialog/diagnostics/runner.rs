@@ -22,9 +22,10 @@ use strata_fs::services::{gio_error_message, io_error_message, network_error::Ne
 use strata_preview::sandbox::{self, Cancellation, MediaPreviewBackend, ParseOperation};
 
 use super::checks::{
-    self, Check, CheckId, VfsState, appimage_icons, audio_playback, drives, file_types_for,
-    folder_monitoring_for, gvfs, media_previews, mtp, preview_sandbox, rar_archives, raw_photos,
-    remote_backend, sample_check, session_service, update_server, video_thumbnails, workers,
+    self, Check, CheckId, SandboxLauncher, VfsState, appimage_icons, audio_playback, drives,
+    file_types_for, folder_monitoring_for, gvfs, media_previews, mtp, preview_sandbox,
+    rar_archives, raw_photos, remote_backend, sample_check, session_service, update_server,
+    video_thumbnails, workers,
 };
 
 type Worker = fn(&Sender<Check>);
@@ -156,7 +157,13 @@ fn preview_checks(sender: &Sender<Check>) {
 
 fn run_sample_checks(samples: &Samples, has: &impl Fn(&str) -> bool, send: &impl Fn(Check)) {
     send(preview_sandbox(
-        trusted_command::resolve_unprivileged("bwrap").is_ok(),
+        if strata_core::flatpak::is_sandboxed() {
+            SandboxLauncher::Flatpak
+        } else {
+            SandboxLauncher::Bubblewrap {
+                installed: trusted_command::resolve_unprivileged("bwrap").is_ok(),
+            }
+        },
         Path::new(&sandbox::runtime::current().prlimit),
         || render_one_shot(&samples.image),
     ));
@@ -341,7 +348,7 @@ impl TempDir {
         use std::os::unix::fs::DirBuilderExt;
 
         static NEXT: AtomicU64 = AtomicU64::new(0);
-        let root = std::env::temp_dir();
+        let root = sandbox::staging_directory(None)?;
         let pid = std::process::id();
         for _ in 0..64 {
             let seq = NEXT.fetch_add(1, Ordering::Relaxed);

@@ -11,6 +11,8 @@ pub(super) fn current() -> LocationLabels {
     LocationLabels {
         bar: String::new(),
         crumbs: String::new(),
+        new_tab: tr("Open in New Tab"),
+        new_window: tr("Open in New Window"),
         entry: with_keys(
             "Location (%{keys})",
             Some("Location"),

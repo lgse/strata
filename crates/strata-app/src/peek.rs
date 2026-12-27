@@ -3,6 +3,7 @@
 use std::{
     cell::Cell,
     hash::{DefaultHasher, Hash, Hasher},
+    sync::Arc,
 };
 
 use rune::{El, Tx};
@@ -45,7 +46,7 @@ pub(crate) struct Peek {
     opened: Option<Opened>,
     title: String,
     status: PeekStatus,
-    entries: Vec<FileEntry>,
+    entries: Vec<Arc<FileEntry>>,
     rows: Column,
     ids: Ids,
     thumbs: Viewer,
@@ -127,7 +128,7 @@ impl Peek {
 pub(crate) fn entry(app: &App, id: EntryId) -> Option<&FileEntry> {
     app.peek.state.target()?;
     let index = app.peek.rows.index_of(id)?;
-    app.peek.entries.get(index)
+    app.peek.entries.get(index).map(Arc::as_ref)
 }
 
 fn thumb_parts(app: &mut App) -> (&mut Viewer, &mut ThumbnailStore) {
@@ -409,8 +410,11 @@ fn event_is_stale(app: &App, event: &Heard) -> bool {
 
 fn append(app: &mut App, entries: &[FileEntry]) {
     let peek = &mut app.peek;
-    peek.entries.extend_from_slice(entries);
-    let rows = peek.entries.iter().map(|entry| Row::of(entry, &peek.ids));
+    peek.entries.extend(entries.iter().cloned().map(Arc::new));
+    let rows = peek
+        .entries
+        .iter()
+        .map(|entry| Row::of(Arc::clone(entry), &peek.ids));
     peek.rows.apply(Edit::Replace(rows.collect()));
 }
 

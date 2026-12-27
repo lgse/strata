@@ -559,17 +559,17 @@ impl Stream {
         self.ended = false;
         self.dormant = false;
         self.stall_recoveries = 0;
-        let recent_seek = self
+        let deadline = if let Some(at) = self
             .last_seek_start
-            .is_some_and(|at| self.now - at < SEEK_DELAY);
-        let dwell = if recent_seek {
-            SEEK_DELAY
+            .filter(|&at| self.now - at < SEEK_DELAY)
+        {
+            (at + SEEK_DELAY).max(self.now + SEEK_DWELL)
         } else if self.restart.is_some() {
-            SEEK_DWELL
+            self.now + SEEK_DWELL
         } else {
-            0.0
+            self.now
         };
-        self.restart_at_after(to.as_micros() as u64, self.now + dwell);
+        self.restart_at_after(to.as_micros() as u64, deadline);
         self.seeking = true;
     }
 

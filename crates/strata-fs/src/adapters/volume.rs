@@ -6,9 +6,11 @@ mod mount_snapshot;
 pub mod mount_watch;
 mod mounts;
 mod names;
+pub mod private_volumes;
 pub mod remote_mounts;
 #[cfg(test)]
 mod tests;
+pub mod volume_paths;
 
 use std::{cell::RefCell, collections::HashSet, path::Path, rc::Rc, time::Duration};
 

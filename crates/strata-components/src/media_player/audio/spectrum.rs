@@ -4,9 +4,9 @@ use std::cell::{Cell, Ref, RefCell};
 
 use rune::{Color, Live};
 
-const BAR_FALL_PER_SECOND: f32 = 3.4;
-const PEAK_HOLD_SECONDS: f32 = 0.42;
-const PEAK_GRAVITY: f32 = 2.6;
+const BAR_FALL_PER_SECOND: f32 = 6.5;
+const PEAK_HOLD_SECONDS: f32 = 0.12;
+const PEAK_GRAVITY: f32 = 8.0;
 const SETTLED_LEVEL: f32 = 0.002;
 /// Strata's bar count limits.
 pub const MIN_BARS: usize = 12;

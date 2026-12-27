@@ -44,6 +44,7 @@ pub(super) struct RememberedRecent {
     pub(super) remove: PathBuf,
 }
 
+#[derive(Clone)]
 pub(super) struct SendToRoot {
     pub(super) device_id: String,
     pub(super) root: PathBuf,

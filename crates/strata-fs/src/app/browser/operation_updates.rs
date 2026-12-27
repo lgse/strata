@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-use std::rc::Rc;
+use std::{rc::Rc, sync::Arc};
 
 use crate::{
     app::navigation::{EntrySplice, NavigationPath, NavigationState},
@@ -99,7 +99,7 @@ impl OperationBatch {
                 .changes
                 .iter()
                 .filter_map(|(_, change)| match change {
-                    DirectoryChange::Upsert(entry) => Some(entry.clone()),
+                    DirectoryChange::Upsert(entry) => Some(Arc::new(entry.clone())),
                     _ => None,
                 })
                 .collect();

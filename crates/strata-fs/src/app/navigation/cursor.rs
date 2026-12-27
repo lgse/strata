@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
 
+use std::sync::Arc;
+
 use std::{cmp::Ordering, collections::HashSet};
 
 use crate::model::FileEntry;
@@ -94,7 +96,7 @@ impl NavigationState {
         }
 
         let show_hidden = column.preferences.show_hidden;
-        let is_visible = |entry: &FileEntry| show_hidden || !entry.is_hidden;
+        let is_visible = |entry: &Arc<FileEntry>| show_hidden || !entry.is_hidden;
 
         let current = column.range_origin(direction)?;
 

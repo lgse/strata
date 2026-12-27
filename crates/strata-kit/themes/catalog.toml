@@ -464,6 +464,25 @@ syntax_type = "#ddb26f"
 syntax_preprocessor = "#12cfc0"
 
 [[themes]]
+id = "christmas"
+name = "Christmas"
+snow = true
+background = "#141816"
+surface = "#1b211e"
+text = "#f2efe9"
+accent = "#e07a5f"
+danger = "#ef4444"
+muted = "#243029"
+highlight = "#1f4a33"
+border = "#33443a"
+dim_text = "#9aa59e"
+syntax_keyword = "#e07a5f"
+syntax_string = "#7fc99a"
+syntax_constant = "#f2c46d"
+syntax_type = "#9fd3e6"
+syntax_preprocessor = "#c9a0dc"
+
+[[themes]]
 id = "classic-dark"
 name = "Classic Dark"
 background = "#151515"

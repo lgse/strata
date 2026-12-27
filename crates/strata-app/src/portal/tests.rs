@@ -353,19 +353,6 @@ fn untrusted_request_filters_choices_and_hyprland_geometry() {
         assert_eq!(ok, want);
     }
 
-    let rt = Path::new("/run/user/1000");
-    assert_eq!(
-        window_geometry::socket_path(rt, "abc_12-x"),
-        Some(rt.join("hypr/abc_12-x/.socket.sock"))
-    );
-    for (dir, sig) in [
-        ("/run/user/1000", "../bad"),
-        ("/run/user/1000", ""),
-        ("run/user/1000", "abc"),
-    ] {
-        assert_eq!(window_geometry::socket_path(Path::new(dir), sig), None);
-    }
-
     for (raw, app, want) in [
         (&br#"[{"class":"zen","initialClass":"zen","mapped":true,"hidden":false,"size":[960,1000]}]"#[..], "ZEN", Some((960, 1000))),
         (br#"[{"class":"other","initialClass":"Zen","mapped":true,"hidden":false,"size":[800,600]}]"#, "zen", Some((800, 600))),

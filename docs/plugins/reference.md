@@ -86,7 +86,8 @@ When Strata opens an XDG Desktop Portal file chooser window:
 
 Strata runs a recursive filesystem watcher (`notify`) on the **user plugins directory** (`$XDG_CONFIG_HOME/strata/plugins`) only (bundled plugin directories are not watched):
 
-- **Watched files & events:** `Create`, `Modify`, and `Remove` events on exact filename `manifest.toml` or any `*.luau` file (case-insensitive `.luau` extension).
+- **Watched files & events:** `Create`, `Modify`, and `Remove` events on exact filename `manifest.toml`, any `*.luau` file (case-insensitive `.luau` extension), or a translation file in a plugin's `locales/` folder.
+- **Whole folders:** A folder directly inside the plugins directory that is moved in, moved out (including to the Trash), renamed, or copied in is picked up as well, although its files raise no events of their own. A new folder with no `manifest.toml` is ignored until the manifest arrives.
 - **Polling & debounce:** Polled at most every **120 ms** (`WATCHER_POLL_INTERVAL`, sooner if a debounce or timer expires) with a **40 ms** debounce window (`WATCHER_DEBOUNCE`) to coalesce atomic editor saves.
 - **Directory reattachment:** Tracks the `(dev, ino)` identity of the user plugins directory on each poll; if the folder is created after startup, deleted, or replaced, the watcher reattaches automatically and runs a full rediscovery.
 - **Hot-reload lifecycle:**
@@ -212,7 +213,7 @@ Required whenever `"sidebar"` is declared in `kinds` (and rejected otherwise). R
 | `title` | `string` | *(required)* | Non-empty after trim, `<= 48` bytes, no control characters. Translated from the plugin's [`locales/`](#translation-files), and for bundled plugins from Strata's catalogs. |
 | `default_collapsed` | `boolean` | `false` | Initial collapse state when no override is stored in `plugins.toml`. |
 | `hide_when_empty` | `boolean` | `true` | Hides the section **only** when its visible `items` are empty **and** `error_text` is `nil`. |
-| `claim_mounted_shares` | `boolean` | `false` | When `true`, mounted network shares matching an item's `uri` or `match_uris` in this section are deduplicated out of the built-in **DEVICES** section while listed here (local/removable drives are never affected; shares reappear automatically in **DEVICES** if the item leaves the section or the plugin is disabled). |
+| `claim_mounted_shares` | `boolean` | `false` | When `true`, mounted network shares matching an item's `uri` or `match_uris` in this section are deduplicated out of the built-in **DEVICES** section while listed here. A `file://` `uri` claims a local FUSE mount (`rclone`, `gocryptfs`, a cloud drive) or a kernel NFS/SMB mount when it names the mount point itself, not a folder inside it. Local and removable drives, `fuseblk` ones included, are never affected. A mount reappears automatically in **DEVICES** if its item leaves the section or is `disabled`, the section is collapsed, or the plugin is disabled. |
 
 ### `[unix_http]` policy (`api_version >= 3`)
 
@@ -882,7 +883,7 @@ Missing capabilities raise a Luau runtime error:
 ### `strata.process` (mandatory `bwrap` sandbox)
 
 - **Capability:** `"process"`
-- **Fail-closed guarantee:** `strata.process.run` **always** executes inside `bwrap` (bubblewrap) and **never** falls back to unsandboxed host execution. If `bwrap` or the sandbox runtime root is missing, if no `[process]` policy is bound for the worker (for example in sidebar hooks, which never bind a process policy), or if `scope = "ancestor_root"` has no active `scope_root` for the directory, it raises a `denied` runtime error. Wrap calls in `pcall(strata.process.run, ...)` when your plugin can fall back to pure Luau.
+- **Fail-closed guarantee:** `strata.process.run` **always** executes inside `bwrap` (bubblewrap) and **never** falls back to unsandboxed host execution. If `bwrap` or the sandbox runtime root is missing, if Strata runs in a Flatpak, where `bwrap` cannot start, if no `[process]` policy is bound for the worker (for example in sidebar hooks, which never bind a process policy), or if `scope = "ancestor_root"` has no active `scope_root` for the directory, it raises a `denied` runtime error. Wrap calls in `pcall(strata.process.run, ...)` when your plugin can fall back to pure Luau.
 
 #### `strata.process.run(request) -> ProcessRunOutput`
 

@@ -6,10 +6,10 @@ use std::{
 };
 
 use crate::{
-    model::Location,
+    model::{FileEntry, Location},
     services::{
-        CancelledOperation, ItemIdentity, OperationEvent, PlacedSnapshot, ReplacedOriginal,
-        TransferReport,
+        CancelledOperation, DirectoryChange, ItemIdentity, OperationEvent, PlacedSnapshot,
+        ReplacedOriginal, TransferReport,
     },
 };
 
@@ -218,9 +218,14 @@ impl Browser {
                     request_id: context.request_id,
                 });
             }
-            OperationEvent::EntryCreated { location, .. } => {
+            OperationEvent::EntryCreated {
+                location, entry, ..
+            } => {
                 if !outcome.completion.undoing {
                     push_pending_undo(UndoEntry::Copy(vec![location.clone()]));
+                }
+                if let Some(entry) = entry {
+                    self.list_created_entry(&entry);
                 }
                 if self.validation_generation.get() == context.navigation_generation {
                     self.emit(BrowserEvent::EntryCreated { location });
@@ -229,6 +234,22 @@ impl Browser {
             _ => {}
         }
         self.refresh_unmonitored_operation_locations(context, None);
+    }
+
+    /// A live monitor may report the item late or never, as on some FUSE mounts.
+    fn list_created_entry(self: &Rc<Self>, entry: &FileEntry) {
+        let Some(parent) = entry.location.parent() else {
+            return;
+        };
+        if !self.allows_entry(entry) {
+            return;
+        }
+        for depth in self.depths_showing([&parent]) {
+            if self.column_has_monitor(depth) {
+                let created = DirectoryChange::Upsert(entry.clone());
+                self.handle_directory_change(depth, &parent, created);
+            }
+        }
     }
 
     fn refresh_unmonitored_restore_locations(

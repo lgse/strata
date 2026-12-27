@@ -25,9 +25,10 @@ struct Host {
     date_version: u64,
     date_text: String,
     probes: Rc<StdCell<usize>>,
+    icon: Option<f32>,
 }
 
-fn view(s: &Host, _: &mut Cx<Host>) -> El {
+fn table(s: &Host) -> ListTable<Host> {
     let probes = s.probes.clone();
     let cols = vec![
         Column::primary("name", "Name").width(180.0).min(140.0),
@@ -37,7 +38,7 @@ fn view(s: &Host, _: &mut Cx<Host>) -> El {
         .width(150.0)
         .min(110.0),
     ];
-    let table = ListTable::new(
+    let mut table = ListTable::new(
         "list",
         cols,
         |s: &Host| ListParts {
@@ -59,6 +60,13 @@ fn view(s: &Host, _: &mut Cx<Host>) -> El {
         probes.set(probes.get() + 1);
         truncated().then(|| rcx.entry.name.to_owned())
     });
+    if let Some(px) = s.icon {
+        table = table.row_icon_size(move |_, _| px);
+    }
+    table
+}
+
+fn view(s: &Host, _: &mut Cx<Host>) -> El {
     let base = Collection::new(
         "list",
         |s: &Host| (&s.listing, &s.coll),
@@ -74,7 +82,7 @@ fn view(s: &Host, _: &mut Cx<Host>) -> El {
     let mut layer = Vec::new();
     col()
         .size(640.0, 300.0)
-        .child(table.build(s, base, &mut layer))
+        .child(table(s).build(s, base, &mut layer))
 }
 
 fn hover_el(rt: &mut Runtime<Host>, pred: impl Fn(&rune::ElementInfo) -> bool) -> Option<String> {
@@ -91,15 +99,12 @@ fn hover_name(rt: &mut Runtime<Host>, row: &str) -> Option<String> {
     })
 }
 
-#[test]
-fn list_tooltip_visibility_updates_and_suppression() {
+fn runtime(names: [&str; 2]) -> Runtime<Host> {
     let mut coll = CollectionState::new();
     coll.set_groups(groups_from_runs(2, |_| (1, Arc::from("Files"))));
+    let entry = |id, name| ListEntry::new(EntryId::new(id), name, EntryKind::File, "");
     let host = Host {
-        listing: ListSource::new(vec![
-            ListEntry::new(EntryId::new(1), "short.txt", EntryKind::File, ""),
-            ListEntry::new(EntryId::new(2), LONG_NAME, EntryKind::File, ""),
-        ]),
+        listing: ListSource::new(vec![entry(1, names[0]), entry(2, names[1])]),
         coll,
         table: ListTableState::new(),
         layout: ColumnLayout::new([ColumnId::new("name"), ColumnId::new("modified")]),
@@ -110,10 +115,47 @@ fn list_tooltip_visibility_updates_and_suppression() {
         date_version: 1,
         date_text: "2026-11-12 09:00".into(),
         probes: Rc::default(),
+        icon: None,
     };
     let mut rt = Runtime::new(host, view, (640.0, 300.0), Env::new(false, 1.0));
     rt.frame(0.0);
     rt.frame(1.0 / 60.0);
+    rt
+}
+
+#[test]
+fn zoomed_icons_move_name_fit_and_truncation_tooltips() {
+    // Fits the 180 point Name column after an 18 point icon, not after a 64 point one.
+    let name = "quarterly-report.txt";
+    let mut rt = runtime(["a.txt", name]);
+    let fit = |s: &Host| table(s).fit_width(s, &ColumnId::new("name")).unwrap();
+    rt.update(|s, _| s.widths = ColumnWidths::new().with(&ColumnId::new("name"), 180.0));
+    let normal_fit = fit(&rt.state);
+    assert!(normal_fit < 180.0);
+    assert_eq!(hover_name(&mut rt, "row-2"), None);
+
+    // The icon alone changes, under a resting pointer: the row's memo must see it.
+    let normal_icon = strata_kit::slots::list::icon_size(&rt.state.look);
+    rt.update(|s, _| s.icon = Some(64.0));
+    rt.frame(1.0 / 60.0);
+    assert_eq!(
+        hover_name(&mut rt, "row-2"),
+        Some(crate::tooltip::wrappable(name).into_owned())
+    );
+    let fitted = fit(&rt.state);
+    assert!(fitted > 180.0 && (fitted - normal_fit - (64.0 - normal_icon)).abs() <= 1.0);
+
+    rt.update(|s, tx| {
+        tx.instant();
+        s.widths = ColumnWidths::new().with(&ColumnId::new("name"), fitted);
+    });
+    rt.frame(1.0 / 60.0);
+    assert_eq!(hover_name(&mut rt, "row-2"), None);
+}
+
+#[test]
+fn list_tooltip_visibility_updates_and_suppression() {
+    let mut rt = runtime(["short.txt", LONG_NAME]);
 
     // Primary column inherits Collection's middle-ellipsized default label.
     let label = rt

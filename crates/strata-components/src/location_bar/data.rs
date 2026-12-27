@@ -87,6 +87,8 @@ pub struct LocationLabels {
     pub bar: String,
     /// The crumbs' group.
     pub crumbs: String,
+    pub new_tab: String,
+    pub new_window: String,
     /// The entry and the combobox around it.
     pub entry: String,
     /// What the empty entry shows.
@@ -106,6 +108,8 @@ impl Default for LocationLabels {
         Self {
             bar: "Location".into(),
             crumbs: "Path".into(),
+            new_tab: String::new(),
+            new_window: String::new(),
             entry: "Location (Ctrl+L)".into(),
             placeholder: "Enter a path or URI…".into(),
             navigate: "Navigate (Enter)".into(),

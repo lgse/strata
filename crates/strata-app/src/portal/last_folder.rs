@@ -14,6 +14,7 @@ use strata_core::{
     storage::{self, atomic_write, writer},
     util::ui_thread,
 };
+use strata_fs::adapters::private_volumes;
 
 use super::{ChooserKind, PATH_IO_TIMEOUT, SelectedResult};
 
@@ -67,7 +68,11 @@ fn accepted_folder(kind: &ChooserKind, uris: &[String]) -> Option<PathBuf> {
     } else {
         path.parent()?.to_path_buf()
     };
-    (folder.is_absolute() && !is_temporary_download_dir(&folder)).then_some(folder)
+    // The file is on the system disk, where a private volume's folders are never named.
+    (folder.is_absolute()
+        && !is_temporary_download_dir(&folder)
+        && private_volumes::root_for(&folder).is_none())
+    .then_some(folder)
 }
 
 /// URL downloads land in private temp folders that are swept after a day.

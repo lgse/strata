@@ -6,6 +6,7 @@ use std::{
 };
 
 use serde::{Deserialize, Serialize};
+use strata_fs::adapters::private_volumes;
 
 use crate::{
     model::Location,
@@ -79,8 +80,9 @@ fn session_contents(tabs: &[Location], active: usize) -> io::Result<String> {
     let mut stored_active = 0;
     for (index, location) in tabs.iter().enumerate() {
         let entry = if let Some(path) = location.native_path() {
+            // By name: this runs on the interface thread.
             path.to_str()
-                .filter(|_| path.is_absolute())
+                .filter(|_| path.is_absolute() && private_volumes::root_for(path).is_none())
                 .map(|value| StoredTab::from(KIND_PATH, value))
         } else {
             location

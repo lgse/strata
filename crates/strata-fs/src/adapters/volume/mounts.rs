@@ -495,6 +495,11 @@ impl MountTable {
         })
     }
 
+    pub fn is_gvfs_share(&self, path: &Path) -> bool {
+        self.innermost(path)
+            .is_some_and(|entry| entry.mount_type.is_gvfs_bridge())
+    }
+
     pub fn network_share_mounts(&self) -> impl Iterator<Item = &Path> {
         self.entries
             .iter()
@@ -552,9 +557,17 @@ impl MountTable {
     }
 
     fn innermost(&self, path: &Path) -> Option<&MountEntry> {
+        self.innermost_matching(path, |_| true)
+    }
+
+    fn innermost_matching(
+        &self,
+        path: &Path,
+        keep: impl Fn(&MountEntry) -> bool,
+    ) -> Option<&MountEntry> {
         self.entries
             .iter()
-            .filter(|entry| path.starts_with(&entry.site.point))
+            .filter(|entry| path.starts_with(&entry.site.point) && keep(entry))
             .max_by_key(|entry| entry.site.point.as_os_str().len())
     }
 }
@@ -562,6 +575,14 @@ impl MountTable {
 /// Includes `fuseblk`, the FUSE drivers for local block devices.
 pub fn is_fuse_fs_type(fs_type: &str) -> bool {
     fs_type.starts_with("fuse")
+}
+
+/// Stacked filesystems that keep what they store encrypted on the filesystem below.
+fn is_encrypting_overlay(fs_type: &str) -> bool {
+    matches!(
+        fs_type,
+        "fuse.gocryptfs" | "fuse.cryfs" | "fuse.securefs" | "fuse.encfs" | "ecryptfs"
+    )
 }
 
 fn is_local_fuse_overlay(fs_type: &str) -> bool {

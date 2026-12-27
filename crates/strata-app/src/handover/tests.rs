@@ -65,7 +65,7 @@ fn plain(name: &str) -> FileEntry {
 fn col_of(ids: &Ids, names: &[&str]) -> Column {
     let mut col = Column::new(Location::local("/tmp/root"), false, None);
     col.apply(Edit::Replace(
-        names.iter().map(|n| Row::of(&plain(n), ids)).collect(),
+        names.iter().map(|n| Row::of(plain(n), ids)).collect(),
     ));
     col.set_load(Load::Listed);
     col
@@ -86,7 +86,7 @@ fn moving_selection_adopt_and_relocation_events() {
     moving.moved(id_old, id_new, |i| col.position_of(i).is_some());
     col.apply(Edit::Replace(
         ["a.txt", "new.txt", "c.txt"]
-            .map(|n| Row::of(&plain(n), &ids))
+            .map(|n| Row::of(plain(n), &ids))
             .into(),
     ));
     assert_eq!(moving.arrived(&col, &mut sel), [(id_old, id_new)]);
@@ -216,7 +216,7 @@ fn moving_relocates_thumbnail_only_when_facts_match() {
     let initial = entry("/tmp/p/a.png", MV::Unknown, MV::Unknown);
     let from = ids.of(&initial.location);
     let mut col = Column::new(Location::local("/tmp/p"), false, None);
-    col.apply(Edit::Replace(vec![Row::of(&initial, &ids)]));
+    col.apply(Edit::Replace(vec![Row::of(initial.clone(), &ids)]));
     let old_key = col.entry(0).thumbnail.unwrap();
 
     let mut store = ThumbnailStore::default();
@@ -238,14 +238,18 @@ fn moving_relocates_thumbnail_only_when_facts_match() {
     );
     col.apply(Edit::Refill(vec![(
         0,
-        Row::of(&entry("/tmp/p/a.png", MV::Known(100), MV::Known(512)), &ids),
+        Row::of(entry("/tmp/p/a.png", MV::Known(100), MV::Known(512)), &ids),
     )]));
 
     let renamed = entry("/tmp/p/b.png", MV::Known(100), MV::Known(512));
     let to = ids.of(&renamed.location);
     let mut moving = Moving::default();
     moving.moved_in(from, to, std::slice::from_ref(&col));
-    col.apply(Edit::Splice(vec![(0, 1, vec![Row::of(&renamed, &ids)])]));
+    col.apply(Edit::Splice(vec![(
+        0,
+        1,
+        vec![Row::of(renamed.clone(), &ids)],
+    )]));
     let new_key = col.entry(0).thumbnail.unwrap();
     assert_eq!(
         (moving.arriving(&col), moving.take_thumbnails()),
@@ -266,10 +270,10 @@ fn moving_relocates_thumbnail_only_when_facts_match() {
         );
         let (f, t) = (ids.of(&e1.location), ids.of(&e2.location));
         let mut c = Column::new(Location::local("/tmp/p"), false, None);
-        c.apply(Edit::Replace(vec![Row::of(&e1, &ids)]));
+        c.apply(Edit::Replace(vec![Row::of(e1.clone(), &ids)]));
         let mut m = Moving::default();
         m.moved_in(f, t, std::slice::from_ref(&c));
-        c.apply(Edit::Splice(vec![(0, 1, vec![Row::of(&e2, &ids)])]));
+        c.apply(Edit::Splice(vec![(0, 1, vec![Row::of(e2.clone(), &ids)])]));
         assert!(m.arriving(&c) == [(f, t)] && m.take_thumbnails().is_empty());
     }
 }

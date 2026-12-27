@@ -92,11 +92,13 @@ async fn transfer(
     let guard = CancelOnDrop(gio::Cancellable::new());
     let cancellation = guard.0.clone();
     let worker = gio::spawn_blocking(move || {
+        let directory = crate::sandbox::staging_directory(None)
+            .map_err(|error| crate::services::io_error_message(&error))?;
         let mut staged = StagedPreview {
             file: tempfile::Builder::new()
                 .prefix("strata-remote-preview-")
                 .suffix(&suffix)
-                .tempfile()
+                .tempfile_in(directory)
                 .map_err(|error| crate::services::io_error_message(&error))?,
             _permit: permit,
         };

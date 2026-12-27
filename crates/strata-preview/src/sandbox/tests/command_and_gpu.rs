@@ -5,7 +5,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use super::{MEDIA_PREVIEW, PDF_PREVIEW, args_of, cmd, has_all, has_none, joined};
+use super::{MEDIA_PREVIEW, PDF_PREVIEW, args_of, cmd, has_all, has_none, joined, run};
 use crate::sandbox::{
     MediaPreviewBackend, ParseOperation, gpu_devices, polaris_gpu_available_at, runtime,
     sandbox_input_path,
@@ -215,5 +215,49 @@ fn gpu_discovery_polaris_policy_and_sandbox_isolation() {
             &joined("/a/u.mkv", op, v, be, &devs),
             &["--dev-bind-try", "/sys", "/run/opengl-driver"],
         );
+    }
+}
+
+#[test]
+fn flatpak_requests_expose_one_file_and_only_what_the_operation_needs() {
+    let devices = [PathBuf::from("/dev/dri/renderD128")];
+    let request = |operation, backend| {
+        let request = run("/home/user/clip.mp4", operation, 0, backend, &devices)
+            .flatpak()
+            .expect("request");
+        let arguments = request
+            .arguments
+            .iter()
+            .map(|argument| argument.to_string_lossy().into_owned())
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert_eq!(request.readable, [Path::new("/home/user/clip.mp4")]);
+        (arguments, request)
+    };
+
+    let (arguments, thumbnail) = request(
+        ParseOperation::ThumbnailImage,
+        MediaPreviewBackend::Automatic,
+    );
+    has_all(
+        &arguments,
+        &[
+            LIM,
+            "--preview-helper thumbnail-image /home/user/clip.mp4 /tmp/private-output/",
+        ],
+    );
+    assert_eq!(thumbnail.writable, [Path::new("/tmp/private-output")]);
+    assert!(!thumbnail.capture_stdout && !thumbnail.share_gpu);
+
+    for (backend, share_gpu) in [
+        (MediaPreviewBackend::Automatic, true),
+        (MediaPreviewBackend::Software, false),
+    ] {
+        let (arguments, media) = request(MEDIA_PREVIEW, backend);
+        has_all(&arguments, &["/home/user/clip.mp4 /dev/stdout 640x800"]);
+        // The media helper limits each decoder it starts.
+        has_none(&arguments, &["--as=", "/tmp/private-output"]);
+        assert!(media.writable.is_empty() && media.capture_stdout);
+        assert_eq!(media.share_gpu, share_gpu);
     }
 }

@@ -2,8 +2,8 @@
 
 use strata_kit::look::Look;
 
-use super::sources::ColumnSources;
 use super::state::ColumnsState;
+use super::view::ColumnsParts;
 use super::width;
 use crate::preview_drawer::{ColumnsFit, DrawerRules};
 
@@ -21,13 +21,10 @@ pub(super) fn columns_fit(st: &ColumnsState, look: &Look, rules: &DrawerRules) -
         .standard_column(standard)
 }
 
-pub(super) fn content_width(
-    sources: &dyn ColumnSources,
-    st: &ColumnsState,
-    look: &Look,
-    depth: usize,
-) -> f32 {
+/// The width that fits column `depth`'s title and its names on screen, after icons `icon` points wide.
+pub(super) fn content_width(p: &ColumnsParts<'_>, depth: usize, icon: f32) -> f32 {
     use strata_kit::slots::{collection, columns as tokens};
+    let (sources, st, look) = (p.sources, p.state, p.look);
     let measure = |t: &str, font| rune::text::measure(t, &[], font, None).0;
     let Some(column) = st.columns.get(depth) else {
         return 0.0;
@@ -44,11 +41,8 @@ pub(super) fn content_width(
         Some(crate::scroll::BarLook::column(look)),
         column.collection.vertical_bar_shown(),
     );
-    let row_chrome = collection::row_inset(look)
-        + trailing
-        + 2.0 * look.space.xs
-        + look.icon_size.md
-        + look.space.sm;
+    let row_chrome =
+        collection::row_inset(look) + trailing + 2.0 * look.space.xs + icon + look.space.sm;
     let source = sources.source(depth);
     let rows = column.collection.visible_range();
     let names = (rows.start..rows.end.min(source.len()))

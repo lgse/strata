@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-use std::{os::unix::ffi::OsStringExt as _, path::Path};
+use std::path::Path;
 
 use strata_components::contract::{EntryKind, EntrySource, LinkTarget};
 use strata_core::model::{
@@ -41,7 +41,7 @@ fn entry(name: &str) -> FileEntry {
 }
 
 fn rows(ids: &Ids, names: &[&str]) -> Vec<Row> {
-    names.iter().map(|n| Row::of(&entry(n), ids)).collect()
+    names.iter().map(|n| Row::of(entry(n), ids)).collect()
 }
 
 fn col(ids: &Ids, names: &[&str]) -> Column {
@@ -117,9 +117,9 @@ fn edits_hidden_refill_and_grouping() {
         ..entry("a.txt")
     };
     c.apply(Edit::Refill(vec![
-        (1, Row::of(&locked, &ids)),
-        (3, Row::of(&link, &ids)),
-        (9, Row::of(&entry("x"), &ids)),
+        (1, Row::of(locked.clone(), &ids)),
+        (3, Row::of(link.clone(), &ids)),
+        (9, Row::of(entry("x"), &ids)),
     ]));
     assert!(
         c.entry(1).kind == EntryKind::Symlink(LinkTarget::File)
@@ -154,7 +154,7 @@ fn edits_hidden_refill_and_grouping() {
     c.apply(Edit::Refill(vec![(
         0,
         Row::of(
-            &FileEntry {
+            FileEntry {
                 kind: Kind::Directory,
                 ..entry("b.txt")
             },
@@ -203,31 +203,34 @@ fn thumbnail_keys_versions_and_not_responding() {
         ),
     ] {
         let mut c = Column::new(Location::local(FOLDER), false, None);
-        c.apply(Edit::Replace(vec![Row::of(&seq[0], &ids)]));
+        c.apply(Edit::Replace(vec![Row::of(seq[0].clone(), &ids)]));
         let k = c.entry(0).thumbnail.unwrap();
         for row in &seq[1..] {
-            c.apply(Edit::Refill(vec![(0, Row::of(row, &ids))]));
+            c.apply(Edit::Refill(vec![(
+                0,
+                Row::of(FileEntry::clone(row), &ids),
+            )]));
         }
         assert_eq!(c.entry(0).thumbnail.unwrap() == k, kept);
     }
 
     let mut c = Column::new(Location::local(FOLDER), false, None);
-    c.apply(Edit::Replace(vec![Row::of(&photo(None, None), &ids)]));
+    c.apply(Edit::Replace(vec![Row::of(photo(None, None), &ids)]));
     let (v, kv, tv) = (c.version(), c.key_version(), c.thumb_version());
     c.apply(Edit::Refill(vec![(
         0,
-        Row::of(&photo(Some(10), Some(100)), &ids),
+        Row::of(photo(Some(10), Some(100)), &ids),
     )]));
     assert!(c.version() != v && c.key_version() == kv && c.thumb_version() == tv);
     c.apply(Edit::Refill(vec![(
         0,
-        Row::of(&photo(Some(10), Some(200)), &ids),
+        Row::of(photo(Some(10), Some(200)), &ids),
     )]));
     assert!(c.key_version() == kv && c.thumb_version() != tv);
     c.apply(Edit::Refill(vec![(
         0,
         Row::of(
-            &FileEntry {
+            FileEntry {
                 is_hidden: true,
                 ..photo(Some(10), Some(200))
             },
@@ -240,7 +243,7 @@ fn thumbnail_keys_versions_and_not_responding() {
     c.apply(Edit::Refill(vec![(
         0,
         Row::of(
-            &FileEntry {
+            FileEntry {
                 kind: Kind::Directory,
                 ..photo(None, None)
             },
@@ -395,7 +398,7 @@ fn plugin_sort_orders_by_rank_default_rank_text_folders_and_preserves_index_on_a
     };
     c.apply(Edit::Refill(vec![(
         clean_pos,
-        Row::of_with_id(&renamed_native, ids.of(&entry("clean.rs").location)),
+        Row::of_with_id(renamed_native.clone(), ids.of(&entry("clean.rs").location)),
     )]));
     assert_eq!(c.rows[clean_pos].native_name(), "conflict.rs");
     assert_eq!(shown(&c)[0], "clean.rs");
@@ -436,45 +439,6 @@ fn plugin_sort_orders_by_rank_default_rank_text_folders_and_preserves_index_on_a
 }
 
 #[test]
-fn row_reuses_the_shown_name_unless_the_native_name_differs() {
-    let ids = Ids::default();
-    let plain = Row::of(&entry("plain.txt"), &ids);
-    assert!(plain.native_name.is_none());
-    assert_eq!(plain.native_name(), "plain.txt");
-
-    let remote = FileEntry {
-        native_name: "decoded.txt".into(),
-        display_name: "shown.txt".to_owned(),
-        ..entry("shown.txt")
-    };
-    let renamed = Row::of(&remote, &ids);
-    assert!(renamed.native_name.is_some());
-    assert_eq!(renamed.native_name(), "decoded.txt");
-    assert_eq!(renamed.name.as_str(), "shown.txt");
-    assert_eq!(renamed, Row::of(&remote, &ids));
-    assert_ne!(renamed, Row::of(&entry("shown.txt"), &ids));
-
-    // Non-UTF8 native names stay lossy; an exact match with the shown name is not stored twice.
-    let lossy = String::from_utf8_lossy(b"bad\xff.txt").into_owned();
-    let invalid = FileEntry {
-        native_name: std::ffi::OsString::from_vec(b"bad\xff.txt".to_vec()),
-        display_name: lossy.clone(),
-        ..entry("bad.txt")
-    };
-    let matching = Row::of(&invalid, &ids);
-    assert!(matching.native_name.is_none());
-    assert_eq!(matching.native_name(), lossy.as_str());
-
-    let differing = FileEntry {
-        display_name: "other.txt".to_owned(),
-        ..invalid
-    };
-    let stored = Row::of(&differing, &ids);
-    assert!(stored.native_name.is_some());
-    assert_eq!(stored.native_name(), lossy.as_str());
-}
-
-#[test]
 fn refill_file_to_folder_resorts_under_plugin_sort_folders_first() {
     use crate::listing::PluginSortPlan;
     use strata_core::model::{EntryKind as FsKind, NameComparison, SortDirection};
@@ -501,7 +465,7 @@ fn refill_file_to_folder_resorts_under_plugin_sort_folders_first() {
     };
     c.apply(Edit::Refill(vec![(
         pos,
-        Row::of_with_id(&now_dir, target_id),
+        Row::of_with_id(now_dir.clone(), target_id),
     )]));
     assert_eq!(shown(&c), vec!["z_target", "alpha.txt"]);
     for i in 0..c.len() {
@@ -517,7 +481,7 @@ fn an_edit_reports_the_thumbnails_of_files_whose_content_changed() {
         image.size = MV::Known(size);
         image.modified_unix_seconds = MV::Known(100);
         image.mode = MV::Known(mode);
-        Row::of(&image, &ids)
+        Row::of(image.clone(), &ids)
     };
     let listed = || {
         let mut c = Column::new(Location::local(FOLDER), false, None);

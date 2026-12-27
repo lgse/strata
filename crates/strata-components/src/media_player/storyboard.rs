@@ -19,13 +19,6 @@ impl Sheet {
         let t = t.as_micros().min(d);
         ((t * u128::from(self.count)) / d).min(u128::from(self.count.saturating_sub(1))) as u32
     }
-
-    /// The time cell `index` was taken at: the middle of its span (`Sheet::cell_time_us`).
-    pub fn cell_time(&self, index: u32) -> Duration {
-        let d = self.duration.as_micros();
-        let us = (u128::from(index) * 2 + 1) * d / (u128::from(self.count.max(1)) * 2);
-        Duration::from_micros(us as u64)
-    }
 }
 
 /// A clip's storyboard: its sheet and the cells loaded so far.

@@ -27,6 +27,7 @@ Strata combines spatial Miller-column navigation with familiar Icons and List vi
 - [Features](#features)
 - [Installation](#installation)
   - [Fedora](#fedora)
+  - [Flatpak](#flatpak)
   - [Nix and NixOS](#nix-and-nixos)
   - [Interactive installation](#interactive-installation)
   - [Uninstalling](#uninstalling)
@@ -63,7 +64,7 @@ Strata combines spatial Miller-column navigation with familiar Icons and List vi
 - **Everyday file operations:** create folders, rename, cut, copy, paste, trash, permanent delete, sorting, hidden files, pins, and history. [Drop images, selected text, and web links](docs/content-drops.md) from a browser into a folder to save them as files; a dropped link is saved as a link file and never fetched.
 - **Remote locations:** browse GIO/GVfs locations such as authenticated SMB shares and SFTP servers from the location field, with explicit host-key decisions.
 - **Administrator access:** open a local folder you can't read, such as a root-owned backup folder, after the system's polkit password prompt. See [Administrator access](docs/administrator-access.md).
-- **Adaptive appearance:** compact or airy density, 95 bundled themes, custom themes, live Omarchy Quattro theme following, and live variable surface transparency with frosted glass (Wayland `ext_background_effect_v1` / KWin compositor blur and GPU backdrop blur).
+- **Adaptive appearance:** compact or airy density, 96 bundled themes, custom themes, live Omarchy Quattro theme following, and live variable surface transparency with frosted glass (Wayland `ext_background_effect_v1` / KWin compositor blur and GPU backdrop blur).
 - **Updates in the app:** automatic update checks (on by default; turn them off in **Settings → Updates**), release notes, verified downloads, and in-place installation for release binaries.
 - **Custom actions:** add your own scripts to the file and folder context menus, with a manager in **Settings → Actions** and background progress in the Jobs dashboard. See [Custom actions](docs/custom-actions.md).
 - **Sandboxed Luau plugins:** extend Strata with `.luau` plugins for custom file previews (simple metadata/image cards or interactive panels with 2D canvas charts and `Ctrl+F` search), directory & item annotations (such as bundled Git status badges and sortable columns), and dynamic sidebar sections (such as Tailscale devices to open over SFTP, from the [community list](docs/plugins/README.md#community-plugins)), managed live in **Settings → Plugins**. See [Plugins and plugin development](docs/plugins/README.md).
@@ -88,86 +89,154 @@ For alpha, beta, and release-candidate builds as well as stable releases, enable
 
 The COPR package cannot open RAR archives, because COPR accepts only software under licenses Fedora allows, and it has no in-app updater. Codec-dependent previews use whichever FFmpeg is installed: Fedora's `ffmpeg-free`, or `ffmpeg` from RPM Fusion for more formats.
 
-### Nix and NixOS
+### Flatpak
 
-Build from source with Nix on `x86_64-linux` or `aarch64-linux`:
+[FlatPark](https://flatpark.org/apps/io.github.lgse.Strata) packages the official stable release for `x86_64` and is an approved way to install Strata:
 
 ```bash
-nix run github:lgse/strata
-nix profile add github:lgse/strata
+flatpak remote-add --if-not-exists flatpark https://dl.flatpark.org/flatpark.flatpakrepo
+flatpak install flatpark io.github.lgse.Strata
 ```
 
-For NixOS or Home Manager, add a flake input:
+Updates arrive with `flatpak update`. The package can reach your home folder, `/media`, `/run/media`, and `/mnt`; the app page explains how to allow more. The system file chooser, encrypted-volume unlock, "Open file location", and plugins that run commands need a different installation.
 
-```nix
-inputs.strata.url = "github:lgse/strata";
+> Image, PDF, video, audio, and archive previews inside a Flatpak arrive with the first release after 1.5.1.
+
+### Nix and NixOS
+
+Run or install Strata with Nix on `x86_64-linux` or `aarch64-linux`:
+
+```bash
+nix run github:lgse/strata/stable
+nix profile add github:lgse/strata/stable
 ```
 
+The flake has three kinds of reference:
+
+| Reference | Follows |
+| --- | --- |
+| `github:lgse/strata/stable` | The latest stable release. The branch moves once that release's build is in the binary cache. |
+| `github:lgse/strata/v1.5.1` | One release, until you change the tag. |
+| `github:lgse/strata` | `main`: every merged change, released or not. |
+
+> The `stable` branch and the modules below arrive with the first release after 1.5.1.
+> Until then, use `github:lgse/strata`.
+
+For NixOS or Home Manager, add a flake input and pass `inputs` through
+`specialArgs` (NixOS) or `extraSpecialArgs` (Home Manager):
+
 ```nix
-{ inputs, pkgs, ... }:
+inputs.strata.url = "github:lgse/strata/stable";
+```
+
+On NixOS, import the module and choose the integrations:
+
+```nix
+{ inputs, ... }:
 {
-  # Home Manager; use environment.systemPackages instead for NixOS.
-  home.packages = [ inputs.strata.packages.${pkgs.stdenv.hostPlatform.system}.default ];
-}
-```
+  imports = [ inputs.strata.nixosModules.default ];
 
-Pass `inputs` through `extraSpecialArgs` (Home Manager) or `specialArgs` (NixOS).
-Update the flake input and rebuild to upgrade. On NixOS, enable `services.gvfs.enable`
-for network shares and `services.udisks2.enable` for disk management.
-
-Non-free UnRAR support is omitted by default. Enable it from a package set that
-allows unfree software, such as one with `nixpkgs.config.allowUnfree = true;`:
-
-```nix
-pkgs.callPackage "${inputs.strata}/package.nix" { rarSupport = true; }
-```
-
-The Nix package builds with `STRATA_INTEGRATIONS=package`, so the desktop
-integrations that other installations set up from Settings or the command line
-(the file chooser portal, the FileManager1 service, and the udiskie unlock hook)
-come from your Nix configuration instead. Settings → General describes them as
-provided by the package, and `--install-portal`, `--uninstall-portal`,
-`--dismiss-portal-prompt`, `--install-udiskie-unlock`, and
-`--uninstall-udiskie-unlock` refuse. Those runtime installers would record the
-store path of the current build, which the next update or garbage collection
-invalidates; the derivations below follow the package through updates, rollbacks,
-and garbage collection.
-
-The package exposes `fileChooserPortal` (the `strata.portal` file and its D-Bus
-service) and `fileManagerService` (the `org.freedesktop.FileManager1` service).
-On NixOS:
-
-```nix
-{ inputs, pkgs, ... }:
-let
-  strata = inputs.strata.packages.${pkgs.stdenv.hostPlatform.system}.default;
-in
-{
-  environment.systemPackages = [ strata ];
-  xdg.portal.enable = true;
-  xdg.portal.extraPortals = [ strata.fileChooserPortal ];
-  xdg.portal.config.common."org.freedesktop.impl.portal.FileChooser" = [ "strata" "gtk" ];
-  services.dbus.packages = [ strata.fileManagerService ];
-}
-```
-
-Replace `gtk` with the chooser backend your desktop already uses, and keep
-Strata's FileManager1 service out of `services.dbus.packages` on a system whose
-desktop ships its own provider for that bus name unless Strata should answer
-"Open file location" everywhere. Home Manager has the same `xdg.portal` options;
-set `xdg.mimeApps.defaultApplications."inode/directory" = "io.github.lgse.Strata.desktop";`
-to make Strata the folder handler, and configure the udiskie unlock hook through
-`services.udiskie.settings`:
-
-```nix
-services.udiskie.settings = {
-  program_options = {
-    event_hook = [ (lib.getExe strata) "--udiskie-hook" "{event}" "{id_usage}" "{device_file}" "{id_uuid}" ];
-    password_prompt = false;
+  programs.strata = {
+    enable = true;
+    fileChooserPortal.enable = true;
+    fileManagerService.enable = true;
+    defaultFileManager = true;
   };
-  device_config = [ { is_luks = true; automount = false; } ];
+}
+```
+
+With Home Manager, the module is `inputs.strata.homeManagerModules.default` and
+takes the same options, plus `udiskieUnlock.enable`:
+
+```nix
+{ inputs, ... }:
+{
+  imports = [ inputs.strata.homeManagerModules.default ];
+
+  programs.strata = {
+    enable = true;
+    fileChooserPortal.enable = true;
+    defaultFileManager = true;
+    udiskieUnlock.enable = true;
+  };
+}
+```
+
+| Option | Default | Effect |
+| --- | --- | --- |
+| `enable` | `false` | Installs Strata. On NixOS it also turns on `services.gvfs` for network shares and `services.udisks2` for disks, unless you set them yourself. |
+| `package` | the flake's package | The package to install and to take the integration files from. |
+| `rarSupport` | `false` | Builds with the non-free UnRAR library. Your nixpkgs must allow unfree software, and Strata compiles locally. |
+| `fileChooserPortal.enable` | `false` | Makes Strata the file chooser of portal-aware applications. |
+| `fileChooserPortal.fallbackBackends` | `[ "*" ]` | The portal backends listed after `strata`; `*` accepts any installed one. |
+| `fileManagerService.enable` | `false` | Makes Strata answer "Open file location" as `org.freedesktop.FileManager1`. Leave it off when the desktop's own file manager should keep that name. |
+| `defaultFileManager` | `false` | Makes Strata the default application for folders. With Home Manager this turns on `xdg.mimeApps`, which then owns `mimeapps.list`. |
+| `udiskieUnlock.enable` (Home Manager) | `false` | Sends encrypted disks that udiskie finds to Strata's unlock prompt, and turns on `services.udiskie` unless you set it yourself. |
+
+The options exist because the Nix package builds with `STRATA_INTEGRATIONS=package`:
+Settings → General describes these integrations as provided by the package, and
+`--install-portal`, `--uninstall-portal`, `--dismiss-portal-prompt`,
+`--install-udiskie-unlock`, and `--uninstall-udiskie-unlock` refuse. Those runtime
+installers would record the store path of one build, which the next update or
+garbage collection invalidates; the modules follow the package through updates,
+rollbacks, and garbage collection.
+
+Without the modules, add the package yourself. It exposes the same integration
+files as `fileChooserPortal` and `fileManagerService` for `xdg.portal.extraPortals`
+and `services.dbus.packages`:
+
+```nix
+inputs.strata.packages.${pkgs.stdenv.hostPlatform.system}.default
+```
+
+#### Binary cache
+
+Compiling Strata takes about half an hour. The cache at `strata.cachix.org` holds
+the builds of `stable`, of each release from the first one after 1.5.1, and of the
+newest `main` commits, for both systems, so Nix downloads them instead.
+
+On NixOS, name the cache in your configuration. The flake cannot do it for a
+configuration that takes it as an input:
+
+```nix
+nix.settings = {
+  substituters = [ "https://strata.cachix.org" ];
+  trusted-public-keys = [ "strata.cachix.org-1:XQpDy5O4pFmh+obrlLbSOyYdUetActO5nHEb6RjitJk=" ];
 };
 ```
+
+Elsewhere, `nix run` and `nix profile add` ask whether to use the cache the flake
+names. Nix honors the answer only for a
+[trusted user](https://nix.dev/manual/nix/latest/command-ref/conf-file#conf-trusted-users);
+otherwise add the two values to `/etc/nix/nix.conf` as `extra-substituters` and
+`extra-trusted-public-keys`.
+
+The cache holds the package built against the flake's own nixpkgs. `rarSupport`,
+`follows`, and the overlay give a different build, which compiles on your machine.
+
+#### Updating
+
+Strata cannot update a Nix install, so **Settings → Updates** only reports a new
+release and shows its notes. It does so once the `stable` branch holds that
+release. Then update the input and rebuild, or upgrade the profile:
+
+```bash
+nix flake update strata
+nix profile upgrade strata
+```
+
+#### Your own nixpkgs
+
+By default the flake builds against the nixpkgs revision it locks. The alternatives
+below compile Strata on your machine:
+
+- `inputs.strata.inputs.nixpkgs.follows = "nixpkgs";` builds against your nixpkgs,
+  which must track `nixos-unstable`: Strata needs the Rust version in
+  [`Cargo.toml`](Cargo.toml) (`rust-version`), and evaluation stops with a message
+  when your nixpkgs has an older one.
+- `inputs.strata.overlays.default` adds `pkgs.strata`, built against the nixpkgs
+  the overlay is applied to. Pass it to the module with
+  `programs.strata.package = pkgs.strata;`.
 
 ### Interactive installation
 
@@ -894,7 +963,7 @@ This integration supports Omarchy Quattro only. The switch is hidden when Strata
 
 ### Bundled themes
 
-Choose any of the 95 included themes from the searchable, light/dark-filterable library under **Settings → Appearance**, including Tokyo Night (the default), Azure Glow, Catppuccin, Everforest, Rosé Pine, Gruvbox, Nord, Dracula, Solarized, and Omarchy Light. Selecting a bundled theme turns off Omarchy following and keeps that theme active across restarts. While **Follow system light/dark mode** is on, the selection instead changes the theme family Strata switches within.
+Choose any of the 96 included themes from the searchable, light/dark-filterable library under **Settings → Appearance**, including Tokyo Night (the default), Azure Glow, Catppuccin, Everforest, Rosé Pine, Gruvbox, Nord, Dracula, Solarized, and Omarchy Light. Selecting a bundled theme turns off Omarchy following and keeps that theme active across restarts. While **Follow system light/dark mode** is on, the selection instead changes the theme family Strata switches within.
 
 ### Custom themes
 
@@ -932,7 +1001,7 @@ The deliberate tradeoff: this is fast **filename and path** search, not file-con
 
 Files shown while browsing are untrusted. Image, camera RAW, PDF, thumbnail, and media parsing therefore runs out of process through **Bubblewrap**, not inside the main Strata process. Each short-lived helper receives namespace isolation, a minimal read-only runtime, exactly one canonicalized input file, private output and temporary directories, no network, and no capabilities. Memory, CPU/wall time, input, file, and parent-side output limits bound the work.
 
-Only media helpers may receive allowlisted GPU render devices, and only for accelerated decoding; image, PDF, and thumbnail helpers receive no device mounts. Images are normalized to bounded PNG images. Media arrives incrementally as validated raw RGBA frames and fixed-format PCM: Rune uploads video frames directly to the GPU and `rune::AudioOutput` streams raw audio via runtime-loaded PulseAudio/PipeWire or ALSA (with a silent clock fallback), without opening the original file or decoding a compressed clip in the UI process. Four media sessions per process, bounded queues, and paused-worker cleanup limit concurrent work. Cancellation or timeout kills the process group and Bubblewrap PID namespace, tearing down descendants. Missing isolation, crashes, malformed output, timeouts, and permission failures all fail closed to a normal icon or **Preview unavailable**—Strata never silently retries an untrusted native parser without the sandbox.
+Only media helpers may receive allowlisted GPU render devices, and only for accelerated decoding; image, PDF, and thumbnail helpers receive no device mounts. Images are normalized to bounded PNG images. Media arrives incrementally as validated raw RGBA frames and fixed-format PCM: Rune uploads video frames directly to the GPU and `rune::AudioOutput` streams raw audio via runtime-loaded PulseAudio/PipeWire or ALSA (with a silent clock fallback), without opening the original file or decoding a compressed clip in the UI process. Four media sessions per process, bounded queues, and paused-worker cleanup limit concurrent work. Cancellation or timeout kills the process group and Bubblewrap PID namespace, tearing down descendants. In a Flatpak, which cannot run Bubblewrap, Flatpak's own portal starts an equivalent sandbox. Missing isolation, crashes, malformed output, timeouts, and permission failures all fail closed to a normal icon or **Preview unavailable**—Strata never silently retries an untrusted native parser without the sandbox.
 
 Plain-text and source previews are different: they stay in process because they do not invoke a native format parser, and reads are capped at 1 MiB. See [Preview sandbox](docs/preview-sandbox.md) for provider ordering, exact mounts, formats, and resource budgets. For settings that further reduce exposure, such as software-only video decoding, see [Hardened configuration](docs/hardened-configuration.md).
 
@@ -944,7 +1013,7 @@ Plain-text and source previews are different: they stay in process because they 
 | Release architectures | `x86_64-unknown-linux-gnu` and `aarch64-unknown-linux-gnu` |
 | UI and runtime | Rust 2024, [Rune](https://github.com/anomalyco/rune) (Vulkan rendering with CPU fallback and `rune::AudioOutput` Linux PCM audio), GIO/GLib, Rune's built-in syntax highlighting (`rune-highlights`), Darkline `reader-core` (sandboxed PDF rendering & text indexing), GDK Pixbuf (sandboxed image decoding), and Fontconfig |
 | Filesystems | Native Linux paths (including non-UTF-8 names) and GIO/GVfs locations; remote protocol availability depends on installed GVfs backends |
-| Preview boundary | Bubblewrap is mandatory for native parser-backed previews; helpers have no network and fail closed. Plain text is read in process with a 1 MiB cap. |
+| Preview boundary | Bubblewrap, or Flatpak's portal inside a Flatpak, is mandatory for native parser-backed previews; helpers have no network and fail closed. Plain text is read in process with a 1 MiB cap. |
 | Optional preview tools | `ffmpegthumbnailer`/`ffmpeg` for video; ImageMagick, classic `dcraw`, and LibRaw `simple_dcraw` expand camera RAW support; `squashfs-tools` (`unsquashfs`) extracts icons embedded in AppImages |
 | Hardware acceleration | Vulkan UI rendering with CPU fallback; media-only VA-API or Vulkan decoding with software fallback; GPU and codec support depend on host drivers |
 | Scale targets | Virtualized browser models and bounded asynchronous updates are tested with deterministic directories up to 100,000 entries |

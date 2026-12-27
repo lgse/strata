@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 
-//! Transfers, date & time, performance, window buttons, and startup sections of General settings.
+//! Transfers, date & time, performance, window buttons, startup, and privacy sections of General
+//! settings.
 
 use std::path::Path;
 
@@ -68,6 +69,8 @@ pub(super) fn build(ctx: PageCtx<'_>, menu_layer: &mut Vec<El>) -> Vec<Option<El
         super::desktop_integration::section(ctx),
         section_heading(ctx, "startup", "STARTUP"),
         startup_section(ctx),
+        section_heading(ctx, "privacy", "PRIVACY"),
+        super::privacy::section(ctx),
     ]
 }
 

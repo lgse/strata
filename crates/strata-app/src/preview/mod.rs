@@ -22,6 +22,7 @@ mod keys;
 mod labels;
 mod layout;
 mod load;
+mod log_follow;
 mod media;
 mod model;
 mod operations;

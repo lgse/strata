@@ -4,7 +4,7 @@ use std::{io::Write, time::Duration};
 
 use gio::prelude::*;
 use strata_fs::adapters::gio_close;
-use strata_preview::sandbox::Cancellation;
+use strata_preview::sandbox::{Cancellation, staging_directory};
 
 use super::kind::{self, Kind};
 
@@ -94,7 +94,7 @@ pub(super) fn render_bytes(bytes: &[u8], cancellation: &Cancellation) -> Result<
     }
     let mut input = tempfile::Builder::new()
         .prefix("strata-camera-thumbnail-")
-        .tempfile()
+        .tempfile_in(staging_directory(None).map_err(|error| error.to_string())?)
         .map_err(|error| error.to_string())?;
     input.write_all(bytes).map_err(|error| error.to_string())?;
     kind::render(input.path(), Kind::Image, cancellation).map(|thumbnail| thumbnail.png)

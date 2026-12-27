@@ -394,11 +394,6 @@ impl MediaState {
         self.levels_shown = self.levels.generation();
     }
 
-    /// The levels lower to the plain line.
-    pub fn clear_levels(&mut self) {
-        self.levels.clear();
-    }
-
     pub fn levels(&self) -> &Levels {
         &self.levels
     }
@@ -542,14 +537,6 @@ impl MediaState {
     /// Whether an album-art crossfade is currently active.
     pub fn art_fading(&self) -> bool {
         self.motion.get() && self.art_fade.is_some()
-    }
-
-    /// Current album-art crossfade progress in `0.0..=1.0` (`1.0` when idle).
-    pub fn art_fade_progress(&self) -> f32 {
-        if !self.motion.get() {
-            return 1.0;
-        }
-        self.art_fade.as_ref().map_or(1.0, |f| f.progress)
     }
 
     /// The peeking vinyl disc's current offset behind the album cover, as a fraction of cover side.

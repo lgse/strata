@@ -598,13 +598,6 @@ impl JobService {
             .count()
     }
 
-    pub fn has_failures(&self) -> bool {
-        self.jobs.borrow().iter().any(|job| {
-            job.status == JobStatus::Failed
-                || (job.status.is_finished() && job.progress.failed_items > 0)
-        })
-    }
-
     pub fn snapshot(&self) -> Vec<JobSnapshot> {
         let jobs = self.jobs.borrow();
         let mut active: Vec<_> = jobs

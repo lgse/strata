@@ -68,12 +68,19 @@ impl Browser {
             self.emit(BrowserEvent::TransferCancellationPending);
             return None;
         }
+        // A docked move still owns foreground undo and source-removal state.
+        if self.transfer_operation.get() == Some(true) {
+            self.emit(BrowserEvent::MoveInProgress);
+            return None;
+        }
         Some(self.begin_operation())
     }
 
     /// Whether a file operation requested now would start, without reporting why not.
     pub fn can_start_operation(&self) -> bool {
-        self.operation_provider.borrow().is_some() && !self.cancellation_pending()
+        self.operation_provider.borrow().is_some()
+            && !self.cancellation_pending()
+            && self.transfer_operation.get() != Some(true)
     }
 
     fn cancellation_pending(&self) -> bool {

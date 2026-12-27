@@ -121,7 +121,7 @@ fn entry_named(host: &Offscreen, name: &str) -> (usize, FileEntry) {
             es.iter()
                 .enumerate()
                 .find(|(_, e)| e.display_name == name)
-                .map(|(i, e)| (i, e.clone()))
+                .map(|(i, e)| (i, FileEntry::clone(e)))
         })
         .flatten()
         .unwrap_or_else(|| panic!("missing {name:?}"))

@@ -36,6 +36,8 @@ Run the **Release** workflow from GitHub's Actions tab on the default branch, ch
 - after the separate release approval, the `release` job commits the new version into `Cargo.toml` and `Cargo.lock`, tags the commit `vX.Y.Z`, and pushes both to the default branch; and
 - it publishes x86-64 and ARM64 archives, matching debug-symbol files, checksums, the signed manifest, and build-provenance attestations as an ordinary (non-prerelease) GitHub release -- the endpoint a Stable install polls.
 
+After the release is published, the `nix` job builds the tagged commit with Nix for both systems and pushes it to the [binary cache](packaging.md#stable-branch-and-binary-cache), and the `nix-stable` job then fast-forwards the `stable` branch to the tag. Nix users who follow that branch, and the update notice in their installs, see the release from that point. A failure in either job leaves the published release untouched; rerun the failed job once the cause is fixed.
+
 ## Cutting and promoting prereleases
 
 Run the same workflow manually with `mode` set to `alpha`, `beta`, `rc`, or `nightly`. For a prerelease, the optional `source` input accepts a pull-request number, branch, tag, or commit; leaving it blank uses the current default-branch tip. The workflow:

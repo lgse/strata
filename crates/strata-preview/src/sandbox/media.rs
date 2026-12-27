@@ -3,7 +3,7 @@
 use std::{
     io::{self, Read},
     sync::{
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
         mpsc,
     },
     thread,
@@ -144,7 +144,7 @@ fn spawn_helper(
     operation: ParseOperation,
     start_tick: Option<u32>,
     cancellation: &Cancellation,
-) -> Result<(Renderer, PrivateOutput, Hold), String> {
+) -> Result<(Renderer, Option<PrivateOutput>, Hold), String> {
     let input = source
         .path
         .canonicalize()
@@ -154,35 +154,50 @@ fn spawn_helper(
     if !input.is_file() {
         return Err("Preview input is not a regular file".into());
     }
-    let output =
-        PrivateOutput::create().map_err(|error| crate::error_text::io_error_message(&error))?;
-    let current = std::env::current_exe().map_err(|error| error.to_string())?;
-    let running = PathBuf::from(format!("/proc/{}/exe", std::process::id()));
-    let executable = resolve_renderer_executable(&current, &running, output.path())?;
-    let bwrap = crate::trusted_command::resolve_unprivileged("bwrap")
-        .map_err(|error| super::sandbox_unavailable(&error))?;
     let backend = if matches!(operation, ParseOperation::PreviewMedia(_)) {
         source.backend
     } else {
         MediaPreviewBackend::Software
     };
-    let devices = gpu_devices(Path::new("/dev"), backend);
-    let mut command = sandbox_command(
-        &bwrap,
-        &executable,
-        &input,
-        output.path(),
-        operation,
-        0,
-        backend,
-        &devices,
-    );
+    let mut trailing = Vec::new();
     if let Some(start_tick) = start_tick {
-        command.arg(start_tick.to_string());
-        if let Some(duration_us) = source.known_audio_duration_us {
-            command.arg(duration_us.to_string());
-        }
+        trailing.push(start_tick.to_string());
+        trailing.extend(
+            source
+                .known_audio_duration_us
+                .map(|duration_us| duration_us.to_string()),
+        );
     }
+    let devices = gpu_devices(Path::new("/dev"), backend);
+    let run = SandboxCommand {
+        input: &input,
+        // Media goes to the helper's standard output.
+        output: Path::new(""),
+        operation,
+        value: 0,
+        media_backend: backend,
+        devices: &devices,
+        trailing,
+    };
+    if crate::flatpak::is_sandboxed() {
+        let request = run
+            .flatpak()
+            .map_err(|error| super::sandbox_start_failed(&error))?;
+        if cancellation.is_cancelled() {
+            return Err("Preview cancelled".into());
+        }
+        let child =
+            spawn_in_flatpak(request).map_err(|error| super::sandbox_start_failed(&error))?;
+        return Ok((child, None, hold));
+    }
+    let output = PrivateOutput::create_for(&input)
+        .map_err(|error| crate::error_text::io_error_message(&error))?;
+    let current = std::env::current_exe().map_err(|error| error.to_string())?;
+    let running = PathBuf::from(format!("/proc/{}/exe", std::process::id()));
+    let executable = resolve_renderer_executable(&current, &running, output.path())?;
+    let bwrap = crate::trusted_command::resolve_unprivileged("bwrap")
+        .map_err(|error| super::sandbox_unavailable(&error))?;
+    let mut command = run.bubblewrap(&bwrap, &executable);
     command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -192,7 +207,7 @@ fn spawn_helper(
     }
     let child =
         spawn_renderer(&mut command).map_err(|error| super::sandbox_start_failed(&error))?;
-    Ok((child, output, hold))
+    Ok((child, Some(output), hold))
 }
 
 fn consume_error(
@@ -280,23 +295,22 @@ pub enum PeaksEvent {
 }
 
 const PEAKS_TIMEOUT: Duration = Duration::from_secs(90);
-// Waveform overviews and storyboards share one background decode at a time.
-static ACTIVE_BACKGROUND: AtomicUsize = AtomicUsize::new(0);
+static PEAKS_BUSY: AtomicBool = AtomicBool::new(false);
+static STORYBOARD_BUSY: AtomicBool = AtomicBool::new(false);
 
-struct BackgroundSlot;
+struct BackgroundSlot(&'static AtomicBool);
 
 impl BackgroundSlot {
-    fn acquire() -> Option<Self> {
-        ACTIVE_BACKGROUND
-            .compare_exchange(0, 1, Ordering::AcqRel, Ordering::Acquire)
+    fn acquire(flag: &'static AtomicBool) -> Option<Self> {
+        flag.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
             .ok()
-            .map(|_| Self)
+            .map(|_| Self(flag))
     }
 }
 
 impl Drop for BackgroundSlot {
     fn drop(&mut self) {
-        ACTIVE_BACKGROUND.store(0, Ordering::Release);
+        self.0.store(false, Ordering::Release);
     }
 }
 
@@ -307,9 +321,9 @@ pub struct PeaksSession {
 }
 
 impl PeaksSession {
-    /// Only one background decode runs at a time; callers retry once the slot frees.
+    /// Only one background waveform decode runs at a time; callers retry once the slot frees.
     pub fn start(source: SandboxedMedia) -> Option<Self> {
-        let slot = BackgroundSlot::acquire()?;
+        let slot = BackgroundSlot::acquire(&PEAKS_BUSY)?;
         let cancellation = Cancellation::default();
         let cancelled = cancellation.clone();
         let (sender, receiver) = mpsc::sync_channel(64);
@@ -414,9 +428,9 @@ pub struct StoryboardSession {
 }
 
 impl StoryboardSession {
-    /// Shares the single background slot with waveform overviews.
+    /// One storyboard can run alongside a waveform decode, even for the same video.
     pub fn start(source: SandboxedMedia, cell_edge: u32) -> Option<Self> {
-        let slot = BackgroundSlot::acquire()?;
+        let slot = BackgroundSlot::acquire(&STORYBOARD_BUSY)?;
         let cancellation = Cancellation::default();
         let cancelled = cancellation.clone();
         let (sender, receiver) = mpsc::sync_channel(64);

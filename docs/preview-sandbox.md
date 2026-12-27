@@ -5,7 +5,8 @@ parsing and decoding run inside bubblewrap, never in the application. The host
 starts bubblewrap from a trusted absolute path found under admin-managed system
 directories (FHS, NixOS/Guix system profiles, and NixOS wrappers), not inherited
 `PATH`. The executed path is the search hit; its canonical target must sit under
-FHS, `/run/wrappers/bin`, `/nix/store`, or `/gnu/store`.
+FHS, `/run/wrappers/bin`, `/nix/store`, or `/gnu/store`. In a Flatpak, where
+bubblewrap cannot start, [Flatpak's portal](#flatpak) starts the sandbox instead.
 
 ## Packaging non-FHS runtimes
 
@@ -109,6 +110,42 @@ These settings apply to one-shot, pooled browser, media, and RAR extraction
 sandboxes. They do not change host-side trusted bubblewrap lookup, namespace
 isolation, resource limits, or the other narrow optional runtime mounts.
 
+## Flatpak
+
+A Flatpak app may not create namespaces, so bubblewrap cannot start inside one.
+There, and only there (`/.flatpak-info` exists), Strata asks
+`org.freedesktop.portal.Flatpak` for a sub-sandbox and runs the same helper in
+it. Every app may call that portal, so the package needs no extra permission. If
+the call fails, the preview fails; there is no fallback without a sandbox.
+
+| | bubblewrap | Flatpak |
+| --- | --- | --- |
+| Input file | Bound read-only at `/input.<ext>` | Exposed read-only at its own path |
+| Private output | Bound at `/output` | Exposed at its own path |
+| Other user files, network, session bus | None | None |
+| Address space, CPU, and file limits | `prlimit` | `prlimit` |
+| Size of `/tmp` | 512 MiB | Not limited; private and gone with the sandbox |
+| GPU, for accelerated media only | Selected render nodes | Flatpak's `dri` devices |
+| Thumbnail workers | Pooled supervisors | One sandbox for each file |
+| Commands that plugins run (`strata.process`) | Work | Do not work: they need bubblewrap |
+
+- Strata calls the portal itself instead of running `flatpak-spawn`, which cannot
+  forward `SIGKILL`: a decoder that ignores the signals it does forward would
+  outlive a cancelled preview. Cancelling sends `SIGKILL` to the helper's whole
+  process group, and the sandbox ends with its first process.
+- If Strata itself is killed, the portal interrupts the sandboxes it had started.
+  A decoder that ignored the interrupt would run on until its own limits stop it.
+- A sub-sandbox cannot be given anything from the app's `/tmp`. Renderer output
+  and staged copies, such as the images in a document, therefore go to private
+  mode-0700 folders in `$XDG_CACHE_HOME/strata/previews`, which Flatpak keeps
+  under `~/.var/app/<id>/cache`. They are deleted after use, and the next run
+  removes what a killed one left.
+- That folder is on a disk, so a file on an unlocked private volume, whose
+  rendered output Strata otherwise keeps in memory, has no preview or thumbnail
+  if it needs an output folder. Media playback uses pipes and still works.
+- Helpers and optional tools come from `/app/bin` and the runtime's `/usr/bin`.
+  **Settings → Diagnostics** shows which are missing.
+
 ## Providers
 
 - GDK Pixbuf/camera RAW, PDF (`reader-core`), ImageMagick, and dcraw fallbacks normalize
@@ -143,9 +180,9 @@ isolation, resource limits, or the other narrow optional runtime mounts.
   cannot initiate filesystem access, network access, JavaScript execution, or
   subresource loading. Relative Markdown images are separately confined to the
   document directory and staged as bounded private files. Their decoders and the
-  native Mermaid renderer and bundled MathJax equation renderer run as jobs in
-  the pooled sandbox supervisors described below. QuickJS has no host APIs or module loader,
-  and user equations are passed as data, not evaluated as JavaScript;
+  native Mermaid and RaTeX equation renderers run as jobs in the pooled sandbox
+  supervisors described below. RaTeX parses equations natively with recursion,
+  macro-expansion and layout-size limits and executes no scripts;
   SVG resource resolution is disabled and only validated PNG output returns.
 
 ## Password-protected PDFs
@@ -713,8 +750,9 @@ waveform scrubber. Each part is sandboxed or derived from already-validated data
   parser or media framework sees the stream. It keeps one second
   behind the playhead plus everything decoded ahead of it, so it follows the
   sink however far the device delays playback.
-- **The waveform overview** starts only after a track has stayed selected for
-  50 ms, avoiding work for selections replaced within that interval. One `audio-peaks` operation
+- **The waveform overview** uses the media stream's initial 50 ms selection delay.
+  Once the stream confirms audio and a known duration, the overview needs no
+  second delay and does not wait for video thumbnails. One `audio-peaks` operation
   runs at a time with niceness 10. It streams `STRPEAK1` records: a header with
   1,024 buckets and the duration, then in-order runs of at most 256 one-byte RMS
   levels and an explicit empty end run. The parent rejects gaps, oversized or
@@ -767,10 +805,9 @@ stalled are asked again. Reading stops when the preview closes or replaces the
 player with another kind of preview. Answers belong to one preview and last while
 its listing shows the file. Remote (GVfs) locations and route files still go by
 their name. Playback errors remain visible inside the view without disabling
-navigation. The timeline is the audio view's waveform slider: the same overview
-peaks, grown in from nothing the same way once the storyboard has finished with
-the shared decode slot, with the played range, playhead and hover line shared and
-chapter starts added as ticks.
+navigation. The timeline uses the audio view's waveform slider with the same
+played range, playhead and hover line, plus chapter ticks. Peaks appear as
+batches arrive, even while the storyboard is still loading.
 
 Badges under the title summarise the file from the same bounded `media-metadata`
 `ffprobe` operation that File Properties uses: resolution class by the long
@@ -792,12 +829,9 @@ keyframe nearest that time with its timestamp, or an empty cell until one has
 arrived. A seek covers the stale frame with the nearest cell until the new frame
 is decoded, so scrubbing never shows a frozen picture. Cells come from a
 `video-storyboard` operation that starts only after the first frame is on screen
-plus the 50 ms settle, shares the single nice-10 background slot with the
-waveform overviews, and is cancelled when the selection moves on. A video's own
-storyboard and its waveform peaks take that one slot in turn: the storyboard
-goes first, since it is short and bounded by the cell count, and the waveform's
-length-proportional audio decode follows once the storyboard has finished, so
-scrubbing is never blocked behind it. The helper probes once,
+plus the 50 ms settle. Each process can run one storyboard and one waveform
+worker concurrently at niceness 10. Neither waits for the other, and both are
+cancelled when the selection moves on. The helper probes once,
 then runs one software `ffmpeg` decode per cell of the keyframe at or before its
 time (the frame a seek there lands on), with an input seek and `-skip_frame
 nokey`, so the cost scales with the cell count rather than the file
@@ -933,7 +967,7 @@ have separate limits, not a machine-global scheduler.
 
 | State | Bound / behavior |
 | --- | --- |
-| Startup or seek | 22 seconds from request to first frame; includes a 4-second probe, hardware attempts of at most 4 seconds each / 8 seconds combined, and up to 8 seconds for software. Isolated seeks restart at once; bursts within 200 ms coalesce to the settled position. |
+| Startup or seek | 22 seconds from request to first frame; includes a 4-second probe, hardware attempts of at most 4 seconds each / 8 seconds combined, and up to 8 seconds for software. Isolated seeks restart at once. Bursts wait for 60 ms of quiet and at least 200 ms since the last seek decoder started. |
 | Active decoding | 8 seconds for a complete next record, not a deadline restarted by each byte. A stall mid-playback (frozen audio clock, decoder/worker failure, audio-sink error) restarts at the last position up to 3 times, then fails with the last error. |
 | Backpressure | A full queue stops consumption and propagates pressure through bounded pipes; it does not accumulate a whole clip. Audio files read ahead until the audio sink queue is full, video until the presentation queue is, never until the playhead moves. Waiting for the consumer is not charged as decoder progress time. |
 | Audio clock | Until the sink first advances after a start, seek or resume, the playhead and video hold their position instead of leading on wall time, so a start-up or resume delay never snaps the playhead back; the 3-second stuck-clock recovery is armed only once the clock has run, leaving the 8-second progress watchdog as the bound for a sink that never starts. After that, a stalled clock lets video lead on wall time by at most 2 seconds. |

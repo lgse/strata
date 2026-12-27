@@ -15,7 +15,7 @@ use gio::prelude::*;
 use load::{PreviewLoad, RenderFn};
 
 use crate::{
-    adapters::gio_close::Closing,
+    adapters::{gio_close::Closing, private_volumes},
     sandbox::{Cancellation, MediaPreviewBackend, PdfRenderSize},
     services::{
         LoadHandle, MediaPreviewSize, ModelRender, PdfTextIndex, PreviewContent, PreviewEvent,
@@ -180,6 +180,18 @@ impl PreviewCache {
         }
     }
 
+    fn evict_under(&mut self, root: &Path) {
+        let inside: Vec<PathBuf> = self
+            .entries
+            .keys()
+            .filter(|key| key.path.starts_with(root))
+            .map(|key| key.path.clone())
+            .collect();
+        for path in inside {
+            self.evict_path(&path);
+        }
+    }
+
     fn clear(&mut self) {
         self.entries.clear();
         self.recent.clear();
@@ -220,12 +232,40 @@ thread_local! {
     });
 }
 
+struct CachedVolumes {
+    mounted: RefCell<Vec<PathBuf>>,
+    _watch: private_volumes::Subscription,
+}
+
+thread_local! {
+    static CACHED_VOLUMES: CachedVolumes = CachedVolumes {
+        mounted: RefCell::new(private_volumes::roots()),
+        _watch: private_volumes::subscribe(|| {
+            glib::MainContext::default().invoke(forget_gone_volumes);
+        }),
+    };
+}
+
+fn forget_gone_volumes() {
+    let mounted = private_volumes::roots();
+    CACHED_VOLUMES.with(|volumes| {
+        let before = volumes.mounted.replace(mounted.clone());
+        PREVIEW_CACHE.with(|cache| {
+            let mut cache = cache.borrow_mut();
+            for gone in before.iter().filter(|root| !mounted.contains(root)) {
+                cache.evict_under(gone);
+            }
+        });
+    });
+}
+
 pub struct LocalPreviewProvider {
     media_preview_backend: Rc<dyn Fn() -> MediaPreviewBackend>,
 }
 
 impl LocalPreviewProvider {
     pub fn new(media_preview_backend: Rc<dyn Fn() -> MediaPreviewBackend>) -> Self {
+        CACHED_VOLUMES.with(|_| ());
         Self {
             media_preview_backend,
         }

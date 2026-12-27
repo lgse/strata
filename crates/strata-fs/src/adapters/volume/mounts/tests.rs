@@ -351,3 +351,41 @@ fn local_block_mounts_filters_virtual_remote_loops_and_deduplicates_subvolumes()
         Some(((254, 2), Path::new("/dev/mapper/vg-data")))
     );
 }
+
+#[test]
+fn deviceless_mounts_are_shares_and_fuse_at_their_own_mount_point() {
+    let table = MountTable::parse(
+        "\
+10 1 8:1 / / rw - ext4 /dev/sda1 rw
+11 10 0:40 / /home/a/Drive rw - fuse.rclone remote: rw
+12 10 0:41 / /home/a/Vault rw - fuse.gocryptfs /home/a/.vault rw
+13 10 0:42 / /home/a/Unnamed rw - fuse /dev/fuse rw
+14 10 0:43 / /mnt/nfs rw - nfs4 nas:/export rw
+15 10 0:44 / /mnt/smb rw - cifs //nas/share rw
+16 10 8:17 / /media/usb rw - fuseblk /dev/sdb1 rw
+17 10 0:45 / /media/mac rw - fuse.apfs /dev/sdc2 ro
+18 10 0:46 / /tmp rw - tmpfs tmpfs rw
+19 10 0:47 / /mnt/covered rw - fuse.rclone remote: rw
+20 19 8:33 / /mnt/covered rw - ext4 /dev/sdd1 rw
+",
+    );
+    for (path, deviceless) in [
+        ("/home/a/Drive", true),
+        ("/home/a/Vault", true),
+        ("/home/a/Unnamed", true),
+        ("/mnt/nfs", true),
+        ("/mnt/smb", true),
+        ("/home/a/Drive/Team", false),
+        ("/", false),
+        ("/media/usb", false),
+        ("/media/mac", false),
+        ("/tmp", false),
+        ("/mnt/covered", false),
+    ] {
+        assert_eq!(
+            table.is_deviceless_mount(Path::new(path)),
+            deviceless,
+            "{path}"
+        );
+    }
+}

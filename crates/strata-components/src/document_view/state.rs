@@ -419,10 +419,6 @@ impl DocumentState {
         false
     }
 
-    pub fn set_double_click_interval(&mut self, secs: f64) {
-        self.double_click = secs;
-    }
-
     pub(crate) fn link_pressed(&mut self, id: String) -> bool {
         let again = self
             .last_link

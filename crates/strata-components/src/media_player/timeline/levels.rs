@@ -3,7 +3,7 @@
 /// Below this the loudest level counts as this, so a silent track doesn't blow up noise.
 const MIN_LOUDEST: f32 = 0.04;
 /// Bars approach their targets at this rate, per second (an exponential approach).
-const GROW_RATE: f32 = 9.0;
+const GROW_RATE: f32 = 20.0;
 /// A bar this close to its target lands on it.
 const SETTLED: f32 = 0.002;
 

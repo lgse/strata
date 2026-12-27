@@ -12,6 +12,7 @@ impl Default for Preferences {
             theme: "tokyo-night".to_owned(),
             legacy_omarchy_variant: None,
             omarchy_variants: HashMap::new(),
+            omarchy_corner_roundness: HashMap::new(),
             folder_peeking: false,
             single_click_previews: true,
             columns_mirror_selection: true,
@@ -92,6 +93,8 @@ impl Default for Preferences {
             show_thumbnails: true,
             stl_thumbnails: false,
             icons_thumbnail_size: default_icons_thumbnail_size(),
+            list_thumbnail_size: None,
+            columns_thumbnail_size: None,
             chooser_column_width: None,
             chooser_size: None,
             window_size: None,
@@ -104,7 +107,9 @@ impl Default for Preferences {
             terminal_custom_command: String::new(),
             default_directory: None,
             restore_tabs: true,
+            encrypted_volume_data_on_volume: true,
             remember_folder_views: true,
+            remember_folder_view_modes: false,
             folder_colors: HashMap::new(),
             custom_icons: HashMap::new(),
             send_to_recent_destinations: HashMap::new(),
@@ -209,7 +214,7 @@ pub fn default_full_volume() -> f64 {
 }
 
 pub fn default_icons_thumbnail_size() -> i32 {
-    64
+    super::DEFAULT_ICONS_THUMBNAIL_SIZE
 }
 
 pub fn default_date_format() -> String {

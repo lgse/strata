@@ -8,7 +8,7 @@ use rune::Tx;
 use strata_core::{model::ViewPreferences, util::DateFormat};
 use strata_fs::app::{Browser, FreshnessInput};
 
-use super::{App, Window, preferences, shown_view};
+use super::{App, Window, preferences, shown_view, view_modes};
 use crate::{
     settings::Saved,
     slots::{Later, View},
@@ -219,24 +219,17 @@ pub(crate) fn follow_another_window(app: &mut App, tx: &mut Tx) -> bool {
     sync_freshness(app);
     crate::settings_dialog::sync_update_preferences(app);
     super::refresh_worn(app);
-    sync_view_and_grouping(app, &saved.browser_mode, tx);
+    sync_view_and_grouping(app, tx);
     crate::sidebar::sync_preferences(app, tx);
     crate::filter::sync_preferences(app, tx);
     true
 }
 
-fn sync_view_and_grouping(app: &mut App, mode: &str, tx: &mut Tx) {
-    let shows_mode = shown_view(app).is_some_and(|view| (view.shows)(mode));
-    if !shows_mode {
-        let mut next = app.window.here.parts;
-        if next.show(mode) {
-            if let Some(leaving) = shown_view(app) {
-                (leaving.end_gestures)(app);
-            }
-            crate::rename::cancel(app, tx);
-            super::show_view(app, mode, tx);
-            return;
-        }
+pub(super) fn sync_view_and_grouping(app: &mut App, tx: &mut Tx) {
+    if let Some(mode) = view_modes::shared(app)
+        && view_modes::show(app, &mode, tx)
+    {
+        return;
     }
     if super::grouping_changed(app) {
         crate::filter::close_for_regroup(app, tx);
@@ -303,6 +296,10 @@ pub(crate) fn adopt_omarchy(app: &mut App, read: OmarchyRead) -> bool {
     } = &mut app.window;
     let outcome = themes.adopt_omarchy(settings, read);
     apply_omarchy_adoption(app, outcome)
+}
+
+pub(crate) fn adopt_window_radius(app: &mut App, radius: u32) -> bool {
+    app.window.themes.adopt_window_radius(radius)
 }
 
 #[cfg(test)]

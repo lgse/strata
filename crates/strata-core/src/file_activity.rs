@@ -6,7 +6,7 @@ use std::{
     fmt,
     fs::{self, File},
     future::Future,
-    io::{self, Read},
+    io::{self, Read, Seek, SeekFrom},
     marker::PhantomData,
     path::{Path, PathBuf},
     rc::Rc,
@@ -255,6 +255,21 @@ impl Read for HeldFile {
             return Err(Refused.into());
         }
         self.file.read(buffer)
+    }
+}
+
+impl Seek for HeldFile {
+    fn seek(&mut self, position: SeekFrom) -> io::Result<u64> {
+        if self.hold.stopped() {
+            return Err(Refused.into());
+        }
+        self.file.seek(position)
+    }
+}
+
+impl HeldFile {
+    pub fn metadata(&self) -> io::Result<fs::Metadata> {
+        self.file.metadata()
     }
 }
 

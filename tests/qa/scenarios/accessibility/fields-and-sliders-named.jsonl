@@ -30,6 +30,6 @@
 {"wait":{"all":[{"present":{"role":"text","name":"Archive name"}},{"present":{"role":"password text","name":"Password"}},{"present":{"role":"password text","name":"Confirm password"}}]},"message":"a Compress field is unnamed","modes":["columns"]}
 {"key":"Escape","modes":["columns"]}
 {"key":"ctrl+2","modes":["icons"]}
-{"wait":{"present":{"role":"button","name":"Thumbnail size"}},"message":"the Icons header","modes":["icons"]}
-{"click":{"role":"button","name":"Thumbnail size"},"modes":["icons"]}
+{"wait":{"view_mode":"Icons"},"message":"the Icons view","modes":["icons"]}
+{"open_menu":{"role":"toggle button","name":"Appearance"},"until":{"present":{"role":"radio menu item","name":"Columns"}},"message":"the Appearance popover to open","modes":["icons"]}
 {"wait":{"present":{"role":"slider","name":"Thumbnail size"}},"message":"the thumbnail size slider is unnamed","modes":["icons"]}

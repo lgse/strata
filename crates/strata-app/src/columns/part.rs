@@ -6,7 +6,7 @@ use strata_fs::app::VisibleDepths;
 
 #[cfg(feature = "qa")]
 use super::Load;
-use super::{Columns, Hands, VIEW, fills, intents, thumbs, view, width};
+use super::{Columns, Hands, VIEW, fills, intents, size, thumbs, view, width};
 #[cfg(feature = "qa")]
 use crate::slots::Probe;
 use crate::{
@@ -167,9 +167,10 @@ impl Part for Columns {
 
     fn poll(app: &mut App, clock: f64, tx: &mut Tx) -> bool {
         let said = app.columns.watch_surface(clock, tx);
+        let resized = size::follow(app, tx);
         let pruned = thumbs::poll(app, clock, tx);
         fills::poll(app, clock, tx);
-        view(app).tick(app, clock, tx) | said | pruned | redate(app, clock, tx)
+        view(app).tick(app, clock, tx) | said | resized | pruned | redate(app, clock, tx)
     }
 }
 

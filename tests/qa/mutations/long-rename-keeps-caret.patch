@@ -7,6 +7,6 @@ diff --git a/crates/strata-app/src/single/mod.rs b/crates/strata-app/src/single/
      collection.rename(
 -        |app: &App| app.rename.state.renaming_in(V::KEY),
 +        |app: &App| app.rename.state.renaming_in("columns"),
-         rename::editor(app).align(align).slot(),
+         V::shape_rename(rename::editor(app).align(align)).slot(),
      )
  }

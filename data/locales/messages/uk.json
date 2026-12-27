@@ -727,9 +727,13 @@
   "Switch to Columns, Icons, or List": "Перемкнути на «Стовпці», «Піктограми» або «Список»",
   "Terminal “%{program}” could not be started: %{error}": "Не вдалося запустити термінал «%{program}»: %{error}",
   "Terminal “%{program}” was not found on your PATH": "Термінал «%{program}» не знайдено у вашому PATH",
+  "SSH client “%{program}” was not found on your PATH": "SSH-клієнт «%{program}» не знайдено у вашому PATH",
   "Compact · %{px} px": "Компактно · %{px} пкс",
   "Airy · %{px} px": "Просторо · %{px} пкс",
   "Custom · %{px} px": "Власний розмір · %{px} пкс",
+  "Default · %{px} px": "Типовий розмір · %{px} пкс",
+  "Medium · %{px} px": "Середній розмір · %{px} пкс",
+  "Large · %{px} px": "Великий розмір · %{px} пкс",
   "Text size: %{size}px": "Розмір тексту: %{size} пкс",
   "That attempt wasn’t accepted. Try again.": "Цю спробу не прийнято. Спробуйте ще раз.",
   "The %{scheme}:// backend isn't installed on this system, so %{scheme}:// locations can't be opened. Install the matching GVfs backend from your distribution, then try again.": "У цій системі не встановлено модуль %{scheme}://, тому розташування %{scheme}:// не можна відкрити. Встановіть відповідний модуль GVfs зі свого дистрибутива та спробуйте ще раз.",
@@ -897,6 +901,7 @@
   "Up to date — version %{value1}": "Найновіша версія — %{value1}",
   "Update %{name}": "Оновити %{name}",
   "Update Strata through %{manager}.": "Оновіть Strata через %{manager}.",
+  "Update the Strata flake input and rebuild.": "Оновіть вхід flake для Strata і перезберіть.",
   "Update Strata with an AUR helper, for example: %{command}": "Оновіть Strata за допомогою помічника AUR, наприклад: %{command}",
   "Update Strata with: %{command}": "Оновіть Strata командою: %{command}",
   "Update available: <a href=\"%{value1}\">v%{value2}</a>": "Доступне оновлення: <a href=\"%{value1}\">v%{value2}</a>",
@@ -939,6 +944,7 @@
   "package is not available in the configured repositories": "пакунок недоступний у налаштованих репозиторіях",
   "package repository returned an invalid version": "репозиторій пакунків повернув некоректну версію",
   "package repository version has no matching stable release": "версії в репозиторії пакунків не відповідає жоден стабільний випуск",
+  "the flake's stable branch names no release version": "гілка stable у flake не вказує версію випуску",
   "prlimit wasn't found at %{path}, so no thumbnails or previews can be shown.": "prlimit не знайдено за шляхом %{path}, тому мініатюри та перегляд недоступні.",
   "The preview sandbox runtime path wasn't found at %{path}. Check STRATA_SANDBOX_ROOT.": "Шлях середовища виконання для ізольованого перегляду не знайдено: %{path}. Перевірте STRATA_SANDBOX_ROOT.",
   "the AUR packaging marker contains an invalid package name": "позначка пакування AUR містить некоректну назву пакунка",
@@ -1253,5 +1259,7 @@
   "Connect Anyway": "Усе одно під'єднатися",
   "The server’s certificate couldn’t be verified. Ask the server administrator for a valid certificate before trying again.": "Не вдалося перевірити сертифікат сервера. Перш ніж спробувати знову, попросіть в адміністратора сервера дійсний сертифікат.",
   "The server requires a client certificate, which Strata can’t provide.": "Сервер вимагає сертифікат клієнта, який Strata не може надати.",
-  "A secure connection couldn’t be established. Check that the server supports FTPS or HTTPS for WebDAV.": "Не вдалося встановити захищене з'єднання. Перевірте, чи підтримує сервер FTPS або HTTPS для WebDAV."
+  "A secure connection couldn’t be established. Check that the server supports FTPS or HTTPS for WebDAV.": "Не вдалося встановити захищене з'єднання. Перевірте, чи підтримує сервер FTPS або HTTPS для WebDAV.",
+  "Matches Omarchy's window corners. A change here applies only to %{theme}.": "Відповідає кутам вікон Omarchy. Зміна тут застосовується лише до теми %{theme}.",
+  "Overridden for %{theme}. Reset to match the theme.": "Перевизначено для теми %{theme}. Скиньте, щоб значення відповідало темі."
 }

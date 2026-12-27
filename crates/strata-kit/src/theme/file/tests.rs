@@ -71,6 +71,20 @@ fn custom_theme_parsing_diagnostics_and_library_resolution() {
             .kind,
         ErrorKind::NotAString("border")
     );
+    let snowy = |line: &str| parse_custom("x", &format!("{OCEAN}{line}\n"));
+    assert_eq!(
+        [snowy(""), snowy("snow = true"), snowy("snow = false")].map(|t| t.unwrap().snow),
+        [false, true, false]
+    );
+    let e = snowy("snow = \"yes\"").unwrap_err();
+    assert_eq!(
+        (e.at.map(|at| at.line), e.kind),
+        (Some(11), ErrorKind::NotABool("snow"))
+    );
+    assert!(
+        snowy("snow = true").unwrap().look().snow && !t.look().snow,
+        "the look carries the theme's snow"
+    );
     assert!(matches!(
         parse_custom("bad", &with_line(OCEAN, "surface", "\"#122438"))
             .unwrap_err()
@@ -97,13 +111,13 @@ fn custom_theme_parsing_diagnostics_and_library_resolution() {
         parse_custom("dracula", OCEAN).unwrap(),
         parse_custom("ocean", &with_line(OCEAN, "name", "\"Abyss\"")).unwrap(),
     ]);
-    assert_eq!(lib.themes().len(), 96);
+    assert_eq!(lib.themes().len(), 97);
     let found = lib.get("dracula").unwrap();
     assert_eq!(
         (found.source, found.name.as_str()),
         (Source::Custom, "Ocean Blue")
     );
-    let tail: Vec<_> = lib.themes()[94..].iter().map(|t| t.name.as_str()).collect();
+    let tail: Vec<_> = lib.themes()[95..].iter().map(|t| t.name.as_str()).collect();
     assert_eq!(tail, ["Abyss", "Ocean Blue"]);
     let def = Library::default();
     assert_eq!(

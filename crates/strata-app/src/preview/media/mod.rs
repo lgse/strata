@@ -116,7 +116,6 @@ pub(super) struct MediaViewer {
     peaks_started: bool,
     storyboard: Option<storyboard::StoryboardLoad>,
     storyboard_started: bool,
-    storyboard_done: bool,
     resume_on_unsuspend: bool,
 }
 
@@ -247,7 +246,6 @@ pub(super) fn ready(app: &mut App, arrived: Arrived, tx: &mut Tx) -> Viewer {
         peaks_started: false,
         storyboard: None,
         storyboard_started: false,
-        storyboard_done: false,
         resume_on_unsuspend,
     };
     viewer.restore_cached_background(tx);
@@ -316,7 +314,6 @@ pub(super) fn failed(
         peaks_started: false,
         storyboard: None,
         storyboard_started: false,
-        storyboard_done: false,
         resume_on_unsuspend: false,
     };
     Viewer::Media(Box::new(viewer))
@@ -443,15 +440,12 @@ fn received(app: &mut App, (viewer, session): (u64, u64), events: Received, tx: 
     let Some(media) = shown(app, viewer) else {
         return true;
     };
-    let (received_ok, audio_only) = match &media.stream {
-        Some(stream) => (
-            stream.error().is_none() && stream.has_received_media(),
-            !stream.has_video(),
-        ),
-        None => (false, false),
-    };
+    let received_ok = media
+        .stream
+        .as_ref()
+        .is_some_and(|stream| stream.error().is_none() && stream.has_received_media());
     let _ = media.sync_error();
-    if media.family.is_some() && audio_only {
+    if received_ok && media.family.is_some() {
         media.maybe_start_peaks(later, tx);
     }
     if received_ok {
@@ -514,7 +508,6 @@ pub(in crate::preview) fn deliver_peaks(
 
 /// Storyboard progress for the player `viewer`, dropped when it has gone.
 fn storyboard_updated(app: &mut App, viewer: u64, update: storyboard::Update, tx: &mut Tx) -> bool {
-    let later = app.preview.loader.later.clone();
     let Some(media) = shown(app, viewer) else {
         return false;
     };
@@ -526,9 +519,7 @@ fn storyboard_updated(app: &mut App, viewer: u64, update: storyboard::Update, tx
         }
         storyboard::Update::Done => {
             media.storyboard = None;
-            media.storyboard_done = true;
-            media.maybe_start_peaks(later, tx);
-            true
+            false
         }
     }
 }
@@ -585,7 +576,7 @@ impl MediaViewer {
             && let Some((board, complete)) = storyboard::cached(&self.entry)
         {
             self.state.set_storyboard(Some(board));
-            self.storyboard_done = complete;
+            self.storyboard_started = complete;
         }
     }
 
@@ -696,7 +687,7 @@ impl MediaViewer {
         self.state.promote_to_video();
         if let Some((board, complete)) = storyboard::cached(&self.entry) {
             self.state.set_storyboard(Some(board));
-            self.storyboard_done = complete;
+            self.storyboard_started = complete;
         }
         self.load_video_details(later, tx);
         if tx.focused() == Some(MEDIA_KEY) {
@@ -725,7 +716,7 @@ impl MediaViewer {
         true
     }
 
-    fn start_storyboard(&mut self, later: Later<App>, tx: &mut Tx) {
+    fn start_storyboard(&mut self, later: Later<App>) {
         if self.storyboard_started || self.family != Some(Family::Video) {
             return;
         }
@@ -736,9 +727,7 @@ impl MediaViewer {
         let long_enough = stream
             .duration_us()
             .is_some_and(|duration| duration >= storyboard::MIN_DURATION_US);
-        if self.storyboard_done || !long_enough {
-            self.storyboard_done = true;
-            self.maybe_start_peaks(later, tx);
+        if !long_enough {
             return;
         }
         let inlet = storyboard::Inlet {
@@ -968,7 +957,7 @@ fn apply_viewer_intent(
             return;
         }
         MediaIntent::StoryboardWanted => {
-            media.start_storyboard(later, tx);
+            media.start_storyboard(later);
             return;
         }
         _ => {}

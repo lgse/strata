@@ -727,9 +727,13 @@
   "Switch to Columns, Icons, or List": "Přepnout na Sloupce, Ikony nebo Seznam",
   "Terminal “%{program}” could not be started: %{error}": "Terminál „%{program}“ se nepodařilo spustit: %{error}",
   "Terminal “%{program}” was not found on your PATH": "Terminál „%{program}“ nebyl nalezen v PATH",
+  "SSH client “%{program}” was not found on your PATH": "Klient SSH „%{program}“ nebyl nalezen v PATH",
   "Compact · %{px} px": "Kompaktní · %{px} px",
   "Airy · %{px} px": "Vzdušné · %{px} px",
   "Custom · %{px} px": "Vlastní · %{px} px",
+  "Default · %{px} px": "Výchozí · %{px} px",
+  "Medium · %{px} px": "Střední · %{px} px",
+  "Large · %{px} px": "Velké · %{px} px",
   "Text size: %{size}px": "Velikost textu: %{size} px",
   "That attempt wasn’t accepted. Try again.": "Tento pokus nebyl přijat. Zkuste to znovu.",
   "The %{scheme}:// backend isn't installed on this system, so %{scheme}:// locations can't be opened. Install the matching GVfs backend from your distribution, then try again.": "V tomto systému není nainstalován modul pro %{scheme}://, takže umístění %{scheme}:// nelze otevřít. Nainstalujte odpovídající modul GVfs ze své distribuce a zkuste to znovu.",
@@ -897,6 +901,7 @@
   "Up to date — version %{value1}": "Aktuální — verze %{value1}",
   "Update %{name}": "Aktualizovat %{name}",
   "Update Strata through %{manager}.": "Aktualizujte aplikaci Strata přes %{manager}.",
+  "Update the Strata flake input and rebuild.": "Aktualizujte vstup flake aplikace Strata a znovu sestavte.",
   "Update Strata with an AUR helper, for example: %{command}": "Aktualizujte aplikaci Strata pomocníkem pro AUR, například: %{command}",
   "Update Strata with: %{command}": "Aktualizujte aplikaci Strata příkazem: %{command}",
   "Update available: <a href=\"%{value1}\">v%{value2}</a>": "Je k dispozici aktualizace: <a href=\"%{value1}\">v%{value2}</a>",
@@ -939,6 +944,7 @@
   "package is not available in the configured repositories": "balíček není v nastavených repozitářích k dispozici",
   "package repository returned an invalid version": "repozitář balíčků vrátil neplatnou verzi",
   "package repository version has no matching stable release": "verzi v repozitáři balíčků neodpovídá žádné stabilní vydání",
+  "the flake's stable branch names no release version": "větev stable ve flake neuvádí žádnou verzi vydání",
   "prlimit wasn't found at %{path}, so no thumbnails or previews can be shown.": "Program prlimit nebyl v %{path} nalezen, takže nelze zobrazit miniatury ani náhledy.",
   "The preview sandbox runtime path wasn't found at %{path}. Check STRATA_SANDBOX_ROOT.": "Běhové prostředí sandboxu pro náhledy nebylo v %{path} nalezeno. Zkontrolujte STRATA_SANDBOX_ROOT.",
   "the AUR packaging marker contains an invalid package name": "značka balíčku AUR obsahuje neplatný název balíčku",
@@ -1253,5 +1259,7 @@
   "Connect Anyway": "Přesto připojit",
   "The server’s certificate couldn’t be verified. Ask the server administrator for a valid certificate before trying again.": "Certifikát serveru se nepodařilo ověřit. Než to zkusíte znovu, požádejte správce serveru o platný certifikát.",
   "The server requires a client certificate, which Strata can’t provide.": "Server vyžaduje klientský certifikát, který Strata nemůže poskytnout.",
-  "A secure connection couldn’t be established. Check that the server supports FTPS or HTTPS for WebDAV.": "Zabezpečené připojení se nepodařilo navázat. Zkontrolujte, zda server podporuje FTPS, nebo u WebDAV protokol HTTPS."
+  "A secure connection couldn’t be established. Check that the server supports FTPS or HTTPS for WebDAV.": "Zabezpečené připojení se nepodařilo navázat. Zkontrolujte, zda server podporuje FTPS, nebo u WebDAV protokol HTTPS.",
+  "Matches Omarchy's window corners. A change here applies only to %{theme}.": "Odpovídá rohům oken v Omarchy. Změna se zde použije jen pro motiv %{theme}.",
+  "Overridden for %{theme}. Reset to match the theme.": "Pro motiv %{theme} je nastavena vlastní hodnota. Obnovením se znovu převezme z motivu."
 }

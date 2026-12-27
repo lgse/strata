@@ -1116,19 +1116,13 @@ impl Hook for Xdnd {
                             .as_ref()
                             .and_then(|o| o.target)
                             .map_or(0, |t| t.version);
-                        let accepted = version < 5 || l[1] & 1 != 0;
-                        let action = if version >= 5 {
-                            Self::action_of(&a, l[2])
-                        } else {
-                            self.outgoing.as_ref().and_then(|o| o.action)
+                        let finished = Finished {
+                            version,
+                            accepted: l[1] & 1 != 0,
+                            named: Self::action_of(&a, l[2]),
+                            last_status: self.outgoing.as_ref().and_then(|o| o.action),
                         };
-                        let outcome = match (accepted, action) {
-                            (false, _) => DragOutcome::Cancelled,
-                            (true, Some(DragAction::Move)) => DragOutcome::Moved,
-                            (true, Some(DragAction::Link)) => DragOutcome::Linked,
-                            (true, _) => DragOutcome::Copied,
-                        };
-                        self.end(cx, &a, Some(outcome));
+                        self.end(cx, &a, Some(finished.outcome()));
                     }
                 }
             }
@@ -1210,6 +1204,35 @@ fn take_finished(
         [inc.target, 0, 0, 0, 0]
     };
     Some((inc.source, data))
+}
+
+/// What a target's `XdndFinished` said, and the action its last `XdndStatus` chose.
+struct Finished {
+    version: u32,
+    accepted: bool,
+    named: Option<DragAction>,
+    last_status: Option<DragAction>,
+}
+
+impl Finished {
+    /// XDND 5 says whether the drop was accepted and names the action taken. A moved outcome
+    /// comes only from that name: a target that names none is read as having copied, whatever it
+    /// chose while the drag was over it. Older targets say neither, so their last status stands.
+    fn outcome(&self) -> DragOutcome {
+        let action = if self.version >= 5 {
+            if !self.accepted {
+                return DragOutcome::Cancelled;
+            }
+            self.named
+        } else {
+            self.last_status
+        };
+        match action {
+            Some(DragAction::Move) => DragOutcome::Moved,
+            Some(DragAction::Link) => DragOutcome::Linked,
+            _ => DragOutcome::Copied,
+        }
+    }
 }
 
 #[cfg(test)]

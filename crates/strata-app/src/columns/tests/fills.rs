@@ -12,7 +12,9 @@ fn entry(host: &Offscreen, depth: usize, name: &str) -> Option<FileEntry> {
     host.app()
         .browser()
         .with_column_entries(depth, |es| {
-            es.iter().find(|e| e.display_name == name).cloned()
+            es.iter()
+                .find(|e| e.display_name == name)
+                .map(|e| FileEntry::clone(e))
         })
         .flatten()
 }

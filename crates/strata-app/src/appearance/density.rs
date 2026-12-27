@@ -4,7 +4,7 @@ use rune::{El, TextStyle, Tx, col, row, spacer, text};
 use strata_components::controls::slider::{Range, Slider, SliderChange, SliderState, Snap};
 use strata_core::i18n::tr;
 use strata_desktop::settings::{DensityPresets, Preferences, store_density_px, stored_density_px};
-use strata_kit::density::Scale;
+use strata_kit::{density::Scale, look::Look};
 
 use crate::{App, shell};
 
@@ -141,44 +141,17 @@ impl Density {
 
     fn slider(&'static self, app: &App) -> El {
         let look = &app.look;
-        let kit = &look.kit;
         let labels = &app.appearance.density.labels;
         let px = self.scale.clamp((self.state)(app).value().round() as u8);
         let title = (self.label)(labels).clone();
         let summary = self.value_text(px);
-        let value_font = TextStyle {
-            size: (kit.ty.ui.size * 0.9).round().max(1.0),
-            ..kit.ty.mono
-        };
-        let heading = row()
-            .w_full()
-            .min_w(0.0)
-            .gap(look.space.md)
-            .items_center()
-            .child(
-                text(title.clone())
-                    .font(kit.ty.ui)
-                    .color(kit.c.text_base)
-                    .shrink()
-                    .min_w(0.0)
-                    .truncate(),
-            )
-            .child(spacer().a11y_hidden())
-            .child(
-                text(summary.clone())
-                    .font(value_font)
-                    .color(kit.c.text_muted)
-                    .shrink()
-                    .min_w(0.0)
-                    .truncate(),
-            );
         let slider = Slider::new(self.keys[0], self.state, self.state_mut)
             .snaps(vec![
                 Snap::labelled(f64::from(self.scale.compact), labels.compact.clone()),
                 Snap::labelled(f64::from(self.scale.airy), labels.airy.clone()),
             ])
-            .label(title)
-            .value_text(summary)
+            .label(title.clone())
+            .value_text(summary.clone())
             .on_change(move |app: &mut App, value, _: SliderChange, _: &mut Tx| {
                 self.save(app, self.scale.clamp(value.round() as u8));
             })
@@ -187,9 +160,40 @@ impl Density {
             .w_full()
             .min_w(0.0)
             .gap(look.space.xs)
-            .child(heading)
+            .child(slider_heading(look, title, summary))
             .child(slider)
     }
+}
+
+/// What a slider sets, and its value muted at the row's end.
+pub(super) fn slider_heading(look: &Look, title: String, value: String) -> El {
+    let kit = &look.kit;
+    let value_font = TextStyle {
+        size: (kit.ty.ui.size * 0.9).round().max(1.0),
+        ..kit.ty.mono
+    };
+    row()
+        .w_full()
+        .min_w(0.0)
+        .gap(look.space.md)
+        .items_center()
+        .child(
+            text(title)
+                .font(kit.ty.ui)
+                .color(kit.c.text_base)
+                .shrink()
+                .min_w(0.0)
+                .truncate(),
+        )
+        .child(spacer().a11y_hidden())
+        .child(
+            text(value)
+                .font(value_font)
+                .color(kit.c.text_muted)
+                .shrink()
+                .min_w(0.0)
+                .truncate(),
+        )
 }
 
 /// Syncs both density sliders to saved preferences unless actively dragged.

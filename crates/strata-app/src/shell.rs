@@ -39,6 +39,7 @@ mod siblings;
 pub(crate) mod tab_location;
 pub(crate) mod tabs;
 mod thumbnail_budget;
+pub(crate) mod view_modes;
 
 use activity::activity_label;
 pub(crate) use activity::{begin_activity, begin_activity_later};
@@ -55,10 +56,10 @@ pub(crate) use held::{held_modifiers, modifiers};
 pub(crate) use preferences::set_system_dark;
 use preferences::{PowerMonitorGuard, WindowServices, sync_browser_freshness};
 pub(crate) use preferences::{
-    adopt_custom_themes, adopt_omarchy, adopt_overrides, follow_another_window, follow_look,
-    follow_look_tx, language_restart_required, reload_custom_themes, resync_column_sorts,
-    sync_default_preferences, sync_folder_sorts, sync_freshness, sync_live_preferences,
-    sync_preserve_fill_on_removal, themes,
+    adopt_custom_themes, adopt_omarchy, adopt_overrides, adopt_window_radius,
+    follow_another_window, follow_look, follow_look_tx, language_restart_required,
+    reload_custom_themes, resync_column_sorts, sync_default_preferences, sync_folder_sorts,
+    sync_freshness, sync_live_preferences, sync_preserve_fill_on_removal, themes,
 };
 #[cfg(test)]
 pub(crate) use preferences::{reload_omarchy, reload_overrides};
@@ -909,6 +910,7 @@ impl Window {
         let keys = Live::registered(saved, first_window_reports().as_deref());
         let thumbnail_share = thumbnail_budget::Share::join(&events.later());
         let thumbnail_operations = crate::thumbnails::watch_operations(&events.later());
+        crate::thumbnails::watch_volumes(&events.later());
         let thumbnails = thumbnail_store(saved);
         let preview = settings.theme_preview();
         let text_scale = crate::theme::initial_text_scale();
@@ -1281,7 +1283,7 @@ pub(crate) fn settle(app: &mut App, tx: &mut Tx) -> bool {
     let changed = apply_queued(app, tx);
     publish(app);
     sync_freshness_hold(app);
-    changed
+    view_modes::follow(app, tx) || changed
 }
 
 fn apply_queued(app: &mut App, tx: &mut Tx) -> bool {

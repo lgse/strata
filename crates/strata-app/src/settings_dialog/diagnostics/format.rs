@@ -118,6 +118,10 @@ fn sentence(finding: &Finding) -> &'static str {
         Finding::SandboxFailed => {
             "The sandbox couldn't start. Unprivileged user namespaces may be disabled or restricted, for example by AppArmor."
         }
+        Finding::FlatpakSandboxFailed => "Flatpak couldn't start the preview sandbox.",
+        Finding::FlatpakWorkers => {
+            "Flatpak starts a separate sandbox for each thumbnail, so thumbnails load more slowly."
+        }
         Finding::WorkersWork => "Thumbnails reuse sandboxed worker processes.",
         Finding::LandlockUnavailable => {
             "The kernel doesn't support Landlock ABI 3, so each thumbnail starts its own sandbox and loads more slowly."

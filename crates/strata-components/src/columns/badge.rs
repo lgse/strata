@@ -107,8 +107,9 @@ fn detail_line(look: &Look) -> f32 {
     }
 }
 
-pub(super) fn detailed_height(look: &Look) -> f32 {
-    (look.row.columns + 2.0 * detail_line(look) + look.space.xxs).round()
+/// The height of a row `base` points tall with room for two detail lines under its name.
+pub(super) fn detailed_height(look: &Look, base: f32) -> f32 {
+    (base + 2.0 * detail_line(look) + look.space.xxs).round()
 }
 
 /// The name, and the detail under it when there is one: muted, wrapped to two lines.
@@ -178,24 +179,26 @@ fn column_trailing_inset(p: &ColumnsParts<'_>, depth: Option<usize>) -> f32 {
     )
 }
 
-fn name_truncated(
-    col_w: f32,
-    trailing_inset: f32,
-    has_subtle_badge: bool,
-    rcx: &RowCx<'_>,
-) -> bool {
+/// What takes a row's width besides its name.
+#[derive(Clone, Copy)]
+struct Beside {
+    icon: f32,
+    subtle_badge: bool,
+}
+
+fn name_truncated(col_w: f32, trailing_inset: f32, beside: Beside, rcx: &RowCx<'_>) -> bool {
     let look = rcx.look;
     let row_chrome = strata_kit::slots::collection::row_inset(look)
         + trailing_inset
         + 2.0 * look.space.xs
-        + look.icon_size.md
+        + beside.icon
         + look.space.sm;
     let chevron = if rcx.entry.kind.is_folder_like() {
         look.space.sm + look.icon_size.sm
     } else {
         0.0
     };
-    let subtle = if has_subtle_badge {
+    let subtle = if beside.subtle_badge {
         look.icon_size.sm + look.space.xs
     } else {
         0.0
@@ -235,7 +238,7 @@ fn subtle_badge_in<S>(
 fn row_tooltip_in<'s>(
     p: &ColumnsParts<'s>,
     depth: Option<usize>,
-    has_subtle_badge: bool,
+    beside: Beside,
     rcx: &RowCx<'_>,
 ) -> Option<Cow<'s, str>> {
     if !shows_tooltip(rcx) {
@@ -251,41 +254,47 @@ fn row_tooltip_in<'s>(
     }
     let col_w = column_width_in(p, Some(depth))?;
     let trailing = column_trailing_inset(p, Some(depth));
-    name_truncated(col_w, trailing, has_subtle_badge, rcx)
+    name_truncated(col_w, trailing, beside, rcx)
         .then(|| Cow::Owned(rcx.entry.shown_name().to_owned()))
+}
+
+fn content_version<S>(sh: &Shared<S>, s: &S, serial: u64, rcx: &RowCx<'_>) -> u64 {
+    let p = (sh.parts)(s);
+    let depth = depth_in(&p, serial);
+    let size = sh.row_size(s);
+    let mut h = std::hash::DefaultHasher::new();
+    detail_text_in(&p, depth, rcx).hash(&mut h);
+    tooltip_version_in(&p, depth, rcx).hash(&mut h);
+    column_width_in(&p, depth).map(f32::to_bits).hash(&mut h);
+    [size.height, size.icon].map(f32::to_bits).hash(&mut h);
+    subtle_badge_version_in(sh, s, depth, rcx).hash(&mut h);
+    subtle_badge_in(sh, s, depth, rcx).hash(&mut h);
+    rune::text::font_epoch().hash(&mut h);
+    let shown = shown_text_in(&p, depth, rcx, (sh.show_sizes)(s));
+    h.finish() ^ version_of(shown.as_deref(), rcx.look)
 }
 
 pub(super) fn content<S: 'static>(sh: &Rc<Shared<S>>, serial: u64) -> ContentSlot<S> {
     let (v, b) = (sh.clone(), sh.clone());
     ContentSlot::new(
-        move |s: &S, rcx: &RowCx<'_>| {
-            let p = (v.parts)(s);
-            let depth = depth_in(&p, serial);
-            let mut h = std::hash::DefaultHasher::new();
-            detail_text_in(&p, depth, rcx).hash(&mut h);
-            tooltip_version_in(&p, depth, rcx).hash(&mut h);
-            column_width_in(&p, depth).map(f32::to_bits).hash(&mut h);
-            subtle_badge_version_in(&v, s, depth, rcx).hash(&mut h);
-            subtle_badge_in(&v, s, depth, rcx).hash(&mut h);
-            rune::text::font_epoch().hash(&mut h);
-            h.finish()
-                ^ version_of(
-                    shown_text_in(&p, depth, rcx, (v.show_sizes)(s)).as_deref(),
-                    rcx.look,
-                )
-        },
+        move |s: &S, rcx: &RowCx<'_>| content_version(&v, s, serial, rcx),
         move |s: &S, rcx: &RowCx<'_>, row_icon: El, label: El| {
             let look = rcx.look;
             let p = (b.parts)(s);
             let depth = depth_in(&p, serial);
             let subtle = subtle_badge_in(&b, s, depth, rcx);
-            let tooltip = row_tooltip_in(&p, depth, subtle.is_some(), rcx);
+            let size = b.row_size(s);
+            let beside = Beside {
+                icon: size.icon,
+                subtle_badge: subtle.is_some(),
+            };
+            let tooltip = row_tooltip_in(&p, depth, beside, rcx);
             let label = with_detail(label, detail_text_in(&p, depth, rcx).as_deref(), rcx);
             let mut middle = row().grow(1.0).h_full().min_w(0.0).center_y().child(label);
             let shown = shown_text_in(&p, depth, rcx, (b.show_sizes)(s));
             let live = shown.is_some() && rcx.hover_live;
             if let Some(t) = &shown {
-                middle = middle.child(chip(look, t, rcx, live));
+                middle = middle.child(chip(size.height, t, rcx, live));
             }
             let mut content = row()
                 .w_full()
@@ -385,7 +394,10 @@ fn folder_chevron(look: &Look, rcx: &RowCx<'_>) -> El {
     }
 }
 
-fn chip(look: &Look, t: &str, rcx: &RowCx<'_>, hover_live: bool) -> El {
+/// The size badge: one height whatever the row's, level with the name (`base` is the row's height
+/// without its detail lines, which grow it below the name).
+fn chip(base: f32, t: &str, rcx: &RowCx<'_>, hover_live: bool) -> El {
+    let look = rcx.look;
     let kit = &look.kit;
     let open_path = rcx.state.marks.active_path;
     let rest = if rcx.state.selected || open_path {
@@ -399,15 +411,15 @@ fn chip(look: &Look, t: &str, rcx: &RowCx<'_>, hover_live: bool) -> El {
     } else {
         kit.c.surface_raised
     };
-    let inset = tokens::badge_inset(look);
-    let h = (look.row.columns - 2.0 * inset).max(1.0);
+    let h = (look.row.columns - 2.0 * tokens::badge_inset(look)).max(1.0);
+    let top = ((base - h) * 0.5).max(0.0);
     text(t.to_owned())
         .key(BADGE)
         .font(kit.ty.small)
         .align_y(Align::Center)
         .h(h)
         .color(kit.c.text_muted)
-        .pin(None, Some(inset), Some(0.0), None)
+        .pin(None, Some(top), Some(0.0), None)
         .px(tokens::badge_pad(look))
         .radius(tokens::badge_radius(look))
         .fill(fill)

@@ -148,3 +148,25 @@ fn every_listed_binding_has_its_own_row_in_its_maps() {
         }
     }
 }
+
+#[test]
+fn every_views_navigation_lists_the_thumbnail_size_keys() {
+    crate::startup::install_key_library().expect("the key library");
+    let actions = |sections: Vec<super::Section>| -> Vec<&str> {
+        let navigation = sections.into_iter().next().expect("navigation");
+        let rows = navigation.rows.into_iter();
+        rows.map(|row| row.action)
+            .filter(|action| action.ends_with("thumbnail size"))
+            .collect()
+    };
+    for mode in [Mode::Columns, Mode::Icons, Mode::List] {
+        assert_eq!(
+            actions(default_sections(mode)),
+            ["Increase / decrease / reset thumbnail size"]
+        );
+        assert_eq!(
+            actions(tenxer_sections(mode, None)),
+            ["Increase / decrease thumbnail size", "Reset thumbnail size"]
+        );
+    }
+}

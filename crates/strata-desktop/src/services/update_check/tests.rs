@@ -10,9 +10,9 @@ use super::{
     RELEASE_LIST_MAX_PAGES, RELEASE_LIST_PAGE_SIZE, ReleaseNotes, ReleaseResponse, ReleaseSummary,
     UpdateCheck, UpdateCheckCache, Version, archive_name, cache_is_fresh, cached_release_notes,
     cached_releases, check_from_cache, exact_release_outcome, fetch_package_update,
-    from_cached_release, package_update_from_response, release_choices, release_metadata,
-    release_page_url, request_json_conditional, select_cached_update, select_update,
-    signed_release_pages, to_cached_release, to_release_summary,
+    flake::stable_version_at, from_cached_release, package_update_from_response, release_choices,
+    release_metadata, release_page_url, request_json_conditional, select_cached_update,
+    select_update, signed_release_pages, to_cached_release, to_release_summary,
 };
 
 fn ver(tag: &str) -> Version {
@@ -231,4 +231,41 @@ fn updates_summaries_notes_selection_pagination_and_cache() {
             .is_none()
     );
     h.join().expect("ok");
+}
+
+fn serve_once(status: &str, body: &str) -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("ok");
+    let addr = listener.local_addr().expect("ok");
+    let response = format!(
+        "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().expect("ok");
+        let _ = stream.read(&mut [0u8; 1024]);
+        let _ = stream.write_all(response.as_bytes());
+    });
+    format!("http://{addr}/Cargo.toml")
+}
+
+#[test]
+fn a_nix_install_reads_the_release_on_the_flake_stable_branch() {
+    let manifest =
+        "[workspace]\nmembers = []\n\n[package]\nname = \"strata\"\nversion = \"1.6.0\"\n";
+    assert_eq!(
+        stable_version_at(&serve_once("200 OK", manifest)),
+        Ok(Some(ver("1.6.0")))
+    );
+    // No stable release has created the branch yet: nothing to move to, and not a failure.
+    assert_eq!(
+        stable_version_at(&serve_once("404 Not Found", "")),
+        Ok(None)
+    );
+    for (status, body) in [
+        ("200 OK", "[workspace]\nmembers = []\n"),
+        ("200 OK", "[package]\nversion = \"soon\"\n"),
+        ("500 Internal Server Error", ""),
+    ] {
+        assert!(stable_version_at(&serve_once(status, body)).is_err());
+    }
 }

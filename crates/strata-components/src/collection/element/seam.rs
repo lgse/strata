@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Duration;
 
-use rune::{Chord, El, KeyEvent, KeyPlatform, Keybind, Mods, PhysicalKeyCode, PointerButton, Tx};
+use rune::{Chord, El, KeyEvent, KeyPlatform, Mods, PhysicalKeyCode, PointerButton, Tx};
 use strata_kit::look::Look;
 
 use crate::collection::selection::{Changed, Selection};
@@ -132,14 +132,6 @@ impl<'a> KeyInput<'a> {
         match self.tx {
             Some(tx) => chord.matches_tx_on(self.event, tx, self.platform),
             None => chord.matches_on(self.event, self.platform),
-        }
-    }
-
-    /// Whether the key is any of `keybind`'s chords on this platform, as `KeyInput::matches` matches one.
-    pub fn matches_keybind(&self, keybind: &Keybind) -> bool {
-        match self.tx {
-            Some(tx) => keybind.matches_tx_on(self.event, tx, self.platform),
-            None => keybind.matches_on(self.event, self.platform),
         }
     }
 }

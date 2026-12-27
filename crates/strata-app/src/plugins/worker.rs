@@ -1121,6 +1121,7 @@ impl WorkerState {
                 WatcherEventAction::ReloadNonPreview(id) => {
                     reloaded_annotations_only_ids.insert(id);
                 }
+                WatcherEventAction::Ignore => {}
                 WatcherEventAction::Rediscover => {
                     self.rediscover_all();
                     self.emit(WorkerEvent::WatcherChange(PluginChange::ReloadedAll));
@@ -1152,10 +1153,14 @@ impl WorkerState {
             };
         }
 
-        match inspect_non_preview_plugin_dir(&self.user_dir, &ev.path) {
-            Some(id) => WatcherEventAction::ReloadNonPreview(id),
-            None => WatcherEventAction::Rediscover,
+        if let Some(id) = inspect_non_preview_plugin_dir(&self.user_dir, &ev.path) {
+            return WatcherEventAction::ReloadNonPreview(id);
         }
+        // A new folder with no manifest holds no plugin yet; its manifest raises its own event.
+        if ev.path.is_dir() && !ev.path.join("manifest.toml").is_file() {
+            return WatcherEventAction::Ignore;
+        }
+        WatcherEventAction::Rediscover
     }
 
     fn reload_preview_from_watcher(&mut self, plugin_id: &str) {
@@ -1190,6 +1195,7 @@ enum WatcherEventAction {
     ReloadPreview(String),
     ReloadNonPreview(String),
     Rediscover,
+    Ignore,
 }
 
 fn sync_bridge_process_policies(bridge: &StrataHostBridge, manager: &PluginManager) {

@@ -21,6 +21,17 @@ def test_tmpdir() -> str | None:
     return value or None
 
 
+TARGET_OPTIONS = {"--lib", "--bin", "--bins", "--test", "--tests", "--example", "--examples", "--bench", "--benches"}
+
+
+def default_scope(arguments: list[str]) -> list[str]:
+    """Cargo ignores `-p` beside `--workspace`, and `--lib` beside `--all-targets`."""
+    cargo = arguments[: arguments.index("--")] if "--" in arguments else arguments
+    package = any(argument.startswith(("-p", "--package")) for argument in cargo)
+    target = any(argument.split("=")[0] in TARGET_OPTIONS for argument in cargo)
+    return ([] if package else ["--workspace"]) + ([] if target else ["--all-targets"])
+
+
 def main() -> int:
     tmpdir = test_tmpdir()
     home = TestEnvironment()
@@ -49,8 +60,7 @@ def main() -> int:
             [
                 "cargo",
                 "test",
-                "--workspace",
-                "--all-targets",
+                *default_scope(sys.argv[1:]),
                 "--all-features",
                 "--locked",
                 *sys.argv[1:],

@@ -23,8 +23,18 @@ pub enum InstallSource {
     Managed(ManagedInstall),
 }
 
+/// Who ships the package, which decides where Strata looks for an update and what it offers.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Provider {
+    /// Also a marker without the field: the AUR packages wrote markers before it existed.
+    Aur,
+    Nix,
+    Other,
+}
+
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq)]
 pub struct ManagedInstall {
+    provider: Option<String>,
     manager: Option<String>,
     package: Option<String>,
     channel: Option<String>,
@@ -98,6 +108,14 @@ impl InstallSource {
 }
 
 impl ManagedInstall {
+    pub fn provider(&self) -> Provider {
+        match self.provider.as_deref() {
+            None | Some("aur") => Provider::Aur,
+            Some("nix") => Provider::Nix,
+            Some(_) => Provider::Other,
+        }
+    }
+
     pub fn manager(&self) -> String {
         self.manager
             .clone()
@@ -152,6 +170,9 @@ impl ManagedInstall {
     }
 
     fn aur_update_target_with(&self, available: impl Fn(&str) -> bool) -> Option<(&str, &str)> {
+        if self.provider() != Provider::Aur {
+            return None;
+        }
         let package = self.package()?;
         let helper = self.aur_helpers.iter().find(|helper| available(helper))?;
         Some((helper, package))
@@ -161,6 +182,14 @@ impl ManagedInstall {
         if let Some(command) = self.update_command.as_deref() {
             return rust_i18n::t!("Update Strata with: %{command}", command = command).into_owned();
         }
+        match self.provider() {
+            Provider::Aur => self.aur_update_instruction(available),
+            Provider::Nix => crate::i18n::tr("Update the Strata flake input and rebuild."),
+            Provider::Other => self.manager_update_instruction(),
+        }
+    }
+
+    fn aur_update_instruction(&self, available: impl Fn(&str) -> bool) -> String {
         if let Some((helper, package)) = self.aur_update_target_with(available) {
             return rust_i18n::t!(
                 "Update Strata with: %{command}",
@@ -175,6 +204,10 @@ impl ManagedInstall {
             )
             .into_owned();
         }
+        self.manager_update_instruction()
+    }
+
+    fn manager_update_instruction(&self) -> String {
         rust_i18n::t!(
             "Update Strata through %{manager}.",
             manager = self.manager()
@@ -208,6 +241,7 @@ impl ManagedInstall {
         }
 
         Self {
+            provider: present(self.provider),
             manager: present(self.manager),
             package: present(self.package),
             channel: present(self.channel),

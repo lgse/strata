@@ -9,7 +9,7 @@ use super::{
     run_blocking, typed_names, validated_child, was_cancelled,
 };
 use crate::{
-    adapters::{gio_file_for_location, location_for_file, volume::NameLimit},
+    adapters::{gio_file_for_location, location_for_file, query_file_entry, volume::NameLimit},
     model::Location,
     services::{LoadHandle, OperationEvent, OperationRequestId},
 };
@@ -72,7 +72,7 @@ async fn create(entry: &NewEntry, cancellable: &gio::Cancellable) -> OperationEv
             return cancelled_event(id, Vec::new(), Vec::new(), vec![location], affected);
         }
         match make_entry(&file, entry, cancellable).await {
-            Ok(()) => return created_event(entry, location),
+            Ok(()) => return created_event(entry, location).await,
             // Retry only a collision from atomic creation, never a preflight exists() check.
             Err(Failure::Create(error)) if retries(entry, &error, suffix) => {
                 if suffix == 0 {
@@ -94,11 +94,13 @@ fn retries(entry: &NewEntry, error: &glib::Error, suffix: u64) -> bool {
     entry.unique_name && name_taken(error, entry.is_directory) && suffix < u64::MAX
 }
 
-fn created_event(entry: &NewEntry, location: Location) -> OperationEvent {
+async fn created_event(entry: &NewEntry, location: Location) -> OperationEvent {
     if entry.unique_name {
+        let listed = query_file_entry(location.clone()).await;
         OperationEvent::EntryCreated {
             request_id: entry.id,
             location,
+            entry: listed.ok().map(Box::new),
         }
     } else {
         OperationEvent::Created {

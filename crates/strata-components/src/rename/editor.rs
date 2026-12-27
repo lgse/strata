@@ -20,6 +20,7 @@ type GetFn<S> = Rc<dyn Fn(&S) -> &RenameState>;
 type GetMutFn<S> = Rc<dyn Fn(&mut S) -> &mut RenameState>;
 type ValidateFn<S> = Rc<dyn Fn(&S, EntryId, &str) -> Option<String>>;
 type FontFn = Rc<dyn Fn(&Look) -> TextStyle>;
+type HeightFn = Rc<dyn Fn(&Look) -> f32>;
 type LabelFn<S> = Rc<dyn Fn(&S, &RowCx<'_>) -> String>;
 type IntentFn<S> = Rc<dyn Fn(&mut S, RenameIntent, &mut Tx)>;
 
@@ -30,6 +31,7 @@ pub struct RenameEditor<S> {
     validate: Option<ValidateFn<S>>,
     font: FontFn,
     align: Align,
+    max_height: Option<HeightFn>,
     label: Option<LabelFn<S>>,
     focus_return: Option<String>,
     message_boundary: Option<String>,
@@ -45,6 +47,7 @@ impl<S> Clone for RenameEditor<S> {
             validate: self.validate.clone(),
             font: self.font.clone(),
             align: self.align,
+            max_height: self.max_height.clone(),
             label: self.label.clone(),
             focus_return: self.focus_return.clone(),
             message_boundary: self.message_boundary.clone(),
@@ -66,6 +69,7 @@ impl<S: 'static> RenameEditor<S> {
             validate: None,
             font: Rc::new(|look: &Look| look.kit.ty.ui_compact),
             align: Align::Start,
+            max_height: None,
             label: None,
             focus_return: None,
             message_boundary: None,
@@ -89,6 +93,12 @@ impl<S: 'static> RenameEditor<S> {
     /// Where the text sits in the field: `Align::Center` in Icons, as Strata's caption editor.
     pub fn align(mut self, align: Align) -> Self {
         self.align = align;
+        self
+    }
+
+    /// The tallest the box grows, centred in a taller row. By default it fills the row.
+    pub fn max_height(mut self, f: impl Fn(&Look) -> f32 + 'static) -> Self {
+        self.max_height = Some(Rc::new(f));
         self
     }
 
@@ -215,9 +225,11 @@ fn build<S: 'static>(cfg: &Rc<RenameEditor<S>>, s: &S, rcx: &RowCx<'_>) -> El {
         field = field.invalid(true).description(message.to_owned());
     }
 
-    editor_frame(look, ring)
-        .focus_return(returns_to(cfg, rcx))
-        .child(field)
+    let mut frame = editor_frame(look, ring).focus_return(returns_to(cfg, rcx));
+    if let Some(max_height) = &cfg.max_height {
+        frame = frame.max_h(max_height(look));
+    }
+    frame.child(field)
 }
 
 /// `role("textbox")` routes margin primary, secondary, and middle-button presses into the

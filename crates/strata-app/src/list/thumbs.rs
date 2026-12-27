@@ -13,8 +13,9 @@ use strata_components::{
     contract::{EntryId, EntrySource},
     thumbnails::{CornerBadge, Step, ThumbnailStore, icon_slot},
 };
-use strata_kit::{look::Look, slots::collection::row_icon_box};
+use strata_kit::look::Look;
 
+use super::size;
 use crate::{App, columns::thumbs::Synced, shell, slots::Later, thumbnails::Viewer};
 
 pub(super) struct Thumbs {
@@ -47,15 +48,8 @@ impl Thumbs {
         }
     }
 
-    /// GTK's 1.384615 rem list file icon: 18 points at 13 point text.
-    pub(super) fn icon_points(look: &Look) -> f32 {
-        strata_kit::slots::list::icon_size(look)
-            .max(row_icon_box(look, look.row.list))
-            .min(look.row.list)
-    }
-
-    pub(super) fn step(&self, look: &Look) -> Step {
-        Step::for_tile(look, Self::icon_points(look), self.scale.get())
+    pub(super) fn step(&self, look: &Look, chosen: Option<f32>) -> Step {
+        Step::for_tile(look, size::icon_points(look, chosen), self.scale.get())
     }
 
     /// Whether List is currently deferring thumbnail handles mid-thumb-drag.
@@ -63,8 +57,9 @@ impl Thumbs {
         self.synced.is_deferring(dragging)
     }
 
-    pub(super) fn icon(&self, look: &Look) -> Slot<App> {
-        icon_slot(shell::thumbnails, self.step(look), Self::icon_points(look))
+    pub(super) fn icon(&self, look: &Look, chosen: Option<f32>) -> Slot<App> {
+        let points = size::icon_points(look, chosen);
+        icon_slot(shell::thumbnails, self.step(look, chosen), points)
             .dragging(|app: &App| {
                 !app.filter.pane.shows()
                     && app.list.thumbs.is_deferring(app.list.table.is_dragging())
@@ -112,7 +107,7 @@ fn parts(app: &mut App) -> (&mut Viewer, &mut ThumbnailStore) {
 }
 
 pub(super) fn poll(app: &mut App, clock: f64, tx: &mut Tx) -> bool {
-    let step = app.list.thumbs.step(&app.look);
+    let step = app.list.thumbs.step(&app.look, app.list.size.chosen);
     let shows_hits = app.filter.pane.shows();
     let dragging = !shows_hits && app.list.table.is_dragging();
     let store = app.window.thumbnails_mut();

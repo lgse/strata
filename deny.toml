@@ -17,6 +17,10 @@ ignore = [
   { id = "RUSTSEC-2026-0548", reason = "zip 8 only via docx-rs, which never uses ZipStreamReader" },
   # Unmaintained, with no patched version (#2616); only fitparser uses it, 0.12 included.
   { id = "RUSTSEC-2026-0543", reason = "chrono only via fitparser, which has no chrono-free release" },
+  # Unmaintained, with no patched version. RaTeX needs it through ab_glyph and fontdb, with
+  # no feature that leaves it out. It parses RaTeX's embedded KaTeX fonts and installed
+  # system fonts inside the preview sandbox, never bytes from the previewed document.
+  { id = "RUSTSEC-2026-0192", reason = "ttf-parser only via ratex-svg, which parses trusted fonts, never document data" },
 ]
 
 [licenses]

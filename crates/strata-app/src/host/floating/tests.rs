@@ -31,10 +31,7 @@ use crate::{
         state::DestinationHost,
     },
     host::queues,
-    portal::{
-        CHOOSER_APPLICATION_ID, ChooserKind, ChooserRequest, PortalError, SelectedResult,
-        window_geometry,
-    },
+    portal::{CHOOSER_APPLICATION_ID, ChooserKind, ChooserRequest, PortalError, SelectedResult},
     startup::{self, UiThread},
     test_support::{PATIENCE, fixture, in_own_process},
 };
@@ -234,7 +231,7 @@ fn floating_chooser_hyprland_placement_cancellation_liveness_and_superseding() {
             );
 
             // 1. Hyprland placement IPC completes before window opens.
-            let sock = window_geometry::socket_path(
+            let sock = crate::hyprland::socket_path(
                 &PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR").unwrap()),
                 SIG,
             )

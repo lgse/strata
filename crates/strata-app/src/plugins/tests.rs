@@ -729,6 +729,96 @@ extensions = ["reborn"]
     }));
 }
 
+#[test]
+fn watcher_follows_plugin_folders_moved_in_renamed_and_moved_out() {
+    crate::test_support::in_own_process(
+        "plugins::tests::watcher_follows_plugin_folders_moved_in_renamed_and_moved_out",
+        &[],
+        || {
+            let _ui = crate::startup::UiThread::claim().expect("claim ui");
+            watcher_follows_plugin_folders_moved_in_renamed_and_moved_out_inner();
+        },
+    );
+}
+
+fn watcher_follows_plugin_folders_moved_in_renamed_and_moved_out_inner() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let user_dir = tmp.path().join("plugins");
+    let elsewhere = tmp.path().join("elsewhere");
+    fs::create_dir_all(&user_dir).expect("create user dir");
+    write_plugin(
+        &elsewhere,
+        "acme.moved",
+        r#"
+api_version = 1
+id = "acme.moved"
+name = "Moved Plugin"
+version = "1.0.0"
+entry = "init.luau"
+kinds = ["preview"]
+[preview]
+extensions = ["moved"]
+"#,
+        "return {}",
+    );
+
+    let svc = PluginService::new_for_test(
+        user_dir.clone(),
+        Vec::new(),
+        tmp.path().join("p.toml"),
+        true,
+    );
+    let reloaded_all = Rc::new(RefCell::new(0usize));
+    let reloaded_all_cb = Rc::clone(&reloaded_all);
+    let _obs = svc.observe(Rc::new(move |ch| {
+        if matches!(ch, PluginChange::ReloadedAll) {
+            *reloaded_all_cb.borrow_mut() += 1;
+        }
+    }));
+    let plugin_dir = |svc: &PluginService| {
+        svc.descriptors()
+            .iter()
+            .find(|d| d.manifest.id == "acme.moved")
+            .map(|d| d.dir.clone())
+    };
+
+    // A folder that holds no plugin must not restart every preview session.
+    fs::create_dir(user_dir.join("notes")).expect("create plain folder");
+    assert!(!pump_until(Duration::from_millis(400), || {
+        svc.poll_watcher_now();
+        *reloaded_all.borrow() > 0
+    }));
+
+    fs::rename(elsewhere.join("acme.moved"), user_dir.join("acme.moved")).expect("move in");
+    assert!(pump_until(Duration::from_secs(4), || {
+        svc.poll_watcher_now();
+        plugin_dir(&svc).is_some()
+    }));
+
+    fs::rename(user_dir.join("acme.moved"), user_dir.join("renamed")).expect("rename");
+    assert!(pump_until(Duration::from_secs(4), || {
+        svc.poll_watcher_now();
+        plugin_dir(&svc).is_some_and(|dir| dir.ends_with("renamed"))
+    }));
+
+    fs::rename(user_dir.join("renamed"), elsewhere.join("acme.moved")).expect("move out");
+    assert!(pump_until(Duration::from_secs(4), || {
+        svc.poll_watcher_now();
+        plugin_dir(&svc).is_none()
+    }));
+
+    // A copy writes its files before the new folder is watched. Left to the worker's own
+    // debounced poll, the folder's event alone must be enough.
+    write_plugin(
+        &user_dir,
+        "copied",
+        &fs::read_to_string(elsewhere.join("acme.moved/manifest.toml")).expect("read manifest"),
+        "return {}",
+    );
+    assert!(pump_until(Duration::from_secs(4), || plugin_dir(&svc)
+        .is_some_and(|dir| dir.ends_with("copied"))));
+}
+
 fn sample_descriptor(
     id: &str,
     kinds: Vec<PluginKind>,

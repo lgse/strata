@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver};
 use std::time::Duration;
 
+use notify::event::ModifyKind;
 use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 
 use strata_plugin_ir::{LOCALES_DIR, locale_of_file};
@@ -43,11 +44,15 @@ impl PluginWatcher {
             if !is_relevant_event_kind(&event.kind) {
                 return;
             }
+            let folder_change = is_folder_arrival_or_departure(&event.kind);
             for path in event.paths {
-                if !is_plugin_source_file(&path) {
+                let plugin_dir = if is_plugin_source_file(&path) {
+                    find_owning_plugin_dir(&path, &roots_cb)
+                } else if folder_change && is_plugin_folder_slot(&path, &roots_cb) {
+                    path.join("manifest.toml").is_file().then(|| path.clone())
+                } else {
                     continue;
-                }
-                let plugin_dir = find_owning_plugin_dir(&path, &roots_cb);
+                };
                 let plugin_id = plugin_dir
                     .as_ref()
                     .and_then(|dir| load_manifest_file(&dir.join("manifest.toml")).ok())
@@ -148,6 +153,24 @@ fn is_relevant_event_kind(kind: &EventKind) -> bool {
         kind,
         EventKind::Create(_) | EventKind::Modify(_) | EventKind::Remove(_)
     )
+}
+
+fn is_folder_arrival_or_departure(kind: &EventKind) -> bool {
+    matches!(
+        kind,
+        EventKind::Create(_) | EventKind::Remove(_) | EventKind::Modify(ModifyKind::Name(_))
+    )
+}
+
+/// Whether `path` is a folder directly under a watched root, or a name there that is gone.
+///
+/// A plugin folder that is moved or renamed as a whole raises one event for the folder and none
+/// for the files in it.
+fn is_plugin_folder_slot(path: &Path, roots: &[PathBuf]) -> bool {
+    let under_root = path
+        .parent()
+        .is_some_and(|parent| roots.iter().any(|root| root == parent));
+    under_root && (path.is_dir() || path.symlink_metadata().is_err())
 }
 
 fn is_plugin_source_file(path: &Path) -> bool {

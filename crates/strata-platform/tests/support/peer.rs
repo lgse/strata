@@ -143,6 +143,19 @@ impl Peer {
         event
     }
 
+    /// How many events since `mark` pass `pred`. Call [`Peer::sync`] first to have them all.
+    #[cfg_attr(
+        not(feature = "dnd"),
+        expect(dead_code, reason = "only P1's session tests, behind dnd, use it")
+    )]
+    pub fn count_since(&self, mark: usize, pred: impl Fn(&Event) -> bool) -> usize {
+        let lines = self.proc.lines();
+        let events = lines.iter().skip(mark).filter_map(|line| parse(line));
+        events
+            .filter(|message| matches!(message, Message::Event(e) if pred(e)))
+            .count()
+    }
+
     /// How many lines the peer has written: a point to look for events after.
     pub fn line_count(&self) -> usize {
         self.proc.line_count()
@@ -372,6 +385,19 @@ impl Peer {
             preferred,
             read_all,
             ask_answer,
+            unnamed_finish: false,
+        });
+    }
+
+    /// X11: accepts drops of `mime`, moving by preference, and finishes them naming no action.
+    pub fn accept_drops_naming_no_action(&self, mime: &str, actions: &[Action]) {
+        self.request(Command::DropAccept {
+            mimes: vec![mime.to_owned()],
+            actions: actions.to_vec(),
+            preferred: Action::Move,
+            read_all: false,
+            ask_answer: None,
+            unnamed_finish: true,
         });
     }
 

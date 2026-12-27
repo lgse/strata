@@ -3,14 +3,11 @@
 //! Hyprland centering rule, single-window parent sizing hints, and focused-monitor bounds
 //! (`src/portal/window_geometry.rs`).
 
-use std::{
-    io::{Read as _, Write as _},
-    os::unix::net::UnixStream,
-    path::{Path, PathBuf},
-    time::Duration,
-};
+use std::{path::Path, time::Duration};
 
 use serde_json::Value;
+
+use crate::hyprland;
 
 const QUERY_TIMEOUT: Duration = Duration::from_millis(100);
 const MAX_REPLY_BYTES: u64 = 1024 * 1024;
@@ -25,7 +22,7 @@ pub(crate) async fn portal_geometry_hints(
     app_id: &str,
     parent: Option<&str>,
 ) -> PortalGeometryHints {
-    let Some(socket) = hyprland_socket() else {
+    let Some(socket) = hyprland::request_socket() else {
         return PortalGeometryHints::default();
     };
     let query_parent =
@@ -40,7 +37,7 @@ pub(crate) async fn portal_geometry_hints(
 }
 
 pub(crate) async fn prepare_chooser_placement() {
-    let Some(socket) = hyprland_socket() else {
+    let Some(socket) = hyprland::request_socket() else {
         return;
     };
     let installed = gio::spawn_blocking(move || install_centering_rule(&socket))
@@ -49,25 +46,6 @@ pub(crate) async fn prepare_chooser_placement() {
     if !installed {
         tracing::debug!("Hyprland chooser centering unavailable; retaining compositor placement");
     }
-}
-
-fn hyprland_socket() -> Option<PathBuf> {
-    let runtime = std::env::var_os("XDG_RUNTIME_DIR")?;
-    let signature = std::env::var("HYPRLAND_INSTANCE_SIGNATURE").ok()?;
-    socket_path(Path::new(&runtime), &signature)
-}
-
-pub(crate) fn socket_path(runtime: &Path, signature: &str) -> Option<PathBuf> {
-    let valid = is_instance_signature(signature) && runtime.is_absolute();
-    valid.then(|| runtime.join("hypr").join(signature).join(".socket.sock"))
-}
-
-/// A Hyprland instance signature: a path component of letters, digits, `_` and `-` only.
-fn is_instance_signature(signature: &str) -> bool {
-    !signature.is_empty()
-        && signature
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
 }
 
 fn centering_commands() -> [String; 3] {
@@ -119,16 +97,7 @@ fn query_focused_monitor_size(socket: &Path) -> Option<(i32, i32)> {
 }
 
 fn exchange(socket: &Path, command: &[u8], max_reply_bytes: u64) -> Option<Vec<u8>> {
-    let mut stream = UnixStream::connect(socket).ok()?;
-    let _ = stream.set_read_timeout(Some(QUERY_TIMEOUT));
-    let _ = stream.set_write_timeout(Some(QUERY_TIMEOUT));
-    stream.write_all(command).ok()?;
-    let mut reply = Vec::new();
-    stream
-        .take(max_reply_bytes + 1)
-        .read_to_end(&mut reply)
-        .ok()?;
-    (reply.len() as u64 <= max_reply_bytes).then_some(reply)
+    hyprland::request(socket, command, max_reply_bytes, QUERY_TIMEOUT)
 }
 
 /// One of the windows `hyprctl -j clients` lists, with the fields the size hint reads.

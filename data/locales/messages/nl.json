@@ -727,9 +727,13 @@
   "Switch to Columns, Icons, or List": "Overschakelen naar Kolommen, Pictogrammen of Lijst",
   "Terminal “%{program}” could not be started: %{error}": "Terminal ‘%{program}’ kon niet worden gestart: %{error}",
   "Terminal “%{program}” was not found on your PATH": "Terminal ‘%{program}’ is niet gevonden in je PATH",
+  "SSH client “%{program}” was not found on your PATH": "SSH-client ‘%{program}’ is niet gevonden in je PATH",
   "Compact · %{px} px": "Compact · %{px} px",
   "Airy · %{px} px": "Ruim · %{px} px",
   "Custom · %{px} px": "Aangepast · %{px} px",
+  "Default · %{px} px": "Standaard · %{px} px",
+  "Medium · %{px} px": "Middelgroot · %{px} px",
+  "Large · %{px} px": "Groot · %{px} px",
   "Text size: %{size}px": "Tekstgrootte: %{size} px",
   "That attempt wasn’t accepted. Try again.": "Deze poging is niet geaccepteerd. Probeer het opnieuw.",
   "The %{scheme}:// backend isn't installed on this system, so %{scheme}:// locations can't be opened. Install the matching GVfs backend from your distribution, then try again.": "De backend voor %{scheme}:// is niet op dit systeem geïnstalleerd, dus %{scheme}://-locaties kunnen niet worden geopend. Installeer de juiste GVfs-backend uit je distributie en probeer het opnieuw.",
@@ -897,6 +901,7 @@
   "Up to date — version %{value1}": "Up-to-date — versie %{value1}",
   "Update %{name}": "%{name} bijwerken",
   "Update Strata through %{manager}.": "Werk Strata bij via %{manager}.",
+  "Update the Strata flake input and rebuild.": "Werk de flake-invoer van Strata bij en bouw opnieuw.",
   "Update Strata with an AUR helper, for example: %{command}": "Werk Strata bij met een AUR-helper, bijvoorbeeld: %{command}",
   "Update Strata with: %{command}": "Werk Strata bij met: %{command}",
   "Update available: <a href=\"%{value1}\">v%{value2}</a>": "Update beschikbaar: <a href=\"%{value1}\">v%{value2}</a>",
@@ -939,6 +944,7 @@
   "package is not available in the configured repositories": "pakket is niet beschikbaar in de ingestelde repository's",
   "package repository returned an invalid version": "pakketrepository gaf een ongeldige versie terug",
   "package repository version has no matching stable release": "versie in de pakketrepository heeft geen overeenkomende stabiele release",
+  "the flake's stable branch names no release version": "de stable-branch van de flake noemt geen releaseversie",
   "prlimit wasn't found at %{path}, so no thumbnails or previews can be shown.": "prlimit is niet gevonden in %{path}, dus er kunnen geen miniaturen of voorbeelden worden getoond.",
   "The preview sandbox runtime path wasn't found at %{path}. Check STRATA_SANDBOX_ROOT.": "Het runtimepad van de sandbox voor voorbeelden is niet gevonden in %{path}. Controleer STRATA_SANDBOX_ROOT.",
   "the AUR packaging marker contains an invalid package name": "de AUR-pakketmarkering bevat een ongeldige pakketnaam",
@@ -1253,5 +1259,7 @@
   "Connect Anyway": "Toch verbinden",
   "The server’s certificate couldn’t be verified. Ask the server administrator for a valid certificate before trying again.": "Het certificaat van de server kon niet worden gecontroleerd. Vraag de serverbeheerder om een geldig certificaat voordat je het opnieuw probeert.",
   "The server requires a client certificate, which Strata can’t provide.": "De server vereist een clientcertificaat, en dat kan Strata niet leveren.",
-  "A secure connection couldn’t be established. Check that the server supports FTPS or HTTPS for WebDAV.": "Er kon geen beveiligde verbinding worden gemaakt. Controleer of de server FTPS ondersteunt, of HTTPS voor WebDAV."
+  "A secure connection couldn’t be established. Check that the server supports FTPS or HTTPS for WebDAV.": "Er kon geen beveiligde verbinding worden gemaakt. Controleer of de server FTPS ondersteunt, of HTTPS voor WebDAV.",
+  "Matches Omarchy's window corners. A change here applies only to %{theme}.": "Komt overeen met de vensterhoeken van Omarchy. Een wijziging hier geldt alleen voor %{theme}.",
+  "Overridden for %{theme}. Reset to match the theme.": "Aangepast voor %{theme}. Herstel om het thema te volgen."
 }

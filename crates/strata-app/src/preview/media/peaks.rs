@@ -18,8 +18,6 @@ use super::cache::{Lru, TrackKey};
 use crate::{App, slots::Later};
 
 const PEAKS_CACHE: usize = 64;
-/// Fast browsing must not start a full waveform decode for every track it passes.
-const LOAD_SETTLE: Duration = Duration::from_millis(50);
 const POLL_INTERVAL: Duration = Duration::from_millis(40);
 
 thread_local! {
@@ -168,34 +166,20 @@ pub(super) fn load(entry: &FileEntry, source: SandboxedMedia, inlet: Inlet) -> P
         session: RefCell::new(None),
         timer: RefCell::new(None),
     });
-    let weak = Rc::downgrade(&state);
-    let context = PollContext {
+    let mut context = PollContext {
         key: TrackKey::of(entry),
         source,
         inlet,
         accumulated: Vec::with_capacity(BUCKETS as usize),
     };
-    let timer = glib::timeout_add_local_once(LOAD_SETTLE, move || begin(&weak, context));
-    state.timer.replace(Some(timer));
-    PeaksLoad { state }
-}
-
-fn begin(weak: &Weak<LoadState>, mut context: PollContext) {
-    let Some(state) = weak.upgrade() else {
-        return;
-    };
-    state.timer.borrow_mut().take();
-    match start_source(context.source.clone()) {
-        StartResult::Started(session) => {
-            state.session.replace(Some(session));
-        }
-        StartResult::Busy => {}
-        #[cfg(test)]
-        StartResult::Skip => return,
+    // The stream already waited for a stable selection before delivering its header.
+    if try_start(&state, &context.source).is_break() {
+        return PeaksLoad { state };
     }
-    let poll_weak = weak.clone();
+    let poll_weak = Rc::downgrade(&state);
     let timer = glib::timeout_add_local(POLL_INTERVAL, move || poll(&poll_weak, &mut context));
     state.timer.replace(Some(timer));
+    PeaksLoad { state }
 }
 
 fn poll(weak: &Weak<LoadState>, context: &mut PollContext) -> glib::ControlFlow {
@@ -203,7 +187,7 @@ fn poll(weak: &Weak<LoadState>, context: &mut PollContext) -> glib::ControlFlow 
         return glib::ControlFlow::Break;
     };
     if state.session.borrow().is_none() {
-        return retry_start(&state, &context.source);
+        return try_start(&state, &context.source);
     }
     let (batch, outcome) = drain(&state, &mut context.accumulated);
     if !batch.is_empty() {
@@ -227,7 +211,7 @@ fn poll(weak: &Weak<LoadState>, context: &mut PollContext) -> glib::ControlFlow 
     }
 }
 
-fn retry_start(state: &LoadState, source: &SandboxedMedia) -> glib::ControlFlow {
+fn try_start(state: &LoadState, source: &SandboxedMedia) -> glib::ControlFlow {
     match start_source(source.clone()) {
         StartResult::Started(session) => {
             state.session.replace(Some(session));

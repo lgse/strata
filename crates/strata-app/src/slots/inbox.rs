@@ -69,6 +69,7 @@ fn is_outcome(event: &BrowserEvent) -> bool {
         | E::TransferCompleted
         | E::TransferReveal { .. }
         | E::TransferCancellationPending
+        | E::MoveInProgress
         | E::ItemsReported { .. }
         | E::DeletionStarted { .. }
         | E::DeletionFinished { .. }

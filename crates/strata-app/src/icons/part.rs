@@ -21,7 +21,6 @@ use super::{Icons, VIEW, size, view};
 use crate::slots::Probe;
 use crate::{
     App,
-    commands::Action,
     rename::Rename,
     single::{self, Single, SinglePane},
     slots::{Listener, Part, Place, Setup, View},
@@ -143,6 +142,10 @@ impl SinglePane for Icons {
         crate::clicks::icons(settings)
     }
 
+    fn follow_folder(app: &mut App, _: &mut Tx) -> bool {
+        size::follow_folder(app)
+    }
+
     fn layout_key(app: &App) -> u64 {
         let width = app.icons.single.pane.collection().viewport().w;
         IconsGrid::<App>::layout_key(width, app.icons.size, &app.look)
@@ -207,11 +210,9 @@ impl Part for Icons {
         single::publish::<Self>(app);
     }
 
-    const COMMANDS: &'static [Action<App>] = size::COMMANDS;
-
     fn poll(app: &mut App, clock: f64, tx: &mut Tx) -> bool {
         let said = single::poll::<Self>(app, clock, tx);
-        let resized = size::follow_folder(app);
+        let resized = Self::follow_folder(app, tx);
         let created = app.icons.thumbs.id().is_none();
         app.icons.thumbs.fit(app.window.thumbnails_mut(), 1);
         let shows_hits = app.filter.pane.shows();
