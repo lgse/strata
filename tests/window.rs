@@ -10,6 +10,7 @@
 mod support;
 
 mod window {
+    mod portal;
     #[cfg(feature = "qa")]
     mod qa;
 

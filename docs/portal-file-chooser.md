@@ -46,7 +46,7 @@ A request opens in the last folder accepted in any Strata chooser, whichever app
 
 Resizing a Miller column or a List heading in the chooser saves that width as the chooser default, so the next request opens with it. Dragging or double-clicking a Miller column edge stops at the dialog's file area beside the sidebar, and a saved width wider than that area opens narrowed to it. Regular Strata windows also remember widths, using separate browser defaults.
 
-Wayland applications can provide an exported parent handle. X11 parent handles are not attached; these requests appear as standalone windows.
+On Wayland, the chooser attaches to an exported Wayland parent before it appears. If the application withdraws that export while the chooser is open, Strata cancels that request. A missing, malformed or already expired handle opens a standalone chooser instead. An X11 handle only attaches when the chooser itself runs on X11.
 
 ### Remembered size
 
