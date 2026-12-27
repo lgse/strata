@@ -345,7 +345,7 @@ fn build_filter_select(active: &ActiveChooser, look: &Look, layer: &mut Vec<El>)
             }),
             on_choose: Rc::new(super::choose_filter),
         },
-        &look.kit,
+        look,
         layer,
     );
     Some(labeled_row(look, &filter_title, select))
@@ -395,7 +395,7 @@ fn build_choice_control(
                         }
                     }),
                 },
-                &look.kit,
+                look,
                 layer,
             );
             labeled_row(look, label, select)
