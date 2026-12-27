@@ -192,8 +192,9 @@ inputs.strata.packages.${pkgs.stdenv.hostPlatform.system}.default
 #### Binary cache
 
 Compiling Strata takes about half an hour. The cache at `strata.cachix.org` holds
-the builds of `stable`, of each release from the first one after 1.5.1, and of the
-newest `main` commits, for both systems, so Nix downloads them instead.
+the builds of `stable` and of each release from the first one after 1.5.1, for both
+systems, so Nix downloads them instead. Most `main` commits are not in the cache, so
+following `github:lgse/strata` usually compiles on your machine.
 
 On NixOS, name the cache in your configuration. The flake cannot do it for a
 configuration that takes it as an input:
