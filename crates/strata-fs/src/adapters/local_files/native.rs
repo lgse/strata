@@ -483,8 +483,10 @@ impl NativeReport<'_> {
         );
         let class = native_lane_class(request.background);
         let folder = path.clone();
-        if !request.background {
-            mount_lanes::wait_while_slow(&folder).await;
+        if !request.background && mount_lanes::wait_while_slow(&folder).await {
+            (self.emit)(DirectoryEvent::WaitEnded {
+                request_id: self.request_id,
+            });
         }
         let deadline = Instant::now() + request.time_budget;
         let (stamped, stamp) = oneshot::channel();

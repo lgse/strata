@@ -327,8 +327,8 @@ pub(super) fn enumerate_remote(
             false => Class::Interactive,
         };
         let authority = mount_lanes::authority(location.uri_value().unwrap_or_default());
-        if !request.background {
-            mount_lanes::wait_while_remote_slow(&authority).await;
+        if !request.background && mount_lanes::wait_while_remote_slow(&authority).await {
+            emit(DirectoryEvent::WaitEnded { request_id });
         }
         let Ok(admitted) = mount_lanes::admit_remote(authority, class) else {
             emit_admit_refusal(request_id, &emit);

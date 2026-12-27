@@ -212,9 +212,14 @@ fn stalled_mounts_coalesce_isolate_symlinks_reject_gvfs_and_relist_cleanly()
     Ok(())
 }
 
-/// Runs the main loop until `mount` has been slow long enough to turn requests away.
 fn drain_until_slow(mount: &Location) {
     drain_until(|| LocalFileSource.responsiveness(mount) == Responsiveness::Stalled);
+}
+
+fn wait_ended(events: &Events, id: u64) -> bool {
+    events.borrow().iter().any(
+        |event| matches!(event, DirectoryEvent::WaitEnded { request_id } if request_id.0 == id),
+    )
 }
 
 fn drain_for(time: Duration) {
@@ -258,6 +263,7 @@ fn only_the_last_folder_opened_on_a_slow_mount_loads_once_it_answers() -> Result
     gate.release();
     drain_until(|| outcome_of(&ev, 3).is_some() && checked.borrow().is_some());
     assert_eq!(outcome_of(&ev, 3), Some(Ok(1)));
+    assert!(wait_ended(&ev, 3) && !wait_ended(&ev, 1));
     assert_eq!(*checked.borrow(), Some(Ok(())));
     assert_eq!(outcome_of(&ev, 2), None);
     Ok(())
@@ -286,6 +292,7 @@ fn a_folder_opened_on_a_slow_gvfs_backend_waits_for_it() {
     slow.progress().beat();
     drop(slow);
     drain_until(|| outcome_of(&ev, 1).is_some() && checked.borrow().is_some());
+    assert!(wait_ended(&ev, 1));
     assert_ne!(
         outcome_of(&ev, 1),
         timed_out(),

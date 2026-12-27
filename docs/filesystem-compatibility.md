@@ -1793,8 +1793,9 @@ later checks.
 - In power-saver mode, focused checks run 4 times less often, and unfocused ones stop.
 - After 20 unchanged checks in a row the interval doubles, and after 40 it is four times as long;
   a change, regaining focus and navigating reset it.
-- After any listing, the next check waits at least 10 times as long as that listing took, so a
-  folder that takes 3 s to list is re-read at most every 30 s however often it changes.
+- After any listing, the next check waits at least 10 times as long as that listing took, not
+  counting a wait for a [slow mount](#request-lanes), so a folder that takes 3 s to list is re-read
+  at most every 30 s however often it changes.
 - Regaining focus checks those folders at once. After 30 s or more away, counted on a clock that
   keeps running through suspend, they are re-listed instead, which also updates the sizes and
   dates of files edited in place elsewhere, as those do not move the folder's stamp.

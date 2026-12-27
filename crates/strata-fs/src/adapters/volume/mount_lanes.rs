@@ -37,7 +37,6 @@ pub const NOT_RESPONDING_AFTER: Duration = if cfg!(test) {
     Duration::from_secs(10)
 };
 const BEAT_EVERY: Duration = Duration::from_millis(100);
-/// How often a folder being opened asks again whether its slow mount has answered.
 const SLOW_RETRY: Duration = Duration::from_millis(100);
 const LEARNED_PATHS: usize = 4096;
 
@@ -393,7 +392,6 @@ impl Lanes {
         self.keep_watching();
     }
 
-    /// Whether an interactive request would be refused by a mount that may still answer.
     fn only_slow(&self, target: &Target<'_>, now: Instant) -> bool {
         self.verdict(target, Class::Interactive, now, None).is_err()
             && self.responsiveness(target, now) == Responsiveness::Stalled
@@ -634,28 +632,32 @@ pub fn run<T: Send + 'static>(
     Box::pin(async move { worker.await.map_err(|_| Unanswered::Failed) })
 }
 
-/// Holds back opening a folder while its mount is slow, taking no worker, so that dropping the
-/// wait leaves nothing behind. Ends once the mount takes requests again or counts as not
-/// responding, when the request itself is refused.
-pub(crate) async fn wait_while_slow(path: &Path) {
+/// Takes no worker, so dropping the wait leaves nothing behind. Also ends once the mount counts
+/// as not responding; the request that follows is then refused. Answers whether it waited.
+pub(crate) async fn wait_while_slow(path: &Path) -> bool {
     let slow = || {
         let (lanes, mounts) = lanes_following_mounts();
         lanes.only_slow(&lanes.target(path, &mounts), Instant::now())
     };
-    while slow() {
-        glib::timeout_future(SLOW_RETRY).await;
-    }
+    wait_while(slow).await
 }
 
-pub(crate) async fn wait_while_remote_slow(authority: &str) {
+pub(crate) async fn wait_while_remote_slow(authority: &str) -> bool {
     let target = Target {
         key: LaneKey::Remote(authority.to_owned()),
         path: None,
         lexical: None,
     };
-    while lanes().only_slow(&target, Instant::now()) {
+    wait_while(|| lanes().only_slow(&target, Instant::now())).await
+}
+
+async fn wait_while(slow: impl Fn() -> bool) -> bool {
+    let mut waited = false;
+    while slow() {
+        waited = true;
         glib::timeout_future(SLOW_RETRY).await;
     }
+    waited
 }
 
 pub fn authority(uri: &str) -> String {
