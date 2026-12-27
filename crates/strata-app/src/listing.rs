@@ -257,7 +257,6 @@ impl Row {
         &self.entry.display_name
     }
 
-    /// The row's file-type group, worked out once and kept.
     fn type_group(&mut self, folder: &Location) -> TypeGroup {
         *self.group.get_or_insert_with(|| {
             TypeGroup::of_row(folder, self.entry.kind, &self.entry.display_name)
