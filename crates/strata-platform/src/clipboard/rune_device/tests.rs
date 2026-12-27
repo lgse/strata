@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
-use rune::clipboard::{ClipboardOffer, ClipboardSubscription, CopyError};
+use rune::clipboard::{ClipboardOffer, ClipboardOfferToken, ClipboardSubscription, CopyError};
 
 use crate::clipboard::api::{Limits, ReadError};
 use crate::clipboard::files::{GNOME_COPIED_FILES, KDE_CUT_SELECTION, URI_LIST};
@@ -30,6 +30,7 @@ pub(in crate::clipboard) struct FakeState {
     pub(in crate::clipboard) mimes: Vec<String>,
     pub(in crate::clipboard) payloads: HashMap<String, Option<Vec<u8>>>,
     pub(in crate::clipboard) owned_offer: Option<ClipboardOffer>,
+    token: Option<ClipboardOfferToken>,
     /// Mirrors Rune's `OwnedClipboard::newest`: stays true until a `selection` event arrives.
     pub(in crate::clipboard) owned_newest: bool,
     pub(in crate::clipboard) write_behavior: WriteBehavior,
@@ -45,6 +46,7 @@ impl Default for FakeState {
             mimes: Vec::new(),
             payloads: HashMap::new(),
             owned_offer: None,
+            token: None,
             owned_newest: false,
             write_behavior: WriteBehavior::Accept,
             formats_hook: None,
@@ -252,7 +254,7 @@ impl RuneOps for FakeRuneOps {
         options.apply_to_bytes(st.payloads.get(mime).cloned().flatten())
     }
 
-    fn write_formats(&self, offer: ClipboardOffer) -> Result<(), CopyError> {
+    fn write_formats(&self, offer: ClipboardOffer) -> Result<ClipboardOfferToken, CopyError> {
         let mut st = self.state.lock().unwrap();
         match &st.write_behavior {
             WriteBehavior::Fail(msg) => {
@@ -263,13 +265,23 @@ impl RuneOps for FakeRuneOps {
             }
             WriteBehavior::Accept | WriteBehavior::SilentRefuse => {
                 st.owned_newest = true;
+                let token = ClipboardOfferToken::next();
+                st.token = Some(token);
                 let old = st.owned_offer.replace(offer);
                 drop(st);
                 if let Some(old) = old {
                     old.fire_lost();
                 }
-                Ok(())
+                Ok(token)
             }
+        }
+    }
+
+    fn clear_offer(&self, token: ClipboardOfferToken) {
+        let mut st = self.state.lock().unwrap();
+        if st.token == Some(token) {
+            st.token = None;
+            st.owned_newest = false;
         }
     }
 
@@ -393,8 +405,9 @@ fn clear_revokes_owned_writers_once_and_reports_cleared() {
     assert_eq!(mimes, vec![GNOME_COPIED_FILES, URI_LIST, KDE_CUT_SELECTION]);
     assert!(handle.is_owned(copy));
 
-    // Rune keeps the offer on the compositor, so a paste elsewhere must get nothing from it.
+    // Withdraw the native offer and deny pending reads before the loss callback arrives.
     assert_eq!(handle.clear(copy), Ok(true));
+    assert!(!ops.state.lock().unwrap().owned_newest);
     assert!(!handle.is_owned(copy));
     assert_eq!(
         wait_events(&dev, &pending, &rx),

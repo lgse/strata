@@ -108,6 +108,9 @@ impl JsonApp {
             cmd.envs(s.env(*d));
         }
         cmd.args(["--title", title]).args(args);
+        Self::spawn(s, bin, cmd)
+    }
+    pub(crate) fn spawn(s: &Session, bin: &str, cmd: std::process::Command) -> Self {
         let proc = s.spawn(bin, cmd);
         let att = proc.wait_json("attach", |v| {
             v["ev"] == "attached" || v["ev"] == "attach-error"

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 
 use std::cell::Cell;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use serde::de::DeserializeOwned;
@@ -233,6 +233,20 @@ impl Peer {
     /// `wayland:<handle>` or `x11:<xid>`.
     pub fn export(&self) -> String {
         self.request_as::<Exported>(Command::Export).handle
+    }
+
+    /// Wayland: opens a socket at `path` whose clients see no data control.
+    #[cfg_attr(
+        not(feature = "clipboard"),
+        expect(
+            dead_code,
+            reason = "only P2's session tests, behind clipboard, use it"
+        )
+    )]
+    pub fn sandbox(&self, path: &Path) {
+        self.request(Command::Sandbox {
+            path: path.to_owned(),
+        });
     }
 
     // ---- virtual input (Wayland peers) ----
