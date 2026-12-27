@@ -7,8 +7,10 @@
 //! Rune also supports bounded reads with typed errors
 //! ([#10646](https://github.com/anomalyco/rune/issues/10646)), withdrawing an offer
 //! ([#12136](https://github.com/anomalyco/rune/issues/12136)) and detailed change notices
-//! ([#12137](https://github.com/anomalyco/rune/issues/12137)). Not yet tracked upstream: a hand-off
-//! wait the caller sets, `PRIMARY` writes other than text, and file-manager `Files` helpers.
+//! ([#12137](https://github.com/anomalyco/rune/issues/12137)). Still needed: copy-specific withdrawal
+//! ([#12840](https://github.com/anomalyco/rune/issues/12840)), multi-MIME `PRIMARY` writes
+//! ([#12841](https://github.com/anomalyco/rune/issues/12841)), a caller-set X11 hand-off timeout
+//! ([#12842](https://github.com/anomalyco/rune/issues/12842)) and file-manager `Files` helpers.
 //! Copies stay in the shim with reads: an offer made through Rune would reach the shim as another
 //! app's, and a cut would lose its marks.
 //!
