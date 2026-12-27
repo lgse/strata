@@ -5,6 +5,8 @@ use std::rc::Rc;
 use rune::{El, HasPopup, Tx, col, el, icon, row, text};
 use rune_kit::{Kit, Placement, PopupRowMetrics, Select, SelectAppearance, popover, scrim};
 
+use strata_kit::look::Look;
+
 use crate::App;
 
 fn popup_row_metrics(kit: &Kit) -> PopupRowMetrics {
@@ -40,9 +42,10 @@ pub(super) struct SelectHandlers {
 pub(super) fn build_indexed_select(
     spec: IndexedSelect<'_>,
     handlers: SelectHandlers,
-    kit: &Kit,
+    look: &Look,
     layer: &mut Vec<El>,
 ) -> El {
+    let kit = &look.kit;
     let current = spec
         .selected
         .and_then(|idx| spec.options.get(idx))
@@ -85,6 +88,7 @@ pub(super) fn build_indexed_select(
         .max_w(368.0)
         .radius(kit.radius.md)
         .fill(kit.c.layer_01)
+        .backdrop_blur(look.transparency.backdrop_blur)
         .child(popover::fit_scroll(list));
     let close_modal = handlers.on_close;
     let surface = kit

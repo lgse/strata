@@ -354,6 +354,8 @@ pub struct Preferences {
     pub open_folder_after_drop: bool,
     #[serde(default = "default_date_format")]
     pub date_format: String,
+    #[serde(default = "defaults::default_custom_date_format")]
+    pub custom_date_format: String,
     #[serde(default = "default_release_channel")]
     pub release_channel: String,
     #[serde(default = "default_terminal")]

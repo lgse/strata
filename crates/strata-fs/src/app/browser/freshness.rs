@@ -273,19 +273,27 @@ impl Browser {
         request_id: RequestId,
         stamp: &DirectoryStamp,
     ) {
-        if let Some(column) = self.column_freshness(depth)
-            && let Some(listing) = column
-                .borrow_mut()
-                .listing
-                .as_mut()
-                .filter(|listing| listing.request == request_id)
-        {
-            listing.stamp = Some((stamp.clone(), self.freshness_now()));
-        }
+        let stamp = Some((stamp.clone(), self.freshness_now()));
+        self.update_listing(Some(depth), request_id, |listing| listing.stamp = stamp);
     }
 
     pub(super) fn record_digest(&self, request_id: RequestId, digest: u64) {
         let depth = self.state.borrow().depth_for_request(request_id);
+        self.update_listing(depth, request_id, |listing| listing.digest = Some(digest));
+    }
+
+    pub(super) fn restart_listing_clock(&self, request_id: RequestId) {
+        let depth = self.state.borrow().depth_for_request(request_id);
+        let now = self.freshness_now();
+        self.update_listing(depth, request_id, |listing| listing.started = now);
+    }
+
+    fn update_listing(
+        &self,
+        depth: Option<usize>,
+        request_id: RequestId,
+        update: impl FnOnce(&mut Listing),
+    ) {
         if let Some(column) = depth.and_then(|depth| self.column_freshness(depth))
             && let Some(listing) = column
                 .borrow_mut()
@@ -293,7 +301,7 @@ impl Browser {
                 .as_mut()
                 .filter(|listing| listing.request == request_id)
         {
-            listing.digest = Some(digest);
+            update(listing);
         }
     }
 

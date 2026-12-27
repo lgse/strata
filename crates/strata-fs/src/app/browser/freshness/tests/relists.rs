@@ -31,6 +31,17 @@ fn relists_duty_cycle_failure_preservation_truncation_and_staged_publishing() {
         assert_eq!(source.checks_of(&share), 2, "{row}");
     }
 
+    // Time spent waiting for a slow mount does not count as the listing's duration.
+    let (source, share, browser, clock) = open_net("/net/share", network(1));
+    source.queue_loads.set(true);
+    browser.refresh_all();
+    clock.at(8);
+    source.run_queued_loads();
+    clock.tick_at(22);
+    assert_eq!(source.checks_of(&share), 0);
+    clock.tick_at(23);
+    assert_eq!(source.checks_of(&share), 1);
+
     // 2. Failed background relist keeps listing & live upserts, then succeeds on retry.
     let (source, share, browser, clock) = open_net("/net/share", network(1));
     let events = recorded(&browser);

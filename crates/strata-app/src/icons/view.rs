@@ -68,7 +68,7 @@ fn details_text(app: &App, rcx: &RowCx<'_>) -> Option<Arc<str>> {
 fn tooltip_version_for(app: &App, row: Option<&Row>) -> u64 {
     let mut hasher = DefaultHasher::new();
     row.and_then(|row| row.facts().modified).hash(&mut hasher);
-    app.icons.date_format.as_str().hash(&mut hasher);
+    app.icons.date_format.hash(&mut hasher);
     if app.icons.date_format == DateFormat::Relative {
         app.icons.dates.epoch().hash(&mut hasher);
     }

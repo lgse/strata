@@ -106,7 +106,7 @@ impl Listings {
     }
 
     pub(super) fn date_format(&self) -> DateFormat {
-        self.date_format
+        self.date_format.clone()
     }
 
     pub(super) fn set_relative_epoch(&mut self, epoch: u64) {
@@ -353,7 +353,7 @@ impl ColumnSources for Listings {
             .and_then(|column| column.row_at(index))
             .and_then(|row| row.facts().modified);
         modified.hash(&mut hasher);
-        self.date_format.as_str().hash(&mut hasher);
+        self.date_format.hash(&mut hasher);
         if self.date_format == DateFormat::Relative {
             self.relative_epoch.hash(&mut hasher);
         }

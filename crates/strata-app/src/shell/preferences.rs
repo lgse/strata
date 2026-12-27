@@ -5,7 +5,7 @@
 use std::{rc::Rc, time::Duration};
 
 use rune::Tx;
-use strata_core::{model::ViewPreferences, util::DateFormat};
+use strata_core::model::ViewPreferences;
 use strata_fs::app::{Browser, FreshnessInput};
 
 use super::{App, Window, preferences, shown_view, view_modes};
@@ -166,10 +166,10 @@ pub(crate) fn sync_live_preferences(app: &mut App, tx: &mut Tx) {
     let saved = preferences(app);
     let plugins_enabled = saved.plugins_enabled;
     app.columns.refresh_mirror_preferences(saved);
-    let format = DateFormat::parse(&saved.date_format);
-    strata_core::util::set_date_format(format);
-    app.columns.sync_date_format(format);
-    app.icons.sync_date_format(format);
+    let format = saved.date_format();
+    strata_core::util::set_date_format(format.clone());
+    app.columns.sync_date_format(format.clone());
+    app.icons.sync_date_format(format.clone());
     app.list.sync_date_format(format);
     let plugins_toggled = crate::plugins::sync_globally_enabled(app, plugins_enabled, tx);
     let properties = crate::properties::sync_date_format(app);

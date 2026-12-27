@@ -125,6 +125,9 @@ fn cells_icons_line_and_tooltips() {
         entry_tooltip("r.pdf", Some(&known), false, || true),
         Some("r.pdf".into())
     );
+    set_date_format(DateFormat::Custom("%m/%Y".into()));
+    assert_eq!(modified_cell(&known), "09/2001");
+    assert_eq!(created_cell(&known), "09/2001");
     set_date_format(DateFormat::Long);
     let long = modified_cell(&known);
     assert!(
