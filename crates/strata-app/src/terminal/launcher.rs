@@ -487,7 +487,7 @@ fn ghostty_version_has_new_window(version_output: &str) -> bool {
     }
 }
 
-fn find_on_path(path_var: Option<&OsStr>, program: &str) -> Option<OsString> {
+pub(super) fn find_on_path(path_var: Option<&OsStr>, program: &str) -> Option<OsString> {
     if program.contains('/') {
         return is_executable(Path::new(program))
             .then(|| std::path::absolute(program).ok())

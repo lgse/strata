@@ -727,6 +727,7 @@
   "Switch to Columns, Icons, or List": "Přepnout na Sloupce, Ikony nebo Seznam",
   "Terminal “%{program}” could not be started: %{error}": "Terminál „%{program}“ se nepodařilo spustit: %{error}",
   "Terminal “%{program}” was not found on your PATH": "Terminál „%{program}“ nebyl nalezen v PATH",
+  "SSH client “%{program}” was not found on your PATH": "Klient SSH „%{program}“ nebyl nalezen v PATH",
   "Compact · %{px} px": "Kompaktní · %{px} px",
   "Airy · %{px} px": "Vzdušné · %{px} px",
   "Custom · %{px} px": "Vlastní · %{px} px",

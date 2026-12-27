@@ -727,6 +727,7 @@
   "Switch to Columns, Icons, or List": "열, 아이콘 또는 목록으로 전환",
   "Terminal “%{program}” could not be started: %{error}": "터미널 “%{program}”을(를) 시작할 수 없습니다: %{error}",
   "Terminal “%{program}” was not found on your PATH": "PATH에서 터미널 “%{program}”을(를) 찾을 수 없습니다",
+  "SSH client “%{program}” was not found on your PATH": "PATH에서 SSH 클라이언트 “%{program}”을(를) 찾을 수 없습니다",
   "Compact · %{px} px": "컴팩트 · %{px}px",
   "Airy · %{px} px": "여유롭게 · %{px}px",
   "Custom · %{px} px": "사용자 지정 · %{px}px",

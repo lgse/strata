@@ -727,6 +727,7 @@
   "Switch to Columns, Icons, or List": "Chuyển sang Cột, Biểu tượng hoặc Danh sách",
   "Terminal “%{program}” could not be started: %{error}": "Không thể khởi động terminal “%{program}”: %{error}",
   "Terminal “%{program}” was not found on your PATH": "Không tìm thấy terminal “%{program}” trong PATH",
+  "SSH client “%{program}” was not found on your PATH": "Không tìm thấy ứng dụng khách SSH “%{program}” trong PATH",
   "Compact · %{px} px": "Gọn · %{px} px",
   "Airy · %{px} px": "Thoáng · %{px} px",
   "Custom · %{px} px": "Tùy chỉnh · %{px} px",

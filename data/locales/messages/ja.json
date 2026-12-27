@@ -727,6 +727,7 @@
   "Switch to Columns, Icons, or List": "カラム、アイコン、リスト表示に切り替え",
   "Terminal “%{program}” could not be started: %{error}": "ターミナル「%{program}」を起動できませんでした: %{error}",
   "Terminal “%{program}” was not found on your PATH": "PATH にターミナル「%{program}」が見つかりません",
+  "SSH client “%{program}” was not found on your PATH": "PATH に SSH クライアント「%{program}」が見つかりません",
   "Compact · %{px} px": "コンパクト · %{px}px",
   "Airy · %{px} px": "ゆったり · %{px}px",
   "Custom · %{px} px": "カスタム · %{px}px",

@@ -727,6 +727,7 @@
   "Switch to Columns, Icons, or List": "Alternar para Colunas, Ícones ou Lista",
   "Terminal “%{program}” could not be started: %{error}": "Não foi possível iniciar o terminal “%{program}”: %{error}",
   "Terminal “%{program}” was not found on your PATH": "O terminal “%{program}” não foi encontrado no seu PATH",
+  "SSH client “%{program}” was not found on your PATH": "O cliente SSH “%{program}” não foi encontrado no seu PATH",
   "Compact · %{px} px": "Compacta · %{px} px",
   "Airy · %{px} px": "Espaçosa · %{px} px",
   "Custom · %{px} px": "Personalizada · %{px} px",
