@@ -709,6 +709,7 @@
   "Preview input is not a regular file": "미리 보기 대상이 일반 파일이 아닙니다",
   "Preview limited to 16 images, diagrams, and equations": "미리 보기는 이미지, 다이어그램, 수식 16개로 제한됩니다",
   "Preview limited to the first 1 MB": "미리 보기는 처음 1MB로 제한됩니다",
+  "Preview limited to the last 1 MB": "미리 보기는 마지막 1MB로 제한됩니다",
   "Preview media": "미디어 미리 보기",
   "Preview panel": "미리 보기 패널",
   "Preview panel minimum width": "미리 보기 패널 최소 너비",

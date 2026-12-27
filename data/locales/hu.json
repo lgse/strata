@@ -709,6 +709,7 @@
   "Preview input is not a regular file": "Nem egy szabályos fájl az előnézet bemenete",
   "Preview limited to 16 images, diagrams, and equations": "Az előnézet legfeljebb 16 képre, diagramra és egyenletre korlátozódik",
   "Preview limited to the first 1 MB": "Az előnézet az első 1 MB-ra korlátozódik",
+  "Preview limited to the last 1 MB": "Az előnézet az utolsó 1 MB-ra korlátozódik",
   "Preview media": "Média előnézete",
   "Preview panel": "Előnézeti panel",
   "Preview panel minimum width": "Előnézeti panel minimális szélessége",

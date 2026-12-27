@@ -709,6 +709,7 @@
   "Preview input is not a regular file": "Дані для перегляду не є звичайним файлом",
   "Preview limited to 16 images, diagrams, and equations": "Перегляд обмежено 16 зображеннями, діаграмами та формулами",
   "Preview limited to the first 1 MB": "Перегляд обмежено першим 1 МБ",
+  "Preview limited to the last 1 MB": "Перегляд обмежено останнім 1 МБ",
   "Preview media": "Медіа в перегляді",
   "Preview panel": "Панель перегляду",
   "Preview panel minimum width": "Мінімальна ширина панелі перегляду",

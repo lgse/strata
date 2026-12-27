@@ -709,6 +709,7 @@
   "Preview input is not a regular file": "Invoer voor het voorbeeld is geen gewoon bestand",
   "Preview limited to 16 images, diagrams, and equations": "Voorbeeld is beperkt tot 16 afbeeldingen, diagrammen en vergelijkingen",
   "Preview limited to the first 1 MB": "Voorbeeld is beperkt tot de eerste 1 MB",
+  "Preview limited to the last 1 MB": "Voorbeeld is beperkt tot de laatste 1 MB",
   "Preview media": "Media in voorbeeld",
   "Preview panel": "Voorbeeldpaneel",
   "Preview panel minimum width": "Minimale breedte van voorbeeldpaneel",

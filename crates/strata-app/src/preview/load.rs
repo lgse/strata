@@ -133,6 +133,8 @@ pub(super) struct Loader {
     pub(super) focus_archive_on_ready: bool,
     pub(super) focus_archive_request: Option<PreviewRequestId>,
     held_retry: Option<(Location, u8)>,
+    pub(super) log_follow: Option<super::log_follow::LogFollow>,
+    pub(super) log_generation: u64,
 }
 
 impl Loader {
@@ -163,6 +165,8 @@ impl Loader {
             focus_archive_on_ready: false,
             focus_archive_request: None,
             held_retry: None,
+            log_follow: None,
+            log_generation: 0,
         }
     }
 
@@ -202,6 +206,7 @@ impl Loader {
         self.skip_plugins_for_request = false;
         self.defer_on_resume = false;
         self.focus_archive_request = None;
+        self.log_follow = None;
         self.clear_spinner_timer();
     }
 
@@ -718,7 +723,9 @@ pub(super) fn render_ready(app: &mut App, loaded: Preview, tx: &mut Tx) {
     app.preview.viewer.stop();
     app.preview.header_source = Some((loaded.entry.clone(), Some(loaded.content_type.clone())));
     app.preview.header = identity_for(&app.look, &loaded.entry, Some(&loaded.content_type));
+    let entry = loaded.entry.clone();
     app.preview.viewer = build_ready_viewer(app, loaded, focus_archive, tx);
+    super::log_follow::start(app, &entry);
     app.preview.outgoing_audio_art = None;
     if !matches!(app.preview.viewer, Viewer::Media(_)) {
         app.preview.media_checks.stop();

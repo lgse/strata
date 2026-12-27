@@ -6,6 +6,7 @@ pub mod document_media;
 pub mod docx;
 pub mod epub;
 pub mod image_conversion;
+mod log_tail;
 pub mod model_preview;
 pub(crate) mod odt;
 mod preview;
@@ -20,6 +21,7 @@ pub use document::{
     DocumentSpanStyle, DocumentTableCellLayout, DocumentUnit, DocumentUnitKind, document_kind,
     has_web_scheme, layout_document, parse_document, parse_markdown,
 };
+pub use log_tail::{LOG_POLL_INTERVAL, LogCursor, LogStep, LogWindow, is_log_name};
 pub use model_preview::{ModelEncoding, ModelFormat, ModelMesh, ModelPalette, ModelView};
 pub use model_preview::{ModelRender, ModelRenderPurpose};
 pub use preview::{

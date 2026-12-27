@@ -709,6 +709,7 @@
   "Preview input is not a regular file": "プレビュー対象が通常のファイルではありません",
   "Preview limited to 16 images, diagrams, and equations": "プレビューは画像・図・数式 16 個までです",
   "Preview limited to the first 1 MB": "プレビューは先頭 1 MB までです",
+  "Preview limited to the last 1 MB": "プレビューは末尾 1 MB までです",
   "Preview media": "メディアをプレビュー",
   "Preview panel": "プレビューパネル",
   "Preview panel minimum width": "プレビューパネルの最小幅",
