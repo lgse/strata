@@ -39,19 +39,19 @@ The guides mark the relationships to preserve as the font, density or window siz
 
 **Settings rows.** Align titles, descriptions and errors on the leading edge. Center each switch against its full text block, including any wrapped lines.
 
-![Guides connect each switch to the vertical center of its label and description.](https://github.com/user-attachments/assets/dff252e8-2319-4d8b-911b-5b16155dbbdb)
+![Guides connect each switch to the vertical center of its label and description.](assets/ui-style-guide/alignment-settings.webp)
 
 **Mixed controls.** Align the outer frames on the trailing edge. The last segment of a segmented control sits inside its frame, so using that segment as the guide would shift the whole control.
 
-![A picker, segmented control, switch and stepper end on the same vertical guide.](https://github.com/user-attachments/assets/64fdc031-57ee-43c2-b235-749c2011c525)
+![A picker, segmented control, switch and stepper end on the same vertical guide.](assets/ui-style-guide/alignment-controls.webp)
 
 **Toolbar.** Center breadcrumbs, separators and buttons along the same horizontal line. Align adjacent text on its baseline and center each glyph inside its target.
 
-![A horizontal guide runs through the breadcrumb bar, toolbar icons and window controls.](https://github.com/user-attachments/assets/30fa2829-5a32-4740-9baa-4bf45a74643a)
+![A horizontal guide runs through the breadcrumb bar, toolbar icons and window controls.](assets/ui-style-guide/alignment-toolbar.webp)
 
 **Sidebars.** Give header and navigation icons a common centerline, even when their shapes differ. Reserve the icon slot on rows without an icon so the labels stay aligned.
 
-![Vertical guides show how the browser toggle lines up with place icons and how Settings search lines up with navigation icons.](https://github.com/user-attachments/assets/5c53d596-75b7-4790-9993-a8475839273e)
+![Vertical guides show how the browser toggle lines up with place icons and how Settings search lines up with navigation icons.](assets/ui-style-guide/alignment-sidebars.webp)
 
 ### Lists and grids
 
@@ -65,7 +65,7 @@ Judge density by what people can compare. A row of filenames is useful for brows
 
 | Room for labels and controls side by side | Less room for the same settings |
 | --- | --- |
-| ![General with a labeled navigation rail and controls aligned along the trailing edge](https://github.com/user-attachments/assets/564db47d-4d60-46f8-8675-1db0de8c8a02) | ![General with icon navigation, wrapped descriptions and controls below their labels](https://github.com/user-attachments/assets/24b661fb-cef9-4d1c-bee1-f9a699fb3f93) |
+| ![General with a labeled navigation rail and controls aligned along the trailing edge](assets/ui-style-guide/settings-wide.webp) | ![General with icon navigation, wrapped descriptions and controls below their labels](assets/ui-style-guide/settings-narrow.webp) |
 
 **Show the effective value.** When Strata follows the system appearance, the current theme and the selected catalog card should agree. Explain a disabled setting’s prerequisite beside it.
 
@@ -79,16 +79,16 @@ Keep the information that distinguishes choices visible in the collection. Put a
 
 | View | What to preserve |
 | --- | --- |
-| [Columns](https://github.com/user-attachments/assets/f1eb8e5d-6cb2-4dfc-9cd4-7cfbefb321aa) | The path through parent folders and a clear indication of which directory receives commands. |
-| [List](https://github.com/user-attachments/assets/d207c4e8-4701-4521-9a60-7b8253bb144c) | Comparable metadata and enough of the name to tell `invoice.pdf` from `invoice.pdf.sig`. |
-| [Icons](https://github.com/user-attachments/assets/0c43e3ce-b6bc-4996-9339-36a384a890f6) | Recognizable thumbnails, readable captions and a clear selection while artwork loads. |
-| [Jump to folder](https://github.com/user-attachments/assets/f8b5fb59-844b-4c0d-95c4-ed696d8352ef) | Enough of the parent path to tell identically named folders apart. For `2025/May` and `2026/May`, keep the year visible. |
+| [Columns](assets/ui-style-guide/columns.webp) | The path through parent folders and a clear indication of which directory receives commands. |
+| [List](assets/ui-style-guide/list.webp) | Comparable metadata and enough of the name to tell `invoice.pdf` from `invoice.pdf.sig`. |
+| [Icons](assets/ui-style-guide/icons.webp) | Recognizable thumbnails, readable captions and a clear selection while artwork loads. |
+| [Jump to folder](assets/ui-style-guide/jump-to-folder.webp) | Enough of the parent path to tell identically named folders apart. For `2025/May` and `2026/May`, keep the year visible. |
 
 **Track items by identity.** Sorting or [refreshing a directory](keyboard-navigation.md#refreshing-a-directory) should keep the same files selected. If the file under the cursor disappears, the next row can receive the cursor without inheriting selection.
 
 | Filtering a folder | No matches |
 | --- | --- |
-| ![A filter and its matching entries in the current pane](https://github.com/user-attachments/assets/84c73580-7754-486e-ad4f-8e69c9d4a0e1) | ![The query remains editable when the filter returns no files](https://github.com/user-attachments/assets/9e24b543-dd86-422b-9645-5ce24cad8ec1) |
+| ![A filter and its matching entries in the current pane](assets/ui-style-guide/filter.webp) | ![The query remains editable when the filter returns no files](assets/ui-style-guide/filter-no-matches.webp) |
 
 **Keep the search scope clear.** Use the [filter bar](../crates/strata-components/src/filter_bar/) for the current pane and the [search palette](../crates/strata-components/src/search_palette/) for search and folder jumps. Keep the query editable when there are no results. Scroll the entire highlighted result, including its focus outline, into view above the footer.
 
@@ -100,7 +100,7 @@ Keep the information that distinguishes choices visible in the collection. Put a
 
 | Choosing an application | Confirming deletion |
 | --- | --- |
-| ![Open With places a filter above the application choices](https://github.com/user-attachments/assets/6ba8cd74-3f9b-409b-bc09-435a84860b44) | ![The deletion dialog identifies the affected files and separates Cancel from the destructive action](https://github.com/user-attachments/assets/daa20924-1b64-4233-9860-8336b00881ca) |
+| ![Open With places a filter above the application choices](assets/ui-style-guide/open-with.webp) | ![The deletion dialog identifies the affected files and separates Cancel from the destructive action](assets/ui-style-guide/delete-confirmation.webp) |
 
 **Make consequences explicit.** Separate opening a file once from changing its default application. When Trash is unavailable, explain why, identify the affected items and focus Cancel. Use the [dialog footer controls](../crates/strata-components/src/dialog/footer_button.rs) to keep actions reachable while long content scrolls.
 
