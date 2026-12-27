@@ -1122,7 +1122,9 @@ pub(in crate::settings_dialog) fn badge_pill(look: &Look, label: String, tone: B
         .fill(fill)
         .border(1.0, border)
         .child(
+            // A labelled disclosure absorbs plain text, but these notes add permissions and status.
             text(label)
+                .role("note")
                 .font(TextStyle {
                     size: ui.size * 0.78,
                     weight: 600.0,
