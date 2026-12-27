@@ -332,7 +332,7 @@ fn listed_entry(app: &App, location: &Location) -> Option<FileEntry> {
                 entries
                     .iter()
                     .find(|entry| entry.location == *location)
-                    .cloned()
+                    .map(|entry| FileEntry::clone(entry))
             })?
         })
 }
@@ -685,7 +685,7 @@ fn refresh_from_listing(app: &mut App, depth: usize, folder: &Location) -> bool 
             .filter_map(|entry| {
                 staged
                     .get(&entry.location)
-                    .map(|&index| (index, entry.clone()))
+                    .map(|&index| (index, FileEntry::clone(entry)))
             })
             .collect::<Vec<_>>()
     }) else {

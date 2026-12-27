@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
 
+use std::sync::Arc;
+
 use std::{cmp::Ordering, collections::HashMap, rc::Rc};
 
 use crate::{
@@ -12,10 +14,10 @@ use super::EntryInsertion;
 mod parallel;
 
 pub(super) fn merge_entries(
-    mut existing: Vec<FileEntry>,
-    incoming: Vec<FileEntry>,
+    mut existing: Vec<Arc<FileEntry>>,
+    incoming: Vec<Arc<FileEntry>>,
     preferences: ViewPreferences,
-) -> (Vec<FileEntry>, Vec<EntryInsertion>) {
+) -> (Vec<Arc<FileEntry>>, Vec<EntryInsertion>) {
     if preferences.sort_key == SortKey::DeviceOrder {
         let insertion = EntryInsertion {
             position: existing.len(),
@@ -37,10 +39,10 @@ pub(super) fn merge_entries(
 }
 
 fn merge_sorted(
-    existing: Vec<FileEntry>,
-    incoming: Vec<FileEntry>,
+    existing: Vec<Arc<FileEntry>>,
+    incoming: Vec<Arc<FileEntry>>,
     preferences: ViewPreferences,
-) -> (Vec<FileEntry>, Vec<EntryInsertion>) {
+) -> (Vec<Arc<FileEntry>>, Vec<EntryInsertion>) {
     let precompute_type = preferences.sort_key == SortKey::Type;
     let mut merged = Vec::with_capacity(existing.len() + incoming.len());
     let mut existing_items = existing
@@ -87,7 +89,7 @@ fn takes_incoming(
 }
 
 /// Extends the previous insertion when `entry` lands right after it.
-fn push_insertion(insertions: &mut Vec<EntryInsertion>, position: usize, entry: FileEntry) {
+fn push_insertion(insertions: &mut Vec<EntryInsertion>, position: usize, entry: Arc<FileEntry>) {
     match insertions
         .last_mut()
         .filter(|insertion| insertion.position + insertion.entries.len() == position)
@@ -100,7 +102,10 @@ fn push_insertion(insertions: &mut Vec<EntryInsertion>, position: usize, entry: 
     }
 }
 
-pub fn sort_entries(entries: Vec<FileEntry>, preferences: ViewPreferences) -> Vec<FileEntry> {
+pub fn sort_entries(
+    entries: Vec<Arc<FileEntry>>,
+    preferences: ViewPreferences,
+) -> Vec<Arc<FileEntry>> {
     if preferences.sort_key == SortKey::DeviceOrder || entries.len() <= 1 {
         return entries;
     }
@@ -135,14 +140,14 @@ pub fn sort_entries(entries: Vec<FileEntry>, preferences: ViewPreferences) -> Ve
     };
     parallel::par_sort_by(&mut proxies, |left, right| ctx.compare(*left, *right));
 
-    let mut slots: Vec<Option<FileEntry>> = entries.into_iter().map(Some).collect();
+    let mut slots: Vec<Option<Arc<FileEntry>>> = entries.into_iter().map(Some).collect();
     proxies
         .into_iter()
         .map(|proxy| slots[proxy.index].take().expect("unique sort index"))
         .collect()
 }
 
-fn partition_unsorted(entries: Vec<FileEntry>, folders_first: bool) -> Vec<FileEntry> {
+fn partition_unsorted(entries: Vec<Arc<FileEntry>>, folders_first: bool) -> Vec<Arc<FileEntry>> {
     if !folders_first {
         return entries;
     }
@@ -159,7 +164,7 @@ fn partition_unsorted(entries: Vec<FileEntry>, folders_first: bool) -> Vec<FileE
     dirs
 }
 
-fn precompute_type_ranks(entries: &[FileEntry]) -> Vec<u32> {
+fn precompute_type_ranks(entries: &[Arc<FileEntry>]) -> Vec<u32> {
     let mut distinct: Vec<Rc<str>> = Vec::new();
     let mut lookup: HashMap<Rc<str>, usize> = HashMap::new();
     let mut raw_ids: Vec<usize> = Vec::with_capacity(entries.len());
@@ -257,7 +262,7 @@ struct SortProxy {
 }
 
 struct SortContext<'a> {
-    entries: &'a [FileEntry],
+    entries: &'a [Arc<FileEntry>],
     folded: &'a [FoldedName],
     type_ranks: &'a [u32],
     preferences: ViewPreferences,
@@ -381,13 +386,13 @@ fn compare_with_folded(
 }
 
 struct SortItem {
-    entry: FileEntry,
+    entry: Arc<FileEntry>,
     folded_name: FoldedName,
     entry_type: Option<Rc<str>>,
 }
 
 impl SortItem {
-    fn new(entry: FileEntry, precompute_type: bool) -> Self {
+    fn new(entry: Arc<FileEntry>, precompute_type: bool) -> Self {
         let folded_name = FoldedName::new(&entry.display_name);
         let entry_type = precompute_type
             .then(|| entry_type_description_for_name(entry.kind, &entry.display_name));

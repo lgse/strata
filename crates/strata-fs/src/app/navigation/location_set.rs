@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-use std::collections::HashSet;
+use std::{collections::HashSet, sync::Arc};
 
 use crate::model::{FileEntry, Location};
 
@@ -20,7 +20,7 @@ impl Default for LocationSet {
 }
 
 impl LocationSet {
-    pub(super) fn all_visible(entries: &[FileEntry], show_hidden: bool) -> Self {
+    pub(super) fn all_visible(entries: &[Arc<FileEntry>], show_hidden: bool) -> Self {
         let excluded = if show_hidden {
             HashSet::new()
         } else {
@@ -95,7 +95,7 @@ impl LocationSet {
         }
     }
 
-    pub(super) fn materialize(&self, entries: &[FileEntry]) -> HashSet<Location> {
+    pub(super) fn materialize(&self, entries: &[Arc<FileEntry>]) -> HashSet<Location> {
         match self {
             Self::Explicit(locations) => locations.clone(),
             Self::All { excluded, .. } => entries
@@ -109,7 +109,7 @@ impl LocationSet {
     pub(super) fn equals_explicit(
         &self,
         locations: &HashSet<Location>,
-        entries: &[FileEntry],
+        entries: &[Arc<FileEntry>],
     ) -> bool {
         self.len() == locations.len()
             && match self {
@@ -120,7 +120,7 @@ impl LocationSet {
             }
     }
 
-    pub(super) fn retain(&mut self, entries: &[FileEntry], hide_hidden: bool) {
+    pub(super) fn retain(&mut self, entries: &[Arc<FileEntry>], hide_hidden: bool) {
         match self {
             Self::Explicit(locations) => {
                 let mut previous = std::mem::take(locations);

@@ -3,6 +3,7 @@
 use std::{
     collections::HashMap,
     rc::{Rc, Weak},
+    sync::Arc,
 };
 
 use crate::{model::FileEntry, services::RequestId};
@@ -24,7 +25,7 @@ pub(super) enum RemoteTerminal {
 pub(super) struct RemoteState {
     flush_timer: Option<gio::glib::SourceId>,
     terminals: HashMap<usize, RemoteTerminal>,
-    pending: HashMap<usize, (RequestId, Vec<FileEntry>)>,
+    pending: HashMap<usize, (RequestId, Vec<Arc<FileEntry>>)>,
 }
 
 impl RemoteState {
@@ -40,7 +41,7 @@ impl RemoteState {
         &mut self,
         request_id: RequestId,
         depth: usize,
-        entries: Vec<FileEntry>,
+        entries: Vec<Arc<FileEntry>>,
     ) -> bool {
         let slot = self
             .pending
@@ -64,7 +65,7 @@ impl RemoteState {
         &mut self,
         depth: usize,
         limit: usize,
-    ) -> Option<(RequestId, Vec<FileEntry>)> {
+    ) -> Option<(RequestId, Vec<Arc<FileEntry>>)> {
         self.pending.get_mut(&depth).and_then(|slot| {
             if slot.1.is_empty() {
                 return None;
@@ -132,7 +133,7 @@ impl Browser {
         self: &Rc<Self>,
         request_id: RequestId,
         depth: usize,
-        entries: Vec<FileEntry>,
+        entries: Vec<Arc<FileEntry>>,
     ) {
         let full = self.remote.borrow_mut().queue(request_id, depth, entries);
         let camera = self

@@ -270,7 +270,7 @@ impl NavigationState {
         column
             .selected_positions()
             .iter()
-            .map(|position| column.entries[*position].clone())
+            .map(|position| FileEntry::clone(&column.entries[*position]))
             .collect()
     }
 
@@ -287,7 +287,7 @@ impl NavigationState {
             .iter()
             .map(|position| &column.entries[*position])
             .filter(|entry| visible(entry))
-            .cloned()
+            .map(|entry| FileEntry::clone(entry))
             .collect()
     }
 
@@ -305,7 +305,7 @@ impl NavigationState {
             .selected
             .and_then(|position| column.entries.get(position))
             .filter(|entry| visible(entry))
-            .cloned()
+            .map(|entry| FileEntry::clone(entry))
             .into_iter()
             .collect()
     }

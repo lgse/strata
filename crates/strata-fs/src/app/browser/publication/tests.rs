@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
 
+use std::sync::Arc;
+
 use std::cell::{Cell, RefCell};
 
 use super::super::{PendingSort, SortFill, SortOrigin};
@@ -225,7 +227,7 @@ fn drain_stale_cancel_observer_metadata_retry_leaving_sorts_and_background_flag(
     f.browser.publish_staged(0, f.plan(load_term(true, false)));
     f.browser.state.borrow_mut().columns[0]
         .entries
-        .extend((700..703).map(entry));
+        .extend((700..703).map(|i| Arc::new(entry(i))));
     f.events.borrow_mut().clear();
     f.browser.drain_publish(0);
     f.browser.drain_publish(0);

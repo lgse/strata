@@ -335,7 +335,7 @@ fn recursive_filter_hits_do_not_inherit_root_plugin_sort_or_annotations() {
                     listable: strata_core::model::MetadataValue::Unknown,
                     recent_uri: None,
                 };
-                Row::of_with_id(&entry, app.columns.ids.of(&loc))
+                Row::of_with_id(entry.clone(), app.columns.ids.of(&loc))
             };
 
             let nested_z_id = host

@@ -5,6 +5,7 @@ use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     rc::{Rc, Weak},
+    sync::Arc,
     time::Duration,
 };
 
@@ -195,7 +196,7 @@ pub enum BrowserEvent {
     /// Refreshed entries for already-rendered rows; the order never changes here.
     MetadataFilled {
         depth: usize,
-        updates: Vec<(usize, FileEntry)>,
+        updates: Vec<(usize, Arc<FileEntry>)>,
     },
     /// Re-admit viewport metadata without replacing rows or clearing their last displayed count.
     FolderCountsInvalidated,
@@ -489,7 +490,7 @@ impl Drop for PendingSort {
 
 struct StagingLoad {
     request_id: RequestId,
-    entries: Vec<FileEntry>,
+    entries: Vec<Arc<FileEntry>>,
     removed: HashSet<Location>,
     deltas: Vec<(Location, DirectoryChange)>,
     metadata_incomplete: bool,

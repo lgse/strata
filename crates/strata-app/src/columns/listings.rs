@@ -325,7 +325,7 @@ impl ColumnSources for Listings {
     fn badge(&self, depth: usize, index: usize) -> Option<Cow<'_, str>> {
         let column = self.shown(depth)?;
         let row = column.row_at(index)?;
-        let text = details::size_cell(row.is_folder(), row.facts());
+        let text = details::size_cell(row.is_folder(), &row.facts());
         (!text.is_empty()).then_some(Cow::Owned(text))
     }
 
@@ -363,7 +363,7 @@ impl ColumnSources for Listings {
     fn tooltip(&self, depth: usize, index: usize) -> Option<Cow<'_, str>> {
         let column = self.shown(depth)?;
         let row = column.row_at(index)?;
-        let date = details::modified_tooltip_date(row.facts())?;
+        let date = details::modified_tooltip_date(&row.facts())?;
         details::entry_tooltip_text(column.entry(index).shown_name(), false, Some(&date))
             .map(Cow::Owned)
     }

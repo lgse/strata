@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-use std::collections::HashSet;
+use std::{collections::HashSet, sync::Arc};
 
 use crate::{
     model::{FileEntry, Location, ViewPreferences},
@@ -23,6 +23,7 @@ impl Browser {
         self.state
             .borrow_mut()
             .resolve_entry_at(depth, position, location)
+            .map(|(position, entry)| (position, FileEntry::clone(&entry)))
     }
 
     pub fn column_entry_counts(&self, depth: usize) -> Option<ColumnEntryCounts> {
@@ -32,7 +33,7 @@ impl Browser {
     pub fn with_column_entries<R>(
         &self,
         depth: usize,
-        read: impl FnOnce(&[FileEntry]) -> R,
+        read: impl FnOnce(&[Arc<FileEntry>]) -> R,
     ) -> Option<R> {
         let state = self.state.borrow();
         Some(read(&state.columns.get(depth)?.entries))
@@ -42,7 +43,7 @@ impl Browser {
         &self,
         depth: usize,
         range: std::ops::Range<usize>,
-        read: impl FnOnce(&[FileEntry]) -> R,
+        read: impl FnOnce(&[Arc<FileEntry>]) -> R,
     ) -> Option<R> {
         let state = self.state.borrow();
         let entries = &state.columns.get(depth)?.entries;
@@ -117,7 +118,7 @@ impl Browser {
             .iter()
             .flat_map(|column| column.entries.iter())
             .find(|entry| &entry.location == location)
-            .cloned()
+            .map(|entry| FileEntry::clone(entry))
     }
 
     pub fn selected_positions(&self, depth: usize) -> Vec<usize> {
@@ -182,7 +183,7 @@ impl Browser {
             .iter()
             .flat_map(|column| column.entries.iter())
             .filter(|entry| names.contains(&entry.display_name))
-            .cloned()
+            .map(|entry| FileEntry::clone(entry))
             .collect()
     }
 

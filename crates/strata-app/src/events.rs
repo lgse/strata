@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-use std::ops::Range;
+use std::{ops::Range, sync::Arc};
 
 use strata_components::contract::EntryId;
 use strata_core::model::{FileEntry, Location, ViewPreferences};
@@ -183,12 +183,12 @@ struct Reader<'a> {
 }
 
 impl Reader<'_> {
-    fn rows(&mut self, entries: &[FileEntry]) -> Vec<Row> {
+    fn rows(&mut self, entries: &[Arc<FileEntry>]) -> Vec<Row> {
         self.copied += entries.len() as u64;
         self.ids.with_batch(entries.len(), |ids| {
             entries
                 .iter()
-                .map(|entry| Row::of_with_id(entry, ids.of(&entry.location)))
+                .map(|entry| Row::of_with_id(Arc::clone(entry), ids.of(&entry.location)))
                 .collect()
         })
     }
@@ -433,7 +433,7 @@ impl Reader<'_> {
             BrowserEvent::MetadataFilled { depth, updates } => {
                 let updates = updates
                     .iter()
-                    .map(|(position, entry)| (*position, Row::of(entry, self.ids)))
+                    .map(|(position, entry)| (*position, Row::of(Arc::clone(entry), self.ids)))
                     .collect();
                 self.changes.push(Change::Rows {
                     depth: *depth,

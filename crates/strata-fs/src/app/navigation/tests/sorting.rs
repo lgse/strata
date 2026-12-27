@@ -35,27 +35,27 @@ fn vp_cmp(sort_key: SortKey, desc: bool, ff: bool, natural: bool, cs: bool) -> V
     }
 }
 fn s_names(es: &[FileEntry], p: ViewPreferences) -> Vec<String> {
-    names(&super::super::sort_entries(es.to_vec(), p))
+    names(&unshared(super::super::sort_entries(shared(es), p)))
 }
 fn merged_batches(es: &[FileEntry], prefs: ViewPreferences) -> Vec<FileEntry> {
     let mut merged = vec![];
     for batch in es.chunks(4) {
         let mut rep = merged.clone();
-        let (next, ins) = super::super::merge_entries(merged, batch.to_vec(), prefs);
+        let (next, ins) = super::super::merge_entries(merged, shared(batch), prefs);
         for x in ins {
             rep.splice(x.position..x.position, x.entries);
         }
         assert_eq!(rep, next);
         merged = next;
     }
-    merged
+    unshared(merged)
 }
 fn one_by_one(es: &[FileEntry], prefs: ViewPreferences) -> Vec<FileEntry> {
     let (mut out, mut sp) = (vec![], vec![]);
     for e in es {
-        super::super::insert_monitored_entry(&mut out, e.clone(), prefs, &mut sp);
+        super::super::insert_monitored_entry(&mut out, Arc::new(e.clone()), prefs, &mut sp);
     }
-    out
+    unshared(out)
 }
 
 #[test]
@@ -270,7 +270,11 @@ fn keyed_sort_batch_merge_monitor_and_parallel_sort_match_reference() {
                     let p = vp_cmp(key, desc, ff, nat, cs);
                     let mut exp = es.clone();
                     exp.sort_by(|l, r| compare_entries(l, r, p));
-                    assert_eq!(super::super::sort_entries(es.clone(), p), exp, "{p:?}");
+                    assert_eq!(
+                        unshared(super::super::sort_entries(shared(&es), p)),
+                        exp,
+                        "{p:?}"
+                    );
                     assert_eq!(merged_batches(&es, p), exp, "{p:?}");
                     assert_eq!(one_by_one(&es, p), exp, "{p:?}");
                 }
@@ -301,7 +305,7 @@ fn keyed_sort_batch_merge_monitor_and_parallel_sort_match_reference() {
     for p in [vp(Name, false, true), vp_cmp(Size, true, false, true, true)] {
         let mut exp = large.clone();
         exp.sort_by(|l, r| compare_entries(l, r, p));
-        let act = super::super::sort_entries(large.clone(), p);
+        let act = super::super::sort_entries(shared(&large), p);
         assert!(act.iter().zip(&exp).all(|(a, b)| a.location == b.location));
     }
 }

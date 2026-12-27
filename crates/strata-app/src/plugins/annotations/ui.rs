@@ -196,7 +196,7 @@ pub(crate) fn item_at<'a>(
     app.plugins
         .annotation_for(listing.location())?
         .items
-        .get(row.native_name())
+        .get(row.native_name().as_ref())
 }
 
 #[must_use]
@@ -209,7 +209,7 @@ pub(crate) fn item_for_id<'a>(
     app.plugins
         .annotation_for(listing.location())?
         .items
-        .get(row.native_name())
+        .get(row.native_name().as_ref())
 }
 
 #[must_use]

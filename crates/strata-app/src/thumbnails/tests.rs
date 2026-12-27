@@ -98,7 +98,7 @@ fn photos(filled: bool, ids: &Ids) -> Vec<Row> {
         .map(|i| {
             let name = format!("photo-{i}.png");
             Row::of(
-                &FileEntry {
+                FileEntry {
                     size: s.clone(),
                     modified_unix_seconds: m.clone(),
                     ..crate::test_support::remote::remote_file_entry(
