@@ -121,7 +121,7 @@ not from another control that might be midway through synchronization.
 | Sidebar collapsed sections | Existing sidebars bind to the shared PINNED and DEVICES collapsed state (`sidebar_pinned_collapsed`, `sidebar_devices_collapsed`, both expanded by default) and fold or unfold in place without rebuilding. A collapsed section hides its rows except the selected pinned place, which stays under its header; the header shows the hidden count while collapsed. `g 1..9` chords and pin keycaps keep their numbers while a section is collapsed. The icon rail keeps the same state and each header's row, showing only its chevron, so toggling the sidebar moves no icon. Toggle with the section header. A section the user made folds the same way, saved with it in `sidebar_sections`. Not exposed in Settings. |
 | Pinned names | Right-click a pin and choose **Rename…** to give it a name in Strata. Clear the field to restore the bookmark name. Strata saves each name in `pin_aliases` against the bookmark URI and removes it when you unpin the folder. Other file managers still see the original GTK bookmark. |
 | Sidebar sections | `sidebar_sections` lists the sections the user made, in sidebar order: each has an `id`, a `name` (1–40 characters, unique without regard to case), the URIs of the pinned folders under it (`pins`), and whether it is folded (`collapsed`). Empty by default and omitted from `settings.toml` then. Existing sidebars, the chooser's included, bind to it and list again live. A section groups pins the bookmarks file still holds and orders: a pin outside every section stays under PINNED, a section draws between PINNED and DEVICES even while empty, and removing a section returns its pins to PINNED. Unpinning a folder drops it from its section. A hand-edited list is tidied when it loads, and saved that way by the next save: an entry that repeats an id or has no name is dropped, and a pin stays under the first section that lists it. Edited from the sidebar: **New Section…** on a heading or the empty space, a section heading's menu (rename, move up or down, remove), a pin's **Move to Section** menu, a pin dragged out of its section and dropped among another's pins (it lists where it was dropped, and the bookmarks' order follows), and a folder dropped under a section's heading. Not exposed in Settings. |
-| Modified date format | Modified-time labels read the saved format at every render; already-open labels re-render live. Properties uses full absolute local timestamps for Relative, while preserving ISO 8601 and Long. |
+| Modified date format | Modified and Created labels follow the saved format live. Properties uses full absolute local timestamps for Relative and preserves the other formats. |
 | Folder colors/custom icons | Icon resolution reads the manager; existing customization refreshes notify rendered icons, including local sidebar folders, customization previews, and Properties. Sidebar folder icons retain their customization in collapsed mode and across row rebuilds. Local sidebar folders expose the shared Customize action. Entries are keyed by absolute local path, and file operations performed in Strata update them item by item as each item lands, saving once the burst of changes settles. Renames, moves, and their undo/redo carry the item's entries and those of everything under it to the real destination (including a Keep both name), even when a later operation superseded the one that moved them, or a failure or cancel stopped it partway. A move to a remote location drops them. Replace, for a move or a copy, takes the replaced item's entries at and under the destination with it to Trash; a moved item then brings its own. Merge keeps the destination folder's own entry; destination files it moves to Trash take their entries with them, as Replace does, and a merged move carries the merged folder's descendants over same-named destination entries. Trash removes the entries from `settings.toml` and keeps them in memory for the session, at most 10,000 entries (the oldest go first). Put back or undo re-applies them only to the same item, recognised by its mount's [identity rule](filesystem-compatibility.md#identity), at exactly the path it was trashed from; another item that left that path stays plain. Permanent delete removes them. Copies, including duplicates, start uncustomized, and a new item at a path whose item Strata moved or removed starts plain; entries left behind by changes outside Strata, or by an uncustomized item replacing another where Trash is unsupported, still apply to whatever appears at that path. Changes made outside Strata (shell commands, other applications, batch-rename actions, or an open folder renamed underneath a window) are not followed, nor are items that land after the operation's window closed, entries for missing paths are not pruned at startup, so unmounted volumes keep theirs, and a FAT-family destination that renames a moved folder's descendants leaves their entries at names that cannot exist there. |
 | Device display labels | `device_labels` stores Strata-only labels by filesystem UUID, with mount URI fallback when a UUID is unavailable. Sidebar device rows and Properties bind at construction, update across open windows, and reapply on row rebuilds. Set label… edits the label; blank restores the system-provided name. Filesystem labels, mount/boot configuration, and other applications remain unchanged. Label editors retain their local draft while their Save action follows the latest shared value. Send-to menus and destructive Format confirmations retain system-provided drive names. No Settings page is required. |
 | Recent Send-to destinations | `send_to_recent_destinations` stores up to three relative directory paths per stable removable-device ID. The selection menu lists those that a check on the device's lane last found inside its current canonical root, checks again each time it opens, and activation checks again; no Settings control is exposed. |
@@ -542,7 +542,7 @@ Paste and **Move/Copy to…** continue to reveal their destination independently
 ## Modified date format
 
 In **Settings → General → Date & time**, **Modified date format** selects how file
-modified times appear; each choice lists a live example rendered from the
+modification and creation times appear; each choice lists a live example rendered from the
 current time. **Relative** (default) uses these buckets in lists and previews:
 
 - Under a minute: "Just now"; under an hour: whole minutes such as "5m ago".
@@ -559,13 +559,23 @@ Timestamps up to a minute in the future read "Just now" as clock skew; further
 future timestamps use an absolute date and time. Calendar boundaries and date
 labels use local time, while minute/hour buckets use elapsed time across DST.
 **ISO 8601** always renders `2026-09-17 14:30`; **Long** renders
-"September 17, 2026, 14:30". Saved as `date_format = "relative"`. Open labels
+"September 17, 2026, 14:30". **System locale** (`date_format = "system"`)
+uses the system’s short date and time (`%x %X`, following `LC_ALL`, `LC_TIME`,
+then `LANG`) independently of the interface language. An unavailable locale
+falls back to ISO 8601.
+
+**Custom** (`date_format = "custom"`) previews a single-line GLib `strftime`-style
+pattern as you type. Choose **Apply** or press Enter to save it. For example,
+`custom_date_format = "%d.%m.%Y %H:%M"` produces `17.09.2026 14:30`.
+Patterns must contain a date or time field and fit in 128 bytes. Switching to
+another preset keeps the last saved pattern.
+
+The default is `date_format = "relative"`. Open labels
 re-render immediately when the choice changes, and the 30-second refresh still
 applies for elapsed buckets.
 
-**Properties** always shows an absolute local date, time, and year. With Relative
-selected, it uses "Sep 24, 2026, 9:30 PM"; ISO 8601 and Long retain their selected
-formats. This applies both to cached timestamps shown when the dialog opens and
+**Properties** uses a full timestamp such as "Sep 24, 2026, 9:30 PM" for Relative
+and preserves the other formats. This applies both to cached timestamps shown when the dialog opens and
 to asynchronously loaded file/folder metadata. Open Properties dialogs follow
 format changes live, just like lists and previews.
 

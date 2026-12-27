@@ -501,9 +501,7 @@ impl App {
         }
         let services = WindowServices::load(&mut settings, &events.later(), is_chooser);
         let saved = settings.preferences();
-        strata_core::util::set_date_format(strata_core::util::DateFormat::parse(
-            &saved.date_format,
-        ));
+        strata_core::util::set_date_format(saved.date_format());
         let (built, mut window, look) =
             Window::build(parts, settings, (events, &browser, services));
         window.title = title;

@@ -38,6 +38,7 @@ use crate::{
 mod actions;
 mod appearance_page;
 mod controls;
+mod date_pattern;
 mod desktop_integration;
 mod diagnostics;
 mod exclusions;
@@ -264,6 +265,7 @@ pub(crate) struct SettingsDialog {
     later: crate::slots::Later<App>,
     exclusions: exclusions::ExclusionsState,
     terminal: terminal_section::TerminalState,
+    date_pattern: date_pattern::Draft,
     templates: templates::TemplatesState,
     updates: updates::UpdatesState,
     actions: actions::ActionsState,
@@ -370,6 +372,7 @@ impl SettingsDialog {
             later: later.clone(),
             exclusions: exclusions::ExclusionsState::new(),
             terminal: terminal_section::TerminalState::new(),
+            date_pattern: date_pattern::Draft::default(),
             templates: templates::TemplatesState::new(),
             updates,
             actions: actions::ActionsState::new(later.clone()),
@@ -486,6 +489,7 @@ impl SettingsDialog {
             || self.exclusions.focused()
             || self.templates.focused()
             || self.terminal.input.focused
+            || self.date_pattern.input.focused
             || self.numeric_field_focused()
             || self.keyboard.query.focused
             || self.actions.has_focused_field()
@@ -565,6 +569,7 @@ pub(crate) fn open_settings_tx(app: &mut App, tx: &mut Tx) {
     appearance_page::sync_appearance_fields(state, &prefs, roundness);
     terminal_section::sync_field(&mut state.terminal, &prefs);
     state.transparency.sync(transparency);
+    state.date_pattern = date_pattern::Draft::new(&prefs.custom_date_format);
     state.open = true;
     state.return_focus = return_focus;
     state.open_choice = None;
@@ -758,6 +763,7 @@ impl Part for SettingsDialog {
         general::sync_general_fields(&mut state.workers, &mut state.video_start, &prefs);
         appearance_page::sync_appearance_fields(state, &prefs, roundness);
         terminal_section::sync_field(&mut state.terminal, &prefs);
+        state.date_pattern.sync(&prefs.custom_date_format);
         state.transparency.sync(transparency);
         changed
     }

@@ -202,11 +202,15 @@ fn salvaged_file_saves_every_filled_default_and_keeps_unknown_keys() {
                     && !s.unsaved()
             );
             p.show_hidden = true;
+            p.date_format = "custom".into();
+            p.custom_date_format = "%Y/%m/%d".into();
             commit_ok(&mut s, &p);
             let t = saved_table();
             for (k, def) in toml::Table::try_from(Preferences::default()).expect("ok") {
                 let want = match k.as_str() {
                     "theme" => toml::Value::String("nord".into()),
+                    "date_format" => toml::Value::String("custom".into()),
+                    "custom_date_format" => toml::Value::String("%Y/%m/%d".into()),
                     "group_by_type" | "show_hidden" => toml::Value::Boolean(true),
                     _ => def,
                 };

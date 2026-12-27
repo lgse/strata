@@ -357,6 +357,36 @@ fn date_format_and_video_backend_sync_live_views() {
         run_live_sync,
     );
 }
+
+fn check_custom_date(host: &mut Offscreen) {
+    click(host, "header-settings");
+    click(host, "settings-choice-date-format-toggle");
+    click(host, "settings-choice-date-format-opt-4");
+    click(host, "settings-date-pattern");
+    press(host, Key::Command('a'), ctrl());
+    type_text(host, "%Y%");
+    press(host, Key::Enter, Mods::default());
+    assert_eq!(
+        crate::shell::preferences(host.app()).custom_date_format,
+        "%d.%m.%Y %H:%M"
+    );
+    assert!(node_disabled(&host.tree(), "settings-date-apply"));
+    type_text(host, "m");
+    assert_eq!(
+        crate::shell::preferences(host.app()).custom_date_format,
+        "%d.%m.%Y %H:%M"
+    );
+    click(host, "settings-date-apply");
+    esc(host);
+    assert!(host.run_until(PATIENCE, |h| {
+        let current = cell_text(&h.tree(), "cell-modified");
+        current
+            .as_deref()
+            .is_some_and(|s| s.len() == 6 && s.bytes().all(|b| b.is_ascii_digit()))
+            && cell_text(&h.tree(), "preview-detail-1") == current
+    }));
+}
+
 fn run_live_sync(mut host: Offscreen) {
     let folder = tempfile::tempdir().unwrap();
     std::fs::write(folder.path().join("note.txt"), "hello\n").unwrap();
@@ -379,6 +409,7 @@ fn run_live_sync(mut host: Offscreen) {
         cur.as_deref().is_some_and(|c| c != iso) && cell_text(&h.tree(), "preview-detail-1") == cur
     }));
     assert!(host.app().list.is_relative_dates());
+    check_custom_date(&mut host);
 
     click(&mut host, "header-settings");
     let _ = reveal_and_center(&mut host, "settings-switch-video");

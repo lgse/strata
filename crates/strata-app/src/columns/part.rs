@@ -155,7 +155,7 @@ impl Part for Columns {
     fn tab_shown(app: &mut App, tx: &mut Tx) {
         let saved = shell::preferences(app);
         app.columns.refresh_mirror_preferences(saved);
-        let format = DateFormat::parse(&saved.date_format);
+        let format = saved.date_format();
         let (sizes, width) = (saved.columns_show_sizes, super::width::saved(saved));
         let worn = shell::worn(app).clone();
         app.columns.sync_date_format(format);
