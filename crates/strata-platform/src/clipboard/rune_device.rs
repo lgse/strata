@@ -6,9 +6,8 @@
 //! clipboard, and Mutter sends selection events only to a client's newest device, so a second
 //! device of ours would never hear its own copies. This route shares Rune's device instead.
 //!
-//! Reads use Rune's bounded `Tx` API. Writes remain synchronous: a queued `clear_clipboard_offer`
-//! targets the last offer, not a `CopyId`, so it could withdraw a newer copy. A clear revokes our
-//! writers but the compositor may still list the offer. Rune reports an unechoed offer as the
+//! Reads use Rune's bounded `Tx` API. Each copy retains its Rune token so completing a move
+//! can withdraw that offer without clearing a newer copy. Rune reports an unechoed offer as the
 //! selection, so a copy is judged refused when a `wl_display.sync` returns without an echo.
 
 use std::collections::{HashMap, VecDeque};
@@ -16,8 +15,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, mpsc};
 
 use rune::clipboard::{
-    self as rune_cb, ClipboardOffer, ClipboardSubscription, CopyError, clipboard_available_formats,
-    clipboard_write_formats,
+    self as rune_cb, ClipboardOffer, ClipboardOfferToken, ClipboardSubscription, CopyError,
+    clipboard_available_formats,
 };
 use rune::{ClipboardReadCancel, ClipboardReadError, ClipboardReadOptions};
 
@@ -39,7 +38,8 @@ pub(super) trait RuneOps: Send + Sync + 'static {
         mime: &str,
         options: ClipboardReadOptions,
     ) -> Result<Vec<u8>, ClipboardReadError>;
-    fn write_formats(&self, offer: ClipboardOffer) -> Result<(), CopyError>;
+    fn write_formats(&self, offer: ClipboardOffer) -> Result<ClipboardOfferToken, CopyError>;
+    fn clear_offer(&self, token: ClipboardOfferToken);
     fn revision(&self) -> Option<u64>;
 }
 
@@ -78,8 +78,12 @@ impl RuneOps for SystemRuneOps {
         })
     }
 
-    fn write_formats(&self, offer: ClipboardOffer) -> Result<(), CopyError> {
-        clipboard_write_formats(offer)
+    fn write_formats(&self, offer: ClipboardOffer) -> Result<ClipboardOfferToken, CopyError> {
+        rune_cb::clipboard_write_formats_with_token(offer)
+    }
+
+    fn clear_offer(&self, token: ClipboardOfferToken) {
+        rune_cb::clipboard_clear_offer_if(token);
     }
 
     fn revision(&self) -> Option<u64> {
@@ -124,6 +128,7 @@ pub(super) enum RuneEvent {
 }
 
 struct OwnedCopy {
+    token: Option<ClipboardOfferToken>,
     revoked: Arc<AtomicBool>,
 }
 
@@ -311,12 +316,10 @@ impl Probe {
     }
 }
 
-fn revoke_owned_map(owned: &OwnedMap, copy: CopyId) -> bool {
-    let Some(entry) = lock(owned).remove(&copy) else {
-        return false;
-    };
+fn revoke_owned_map(owned: &OwnedMap, copy: CopyId) -> Option<OwnedCopy> {
+    let entry = lock(owned).remove(&copy)?;
     entry.revoked.store(true, Ordering::Release);
-    true
+    Some(entry)
 }
 
 #[derive(Clone)]
@@ -334,7 +337,7 @@ impl RuneHandle {
     }
 
     pub(super) fn revoke_owned(&self, copy: CopyId) -> bool {
-        revoke_owned_map(&self.owned, copy)
+        revoke_owned_map(&self.owned, copy).is_some()
     }
 
     pub(super) fn request_seed(&self) {
@@ -366,9 +369,19 @@ impl RuneHandle {
         if mimes.is_empty() {
             return Err(Error::Empty);
         }
-        lock(&self.owned).insert(copy, OwnedCopy { revoked });
+        lock(&self.owned).insert(
+            copy,
+            OwnedCopy {
+                revoked,
+                token: None,
+            },
+        );
         match self.ops.write_formats(offer) {
-            Ok(()) => {
+            Ok(token) => {
+                // on_lost may have run synchronously during publication.
+                if let Some(entry) = lock(&self.owned).get_mut(&copy) {
+                    entry.token = Some(token);
+                }
                 // A probe started before this write may read our own offer, which Rune
                 // reports as the selection before any echo; drop it so a refused copy never
                 // looks like someone else's.
@@ -383,8 +396,11 @@ impl RuneHandle {
     }
 
     pub(super) fn clear(&self, copy: CopyId) -> Result<bool, Error> {
-        if !self.revoke_owned(copy) {
+        let Some(entry) = revoke_owned_map(&self.owned, copy) else {
             return Ok(false);
+        };
+        if let Some(token) = entry.token {
+            self.ops.clear_offer(token);
         }
         self.probe.push(RuneEvent::Cleared(copy));
         self.posters.wake_all();
@@ -442,7 +458,7 @@ impl RuneHandle {
         let probe = self.probe.clone();
         let posters = self.posters.clone();
         let offer = offer.on_lost(move || {
-            if revoke_owned_map(&owned, copy) {
+            if revoke_owned_map(&owned, copy).is_some() {
                 probe.push(RuneEvent::Lost(copy));
                 posters.wake_all();
             }

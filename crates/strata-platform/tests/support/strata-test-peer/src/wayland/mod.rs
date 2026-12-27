@@ -4,8 +4,10 @@ mod data;
 mod input;
 
 use std::collections::HashMap;
-use std::io::Write;
+use std::io::{PipeWriter, Write};
 use std::os::fd::AsFd;
+use std::os::unix::net::UnixListener;
+use std::path::Path;
 use std::sync::mpsc::{Receiver, channel};
 
 use strata_test_peer::protocol::{
@@ -29,6 +31,10 @@ use wayland_client::protocol::{
     wl_surface::WlSurface,
 };
 use wayland_client::{Connection, Dispatch, Proxy, QueueHandle, WEnum, delegate_noop};
+use wayland_protocols::wp::security_context::v1::client::{
+    wp_security_context_manager_v1::WpSecurityContextManagerV1,
+    wp_security_context_v1::WpSecurityContextV1,
+};
 use wayland_protocols::xdg::activation::v1::client::{
     xdg_activation_token_v1::{self, XdgActivationTokenV1},
     xdg_activation_v1::XdgActivationV1,
@@ -141,6 +147,9 @@ pub struct St {
     exporter: Option<ZxdgExporterV2>,
     exported: Vec<ZxdgExportedV2>,
     activation: Option<XdgActivationV1>,
+    security: Option<WpSecurityContextManagerV1>,
+    /// The sandboxed socket accepts clients until this end closes.
+    sandbox: Option<PipeWriter>,
     input: Input,
     pointer: Option<WlPointer>,
     keyboard: Option<WlKeyboard>,
@@ -185,6 +194,8 @@ impl St {
             exporter: globals.bind(qh, 1..=1, ()).ok(),
             exported: Vec::new(),
             activation: globals.bind(qh, 1..=1, ()).ok(),
+            security: globals.bind(qh, 1..=1, ()).ok(),
+            sandbox: None,
             pointer: None,
             keyboard: None,
             window: None,
@@ -305,11 +316,28 @@ impl St {
                 Err("CLIPBOARD_MANAGER is X11's; Wayland has no clipboard-manager protocol".into())
             }
             Command::ActivationToken => self.activation_token(id),
+            Command::Sandbox { path } => self.sandbox(&path).map(|()| self.reply_after_sync(id)),
         };
         if let Err(e) = result {
             out::reply(id, Err(e));
         }
         true
+    }
+
+    fn sandbox(&mut self, path: &Path) -> Result<(), String> {
+        let manager = self
+            .security
+            .as_ref()
+            .ok_or("the compositor has no wp_security_context_manager_v1")?;
+        let listener =
+            UnixListener::bind(path).map_err(|e| format!("bind {}: {e}", path.display()))?;
+        let (closes, keep_open) = std::io::pipe().map_err(|e| format!("pipe: {e}"))?;
+        let context = manager.create_listener(listener.as_fd(), closes.as_fd(), &self.qh, ());
+        context.set_sandbox_engine("strata-test-peer".into());
+        context.commit();
+        context.destroy();
+        self.sandbox = Some(keep_open);
+        Ok(())
     }
 
     fn reply_after_sync(&self, id: u64) {
@@ -443,6 +471,8 @@ delegate_noop!(St: ignore WlSurface);
 delegate_noop!(St: ignore WlDataDeviceManager);
 delegate_noop!(St: ignore ZxdgExporterV2);
 delegate_noop!(St: ignore XdgActivationV1);
+delegate_noop!(St: ignore WpSecurityContextManagerV1);
+delegate_noop!(St: ignore WpSecurityContextV1);
 
 /// Each draw makes a buffer; the compositor releases it once a newer one replaces it.
 impl Dispatch<WlBuffer, ()> for St {

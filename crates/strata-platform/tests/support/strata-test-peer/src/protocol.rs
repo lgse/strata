@@ -106,6 +106,11 @@ pub enum Command {
         selection: String,
     },
     ActivationToken,
+    /// Wayland: opens a socket at `path` whose clients the compositor treats as sandboxed, so sway
+    /// hides data control from them. It closes with the peer.
+    Sandbox {
+        path: PathBuf,
+    },
     /// Replies once everything sent before it has reached the server and come back.
     Sync,
     /// Exits. End of input does the same.

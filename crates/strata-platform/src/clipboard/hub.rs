@@ -543,8 +543,8 @@ fn apply_rune_selection(
     })
 }
 
-/// Ends a copy whose offer Rune keeps serving (a silently refused write, or a clear, which Rune
-/// cannot take back): its writers answer nothing, and the selection it held reads as empty.
+/// Ends a copy Rune may still report as the selection (a silently refused write, or a clear it
+/// has yet to carry out): its writers answer nothing, and the selection it held reads as empty.
 fn give_up_rune_copy(hub: &mut Hub, copy: CopyId, refused: bool) -> Vec<Change> {
     hub.specs.remove(&copy);
     if matches!(hub.book.state(copy), None | Some(CopyState::Lost(_))) {

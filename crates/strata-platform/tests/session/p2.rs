@@ -279,6 +279,43 @@ fn clipboard_lifecycle_across_backends() {
     }
 }
 
+/// `--as-if-no-data-control` keeps the shim's own device, so only a client that really has no
+/// data control, as on GNOME, copies through Rune's.
+#[test]
+#[ignore = "needs a private session: mise run test-platform"]
+fn clearing_a_copy_made_through_rune_withdraws_only_that_copy() {
+    let s = Session::start();
+    let peer = s.peer(Display::Wayland);
+    let socket = s.runtime_dir().join("sandboxed.sock");
+    peer.sandbox(&socket);
+    let mut cmd = s.command(example("clipboard"), Display::Wayland);
+    cmd.env("WAYLAND_DISPLAY", &socket)
+        .args(["--title", "p2 sandboxed"]);
+    let d = JsonApp::spawn(&s, "clipboard", cmd);
+    assert_eq!(d.att["route"], "DataDevice", "{}", d.att);
+
+    click(&d, &s);
+    let at = d.proc.line_count();
+    let c = copy_txt(&d, CLIP, "ours");
+    chg(&d, at, "holding", Some(c));
+    wait_targets(&peer, CLIP, DC, Some(&[UTF8.into()]));
+    let at = d.send(json!({"cmd": "clear", "copy": c}));
+    assert_eq!(d.ev(at, "cleared")["ok"], true);
+    assert_eq!(chg(&d, at, "lost", Some(c))["why"], "cleared");
+    wait_targets(&peer, CLIP, DC, None);
+
+    // Another app copies while the clear is on its way.
+    click(&d, &s);
+    let at = d.proc.line_count();
+    let c = copy_txt(&d, CLIP, "ours-2");
+    chg(&d, at, "holding", Some(c));
+    let at = d.send(json!({"cmd": "clear-later", "copy": c, "ms": 1200}));
+    peer.set_selection(CLIP, DC, &[Offer::text(UTF8, "theirs")]);
+    assert_eq!(d.ev(at, "cleared")["ok"], true);
+    chg(&d, at, "offered", None);
+    assert_eq!(peer.read(CLIP, DC, UTF8).text.as_deref(), Some("theirs"));
+}
+
 #[test]
 #[ignore = "needs a private session: mise run test-platform"]
 fn wayland_edge_cases_xwayland_and_window_detach() {

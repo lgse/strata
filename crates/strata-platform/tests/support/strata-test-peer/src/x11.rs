@@ -461,6 +461,7 @@ impl X {
             Command::ActivationToken => {
                 Err("xdg_activation_v1 is Wayland's; an X11 peer has no token".into())
             }
+            Command::Sandbox { .. } => Err("security contexts are Wayland's".into()),
             Command::Export => {
                 out::value(
                     id,
