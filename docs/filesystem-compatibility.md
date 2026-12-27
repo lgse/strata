@@ -1972,10 +1972,16 @@ started.
   to one request never vouches for another that hangs.
 - **Stalled.** A lane stalls once any request on it has gone 2 s without its own progress. New
   interactive requests there (folder loads, probes, monitors, releases) then fail at once as timed
-  out, and background requests are skipped, never queued. Once the stuck request has ended without
-  an answer, one request at a time, background ones included, is let in to find out whether the
-  mount answers again. The stall clears when a request there makes progress, or when a mount-table
+  out, and background requests are skipped, never queued. Opening a folder is the exception: its
+  load, and the check before it, wait as **Slow mounts** describes. Once the stuck request has ended
+  without an answer, one request at a time, background ones included, is let in to find out whether
+  the mount answers again. The stall clears when a request there makes progress, or when a mount-table
   change removes the mount. After 10 s the mount counts as not responding.
+- **Slow mounts.** A folder opened on a stalled lane keeps loading instead of failing: it asks again
+  every 100 ms and starts once the lane takes requests, or fails as timed out once the mount counts
+  as not responding. It takes no worker while it waits, and leaving the folder drops the wait, so
+  of the folders clicked through meanwhile only the last one is read. Its time budget starts when
+  it does. Background re-lists do not wait.
 - **Joins.** Folder loads, folder probes and stamp reads run at most one call per path and kind. A
   repeated request joins the running one until it starts reading, and after that waits for one
   follow-up call, so F5 never gets a listing that began before it was pressed. A mount-table change
@@ -2022,8 +2028,9 @@ Measured in the lab over loopback, with the server stopped:
   40 s. Only NFS mounted `soft` with short timeouts (`timeo=10,retrans=1`) failed within 3 s, with
   `EIO`. The lanes' 2 s is the only timely signal. A healthy call took at most 121 µs and the gap
   between listing chunks at most 394 µs; the slowest healthy operation, a cold listing of 3,000
-  entries on sshfs, took 128 ms. A mount slower than 2 s per round trip looks unresponsive until it
-  answers; real network latency was not measured.
+  entries on sshfs, took 128 ms. A mount slower than 2 s per round trip stalls its lane until it
+  answers, as rclone can on the first look into a cloud folder; real network latency was not
+  measured.
 - **Parked calls stay parked.** The close of a written file on NFS and SMB, every sshfs request, a
   flush on exfat-fuse and SMB requests during a reconnect could not be killed until the server
   returned, so a worker parked there stays parked until then.

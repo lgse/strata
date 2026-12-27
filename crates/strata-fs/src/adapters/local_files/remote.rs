@@ -327,6 +327,9 @@ pub(super) fn enumerate_remote(
             false => Class::Interactive,
         };
         let authority = mount_lanes::authority(location.uri_value().unwrap_or_default());
+        if !request.background {
+            mount_lanes::wait_while_remote_slow(&authority).await;
+        }
         let Ok(admitted) = mount_lanes::admit_remote(authority, class) else {
             emit_admit_refusal(request_id, &emit);
             return;
@@ -336,7 +339,7 @@ pub(super) fn enumerate_remote(
             request: &request,
             location: &location,
             started,
-            deadline: started + request.time_budget,
+            deadline: Instant::now() + request.time_budget,
             emit: &emit,
             admitted: &admitted,
             directory: gio_file_for_location(&location),
