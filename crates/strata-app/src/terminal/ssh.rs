@@ -79,11 +79,13 @@ fn is_plain_word(text: &str) -> bool {
             .any(|c| c.is_control() || c.is_whitespace() || matches!(c, '@' | '/'))
 }
 
+/// Backslashes leave the quotes too: fish reads `\'` and `\\` as escapes inside them, so a
+/// folder name could otherwise end the quoting and run as commands.
 fn single_quoted(bytes: &[u8]) -> Vec<u8> {
     let mut quoted = vec![b'\''];
     for &byte in bytes {
-        if byte == b'\'' {
-            quoted.extend_from_slice(br"'\''");
+        if matches!(byte, b'\'' | b'\\') {
+            quoted.extend([b'\'', b'\\', byte, b'\'']);
         } else {
             quoted.push(byte);
         }

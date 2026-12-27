@@ -422,6 +422,10 @@ fn sftp_locations_open_validated_ssh_commands() {
             Some((&["-p", "2222", "--", "host"], cd(br"'/srv/it'\''s here'"))),
         ),
         (
+            "sftp://host/x%5C'%3B%20id",
+            Some((&["--", "host"], cd(br"'/x'\\''\''; id'"))),
+        ),
+        (
             "sftp://host/caf%E9",
             Some((&["--", "host"], cd(b"'/caf\xe9'"))),
         ),
