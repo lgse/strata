@@ -2,6 +2,10 @@
 //! Listing GIO (non-native) folders through their remote mount lane.
 
 use super::*;
+use crate::services::{NetworkDiscovery, network_discovery};
+
+const DEVICE_SEARCH_WINDOW: Duration = Duration::from_millis(1500);
+const DEVICE_SEARCH_INTERVAL: Duration = Duration::from_millis(150);
 
 /// One remote directory load in its admitted lane.
 struct RemoteLoad<'a> {
@@ -247,9 +251,6 @@ impl RemoteLoad<'_> {
         match next {
             Ok(Ok(files)) if files.is_empty() => {
                 self.admitted.progress().beat();
-                if self.total_entries == 0 && is_network_root(self.location) {
-                    crate::services::network_discovery::examine().await;
-                }
                 self.finish();
                 ControlFlow::Break(())
             }
@@ -265,6 +266,42 @@ impl RemoteLoad<'_> {
         }
     }
 
+    /// GVfs answers the first read of `network:///` before any device has replied to it, so an
+    /// empty folder is read again for a moment rather than reported as a network without devices.
+    async fn await_first_device(&self) {
+        let until = Instant::now() + DEVICE_SEARCH_WINDOW.min(self.remaining());
+        while self.lists_nothing().await {
+            if network_discovery::examine().await != NetworkDiscovery::Searched
+                || Instant::now() >= until
+            {
+                return;
+            }
+            glib::timeout_future(DEVICE_SEARCH_INTERVAL).await;
+        }
+    }
+
+    /// A read that fails or gives no answer is left for [`Self::open`] to report.
+    async fn lists_nothing(&self) -> bool {
+        let read = async {
+            let enumerator = self
+                .directory
+                .enumerate_children_future(
+                    gio::FILE_ATTRIBUTE_STANDARD_NAME,
+                    gio::FileQueryInfoFlags::NONE,
+                    glib::Priority::DEFAULT,
+                )
+                .await?;
+            enumerator
+                .next_files_future(1, glib::Priority::DEFAULT)
+                .await
+        };
+        let answer = self
+            .admitted
+            .call(glib::future_with_timeout(self.remaining(), read))
+            .await;
+        matches!(answer, Ok(Ok(files)) if files.is_empty())
+    }
+
     async fn run(&mut self) {
         if self.remaining().is_zero() {
             self.finish_time_budget();
@@ -273,6 +310,9 @@ impl RemoteLoad<'_> {
         if self.stamp().await.is_break() {
             self.finish_time_budget();
             return;
+        }
+        if is_network_root(self.location) {
+            self.await_first_device().await;
         }
         let Some(enumerator) = self.open().await else {
             return;

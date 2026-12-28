@@ -111,15 +111,16 @@ pub fn network_blocked_message() -> String {
     )
 }
 
-/// Finds out why the Network folder is empty, for [`NetworkDiscovery::last`].
-pub(crate) async fn examine() {
+/// Finds out why the Network folder is empty, and keeps it for [`NetworkDiscovery::last`].
+pub(crate) async fn examine() -> NetworkDiscovery {
     let schemes = gio::Vfs::default().supported_uri_schemes();
     let mut found = NetworkDiscovery::classify(&schemes, None);
     if found == NetworkDiscovery::Searched {
         found = NetworkDiscovery::classify(&schemes, avahi_running().await);
     }
-    tracing::info!(state = ?found, "network folder is empty");
+    tracing::debug!(state = ?found, "network folder is empty");
     LAST.set(found);
+    found
 }
 
 /// Asks the bus rather than Avahi, so a service the user stopped is not started.
