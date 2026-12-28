@@ -82,21 +82,6 @@ fn mermaid_math_and_svg_render_safely_and_reject_invalid_or_active_inputs() {
         Some((12, 6))
     );
 
-    let fonts = concat!(
-        r##"<svg xmlns="http://www.w3.org/2000/svg"><style>text { font-family: 'Brand Sans', sans-serif; }</style>"##,
-        r#"<text font-family="Title, 'Alt Title'">a</text><text style="font-family:Mono; fill:#000">b</text></svg>"#,
-    );
-    assert_eq!(
-        svg_font_families(fonts),
-        ["Brand Sans", "sans-serif", "Title", "Alt Title", "Mono"]
-    );
-    assert!(svg_font_families("<svg/>").is_empty());
-    assert!(needs_full_font_scan(r#"<svg><text>&#x1F600;</text></svg>"#));
-    assert!(needs_full_font_scan(
-        "<svg><text>\u{4e2d}\u{6587}</text></svg>"
-    ));
-    assert!(!needs_full_font_scan("<svg><text>plain</text></svg>"));
-
     let broken = dir.path().join("broken.svg");
     fs::write(
         &broken,
@@ -109,6 +94,40 @@ fn mermaid_math_and_svg_render_safely_and_reject_invalid_or_active_inputs() {
     if let Err(e) = image(&broken, 256) {
         assert_ne!(e, re);
     }
+}
+
+#[test]
+fn svg_font_hints_use_decoded_attribute_and_style_values() {
+    for quote in ["'", "&#39;", "&#x27;", "&apos;", "&#34;"] {
+        let source = format!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg">
+            <style>text {{ font-family: {quote}Brand Sans{quote}, sans-serif; }}</style>
+            <text font-family="Title, {quote}Alt Title{quote}">a</text>
+            <text style="font-family:{quote}Mono{quote}; fill:black">b</text>
+        </svg>"#
+        );
+        let xml = roxmltree::Document::parse(&source).expect("valid SVG font declarations");
+        assert_eq!(
+            svg_font_families(&xml),
+            ["Brand Sans", "sans-serif", "Title", "Alt Title", "Mono"],
+            "{quote}"
+        );
+    }
+}
+
+#[test]
+fn svg_mixed_script_text_and_numeric_references_render_identically() {
+    let render = |text: &str| {
+        let source = format!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="40"><text x="4" y="24">{text}</text></svg>"#
+        );
+        svg(&source, 800).expect("render mixed scripts").png
+    };
+    let mixed = render("Łódź 東京");
+    assert!(mixed == render("&#321;ódź &#26481;&#x4eac;"));
+    // The test host may not have a CJK font.
+    assert!(mixed != render("東京"));
+    assert!(svg("<svg><text>&#xZZ;</text></svg>", 800).is_err());
 }
 
 #[test]

@@ -1,11 +1,17 @@
 // SPDX-License-Identifier: MIT
 
-use resvg::{tiny_skia, usvg};
+use resvg::{tiny_skia, usvg, usvg::roxmltree};
 use std::{
     collections::{HashMap, HashSet},
+    ffi::OsString,
     fs,
+    os::unix::ffi::OsStringExt,
     path::{Path, PathBuf},
     process::Command,
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
 };
 
 pub(super) struct RenderedImage {
@@ -177,8 +183,17 @@ pub(super) struct RenderedSvg {
 
 pub(super) fn svg(source: &str, edge: u32) -> Result<RenderedSvg, String> {
     let mut options = svg_options();
-    if source.contains("<text") {
-        load_text_fonts(source, &mut options);
+    let tree = if source.contains("<text") {
+        // Use the same XML parse for font hints and rendering so entity references agree.
+        let xml = roxmltree::Document::parse_with_options(
+            source,
+            roxmltree::ParsingOptions {
+                allow_dtd: true,
+                ..Default::default()
+            },
+        )
+        .map_err(|error| error.to_string())?;
+        load_text_fonts(&xml, &mut options);
         // Without fontconfig integration, fontdb's generic aliases can name missing
         // fonts. Resolve them to installed families before converting SVG text.
         let families: Vec<String> = options
@@ -203,8 +218,11 @@ pub(super) fn svg(source: &str, edge: u32) -> Result<RenderedSvg, String> {
         options
             .fontdb_mut()
             .set_monospace_family(fallback("DejaVu Sans Mono"));
+        usvg::Tree::from_xmltree(&xml, &options)
+    } else {
+        usvg::Tree::from_str(source, &options)
     }
-    let tree = usvg::Tree::from_str(source, &options).map_err(|error| error.to_string())?;
+    .map_err(|error| error.to_string())?;
     let size = tree.size();
     let edge = edge.clamp(1, crate::sandbox::ImageRenderEdge::MAX) as f32;
     let scale = (edge / size.width().max(size.height())).min(1.0);
@@ -252,25 +270,52 @@ const GENERIC_FAMILIES: &[&[&str]] = &[
     ],
 ];
 
-// Escaped non-ASCII glyphs need the full font fallback scan even in ASCII sources.
-fn needs_full_font_scan(source: &str) -> bool {
-    !source.is_ascii() || source.contains("&#")
-}
-
-fn load_text_fonts(source: &str, options: &mut usvg::Options) {
-    if !needs_full_font_scan(source)
-        && let Some(paths) = resolve_font_files(source)
-    {
+fn load_text_fonts(xml: &roxmltree::Document<'_>, options: &mut usvg::Options) {
+    if let Some(paths) = resolve_font_files(svg_font_families(xml)) {
         for path in paths {
             let _ = options.fontdb_mut().load_font_file(path);
         }
     }
-    if options.fontdb.faces().next().is_none() {
+    if options.fontdb.is_empty() {
         options.fontdb_mut().load_system_fonts();
+        return;
     }
+
+    options.font_resolver.select_fallback = glyph_fallback();
 }
 
-fn resolve_font_files(source: &str) -> Option<Vec<PathBuf>> {
+fn glyph_fallback() -> usvg::FallbackSelectionFn<'static> {
+    // Bound subprocesses per document, not per character in untrusted text.
+    const MAX_MATCHES: usize = 4;
+    let attempts = AtomicUsize::new(0);
+    let select = usvg::FontResolver::default_fallback_selector();
+    Box::new(move |c, used, db| {
+        let matched = select(c, used, db);
+        if matched.is_some() || attempts.load(Ordering::Relaxed) > MAX_MATCHES {
+            return matched;
+        }
+        if attempts.fetch_add(1, Ordering::Relaxed) < MAX_MATCHES
+            && let Some(path) = font_for_char(c)
+            && Arc::make_mut(db).load_font_file(path).is_ok()
+            && let Some(id) = select(c, used, db)
+        {
+            return Some(id);
+        }
+        attempts.store(MAX_MATCHES + 1, Ordering::Relaxed);
+        Arc::make_mut(db).load_system_fonts();
+        select(c, used, db)
+    })
+}
+
+fn font_for_char(c: char) -> Option<PathBuf> {
+    let output = super::bounded_output(
+        Command::new("fc-match").args(["--format", "%{file}", &format!(":charset={:x}", c as u32)]),
+        4096,
+    );
+    super::process::successful_stdout(output).map(|bytes| OsString::from_vec(bytes).into())
+}
+
+fn resolve_font_files(mut wanted: Vec<String>) -> Option<Vec<PathBuf>> {
     let output = super::bounded_output(
         Command::new("fc-list").args(["--format", "%{file}\t%{family}\n"]),
         FONT_LIST_LIMIT,
@@ -297,7 +342,6 @@ fn resolve_font_files(source: &str) -> Option<Vec<PathBuf>> {
     if available.is_empty() {
         return None;
     }
-    let mut wanted = svg_font_families(source);
     for slot in GENERIC_FAMILIES {
         if let Some(name) = slot
             .iter()
@@ -321,42 +365,33 @@ fn resolve_font_files(source: &str) -> Option<Vec<PathBuf>> {
     (!paths.is_empty()).then_some(paths)
 }
 
-fn svg_font_families(source: &str) -> Vec<String> {
+fn svg_font_families(xml: &roxmltree::Document<'_>) -> Vec<String> {
     let mut families = Vec::new();
-    for (index, _) in source.match_indices("font-family") {
-        let mut rest = source[index + "font-family".len()..]
-            .trim_start_matches(|c: char| c == '=' || c == ':' || c.is_whitespace());
-        loop {
-            let (value, quoted_end) = match rest.chars().next() {
-                Some(quote @ ('"' | '\'')) => {
-                    let inner = &rest[quote.len_utf8()..];
-                    let end = inner.find(quote).unwrap_or(inner.len());
-                    (&inner[..end], end + 2 * quote.len_utf8())
-                }
-                _ => {
-                    let end = rest
-                        .find(['"', '\'', ';', '<', '>', '/', '}', ')'])
-                        .unwrap_or(rest.len());
-                    (&rest[..end], end)
-                }
-            };
+    for node in xml.descendants().filter(|node| node.is_element()) {
+        let css = if node.has_tag_name("style") {
+            node.text()
+        } else {
+            node.attribute("style")
+        };
+        let styles = css
+            .into_iter()
+            .flat_map(|css| css.split(['{', '}', ';']))
+            .filter_map(|rule| {
+                let (key, value) = rule.split_once(':')?;
+                key.trim()
+                    .eq_ignore_ascii_case("font-family")
+                    .then_some(value)
+            });
+        for value in node.attribute("font-family").into_iter().chain(styles) {
             for name in value.split(',') {
                 let name = name.trim().trim_matches(['"', '\'']);
                 if (1..=128).contains(&name.len()) {
                     families.push(name.to_owned());
                 }
+                if families.len() == FONT_FAMILY_LIMIT {
+                    return families;
+                }
             }
-            let after =
-                rest[quoted_end.min(rest.len())..].trim_start_matches(|c: char| c.is_whitespace());
-            if let Some(tail) = after.strip_prefix(',') {
-                rest = tail;
-                continue;
-            }
-            break;
-        }
-        if families.len() >= FONT_FAMILY_LIMIT {
-            families.truncate(FONT_FAMILY_LIMIT);
-            break;
         }
     }
     families
