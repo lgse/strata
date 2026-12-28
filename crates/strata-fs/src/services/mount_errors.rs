@@ -3,6 +3,7 @@
 #[cfg(test)]
 mod tests;
 
+use gio::prelude::VfsExt;
 use strata_core::{
     i18n::tr,
     model::{Location, authority_host_span},
@@ -118,7 +119,7 @@ pub fn mount_failure_message(location: &Location, error: &glib::Error) -> Option
     if error.matches(gio::IOErrorEnum::NotSupported)
         && let Some(uri) = location.uri_value()
     {
-        return Some(backend_unavailable_message(uri));
+        return Some(unsupported_message(location, uri, scheme_is_supported(uri)));
     }
     if mount_error_is_host_key_rejection(error) {
         return Some(tr(
@@ -136,6 +137,24 @@ pub fn mount_failure_message(location: &Location, error: &glib::Error) -> Option
     } else {
         gio_backend_error_message(error)
     })
+}
+
+fn scheme_is_supported(uri: &str) -> bool {
+    let scheme = uri.split("://").next().unwrap_or(uri);
+    gio::Vfs::default()
+        .supported_uri_schemes()
+        .iter()
+        .any(|supported| supported.eq_ignore_ascii_case(scheme))
+}
+
+/// `NOT_SUPPORTED` usually means the scheme has no backend. GVfs's FTP backend also reports a
+/// server that refuses `AUTH TLS` that way.
+fn unsupported_message(location: &Location, uri: &str, has_backend: bool) -> String {
+    if has_backend && location.backend_name() == "ftps" {
+        tr(TlsFailure::Handshake.guidance())
+    } else {
+        backend_unavailable_message(uri)
+    }
 }
 
 /// A TLS failure on `ftps://` or `davs://`. The backends never skip validation on their own,
@@ -246,6 +265,9 @@ const GVFS_ERRNO_FAILURES: [(i32, &str, TransportFailure); 4] = [
 impl TransportFailure {
     fn from_code(error: &glib::Error) -> Option<Self> {
         use gio::IOErrorEnum;
+        if error.is::<gio::ResolverError>() {
+            return Some(Self::HostNotFound);
+        }
         Some(match error.kind::<IOErrorEnum>()? {
             IOErrorEnum::HostNotFound => Self::HostNotFound,
             IOErrorEnum::ConnectionRefused => Self::Refused,
