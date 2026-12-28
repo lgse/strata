@@ -178,6 +178,42 @@ fn a_batch_that_takes_the_cursors_entry_moves_to_the_nearest_one_left() {
 }
 
 #[test]
+fn the_cursor_returns_to_an_entry_that_the_batch_removes_and_lists_again() {
+    let mut s = loaded("/fixture", (0..20).map(|i| numbered(i, 0)).collect());
+    let relisted = numbered(10, 1);
+    let at_cursor = relisted.location.clone();
+    let position = s.location_position(0, &at_cursor).expect("listed");
+    s.select(0, position);
+    s.set_selectionless_removals([at_cursor.clone()]);
+    s.apply_changes_batch(0, vec![Remove(at_cursor.clone()), Upsert(relisted)])
+        .expect("changed");
+    assert_eq!(cursor(&s), Some(at_cursor));
+}
+
+#[test]
+fn a_removal_takes_every_row_that_repeats_its_location() {
+    let repeated = numbered(4, 0);
+    let mut listed: Vec<_> = (0..20).map(|i| numbered(i, 0)).collect();
+    listed.insert(5, repeated.clone());
+    listed.insert(6, repeated.clone());
+    let kept = numbered(7, 0).location;
+    for (relisted, expected) in [(false, 0), (true, 1)] {
+        let mut s = loaded("/fixture", listed.clone());
+        let before = s.columns[0].entries.clone();
+        let mut changes = vec![Upsert(numbered(30, 0)), Remove(repeated.location.clone())];
+        changes.extend(relisted.then(|| Upsert(repeated.clone())));
+        let (splices, _) = s.apply_changes_batch(0, changes).expect("changed");
+        let entries = &s.columns[0].entries;
+        let count = |location: &Location| {
+            let rows = entries.iter().filter(|entry| entry.location == *location);
+            rows.count()
+        };
+        assert_eq!((count(&repeated.location), count(&kept)), (expected, 1));
+        assert_eq!(&replay(before, splices), entries);
+    }
+}
+
+#[test]
 fn the_cursor_stays_on_its_entry_when_a_change_above_moves_it() {
     // Long enough for a location index, which a change makes stale.
     let entries: Vec<_> = (0..200).map(|i| numbered(i * 2, 0)).collect();

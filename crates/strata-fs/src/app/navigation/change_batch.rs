@@ -18,6 +18,9 @@ use super::{
 impl NavigationState {
     /// Leaves the listing as `changes` would one at a time, but costs one pass however many
     /// there are.
+    ///
+    /// Two results may differ: which neighbour takes over from a removed cursor entry, as every
+    /// removal is known by then, and where a changed entry lands among those it now ties with.
     pub fn apply_changes_batch(
         &mut self,
         depth: usize,
@@ -45,6 +48,10 @@ impl NavigationState {
 #[derive(Default)]
 struct Touched {
     original: Option<(usize, Arc<FileEntry>)>,
+    /// Later rows of the same location, which a provider may repeat.
+    repeats: Vec<usize>,
+    /// A removal takes the repeats too; other changes concern the first row alone.
+    drops_repeats: bool,
     current: Option<Arc<FileEntry>>,
     /// When the entry was last added anew, so ties keep the order the changes came in.
     added: Option<usize>,
@@ -90,11 +97,12 @@ impl<'a> ChangeBatch<'a> {
             }
         }
         for (position, entry) in column.entries.iter().enumerate() {
-            // A provider may repeat a location; changes concern its first entry.
-            if let Some(touched) = touched
-                .get_mut(&entry.location)
-                .filter(|touched| touched.original.is_none())
-            {
+            let Some(touched) = touched.get_mut(&entry.location) else {
+                continue;
+            };
+            if touched.original.is_some() {
+                touched.repeats.push(position);
+            } else {
                 touched.original = Some((position, entry.clone()));
                 touched.current = Some(entry.clone());
             }
@@ -143,6 +151,9 @@ impl<'a> ChangeBatch<'a> {
     }
 
     fn remove(&mut self, location: &Location, replace_selection: bool) {
+        if let Some(touched) = self.touched.get_mut(location) {
+            touched.drops_repeats = true;
+        }
         if self.listed(location).is_none() {
             // Listed again later in the batch, it is a new entry to a full selection.
             self.column
@@ -152,11 +163,9 @@ impl<'a> ChangeBatch<'a> {
         }
         self.unlist(location);
         self.column.selected_locations.remove(location);
-        if self.cursor_on(location) {
-            self.cursor = match replace_selection {
-                true => Cursor::Replaced,
-                false => Cursor::None,
-            };
+        // Otherwise the cursor waits for the entry, which the batch may list again.
+        if replace_selection && self.cursor_on(location) {
+            self.cursor = Cursor::Replaced;
         }
     }
 
@@ -185,6 +194,10 @@ impl<'a> ChangeBatch<'a> {
         let mut fates = Vec::new();
         let mut incoming = Vec::new();
         for touched in touched.into_values() {
+            if touched.drops_repeats {
+                let repeats = touched.repeats.into_iter();
+                fates.extend(repeats.map(|position| (position, Fate::Removed)));
+            }
             let added = touched.added;
             match (touched.original, touched.current) {
                 (Some((position, original)), Some(current)) => {
