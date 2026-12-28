@@ -170,7 +170,9 @@ mod compiled {
     include!(concat!(env!("OUT_DIR"), "/catalogs.rs"));
 }
 
-type Tables = HashMap<&'static str, HashMap<&'static str, &'static str>>;
+type Messages = HashMap<&'static str, &'static str>;
+/// Each language's table is built when something first asks for it: a session uses one or two.
+type Tables = HashMap<&'static str, LazyLock<Messages, Box<dyn FnOnce() -> Messages + Send>>>;
 
 /// Translation backend over the tables that build.rs generates from `data/locales`.
 pub struct Catalogs(&'static Tables);
@@ -181,7 +183,11 @@ impl Catalogs {
         static TABLES: LazyLock<Tables> = LazyLock::new(|| {
             compiled::CATALOGS
                 .iter()
-                .map(|&(locale, messages)| (locale, messages.iter().copied().collect()))
+                .map(|&(locale, messages)| {
+                    let build: Box<dyn FnOnce() -> Messages + Send> =
+                        Box::new(move || messages.iter().copied().collect());
+                    (locale, LazyLock::new(build))
+                })
                 .collect()
         });
         Self(&TABLES)
