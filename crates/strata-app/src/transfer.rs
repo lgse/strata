@@ -1010,7 +1010,10 @@ fn begin_transfer_request_for(app: &mut App, origin_tab: TabKey, req: TransferRe
         send_to,
         send_to_root,
     } = req;
-    if transfer_refused(&destination, &sources, move_sources) {
+    if transfer_refused(&destination, &sources, move_sources)
+        || crate::write_access::refuse(app, &destination)
+        || (move_sources && crate::write_access::refuse_changing(app, &sources))
+    {
         return;
     }
     if link_sources

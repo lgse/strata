@@ -439,15 +439,29 @@ fn parent_depth(browser: &strata_fs::app::Browser, entry: &FileEntry) -> Option<
         .map(|(depth, _)| depth)
 }
 
+/// Whether Move to Trash is offered for `entries`: a server has to say that it keeps a Trash.
+pub(crate) fn offers_trash(can_trash: Option<bool>, entries: &[FileEntry]) -> bool {
+    can_trash.unwrap_or_else(|| entries.iter().all(|entry| !on_server(&entry.location)))
+}
+
+fn on_server(location: &Location) -> bool {
+    location.native_path().is_none() && !is_trash(location) && !location.is_recent_location()
+}
+
 fn trash_unsupported(app: &App, entries: &[FileEntry]) -> bool {
     let browser = &app.browser;
     let unsupported = |entry: &FileEntry| {
         if entry.location.is_administrator() {
             return true;
         }
-        parent_depth(browser, entry).is_some_and(|depth| {
-            browser.can_trash_at(depth) == Some(false) && browser.can_delete_at(depth) == Some(true)
-        })
+        let depth = parent_depth(browser, entry);
+        let can_trash = depth.and_then(|depth| browser.can_trash_at(depth));
+        let can_delete = depth.and_then(|depth| browser.can_delete_at(depth));
+        if on_server(&entry.location) {
+            can_trash != Some(true) && can_delete != Some(false)
+        } else {
+            can_trash == Some(false) && can_delete == Some(true)
+        }
     };
     !entries.is_empty() && entries.iter().all(unsupported)
 }
@@ -483,6 +497,7 @@ pub(crate) fn request_restore(app: &mut App, entries: Vec<FileEntry>) {
 fn request(app: &mut App, entries: Vec<FileEntry>, permanent: bool, tx: &mut Tx) -> Outcome {
     if crate::remote_status::out_of_reach(app, None, &entries)
         || entries.iter().any(|entry| !can_remove(&entry.location))
+        || crate::write_access::refuse_changing(app, entries.iter().map(|entry| &entry.location))
     {
         return Outcome::Ran;
     }
@@ -621,7 +636,9 @@ pub(crate) fn request_confirmed_delete(app: &mut App, entries: Vec<FileEntry>, p
 }
 
 fn request_confirmed(app: &mut App, entries: Vec<FileEntry>, permanent: bool) {
-    if entries.iter().any(|entry| !can_remove(&entry.location)) {
+    if entries.iter().any(|entry| !can_remove(&entry.location))
+        || crate::write_access::refuse_changing(app, entries.iter().map(|entry| &entry.location))
+    {
         return;
     }
     let kind = if permanent {

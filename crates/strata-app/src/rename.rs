@@ -255,6 +255,9 @@ fn open(app: &mut App, target: Target, tx: &mut Tx) -> bool {
     let Some(view) = host(app).filter(|_| can_rename(&entry)) else {
         return false;
     };
+    if crate::write_access::refuse_changing(app, [&entry.location]) {
+        return false;
+    }
     let id = shell::id_of(app, &entry.location);
     optimistic::clear_for(app, id);
     // An edit still open ends for this one, and keeps its name: nothing to act on.
