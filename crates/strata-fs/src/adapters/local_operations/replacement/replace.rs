@@ -65,16 +65,30 @@ pub(in crate::adapters::local_operations) async fn replace_owing(
     target: gio::File,
     replacing: Replacing<'_>,
 ) -> Result<Owed, glib::Error> {
+    let mut replacing = replacing;
+    if let Some(locations) = replacing.affected_locations.as_deref_mut() {
+        locations.extend([&source, &target].into_iter().filter_map(location_for_file));
+    }
+    if sets_aside_remotely(&target) {
+        return RemoteReplace {
+            source,
+            target,
+            replacing,
+            rename: gio_rename(),
+        }
+        .run()
+        .await;
+    }
+    if let Some(target_path) = native_path(&target).filter(|_| !source.is_native()) {
+        return replace_with_download(source, target_path, replacing).await;
+    }
     let Replacing {
         move_source,
         cancellable,
-        affected_locations,
         copying,
         on_replaced,
+        ..
     } = replacing;
-    if let Some(locations) = affected_locations {
-        locations.extend([&source, &target].into_iter().filter_map(location_for_file));
-    }
     if target.has_uri_scheme(crate::model::ADMIN_SCHEME) {
         return replace_as_administrator((source, target), move_source, cancellable, on_replaced)
             .await;
@@ -108,7 +122,7 @@ pub(in crate::adapters::local_operations) async fn replace_link_owing(
     if let Some(locations) = affected_locations {
         locations.extend(location_for_file(&target));
     }
-    let target_path = target.path().ok_or_else(|| {
+    let target_path = native_path(&target).ok_or_else(|| {
         glib::Error::new(
             gio::IOErrorEnum::NotSupported,
             &crate::i18n::tr("Safe replacement is unavailable at this destination"),
@@ -156,13 +170,13 @@ fn replaceable_paths(
     source: &gio::File,
     target: &gio::File,
 ) -> Result<(PathBuf, PathBuf), glib::Error> {
-    let source_path = source.path().ok_or_else(|| {
+    let source_path = native_path(source).ok_or_else(|| {
         glib::Error::new(
             gio::IOErrorEnum::NotSupported,
             &crate::i18n::tr("Safe replacement is unavailable for this source"),
         )
     })?;
-    let target_path = target.path().ok_or_else(|| {
+    let target_path = native_path(target).ok_or_else(|| {
         glib::Error::new(
             gio::IOErrorEnum::NotSupported,
             &crate::i18n::tr("Safe replacement is unavailable at this destination"),
@@ -172,18 +186,18 @@ fn replaceable_paths(
 }
 
 /// A replace between local paths.
-struct LocalReplace<'a> {
-    source: gio::File,
-    source_path: PathBuf,
-    target_path: PathBuf,
-    move_source: bool,
-    cancellable: &'a gio::Cancellable,
-    copying: Copying,
-    on_replaced: OnReplaced<'a>,
+pub(super) struct LocalReplace<'a> {
+    pub(super) source: gio::File,
+    pub(super) source_path: PathBuf,
+    pub(super) target_path: PathBuf,
+    pub(super) move_source: bool,
+    pub(super) cancellable: &'a gio::Cancellable,
+    pub(super) copying: Copying,
+    pub(super) on_replaced: OnReplaced<'a>,
 }
 
 impl LocalReplace<'_> {
-    async fn run(self) -> Result<Owed, glib::Error> {
+    pub(super) async fn run(self) -> Result<Owed, glib::Error> {
         self.cancellable.set_error_if_cancelled()?;
         let (planned_source, planned_target) = (self.source_path.clone(), self.target_path.clone());
         let move_source = self.move_source;

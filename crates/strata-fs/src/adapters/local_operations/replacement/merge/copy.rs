@@ -110,6 +110,7 @@ impl GioMergeCopy {
             placing: self.placing,
             progress: self.progress.clone(),
             names: GioNames::new(names, left.clone()),
+            replacing: sets_aside_remotely(&target).then(gio_rename),
         };
         copy_tree(source, target, copy).await?;
         let left = match (&sources, self.source_path) {

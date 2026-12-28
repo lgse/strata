@@ -44,6 +44,7 @@ mod file_copy;
 mod folder_copy;
 pub(super) use super::fs_quirks;
 mod leftovers;
+mod live_remote;
 mod merge;
 mod moves;
 mod naming;
@@ -197,8 +198,8 @@ use super::{
     StagedOriginalLookup, TRANSFER_PROGRESS_INTERVAL, TransferProgressTracker, TransferStop,
     TrashError, await_cancellable, copy_failure_after_cleanup, copy_failure_on_fat32,
     copy_new_recursively_on_filesystem, copy_new_remote_file_with, copy_recursively,
-    deletion_error_message, deletion_error_summary, foreign_owner_explanation, io_error,
-    join_local_tasks, local_file_identity, merge_local, merge_local_with, move_local,
+    deletion_error_message, deletion_error_summary, download_file, foreign_owner_explanation,
+    io_error, join_local_tasks, local_file_identity, merge_local, merge_local_with, move_local,
     move_local_with,
     names::{Taken, numbered_name, numbered_names, parse_copy_suffix},
     open_local_parent_directory, operation_error_summary, parallel_delete_local,

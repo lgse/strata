@@ -111,7 +111,7 @@ impl RemoteLoad<'_> {
             .call(glib::future_with_timeout(
                 self.remaining(),
                 self.directory.query_info_future(
-                    STAMP_ATTRIBUTES,
+                    FOLDER_ATTRIBUTES,
                     gio::FileQueryInfoFlags::NONE,
                     glib::Priority::LOW,
                 ),
@@ -120,6 +120,12 @@ impl RemoteLoad<'_> {
         match queried {
             Ok(Ok(info)) => {
                 self.admitted.progress().beat();
+                if !self.location.is_administrator() {
+                    (self.emit)(DirectoryEvent::Writable {
+                        request_id: self.request.id,
+                        can_write: info_can_write(&info),
+                    });
+                }
                 (self.emit)(DirectoryEvent::Stamp {
                     request_id: self.request.id,
                     stamp: Box::new(remote_stamp(

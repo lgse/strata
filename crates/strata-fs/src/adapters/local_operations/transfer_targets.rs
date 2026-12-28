@@ -34,11 +34,14 @@ pub struct TransferTarget {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Collision {
     pub mergeable: bool,
-    /// Both items are folders or neither is: a file and a folder never replace one another.
+    /// Both items are folders or neither is, and nothing else rules a replacement out: a file and
+    /// a folder never replace one another.
     pub replaceable: bool,
     /// The name reaches another item only through its 8.3 alias, so replacing or merging it
     /// would change that unrelated item.
     pub short_alias: bool,
+    /// The server refuses to rename the existing item, so nothing can safely take its place.
+    pub fixed: bool,
 }
 
 impl Collision {
@@ -47,6 +50,7 @@ impl Collision {
             mergeable: incoming_folder && existing_folder,
             replaceable: incoming_folder == existing_folder,
             short_alias: false,
+            fixed: false,
         }
     }
 
@@ -55,6 +59,7 @@ impl Collision {
             mergeable: false,
             replaceable: false,
             short_alias: true,
+            fixed: false,
         }
     }
 
@@ -295,14 +300,21 @@ pub(super) const LOOKUPS_WITHOUT_LISTING: usize = 32;
 pub(super) struct Occupant {
     pub(super) folder: bool,
     pub(super) short_alias: bool,
+    /// The server refuses to rename it, so it cannot be set aside for a replacement.
+    pub(super) fixed: bool,
 }
 
 impl Occupant {
-    fn collision(self, incoming_folder: bool) -> Collision {
+    pub(super) fn collision(self, incoming_folder: bool) -> Collision {
         if self.short_alias {
             Collision::short_alias()
         } else {
-            Collision::between(incoming_folder, self.folder)
+            let kinds = Collision::between(incoming_folder, self.folder);
+            Collision {
+                replaceable: kinds.replaceable && !self.fixed,
+                fixed: kinds.replaceable && self.fixed,
+                ..kinds
+            }
         }
     }
 }
@@ -316,7 +328,7 @@ pub(super) async fn remote_entries(
         .iter()
         .map(|name| name.as_ref().map(|name| folder.child(name)))
         .collect::<Vec<_>>();
-    let infos = query_each(&children, gio::FILE_ATTRIBUTE_STANDARD_TYPE, cancellable).await?;
+    let infos = query_each(&children, "standard::type,access::can-rename", cancellable).await?;
     let alias_like = |name: &Option<OsString>| name.as_deref().is_some_and(could_be_short_alias);
     let needs_listing = infos
         .iter()
@@ -339,6 +351,8 @@ pub(super) async fn remote_entries(
             Some(Occupant {
                 folder: info.file_type() == gio::FileType::Directory,
                 short_alias: could_be_short_alias(name) && !listed.contains(&collision_key(name)),
+                fixed: info.has_attribute(gio::FILE_ATTRIBUTE_ACCESS_CAN_RENAME)
+                    && !info.boolean(gio::FILE_ATTRIBUTE_ACCESS_CAN_RENAME),
             })
         })
         .collect())
@@ -416,6 +430,7 @@ fn existing_entries(path: &Path, names: &[Option<OsString>]) -> Vec<Option<Occup
                 .map(|stat| Occupant {
                     folder: stat.is_directory(),
                     short_alias,
+                    fixed: false,
                 })
         })
         .collect()

@@ -134,7 +134,7 @@ pub(in crate::adapters::local_operations) async fn merge_owing(
     let folders = (&source, &target);
     classify_merge(folders, &mut plan, cancellable, (&hooks.names, folder)).await?;
     let merge = Merge {
-        target_path: target.path(),
+        target_path: native_path(&target),
         source,
         target,
         move_source,
@@ -318,6 +318,9 @@ impl Merge<'_> {
         plan: &MergePlan,
         staged: &mut Staged,
     ) -> Result<(), glib::Error> {
+        if sets_aside_remotely(&self.target) {
+            return Ok(());
+        }
         for location in &plan.overwritten {
             if self.cancellable.is_cancelled() {
                 return Err(cancelled_local_operation());

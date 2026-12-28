@@ -326,7 +326,6 @@ fn staged_remote_file_copy_and_special_files() -> Result<(), Box<dyn Error>> {
     let cancel_cleanup_fail: RemoteFileStageCopy = Rc::new(|_, st, _| {
         Box::pin(async move {
             let p = st.path().expect("native stage");
-            fs::remove_file(&p).map_err(super::super::io_error)?;
             fs::create_dir(&p).map_err(super::super::io_error)?;
             fs::write(p.join("stuck"), b"x").map_err(super::super::io_error)?;
             Err(glib::Error::new(
@@ -654,5 +653,31 @@ fn staged_publication_fallbacks_races_swaps_and_read_only_xattrs() -> Result<(),
         copied?;
         assert!(got_mode? == mode && &buf[..xattr?] == b"meta");
     }
+    Ok(())
+}
+
+#[test]
+fn a_download_takes_its_name_only_once_every_listed_byte_arrived() -> Result<(), Box<dyn Error>> {
+    let _serial = serial()?;
+    let root = tempfile::tempdir()?;
+    let (src, dst) = (root.path().join("s"), root.path().join("t"));
+    fs::write(&src, b"source")?;
+    let download = |listed| {
+        let files = (gf(&src), gf(&dst));
+        block_on(download_file(
+            files,
+            gio::Cancellable::new(),
+            None,
+            Some(listed),
+        ))
+    };
+    assert!(download(7).is_err_and(|error| error.matches(gio::IOErrorEnum::BrokenPipe)));
+    assert_eq!(names(root.path())?, ["s"]);
+    download(6)?;
+    assert_eq!(fs::read(&dst)?, b"source");
+    fs::write(&dst, b"theirs")?;
+    assert!(download(6).is_err_and(|error| error.matches(gio::IOErrorEnum::Exists)));
+    assert_eq!(fs::read(&dst)?, b"theirs");
+    assert_eq!(names(root.path())?, ["s", "t"]);
     Ok(())
 }
