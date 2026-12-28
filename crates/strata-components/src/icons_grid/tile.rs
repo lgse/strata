@@ -200,8 +200,8 @@ fn attach_tile_badge<S>(
                 (m.frame * 0.14).clamp(8.0, 12.0)
             };
             let cutout = chip.cutout.unwrap_or_else(|| match ctx.fill {
-                Some(fill) => src_over(fill, rcx.look.kit.c.bg_base),
-                None => rcx.look.kit.c.bg_base,
+                Some(fill) => src_over(fill, strata_kit::slots::pane::card_fill(rcx.look)),
+                None => strata_kit::slots::pane::card_fill(rcx.look),
             });
             overlay_chip(
                 frame,
@@ -274,8 +274,8 @@ fn attach_tile_media<S>(
     );
     if rcx.state.marks.error_chip {
         let cutout = match ctx.fill {
-            Some(fill) => src_over(fill, rcx.look.kit.c.bg_base),
-            None => rcx.look.kit.c.bg_base,
+            Some(fill) => src_over(fill, strata_kit::slots::pane::card_fill(rcx.look)),
+            None => strata_kit::slots::pane::card_fill(rcx.look),
         };
         return crate::thumbnails::overlay_error_chip(
             rcx.look,

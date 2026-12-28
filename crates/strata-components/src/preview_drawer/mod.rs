@@ -390,7 +390,7 @@ impl<'a, S: 'static> PreviewDrawer<'a, S> {
             .w(slot_width)
             .h_full()
             .clip_soft(0.0)
-            .fill(look.kit.c.bg_base);
+            .fill(strata_kit::slots::pane::view_fill(look));
         if shown {
             let parts = Parts {
                 header: &header,

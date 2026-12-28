@@ -23,6 +23,7 @@ use strata_core::{
     model::{FileEntry, Location},
 };
 use strata_desktop::settings::Preferences;
+use strata_kit::slots::pane::view_fill;
 
 use self::{first_visit::FirstVisit, focus::NavigationFocus};
 use crate::{
@@ -435,7 +436,7 @@ pub(crate) fn group<V: SinglePane>(app: &App, component: El, actions: Option<El>
         .min_h(0.0);
     if !tenxer {
         let filter_band = filter::pane::band(app)
-            .map(|band| col().w_full().fill(app.look.kit.c.bg_base).child(band));
+            .map(|band| col().w_full().fill(view_fill(&app.look)).child(band));
         group = group
             .child(pane_header::bar(
                 app,
@@ -449,7 +450,7 @@ pub(crate) fn group<V: SinglePane>(app: &App, component: El, actions: Option<El>
             .children(filter_band);
     }
     if let Some(partial) = filter::pane_partial_notice(app) {
-        group = group.child(col().w_full().fill(app.look.kit.c.bg_base).child(partial));
+        group = group.child(col().w_full().fill(view_fill(&app.look)).child(partial));
     }
     if let Some(notices) = pane::<V>(app).listing().and_then(|listing| {
         surface::notices(
@@ -462,7 +463,7 @@ pub(crate) fn group<V: SinglePane>(app: &App, component: El, actions: Option<El>
             },
         )
     }) {
-        group = group.child(col().w_full().fill(app.look.kit.c.bg_base).child(notices));
+        group = group.child(col().w_full().fill(view_fill(&app.look)).child(notices));
     }
     // What is left under the header: the component fills its parent's height.
     group.child(body::<V>(app).child(component))
@@ -472,7 +473,7 @@ fn body<V: SinglePane>(app: &App) -> El {
     let mut body = col().w_full().grow(1.0).min_h(0.0);
     let table_paints_own_surface = V::KEY == crate::list::VIEW && !app.filter.pane.shows();
     if !table_paints_own_surface {
-        body = body.fill(app.look.kit.c.bg_base);
+        body = body.fill(view_fill(&app.look));
     }
     match app.filter.pane.shows() {
         true => body.key("filter-results"),

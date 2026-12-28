@@ -13,7 +13,7 @@ use strata_desktop::keys::{
     Keys,
     bindings::{ESCAPE, SEARCH, TAB_NEW},
 };
-use strata_kit::icons::IconName;
+use strata_kit::{icons::IconName, slots::pane};
 
 use super::{
     activity_label, close_guard, follow_look_tx, live_keys, modifiers, preferences, presence,
@@ -660,26 +660,18 @@ fn body(app: &App, sidebar: Option<El>, files: Option<El>) -> El {
             }
             tx.live_only();
         });
-    let mut files_col = col()
-        .key(BODY_FILES)
-        .grow(1.0)
-        .h_full()
-        .min_w(0.0)
-        .min_h(0.0);
-    if files.is_none() || !app.look.transparency.enabled {
-        files_col = files_col.fill(app.look.kit.c.bg_base);
-    }
-    let files = files_col
+    let files_col = col().key(BODY_FILES).grow(1.0).min_w(0.0).min_h(0.0);
+    let files = pane::paint(&app.look, files_col, files.is_none())
         .children(files)
         .children(crate::application::argument_overlay(app))
         .children(crate::sidebar::unlock_argument::overlay(app));
-    let beside = row()
-        .key("body-beside")
-        .w_full()
-        .grow(1.0)
-        .min_h(0.0)
+    let mut beside = row().key("body-beside").w_full().grow(1.0).min_h(0.0);
+    if let Some(backdrop) = pane::backdrop(&app.look) {
+        beside = beside.fill(backdrop);
+    }
+    let beside = beside
         .children(sidebar)
-        .child(files)
+        .child(pane::place(&app.look, files))
         .children(crate::shelf::panel(app));
     body.child(beside)
 }

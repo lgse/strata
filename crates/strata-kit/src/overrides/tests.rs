@@ -94,6 +94,16 @@ fn overrides_scope_inherit_reference_and_win_over_settings() {
 }
 
 #[test]
+fn a_margin_takes_one_length_or_one_for_each_side() {
+    let o =
+        Overrides::parse("[sidebar.card]\nmargin = [10, 0, 12.5, 8]\n[pane.card]\nmargin = 10\n");
+    assert!(o.errors().is_empty());
+    let look = o.applied(theme_look(true));
+    assert_eq!(look.slots.sidebar.card.margin(), [10.0, 0.0, 12.5, 8.0]);
+    assert_eq!(look.slots.pane.card.margin(), [10.0; 4]);
+}
+
+#[test]
 fn diagnostics_and_syntax_error_isolation() {
     let u = Overrides::parse(
         "row.list = 30\n  list.row.length = 30\n[dark]\ncolor.bg_basee = \"#000\"\n\"list.row.height\" = 30\n",
@@ -123,6 +133,10 @@ fn diagnostics_and_syntax_error_isolation() {
         ("row.list", "nan", 3),
         ("radius.md", "1e40", 3),
         ("color.text_base", "\"nope\"", 4),
+        ("pane.card.margin", "\"10 0\"", 5),
+        ("pane.card.margin", "[10, 0]", 6),
+        ("pane.card.margin", "[10, 0, 10, true]", 6),
+        ("pane.card.margin", "[10, 0, 10, -1]", 3),
     ] {
         let o = Overrides::parse(&format!("space.md = 9\n{name} = {val}\n"));
         let ok = matches!(
@@ -147,6 +161,14 @@ fn diagnostics_and_syntax_error_isolation() {
                 },
             ) | (3, Problem::Range { .. })
                 | (4, Problem::BadColor { .. })
+                | (
+                    5,
+                    Problem::Kind {
+                        expected: tokens::Kind::Insets,
+                        ..
+                    },
+                )
+                | (6, Problem::Sides { .. })
         );
         assert!(ok, "{name} = {val}");
         let look = o.applied(base.clone());

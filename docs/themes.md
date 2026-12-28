@@ -45,6 +45,58 @@ fill = "alpha(@color.text_base, 0.06)"
 color.bg_base = "#101018"
 ```
 
+### Cards
+
+The sidebar and the main pane (the files, with the preview beside them) can each be drawn as a card. The same tokens exist under `[sidebar.card]` and `[pane.card]`. Without them, both are drawn edge to edge as usual.
+
+| Token | Value | Default |
+| --- | --- | --- |
+| `margin` | A length for every side, or `[top, right, bottom, left]` | `0` |
+| `padding` | Length between the card's edge and its contents | `5` around the sidebar's rows, `0` in the pane |
+| `radius` | Length | `0` |
+| `fill` | Color | `color.bg_deep` for the sidebar, `color.bg_base` for the pane |
+| `border` | Color | `color.border_base` |
+| `border_width` | Length | `1` |
+| `elevation` | Shadow from `0` (none) to `3` (deepest) | `0` |
+
+- Setting `border` or `border_width` draws the border on every side. A sidebar with a margin or a radius loses the line between it and the files.
+- The window's background (`color.bg_base`) shows between and behind the cards, with **Settings → Appearance → Transparency** applied. A translucent `fill` is drawn over it. Without a margin or a radius on either card there is no background behind them, so with transparency on, a translucent `fill` shows the desktop directly.
+- `@color.bg_base` and the other surface tokens include the transparency settings. For a solid card in a translucent window, write the color out, as in `fill = "#101820"`.
+- `sidebar.pane.width` and `sidebar.rail.width` are the card's own width. Margins add to them.
+
+The sidebar's rows have tokens to match:
+
+| Token | Value | Default |
+| --- | --- | --- |
+| `sidebar.row.radius` | Length, for rows and headings | `radius.md` |
+| `sidebar.row.padding` | Length added inside both ends of a row | `0` |
+| `sidebar.selected.text` | Color of the open location's label | `color.text_base` |
+| `sidebar.selected.weight` | Font weight of that label, `1` to `1000` | the other labels' weight |
+| `sidebar.rail.padding` | Length around the collapsed sidebar's rows | `sidebar.card.padding` |
+| `sidebar.rail.row_radius` | Length, for the collapsed sidebar's rows | `sidebar.row.radius` |
+
+For example, two floating cards:
+
+```toml
+[sidebar.card]
+margin = [10, 0, 10, 10]
+padding = 8
+radius = 26
+fill = "alpha(@color.surface_base, 0.70)"
+border = "alpha(@color.border_base, 0.30)"
+elevation = 2
+
+[sidebar.row]
+radius = 14
+
+[pane.card]
+margin = 10
+radius = 26
+fill = "alpha(@color.surface_base, 0.70)"
+border = "alpha(@color.border_base, 0.30)"
+elevation = 2
+```
+
 ## Custom theme files
 
 Custom themes are TOML files in:

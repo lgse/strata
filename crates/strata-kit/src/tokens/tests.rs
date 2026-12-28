@@ -24,6 +24,7 @@ fn another(token: &Token, cur: Value) -> Value {
     match cur {
         Value::Color(c) => Value::Color(if c == c1 { c2 } else { c1 }),
         Value::Length(x) => Value::Length(x + 3.0),
+        Value::Insets(sides) => Value::Insets(sides.map(|side| side + 3.0)),
         Value::Number(x) => {
             let (min, max) = token.range().unwrap();
             Value::Number(if x + 1.0 <= max { x + 1.0 } else { min })
@@ -64,7 +65,8 @@ fn registry_tokens_round_trip_isolate_writes_and_validate_names_and_values() {
         assert!(
             all().all(|t| t.name() == name
                 || t.get(&look) == t.get(&fresh)
-                || (!is_slot(name) && is_slot(t.name()))),
+                || (!is_slot(name) && is_slot(t.name()))
+                || (name.starts_with("sidebar.") && t.name().starts_with("sidebar.rail."))),
             "{name}"
         );
     }

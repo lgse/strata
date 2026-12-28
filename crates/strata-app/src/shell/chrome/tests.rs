@@ -333,6 +333,87 @@ fn view_switches_never_crossfade_or_drop_opaque_backing() {
     );
 }
 
+fn write_overrides(host: &mut Offscreen, toml: &str) {
+    let reloads = shell::themes(host.app()).overrides_reload_count();
+    let path = strata_core::storage::config_directory().join("overrides.toml");
+    std::fs::write(path, toml).expect("overrides.toml");
+    assert!(host.run_until(PATIENCE, |h| {
+        shell::themes(h.app()).overrides_reload_count() > reloads
+    }));
+    host.runtime().update(|_, tx| tx.instant());
+    idle(host);
+}
+
+#[test]
+fn floating_cards_show_one_layer_of_the_window_behind_them() {
+    hosted_with(
+        "shell::chrome::tests",
+        "columns",
+        "transparency_enabled = false\nreduce_motion = true\n".to_owned(),
+        "floating_cards_show_one_layer_of_the_window_behind_them",
+        |mut host| {
+            let dir = tempfile::tempdir().expect("tempdir");
+            std::fs::write(dir.path().join("readme.md"), b"hi\n").expect("readme");
+            let root = Location::local(dir.path());
+            host.app().open(root.clone());
+            wait_loc(&mut host, &root);
+            configure_look(&mut host, true, true);
+
+            let cases = [
+                ("no cards", "", false, None),
+                ("sidebar only", "sidebar.card.margin = 10\n", true, None),
+                ("pane unfilled", "pane.card.radius = 20\n", true, None),
+                (
+                    "pane filled",
+                    "pane.card = { margin = 10, fill = \"#ff000080\" }\n",
+                    true,
+                    Some("#ff000080"),
+                ),
+                (
+                    "filled, not floating",
+                    "pane.card.fill = \"#ff000080\"\n",
+                    false,
+                    Some("#ff000080"),
+                ),
+            ];
+            for (label, toml, backdrop, fill) in cases {
+                write_overrides(&mut host, toml);
+                let fill = fill.map_or(Color::TRANSPARENT, |hex| {
+                    strata_kit::theme::Rgba8::parse(hex).unwrap().color()
+                });
+                for (digit, view) in [('1', "columns"), ('2', "icons"), ('3', "list")] {
+                    send_key(
+                        &mut host,
+                        KeyEvent {
+                            key: Key::Command(digit),
+                            mods: ctrl(),
+                        },
+                    );
+                    idle(&mut host);
+                    let ctx = format!("{label}, {view}");
+                    let window = host.app().look.kit.c.bg_base;
+                    let elements = host.runtime_ref().elements();
+                    let elements: Vec<_> = elements.into_iter().filter(|e| !e.exiting).collect();
+                    let of = |key| elements.iter().find(|e| e.key.as_deref() == Some(key));
+                    let beside = of("body-beside").expect("body").fill;
+                    assert_eq!(beside == window, backdrop, "{ctx}: window behind the cards");
+                    assert_eq!(of("body-files").expect("files").fill, fill, "{ctx}");
+                    let painted: Vec<_> = elements
+                        .iter()
+                        .filter(|e| e.path.contains("body-files") && e.fill == window)
+                        .map(|e| e.path.as_str())
+                        .collect();
+                    if !backdrop && fill == Color::TRANSPARENT {
+                        assert!(!painted.is_empty(), "{ctx}: the view's own background");
+                    } else {
+                        assert_eq!(painted, [""; 0], "{ctx}: painted twice");
+                    }
+                }
+            }
+        },
+    );
+}
+
 fn element_index(host: &Offscreen, key: &str) -> usize {
     host.runtime_ref()
         .elements()
