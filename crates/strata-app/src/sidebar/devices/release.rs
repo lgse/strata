@@ -890,28 +890,45 @@ pub(super) fn disconnect_share(app: &mut App, share: ShareDisconnect, tx: &mut T
     let gio_root = mount.root();
     begin_disconnect(
         app,
-        (id, root),
-        tx,
-        move |operation| async move {
-            mount
-                .unmount_with_operation_future(gio::MountUnmountFlags::NONE, Some(&operation))
-                .await
+        Disconnecting {
+            id,
+            root,
+            unmount: move |operation| async move {
+                mount
+                    .unmount_with_operation_future(gio::MountUnmountFlags::NONE, Some(&operation))
+                    .await
+            },
+            still_mounted: move || share_still_mounted(&gio_root),
         },
-        move || share_still_mounted(&gio_root),
+        tx,
     );
 }
 
-/// Leaves the share at `root` in every window, runs `unmount`, and goes back when it failed with
-/// the share `still_mounted`.
-pub(super) fn begin_disconnect<Fut>(
+/// A share to leave, with the calls that unmount it and say whether it is still there.
+struct Disconnecting<Unmount, StillMounted> {
+    id: String,
+    root: Location,
+    unmount: Unmount,
+    still_mounted: StillMounted,
+}
+
+/// Leaves the share in every window, unmounts it, and goes back when that failed with the share
+/// still mounted.
+fn begin_disconnect<Unmount, Unmounting, StillMounted>(
     app: &mut App,
-    (id, root): (String, Location),
+    share: Disconnecting<Unmount, StillMounted>,
     tx: &mut Tx,
-    unmount: impl FnOnce(gio::MountOperation) -> Fut + 'static,
-    still_mounted: impl FnOnce() -> bool + 'static,
 ) where
-    Fut: Future<Output = Result<(), glib::Error>> + 'static,
+    Unmount: FnOnce(gio::MountOperation) -> Unmounting + 'static,
+    Unmounting: Future<Output = Result<(), glib::Error>> + 'static,
+    StillMounted: FnOnce() -> bool + 'static,
 {
+    let Disconnecting {
+        id,
+        root,
+        unmount,
+        still_mounted,
+    } = share;
     let Some(guard) = DisconnectGuard::acquire(id) else {
         return;
     };

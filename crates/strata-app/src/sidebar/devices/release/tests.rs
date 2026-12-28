@@ -6,7 +6,7 @@ use futures_channel::oneshot;
 use strata_core::model::Location;
 use strata_fs::{adapters::remote_mounts, services::RemoteMountEvent};
 
-use super::begin_disconnect;
+use super::{Disconnecting, begin_disconnect};
 use crate::{
     App,
     host::offscreen::Offscreen,
@@ -64,10 +64,13 @@ fn start(host: &mut Offscreen, still_mounted: bool) -> Answer {
         let answered = answered.take().expect("one disconnect");
         begin_disconnect(
             app,
-            ("nas".to_owned(), Location::uri(SHARE)),
+            Disconnecting {
+                id: "nas".to_owned(),
+                root: Location::uri(SHARE),
+                unmount: move |_| async move { answered.await.expect("an answer") },
+                still_mounted: move || still_mounted,
+            },
             tx,
-            move |_| async move { answered.await.expect("an answer") },
-            move || still_mounted,
         );
     });
     wait_at(host, &Location::local(launch::home_directory()));

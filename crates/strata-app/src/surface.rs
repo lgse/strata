@@ -62,6 +62,8 @@ pub(crate) enum Page {
 
 const MESSAGE_EM: f32 = 0.95;
 const PAGE_GAP: f32 = 8.0;
+/// Keeps the reason an empty Network folder gives readable in a wide pane.
+const REASON_WIDTH: f32 = 520.0;
 /// `.retry-button`'s top margin.
 const ACTION_MARGIN: f32 = 4.0;
 /// `.directory-feedback`'s padding.
@@ -184,12 +186,20 @@ pub(crate) fn drawn(app: &App, surface: &Surface, status: &Status<'_>, depth: Op
         (_, true) => c.text_muted,
         (_, false) => c.text_base,
     };
-    let justify = if column { Align::Center } else { Align::Start };
-    let message = text(status.description().into_owned())
+    let reason = matches!(status, Status::Undiscovered(_));
+    let justify = if column || reason {
+        Align::Center
+    } else {
+        Align::Start
+    };
+    let mut message = text(status.description().into_owned())
         .font(form::font(look, MESSAGE_EM))
         .color(colour)
         .align(justify)
         .wrap();
+    if reason {
+        message = message.max_w(REASON_WIDTH);
+    }
     let page = col()
         .w_full()
         .h_full()
@@ -198,7 +208,7 @@ pub(crate) fn drawn(app: &App, surface: &Surface, status: &Status<'_>, depth: Op
         .items_center()
         .justify_center()
         .child(message);
-    let retries = matches!(status, Status::Failed(_) | Status::Undiscovered(_));
+    let retries = reason || matches!(status, Status::Failed(_));
     let Some(depth) = depth.filter(|_| retries) else {
         return page;
     };
