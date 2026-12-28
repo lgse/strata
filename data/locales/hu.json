@@ -689,6 +689,8 @@
   "Passwords do not match": "Nem egyeznek a jelszavak",
   "Passwords typed into the address bar aren't accepted. Enter the address without a password, you'll be prompted to sign in securely.": "Nem fogadhatók el a címsávba beírt jelszavak. Adja meg a címet jelszó nélkül, és biztonságos bejelentkezésre lesz felszólítva.",
   "Paste": "Beillesztés",
+  "Paste as Symlink": "Beillesztés szimbolikus hivatkozásként",
+  "Symlinks can only be created for local files and folders.": "Szimbolikus hivatkozások csak helyi fájlokhoz és mappákhoz hozhatók létre.",
   "Path copied": "Útvonal másolva",
   "Per item": "Elemenként",
   "Percent of the default corner radius, 0–200. 0 squares every corner.": "Az alapértelmezett saroksugár százaléka, 0–200. A 0 minden sarkot szögletessé tesz.",

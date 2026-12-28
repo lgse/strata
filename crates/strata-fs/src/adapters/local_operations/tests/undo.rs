@@ -51,6 +51,7 @@ fn paste1(dest: &Path, src: &Path, conflict: TransferConflict, mv: bool) -> Vec<
         destination: Location::local(dest),
         items: vec![item],
         move_sources: mv,
+        link_sources: false,
     })
 }
 

@@ -689,6 +689,8 @@
   "Passwords do not match": "Passwords do not match",
   "Passwords typed into the address bar aren't accepted. Enter the address without a password, you'll be prompted to sign in securely.": "Passwords typed into the address bar aren't accepted. Enter the address without a password, you'll be prompted to sign in securely.",
   "Paste": "Paste",
+  "Paste as Symlink": "Paste as Symlink",
+  "Symlinks can only be created for local files and folders.": "Symlinks can only be created for local files and folders.",
   "Path copied": "Path copied",
   "Per item": "Per item",
   "Percent of the default corner radius, 0–200. 0 squares every corner.": "Percent of the default corner radius, 0–200. 0 squares every corner.",

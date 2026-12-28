@@ -47,6 +47,7 @@ mod leftovers;
 mod merge;
 mod moves;
 mod naming;
+mod paste_links;
 mod paste_planning;
 mod paste_results;
 mod paths;

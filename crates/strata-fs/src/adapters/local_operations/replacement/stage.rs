@@ -149,7 +149,7 @@ impl From<glib::Error> for StageFailure {
 /// Every failure discards the stage.
 pub(in crate::adapters::local_operations) async fn replace_through_stage(
     target: ReplaceTarget<'_>,
-    mut removal: Removal,
+    removal: Removal,
     (source_path, moving): (&Path, bool),
     (copying, durability): (Copying, Durability),
 ) -> Result<Replaced, StageFailure> {
@@ -169,48 +169,38 @@ pub(in crate::adapters::local_operations) async fn replace_through_stage(
     )
     .await
     .map_err(|error| stage_failure(error, removal))?;
-    let staged_ownership = copy_engine::staged_ownership(&staged);
     let copied = (sources.take(), report);
-    let mut stage = StageReplace {
+    let stage = StageReplace {
         target,
         moving,
         placed_entries: copying.placed_entries,
         durability,
     };
-    loop {
-        let parent = OffMain::new(staged.parent.clone());
-        let step = match removal {
-            Removal::Trashed(trashed) => {
-                return stage
-                    .publish_trashed((staged, parent), trashed, copied)
-                    .await;
-            }
-            Removal::Without(Displacement::SetAside) => {
-                return stage
-                    .publish_aside((staged, parent), copied)
-                    .await
-                    .map_err(StageFailure::from);
-            }
-            Removal::Trash => stage.trash_original(parent).await,
-            Removal::Without(Displacement::Exchange) => match stage.exchange(&staged, parent).await
-            {
-                Ok(Ok(swapped)) => {
-                    return Ok(stage.exchanged((staged, staged_ownership), swapped, copied));
-                }
-                Ok(Err(next)) => Ok(next),
-                Err(error) => Err(error),
-            },
-        };
-        match stage.synced_for_deletion(step, removal, &staged).await {
-            Ok(next) => removal = next,
-            Err(error) => {
-                let cleanup = discard_incomplete_staged(staged).await;
-                return Err(StageFailure::from(copy_failure_after_cleanup(
-                    error, cleanup,
-                )));
-            }
-        }
-    }
+    stage.publish(staged, removal, copied).await
+}
+
+pub(in crate::adapters::local_operations) async fn replace_symlink_through_stage(
+    target: ReplaceTarget<'_>,
+    removal: Removal,
+    link_target: OsString,
+) -> Result<StagedReplacement, StageFailure> {
+    let parent = target.plan.target_parent.clone();
+    let staged = run_blocking(move || {
+        StagedSibling::create(parent, StageContent::Symlink(link_target)).map_err(placement_error)
+    })
+    .await?;
+    let stage = StageReplace {
+        target,
+        moving: false,
+        placed_entries: copy_engine::placed_budget(),
+        durability: Durability {
+            durable: false,
+            each_file: false,
+        },
+    };
+    let copied = (None, TransferReport::default());
+    let (replaced, _) = stage.publish(staged, removal, copied).await?;
+    Ok(replaced)
 }
 
 fn stage_failure(error: glib::Error, removal: Removal) -> StageFailure {
@@ -232,6 +222,50 @@ struct StageReplace<'a> {
 }
 
 impl StageReplace<'_> {
+    async fn publish(
+        mut self,
+        staged: StagedSibling,
+        mut removal: Removal,
+        copied: StagedCopy,
+    ) -> Result<Replaced, StageFailure> {
+        let staged_ownership = copy_engine::staged_ownership(&staged);
+        loop {
+            let parent = OffMain::new(staged.parent.clone());
+            let step = match removal {
+                Removal::Trashed(trashed) => {
+                    return self
+                        .publish_trashed((staged, parent), trashed, copied)
+                        .await;
+                }
+                Removal::Without(Displacement::SetAside) => {
+                    return self
+                        .publish_aside((staged, parent), copied)
+                        .await
+                        .map_err(StageFailure::from);
+                }
+                Removal::Trash => self.trash_original(parent).await,
+                Removal::Without(Displacement::Exchange) => {
+                    match self.exchange(&staged, parent).await {
+                        Ok(Ok(swapped)) => {
+                            return Ok(self.exchanged((staged, staged_ownership), swapped, copied));
+                        }
+                        Ok(Err(next)) => Ok(next),
+                        Err(error) => Err(error),
+                    }
+                }
+            };
+            match self.synced_for_deletion(step, removal, &staged).await {
+                Ok(next) => removal = next,
+                Err(error) => {
+                    let cleanup = discard_incomplete_staged(staged).await;
+                    return Err(StageFailure::from(copy_failure_after_cleanup(
+                        error, cleanup,
+                    )));
+                }
+            }
+        }
+    }
+
     async fn publish_trashed(
         &self,
         (staged, parent): Stage,

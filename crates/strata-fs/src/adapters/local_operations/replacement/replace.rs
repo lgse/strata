@@ -93,6 +93,65 @@ pub(in crate::adapters::local_operations) async fn replace_owing(
     .await
 }
 
+pub(in crate::adapters::local_operations) async fn replace_link_owing(
+    link_target: OsString,
+    target: gio::File,
+    replacing: Replacing<'_>,
+) -> Result<Owed, glib::Error> {
+    let Replacing {
+        move_source: _,
+        cancellable,
+        affected_locations,
+        copying: _,
+        on_replaced,
+    } = replacing;
+    if let Some(locations) = affected_locations {
+        locations.extend(location_for_file(&target));
+    }
+    let target_path = target.path().ok_or_else(|| {
+        glib::Error::new(
+            gio::IOErrorEnum::NotSupported,
+            &crate::i18n::tr("Safe replacement is unavailable at this destination"),
+        )
+    })?;
+    let planned_path = target_path.to_path_buf();
+    let plan = run_blocking(move || plan_link_replace(&planned_path)).await?;
+    let plan = OffMain::new(Arc::new(plan));
+    let ReplaceStrategy::Staged(removal) = plan.strategy else {
+        return Err(translated_io_error(
+            "Safe replacement is unavailable at this destination",
+        ));
+    };
+    let mut owed = Owed::default();
+    let replaced = match replace_symlink_through_stage(
+        ReplaceTarget {
+            plan: &plan,
+            target_path: &target_path,
+            cancellable,
+        },
+        removal,
+        link_target,
+    )
+    .await
+    {
+        Ok(replaced) => replaced,
+        Err(failure) => {
+            if let Some(trashed) = failure.trashed {
+                (on_replaced)(ReplacedOriginal::Trashed(*trashed), None);
+            }
+            return Err(failure.error);
+        }
+    };
+    (on_replaced)(replaced.original, replaced.placed);
+    if let Some(original) = replaced.displaced {
+        owed.owe(Deletion::Displaced(original, target_path.to_path_buf()));
+    }
+    if let Some(error) = replaced.stage_error {
+        owed.owe(Deletion::StageError(error));
+    }
+    Ok(owed)
+}
+
 fn replaceable_paths(
     source: &gio::File,
     target: &gio::File,

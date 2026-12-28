@@ -2,6 +2,7 @@
 
 use std::{
     collections::HashSet,
+    fs,
     path::{Path, PathBuf},
     sync::{
         Arc,
@@ -97,6 +98,91 @@ fn undo_now(host: &mut Offscreen) -> Option<Outcome> {
     host.runtime()
         .update(|app, tx| out = Some(run(app, "undo", On::Focus, tx)));
     out
+}
+
+#[test]
+fn paste_as_symlink_undoes_and_restores_replaced_file() {
+    hosted(
+        MODULE,
+        "paste_as_symlink_undoes_and_restores_replaced_file",
+        |mut host| {
+            let folder = fixture();
+            let src = folder.path().join("todo.txt");
+            let links = folder.path().join("links");
+            let replaced = folder.path().join("replaced");
+            fs::create_dir(&links).unwrap();
+            fs::create_dir(&replaced).unwrap();
+            host.app().open(Location::local(folder.path()));
+            assert!(host.run_until(PATIENCE, |h| {
+                h.app().browser().column_entry_counts(0).is_some()
+            }));
+            while host.turn() {}
+
+            let src_loc = Location::local(&src);
+            act(&mut host, move |app| {
+                crate::clipboard::write_test_files(app, &[src_loc]);
+            });
+            let paste_link = |h: &mut Offscreen, destination: &Path| {
+                let destination = Location::local(destination);
+                h.runtime().update(move |app, tx| {
+                    assert_eq!(
+                        run(app, "paste-as-symlink", On::Place(destination), tx),
+                        Outcome::Ran
+                    );
+                });
+                while h.turn() {}
+            };
+
+            let link = links.join("todo.txt");
+            paste_link(&mut host, &links);
+            assert!(
+                host.run_until(PATIENCE, |h| {
+                    fs::symlink_metadata(&link).is_ok_and(|m| m.file_type().is_symlink())
+                        && !h.app().browser().has_foreground_operation()
+                }),
+                "symlink was not created"
+            );
+            while host.turn() {}
+            assert_eq!(fs::read_link(&link).unwrap(), src);
+            chord(&mut host, 'z', false);
+            assert!(
+                host.run_until(PATIENCE, |h| {
+                    fs::symlink_metadata(&link).is_err()
+                        && !h.app().browser().has_foreground_operation()
+                }),
+                "undo did not remove the symlink"
+            );
+            while host.turn() {}
+            assert!(src.exists());
+
+            let existing = replaced.join("todo.txt");
+            fs::write(&existing, "old").unwrap();
+            paste_link(&mut host, &replaced);
+            assert!(host.run_until(PATIENCE, |h| conflict_dialog::is_open(h.app())));
+            while host.turn() {}
+            press(&mut host, Key::Enter);
+            assert!(
+                host.run_until(PATIENCE, |h| {
+                    fs::symlink_metadata(&existing).is_ok_and(|m| m.file_type().is_symlink())
+                        && !h.app().browser().has_foreground_operation()
+                }),
+                "replace did not create the symlink"
+            );
+            while host.turn() {}
+            assert_eq!(fs::read_link(&existing).unwrap(), src);
+            chord(&mut host, 'z', false);
+            assert!(
+                host.run_until(PATIENCE, |h| {
+                    fs::symlink_metadata(&existing).is_ok_and(|m| m.file_type().is_file())
+                        && !h.app().browser().has_foreground_operation()
+                }),
+                "undo did not restore the replaced file"
+            );
+            while host.turn() {}
+            assert_eq!(fs::read_to_string(&existing).unwrap(), "old");
+            assert!(src.exists());
+        },
+    );
 }
 
 fn move_to_archive(host: &mut Offscreen, folder: &Path, name: &str) {

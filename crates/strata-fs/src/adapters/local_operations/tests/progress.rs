@@ -158,6 +158,7 @@ fn bulk_stage_and_streaming_progress_with_links() -> Result<(), Box<dyn Error>> 
         destination: Location::local(&dst),
         items,
         move_sources: false,
+        link_sources: false,
     };
     let _op = LocalOperationProvider.paste(
         req,

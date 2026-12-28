@@ -41,7 +41,10 @@ pub(in crate::adapters::local_operations) async fn parallel_copy_plans(
         kinds,
         windows_disk,
     } = paste;
-    if request.items.len() <= MAX_LOCAL_IO_WORKERS || !destination.is_native() {
+    if request.link_sources
+        || request.items.len() <= MAX_LOCAL_IO_WORKERS
+        || !destination.is_native()
+    {
         return None;
     }
     if request

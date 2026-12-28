@@ -689,6 +689,8 @@
   "Passwords do not match": "As senhas não coincidem",
   "Passwords typed into the address bar aren't accepted. Enter the address without a password, you'll be prompted to sign in securely.": "Senhas digitadas na barra de endereço não são aceitas. Digite o endereço sem senha; você será solicitado a entrar com segurança.",
   "Paste": "Colar",
+  "Paste as Symlink": "Colar como link simbólico",
+  "Symlinks can only be created for local files and folders.": "Links simbólicos só podem ser criados para arquivos e pastas locais.",
   "Path copied": "Caminho copiado",
   "Per item": "Por item",
   "Percent of the default corner radius, 0–200. 0 squares every corner.": "Porcentagem do raio de canto padrão, 0–200. 0 deixa todos os cantos retos.",

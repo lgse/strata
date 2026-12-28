@@ -689,6 +689,8 @@
   "Passwords do not match": "비밀번호가 일치하지 않습니다",
   "Passwords typed into the address bar aren't accepted. Enter the address without a password, you'll be prompted to sign in securely.": "주소 표시줄에 입력한 비밀번호는 허용되지 않습니다. 비밀번호 없이 주소를 입력하면 안전하게 로그인하라는 메시지가 표시됩니다.",
   "Paste": "붙여넣기",
+  "Paste as Symlink": "심볼릭 링크로 붙여넣기",
+  "Symlinks can only be created for local files and folders.": "심볼릭 링크는 로컬 파일 및 폴더에만 만들 수 있습니다.",
   "Path copied": "경로를 복사했습니다",
   "Per item": "항목별",
   "Percent of the default corner radius, 0–200. 0 squares every corner.": "기본 모서리 반경에 대한 비율(0–200)입니다. 0이면 모든 모서리가 직각이 됩니다.",

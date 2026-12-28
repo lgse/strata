@@ -671,6 +671,8 @@
   "Passwords do not match": "密碼不符",
   "Passwords typed into the address bar aren't accepted. Enter the address without a password, you'll be prompted to sign in securely.": "地址列中輸入的密碼不會被接受。請輸入不含密碼的地址，系統會提示您安全登入。",
   "Paste": "貼上",
+  "Paste as Symlink": "貼上為符號連結",
+  "Symlinks can only be created for local files and folders.": "只能為本機檔案和資料夾建立符號連結。",
   "Path copied": "路徑已複製",
   "Per item": "逐項目",
   "Percent of the default corner radius, 0–200. 0 squares every corner.": "預設圓角半徑的百分比，0–200。0 會將所有角落設為直角。",
