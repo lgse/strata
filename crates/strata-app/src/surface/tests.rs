@@ -13,7 +13,7 @@ use strata_fs::{
     adapters::LocalFileSource,
     services::{
         DirectoryEvent, DirectoryRequest, FileSource, LoadHandle, LocationValidationError,
-        Responsiveness,
+        NetworkDiscovery, Responsiveness,
     },
 };
 
@@ -23,7 +23,8 @@ use crate::{
     listing::{Column, Edit, Load},
     shell,
     test_support::{
-        PATIENCE,
+        PATIENCE, hosted_with_source,
+        remote::{RemoteFileSource, remote_directory_entry},
         view::{Shape, all, hosted_on_with_source_and_settings, idle, seen},
     },
 };
@@ -390,4 +391,55 @@ fn notices_and_loading_skeletons_across_modes_failures_and_list_columns() {
             driver.hold.set(false);
         },
     );
+}
+
+#[test]
+fn an_empty_network_folder_says_why_and_offers_retry_until_a_device_appears() {
+    const NETWORK: &str = "network:///";
+    let source = RemoteFileSource::new();
+    source.mark_mounted(NETWORK);
+    let driver = source.clone();
+    hosted_with_source(
+        MODULE,
+        "an_empty_network_folder_says_why_and_offers_retry_until_a_device_appears",
+        move || Rc::new(source),
+        move |mut host| {
+            let page = |host: &Offscreen, mode| seen(host, shape_for(mode)).texts.join("\n");
+            for (state, mode, reason) in [
+                (NetworkDiscovery::Searched, "columns", "No network devices"),
+                (NetworkDiscovery::BackendMissing, "list", "gvfs-dnssd"),
+                (NetworkDiscovery::ServiceStopped, "icons", "avahi-daemon"),
+            ] {
+                state.set_last_for_test();
+                switch_mode(&mut host, mode);
+                host.app().open(Location::uri(NETWORK));
+                wait_loaded(&mut host, 0);
+                let said = page(&host, mode);
+                assert!(
+                    said.contains(reason) && said.contains("Ctrl+L"),
+                    "{mode}: {said}"
+                );
+                assert!(!said.contains("directory"), "{mode}: {said}");
+                assert!(has_el(&host, "surface-retry-0"), "{mode}");
+            }
+
+            driver.set_stalled(true);
+            click_retry(&mut host);
+            assert!(page(&host, "icons").contains("Ctrl+L"));
+            driver.set_stalled(false);
+
+            driver.set_listing(
+                NETWORK,
+                vec![remote_directory_entry("smb://nas.test/", "nas.test")],
+            );
+            click_retry(&mut host);
+            assert_eq!(seen(&host, shape_for("icons")).names(), ["nas.test"]);
+            assert!(!has_el(&host, "surface-retry-0"));
+        },
+    );
+}
+
+fn click_retry(host: &mut Offscreen) {
+    crate::mount_prompts::tests::click_key(host, "surface-retry-0");
+    wait_loaded(host, 0);
 }

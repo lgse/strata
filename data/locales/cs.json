@@ -1035,6 +1035,8 @@
   "This archive has no parent directory.": "Tento archiv nemá nadřazenou složku.",
   "This archive uses a compression method or feature that Strata does not support.": "Tento archiv používá metodu komprimace nebo funkci, kterou Strata nepodporuje.",
   "This directory is empty": "Tato složka je prázdná",
+  "No network devices were found. Some servers don’t advertise themselves, and a firewall can hide others.": "Nebyla nalezena žádná síťová zařízení. Některé servery o sobě nedávají vědět a jiné může skrývat brána firewall.",
+  "Network discovery failed or was blocked. Check your network connection and firewall, then try again.": "Zjišťování sítě selhalo nebo bylo zablokováno. Zkontrolujte připojení k síti a bránu firewall a zkuste to znovu.",
   "Unable to read this directory": "Tuto složku nelze načíst",
   "This download is not a supported image. Choose a JPEG, BMP, static WebP, GIF or PNG image.": "Stažený soubor není podporovaný obrázek. Zvolte obrázek JPEG, BMP, statický WebP, GIF nebo PNG.",
   "This exclusion has already been added.": "Tato výjimka už byla přidána.",

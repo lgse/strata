@@ -432,7 +432,8 @@ fn report_mount_failure(app: &mut App, mount: &PendingMount, error: &glib::Error
         crate::location::clear_typed(app);
         shell::tabs::clear_awaited_and_retitle(app, tab, tx);
     }
-    let message = mount_failure_message(&mount.location, error);
+    let message = mount_failure_message(&mount.location, error)
+        .map(|message| super::explained(&mount.location, message));
     let reported = mount
         .connect_attempt_id()
         .is_some_and(|id| connect_server::fail_attempt(app, id, message.clone(), tx));

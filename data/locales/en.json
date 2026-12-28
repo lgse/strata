@@ -1035,6 +1035,8 @@
   "This archive has no parent directory.": "This archive has no parent directory.",
   "This archive uses a compression method or feature that Strata does not support.": "This archive uses a compression method or feature that Strata does not support.",
   "This directory is empty": "This directory is empty",
+  "No network devices were found. Some servers don’t advertise themselves, and a firewall can hide others.": "No network devices were found. Some servers don’t advertise themselves, and a firewall can hide others.",
+  "Network discovery failed or was blocked. Check your network connection and firewall, then try again.": "Network discovery failed or was blocked. Check your network connection and firewall, then try again.",
   "Unable to read this directory": "Unable to read this directory",
   "This download is not a supported image. Choose a JPEG, BMP, static WebP, GIF or PNG image.": "This download is not a supported image. Choose a JPEG, BMP, static WebP, GIF or PNG image.",
   "This exclusion has already been added.": "This exclusion has already been added.",

@@ -9,9 +9,12 @@ use strata_core::{
     model::{Location, authority_host_span},
 };
 
-use super::file_source::{
-    backend_unavailable_message, describes_refused_credentials, gio_backend_error_message,
-    gio_error_message, sanitize_failure_message, system_error_text,
+use super::{
+    file_source::{
+        backend_unavailable_message, describes_busy_device, describes_refused_credentials,
+        gio_backend_error_message, gio_error_message, sanitize_failure_message, system_error_text,
+    },
+    network_discovery::{is_network_root, network_failure_message},
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -109,12 +112,19 @@ fn mount_error_is_unauthorized(location: &Location, error: &glib::Error) -> bool
     location.is_administrator() && error.matches(gio::IOErrorEnum::PermissionDenied)
 }
 
+fn mount_was_declined(location: &Location, error: &glib::Error) -> bool {
+    mount_error_is_cancelled(error) || mount_error_is_unauthorized(location, error)
+}
+
 /// Decides what, if anything, to tell the user about a failed mount attempt.
 /// A user-initiated cancel or dismissed polkit prompt quietly returns to the
 /// prior state instead of surfacing an alarming error.
 pub fn mount_failure_message(location: &Location, error: &glib::Error) -> Option<String> {
-    if mount_error_is_cancelled(error) || mount_error_is_unauthorized(location, error) {
+    if mount_was_declined(location, error) {
         return None;
+    }
+    if is_network_root(location) {
+        return Some(network_failure_message(error));
     }
     if error.matches(gio::IOErrorEnum::NotSupported)
         && let Some(uri) = location.uri_value()
@@ -155,6 +165,14 @@ fn unsupported_message(location: &Location, uri: &str, has_backend: bool) -> Str
     } else {
         backend_unavailable_message(uri)
     }
+}
+
+/// GVfs's own wording can name the server and account, so none of it is shown.
+pub fn share_disconnect_failure_message(error: &glib::Error) -> String {
+    if error.matches(gio::IOErrorEnum::Failed) && describes_busy_device(error.message()) {
+        return tr("The item is in use");
+    }
+    transport_failure_message(error).unwrap_or_else(|| gio_backend_error_message(error))
 }
 
 /// A TLS failure on `ftps://` or `davs://`. The backends never skip validation on their own,

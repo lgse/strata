@@ -125,7 +125,11 @@ fn stamps_digests_cache_bypass_ctime_mount_classification_and_relocation()
         StampAnswer::NotMounted
     ));
     assert!(matches!(
-        remote_directory_failure(RequestId(9), &not_mounted),
+        remote_directory_failure(
+            RequestId(9),
+            &Location::uri("sftp://host.example/"),
+            &not_mounted
+        ),
         DirectoryEvent::Failed {
             not_mounted: true,
             refused: false,

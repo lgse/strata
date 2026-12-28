@@ -1035,6 +1035,8 @@
   "This archive has no parent directory.": "Este archivo comprimido no tiene carpeta superior.",
   "This archive uses a compression method or feature that Strata does not support.": "Este archivo comprimido usa un método de compresión o una función que Strata no admite.",
   "This directory is empty": "Este directorio está vacío",
+  "No network devices were found. Some servers don’t advertise themselves, and a firewall can hide others.": "No se han encontrado dispositivos de red. Algunos servidores no se anuncian y un cortafuegos puede ocultar otros.",
+  "Network discovery failed or was blocked. Check your network connection and firewall, then try again.": "La detección de red ha fallado o está bloqueada. Comprueba tu conexión de red y el cortafuegos, y vuelve a intentarlo.",
   "Unable to read this directory": "No se puede leer este directorio",
   "This download is not a supported image. Choose a JPEG, BMP, static WebP, GIF or PNG image.": "Esta descarga no es una imagen compatible. Elige una imagen JPEG, BMP, WebP estática, GIF o PNG.",
   "This exclusion has already been added.": "Esta exclusión ya se ha añadido.",

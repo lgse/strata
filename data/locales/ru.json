@@ -1035,6 +1035,8 @@
   "This archive has no parent directory.": "У этого архива нет родительской папки.",
   "This archive uses a compression method or feature that Strata does not support.": "В этом архиве используется метод сжатия или функция, которые Strata не поддерживает.",
   "This directory is empty": "Этот каталог пуст",
+  "No network devices were found. Some servers don’t advertise themselves, and a firewall can hide others.": "Сетевые устройства не найдены. Некоторые серверы не объявляют о себе, а другие может скрывать брандмауэр.",
+  "Network discovery failed or was blocked. Check your network connection and firewall, then try again.": "Не удалось выполнить обнаружение сети, или оно заблокировано. Проверьте сетевое подключение и брандмауэр и повторите попытку.",
   "Unable to read this directory": "Не удаётся прочитать этот каталог",
   "This download is not a supported image. Choose a JPEG, BMP, static WebP, GIF or PNG image.": "Загруженный файл не является поддерживаемым изображением. Выберите изображение JPEG, BMP, статичное WebP, GIF или PNG.",
   "This exclusion has already been added.": "Это исключение уже добавлено.",

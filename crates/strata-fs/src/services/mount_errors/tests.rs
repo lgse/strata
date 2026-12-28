@@ -4,7 +4,8 @@ use strata_core::model::Location;
 
 use super::{
     mount_error_is_authentication_failure, mount_error_is_cancelled, mount_failure_message,
-    mount_result_is_ok, trust_question_result, unsupported_message,
+    mount_result_is_ok, share_disconnect_failure_message, trust_question_result,
+    unsupported_message,
 };
 
 #[test]
@@ -156,5 +157,25 @@ fn mount_errors_classify_auth_cancel_host_key_and_localized_guidance() {
     ] {
         let msg = unsupported_message(&Location::uri(uri), uri, has_backend);
         assert!(msg.contains(expected), "{expected:?} not in {msg:?}");
+    }
+}
+
+#[test]
+fn a_failed_disconnect_is_worded_by_strata_and_never_quotes_the_backend() {
+    use gio::IOErrorEnum as E;
+    for (code, raw, expected) in [
+        (E::Busy, "File system is busy", "in use"),
+        (E::Failed, "umount: target is busy", "in use"),
+        (E::TimedOut, "timeout", "timed out"),
+        (E::PermissionDenied, "no", "Permission denied"),
+        (
+            E::Failed,
+            "sftp://alice@nas.test/ went wrong",
+            crate::services::UNEXPECTED_SYSTEM_ERROR,
+        ),
+    ] {
+        let message = share_disconnect_failure_message(&glib::Error::new(code, raw));
+        assert!(message.contains(expected), "{raw}: {message}");
+        assert!(!message.contains("nas.test"), "{message}");
     }
 }

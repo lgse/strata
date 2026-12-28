@@ -18,7 +18,7 @@ use strata_fs::{
         ActiveOperation, flush_filesystem, mount_can_unplug, mount_watch, volume_can_unplug,
     },
     app::Browser,
-    services::{gio_device_error_message, io_error_message},
+    services::{gio_device_error_message, io_error_message, share_disconnect_failure_message},
 };
 use strata_kit::icons::IconName;
 
@@ -887,30 +887,66 @@ pub(super) struct ShareDisconnect {
 
 pub(super) fn disconnect_share(app: &mut App, share: ShareDisconnect, tx: &mut Tx) {
     let ShareDisconnect { id, mount, root } = share;
+    let gio_root = mount.root();
+    begin_disconnect(
+        app,
+        Disconnecting {
+            id,
+            root,
+            unmount: move |operation| async move {
+                mount
+                    .unmount_with_operation_future(gio::MountUnmountFlags::NONE, Some(&operation))
+                    .await
+            },
+            still_mounted: move || share_still_mounted(&gio_root),
+        },
+        tx,
+    );
+}
+
+struct Disconnecting<Unmount, StillMounted> {
+    id: String,
+    root: Location,
+    unmount: Unmount,
+    still_mounted: StillMounted,
+}
+
+fn begin_disconnect<Unmount, Unmounting, StillMounted>(
+    app: &mut App,
+    share: Disconnecting<Unmount, StillMounted>,
+    tx: &mut Tx,
+) where
+    Unmount: FnOnce(gio::MountOperation) -> Unmounting + 'static,
+    Unmounting: Future<Output = Result<(), glib::Error>> + 'static,
+    StillMounted: FnOnce() -> bool + 'static,
+{
+    let Disconnecting {
+        id,
+        root,
+        unmount,
+        still_mounted,
+    } = share;
     let Some(guard) = DisconnectGuard::acquire(id) else {
         return;
     };
     crate::remote_status::begin_intentional_disconnect(&root);
     let way_back = leave_device_across_all(app, &root, Some(tx));
     let window_later = shell::window_later(app).downgrade();
-    let disconnect_root = root.clone();
     glib::MainContext::default().spawn_local(async move {
         let bound = BoundOperation::new(window_later.clone(), OperationOptions::default());
-        let gio_root = mount.root();
-        let result = mount
-            .unmount_with_operation_future(gio::MountUnmountFlags::NONE, Some(bound.operation()))
-            .await;
+        let result = unmount(bound.operation().clone()).await;
         let outcome = bound.finish(result);
         drop(guard);
-        let failed_still_mounted = outcome.result.is_err() && share_still_mounted(&gio_root);
-        crate::remote_status::finish_intentional_disconnect(&disconnect_root, failed_still_mounted);
+        let failed_still_mounted = outcome.result.is_err() && still_mounted();
+        crate::remote_status::finish_intentional_disconnect(&root, failed_still_mounted);
         if failed_still_mounted {
             way_back.restore();
         }
-        let error_message = match outcome.result {
-            Err(error) if !release_error_is_quiet(&error) => Some(error.to_string()),
-            _ => None,
-        };
+        let error_message = outcome
+            .result
+            .err()
+            .filter(|error| !release_error_is_quiet(error))
+            .map(|error| share_disconnect_failure_message(&error));
         refresh_all_sidebars();
         if let Some(later) = window_later.upgrade() {
             later.then(move |app: &mut App, tx: &mut Tx| {
@@ -957,3 +993,6 @@ pub(super) fn clear_pending_for_test() {
         }
     });
 }
+
+#[cfg(test)]
+mod tests;

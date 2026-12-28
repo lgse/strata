@@ -780,6 +780,8 @@ Press <kbd>Ctrl</kbd>+<kbd>L</kbd>, enter an address such as `smb://server/share
 
 Open folders on network shares, including these, are checked every few seconds while a window shows them, and re-read when another computer changed them; see [Changes made elsewhere](docs/filesystem-compatibility.md#changes-made-elsewhere).
 
+**Network** in the sidebar lists devices that advertise themselves. Finding them needs GVfs's DNS-SD backend (`gvfs-dnssd` on Arch, `gvfs-backends` on Debian and Ubuntu) and a running Avahi service; when nothing is listed, Strata says which one is missing. See [docs/network-discovery.md](docs/network-discovery.md).
+
 SFTP accepts password and SSH-key authentication. Encrypted keys can be unlocked in your SSH agent; if GVfs asks Strata for a key passphrase or host-key decision, Strata presents the request without deciding for you. See [docs/remote-sftp.md](docs/remote-sftp.md), which also documents `scripts/sftp-fixture.sh`, a disposable OpenSSH server for testing.
 
 Plain `ftp://` and `dav://` connections send passwords and files unencrypted, so Strata asks before the first connection to each server in a session. `ftps://` and `davs://` keep full certificate checks, and Strata never accepts an unverified certificate for you. See [docs/remote-ftp-webdav.md](docs/remote-ftp-webdav.md), which also documents `scripts/ftp-webdav-fixture.py`, disposable servers for testing all four.
