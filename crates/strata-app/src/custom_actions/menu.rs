@@ -76,10 +76,13 @@ pub(crate) fn native_paths(entries: &[FileEntry]) -> Option<Vec<PathBuf>> {
 
 pub(crate) fn begin_menu(app: &mut App, depth: usize, entry: Option<EntryId>) -> Section {
     app.custom_actions.menu_context = None;
+    let catalog = super::shared_registry(app).catalog();
+    if catalog.is_empty() {
+        return Section::default();
+    }
     let Some(mut context) = build_context(app, depth, entry) else {
         return Section::default();
     };
-    let catalog = super::shared_registry(app).catalog();
     context.matched = catalog.matches(&context.inputs);
     let section = build_section(&context.matched);
     app.custom_actions.menu_context = Some(context);

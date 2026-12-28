@@ -123,6 +123,10 @@ impl ActionCatalog {
         self.actions.iter().find(|action| action.id() == id)
     }
 
+    pub fn is_empty(&self) -> bool {
+        self.actions.is_empty()
+    }
+
     pub fn matches(&self, inputs: &[ActionInput]) -> Vec<MatchedAction> {
         let mut matched: Vec<_> = self
             .actions

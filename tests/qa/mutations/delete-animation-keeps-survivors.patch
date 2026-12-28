@@ -1,13 +1,13 @@
 diff --git a/crates/strata-app/src/listing.rs b/crates/strata-app/src/listing.rs
-index 0f7a1ffe8..367cedc85 100644
 --- a/crates/strata-app/src/listing.rs
 +++ b/crates/strata-app/src/listing.rs
-@@ -674,7 +674,7 @@ impl Column {
+@@ -683,6 +683,9 @@
+         for (_, _, rows) in &mut splices {
+             self.keep_keys(rows, outdated);
          }
-         for (position, removed, rows) in splices {
-             let start = position.min(self.rows.len());
--            let end = start.saturating_add(removed).min(self.rows.len());
-+            let end = start.saturating_add(removed * 0).min(self.rows.len());
-             self.rows.splice(start..end, rows);
-         }
++        for (_, removed, _) in &mut splices {
++            *removed = 0;
++        }
+         self.splice_rows(splices);
          self.index();
+     }

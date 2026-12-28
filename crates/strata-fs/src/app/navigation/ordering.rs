@@ -35,7 +35,40 @@ pub(super) fn merge_entries(
         return (incoming_entries, vec![insertion]);
     }
 
+    if incoming_entries.len() * SPARSE_MERGE_RATIO <= existing.len() {
+        return merge_sparse(existing, incoming_entries, preferences);
+    }
     merge_sorted(existing, incoming_entries, preferences)
+}
+
+/// Below one arrival per this many entries, a binary search for each arrival costs less than
+/// comparing every entry.
+const SPARSE_MERGE_RATIO: usize = 32;
+
+fn merge_sparse(
+    existing: Vec<Arc<FileEntry>>,
+    incoming: Vec<Arc<FileEntry>>,
+    preferences: ViewPreferences,
+) -> (Vec<Arc<FileEntry>>, Vec<EntryInsertion>) {
+    let after_ties = preferences.sort_key == SortKey::Unsorted;
+    let mut merged = Vec::with_capacity(existing.len() + incoming.len());
+    let mut insertions = Vec::<EntryInsertion>::new();
+    let mut taken = 0;
+    for entry in incoming {
+        let run = existing[taken..].partition_point(|current| {
+            match compare_entries(current, &entry, preferences) {
+                Ordering::Less => true,
+                Ordering::Equal => after_ties,
+                Ordering::Greater => false,
+            }
+        });
+        merged.extend_from_slice(&existing[taken..taken + run]);
+        taken += run;
+        push_insertion(&mut insertions, merged.len(), entry.clone());
+        merged.push(entry);
+    }
+    merged.extend_from_slice(&existing[taken..]);
+    (merged, insertions)
 }
 
 fn merge_sorted(

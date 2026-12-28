@@ -11,7 +11,6 @@ use crate::{
 
 use super::{
     ColumnState, EntrySplice, EntrySpliceApplication, LoadState, NavigationState, compare_entries,
-    merge_entries,
 };
 
 impl NavigationState {
@@ -27,69 +26,6 @@ impl NavigationState {
         let locations: HashSet<_> = locations.into_iter().collect();
         self.selectionless_removals
             .retain(|location| locations.contains(location));
-    }
-
-    pub fn apply_new_entries_batch(
-        &mut self,
-        depth: usize,
-        watched: &Location,
-        entries: Vec<Arc<FileEntry>>,
-    ) -> Result<EntrySpliceApplication, ()> {
-        let Some(column) = self
-            .columns
-            .get_mut(depth)
-            .filter(|column| &column.location == watched)
-        else {
-            return Err(());
-        };
-        if entries.is_empty() {
-            return Ok(None);
-        }
-        let incoming_locations: HashSet<_> =
-            entries.iter().map(|entry| entry.location.clone()).collect();
-        if incoming_locations.len() != entries.len()
-            || column
-                .entries
-                .iter()
-                .any(|entry| incoming_locations.contains(&entry.location))
-        {
-            return Err(());
-        }
-
-        let selected_location = column
-            .selected
-            .and_then(|position| column.entries.get(position))
-            .map(|entry| entry.location.clone());
-        for entry in &entries {
-            column
-                .selected_locations
-                .excludes_new(entry.location.clone());
-        }
-        let (merged, insertions) = merge_entries(
-            std::mem::take(&mut column.entries),
-            entries,
-            column.preferences,
-        );
-        column.entries = merged;
-        column.selected = selected_location.and_then(|location| {
-            column
-                .entries
-                .iter()
-                .position(|entry| entry.location == location)
-        });
-        column.invalidate_spliced_entry_indexes();
-        column.load_state = LoadState::Ready;
-        Ok(Some((
-            insertions
-                .into_iter()
-                .map(|insertion| EntrySplice {
-                    position: insertion.position,
-                    removed: 0,
-                    entries: insertion.entries,
-                })
-                .collect(),
-            column.selected,
-        )))
     }
 
     pub fn apply_removals_batch(
@@ -133,7 +69,7 @@ impl NavigationState {
                 self.preserve_fill_on_removal,
             ),
             (true, false) => None,
-            (false, _) => selected_location.and_then(|location| column.position_of(&location)),
+            (false, _) => selected_location.and_then(|location| column.scan_position(&location)),
         };
         column.invalidate_spliced_entry_indexes();
         column.settle_listed_state();
@@ -250,12 +186,12 @@ impl NavigationState {
     }
 }
 
-pub(super) fn remove_monitored_entry(
+fn remove_monitored_entry(
     entries: &mut Vec<Arc<FileEntry>>,
-    location: &Location,
+    listed: Option<usize>,
     splices: &mut Vec<EntrySplice>,
 ) {
-    if let Some(position) = entries.iter().position(|entry| &entry.location == location) {
+    if let Some(position) = listed {
         entries.remove(position);
         splices.push(EntrySplice {
             position,
@@ -265,14 +201,15 @@ pub(super) fn remove_monitored_entry(
     }
 }
 
-pub(super) fn upsert_monitored_entry(
+/// `listed` is where the column lists the entry's location already.
+fn upsert_monitored_entry(
     entries: &mut Vec<Arc<FileEntry>>,
-    entry: FileEntry,
+    (entry, listed): (FileEntry, Option<usize>),
     preferences: ViewPreferences,
     splices: &mut Vec<EntrySplice>,
 ) {
     let entry = Arc::new(entry);
-    if let Some(existing_position) = entries.iter().position(|e| e.location == entry.location) {
+    if let Some(existing_position) = listed {
         let is_same_position = {
             let left_ok = existing_position == 0
                 || compare_entries(&entries[existing_position - 1], &entry, preferences)
@@ -293,7 +230,7 @@ pub(super) fn upsert_monitored_entry(
             return;
         }
 
-        remove_monitored_entry(entries, &entry.location, splices);
+        remove_monitored_entry(entries, listed, splices);
     }
 
     insert_monitored_entry(entries, entry, preferences, splices);
@@ -400,7 +337,11 @@ fn forget_removed(
 }
 
 impl ColumnState {
-    fn neighbour_after_removal(&mut self, position: usize, preserve_fill: bool) -> Option<usize> {
+    pub(super) fn neighbour_after_removal(
+        &mut self,
+        position: usize,
+        preserve_fill: bool,
+    ) -> Option<usize> {
         let replacement = self.visible_neighbor(position);
         if !preserve_fill && let Some(position) = replacement {
             self.selected_locations
@@ -416,7 +357,7 @@ impl ColumnState {
             .map(|entry| entry.location.clone())
     }
 
-    fn follow_moved_selection(&mut self, from: &Location, follow: Option<&Location>) {
+    pub(super) fn follow_moved_selection(&mut self, from: &Location, follow: Option<&Location>) {
         match follow {
             Some(to) => self.selected_locations.relocate(from, to.clone()),
             None => {
@@ -457,22 +398,18 @@ impl<'a> MonitoredChange<'a> {
 
     /// Returns false when the column already lists the entry unchanged.
     fn upsert(&mut self, entry: FileEntry) -> bool {
-        let existing = self
-            .column
-            .entries
-            .iter()
-            .find(|current| current.location == entry.location);
-        if existing.is_some_and(|current| **current == entry) {
+        let listed = self.column.scan_position(&entry.location);
+        if listed.is_some_and(|position| *self.column.entries[position] == entry) {
             return false;
         }
-        if existing.is_none() {
+        if listed.is_none() {
             self.column
                 .selected_locations
                 .excludes_new(entry.location.clone());
         }
         upsert_monitored_entry(
             &mut self.column.entries,
-            entry,
+            (entry, listed),
             self.preferences,
             &mut self.splices,
         );
@@ -480,10 +417,14 @@ impl<'a> MonitoredChange<'a> {
     }
 
     fn remove(&mut self, location: &Location, replace_selection: bool) {
-        let removed_position = self.column.position_of(location);
+        let removed_position = self.column.scan_position(location);
         let selected_was_removed = self.selected.as_ref() == Some(location);
         self.column.selected_locations.remove(location);
-        remove_monitored_entry(&mut self.column.entries, location, &mut self.splices);
+        remove_monitored_entry(
+            &mut self.column.entries,
+            removed_position,
+            &mut self.splices,
+        );
         if selected_was_removed && replace_selection {
             self.selected = self.column.neighbour_location(removed_position);
             self.fill_replacement();
@@ -491,30 +432,32 @@ impl<'a> MonitoredChange<'a> {
     }
 
     fn relocate(&mut self, from: &Location, mut entry: FileEntry) {
-        if let Some(previous) = self
-            .column
-            .entries
-            .iter()
-            .find(|previous| previous.location == *from)
+        let removed_position = self.column.scan_position(from);
+        if let Some(position) = removed_position
+            && let previous = &self.column.entries[position]
             && same_file_moved(previous, &entry)
         {
             inherit_loaded_details(&mut entry, previous);
         }
         // A hidden destination leaves the filtered view, so the cursor moves as on removal.
         let hides = entry.is_hidden && !self.preferences.show_hidden;
-        let removed_position = self.column.position_of(from);
         let follow = (!hides).then(|| entry.location.clone());
         self.column.follow_moved_selection(from, follow.as_ref());
-        remove_monitored_entry(&mut self.column.entries, from, &mut self.splices);
+        remove_monitored_entry(
+            &mut self.column.entries,
+            removed_position,
+            &mut self.splices,
+        );
         if self.selected.as_ref() == Some(from) {
             self.selected = follow.or_else(|| self.column.neighbour_location(removed_position));
             if hides {
                 self.fill_replacement();
             }
         }
+        let listed = self.column.scan_position(&entry.location);
         upsert_monitored_entry(
             &mut self.column.entries,
-            entry,
+            (entry, listed),
             self.preferences,
             &mut self.splices,
         );
@@ -535,7 +478,7 @@ impl<'a> MonitoredChange<'a> {
         let column = self.column;
         column.selected = self
             .selected
-            .and_then(|location| column.position_of(&location));
+            .and_then(|location| column.scan_position(&location));
         column.invalidate_spliced_entry_indexes();
         column.retain_selected_locations(false);
         column.settle_listed_state();
@@ -543,7 +486,7 @@ impl<'a> MonitoredChange<'a> {
     }
 }
 
-fn same_file_moved(previous: &FileEntry, entry: &FileEntry) -> bool {
+pub(super) fn same_file_moved(previous: &FileEntry, entry: &FileEntry) -> bool {
     previous.kind == entry.kind
         && matches!(entry.size, MetadataValue::Known(_))
         && previous.size == entry.size
@@ -554,7 +497,7 @@ fn same_file_moved(previous: &FileEntry, entry: &FileEntry) -> bool {
 }
 
 /// Monitor entries contain stat data, not the details already loaded for this file.
-fn inherit_loaded_details(entry: &mut FileEntry, previous: &FileEntry) {
+pub(super) fn inherit_loaded_details(entry: &mut FileEntry, previous: &FileEntry) {
     if entry.image_dimensions == MetadataValue::Unknown {
         entry.image_dimensions = previous.image_dimensions.clone();
     }

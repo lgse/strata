@@ -227,7 +227,7 @@ impl Reader<'_> {
             anchor: browser
                 .selection_anchor_position(depth)
                 .and_then(|position| self.id_at(depth, position)),
-            provisional: !positions.is_empty() && browser.filled_entries(depth).is_empty(),
+            provisional: !positions.is_empty() && !browser.has_filled_entries(depth),
         }
     }
 

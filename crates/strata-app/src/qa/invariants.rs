@@ -146,7 +146,7 @@ impl Browsed {
             selected,
             cursor,
             anchor: browser.selection_anchor_position(depth),
-            unfilled: browser.filled_entries(depth).is_empty(),
+            unfilled: !browser.has_filled_entries(depth),
             entries,
         })
     }

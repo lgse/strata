@@ -183,7 +183,7 @@ pub(super) fn follow_fill(
     depth: usize,
 ) -> bool {
     let selection = &collection.selection;
-    if !selection.is_provisional() || browser.filled_entries(depth).is_empty() {
+    if !selection.is_provisional() || !browser.has_filled_entries(depth) {
         return false;
     }
     reposition(column, collection, |position| position.provisional = false)

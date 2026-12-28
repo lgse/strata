@@ -268,7 +268,7 @@ impl ColumnState {
 
     /// Puts the cursor on `location` once it is listed, settling the target.
     fn select_target(&mut self, location: &Location) {
-        self.selected = self.position_of(location);
+        self.selected = self.location_position(location);
         if self.selected.is_some() {
             self.selection_target = None;
         }

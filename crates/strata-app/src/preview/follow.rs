@@ -157,9 +157,14 @@ fn follow_removal(app: &mut App, depth: usize, tx: &mut Tx) -> bool {
     let Some(current) = app.preview.current.clone() else {
         return false;
     };
-    let still_present = (0..)
-        .map_while(|pos| app.browser.entry_at(depth, pos))
-        .any(|entry| entry.location == current.location);
+    let still_present = app
+        .browser
+        .with_column_entries(depth, |entries| {
+            entries
+                .iter()
+                .any(|entry| entry.location == current.location)
+        })
+        .unwrap_or_default();
     if !still_present {
         session::clear_target(app, tx);
         return true;

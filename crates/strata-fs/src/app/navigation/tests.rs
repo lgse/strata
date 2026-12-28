@@ -8,6 +8,7 @@ use crate::{
     services::DirectoryChange,
 };
 
+mod change_batch;
 mod columns_and_loading;
 mod metadata_and_monitor;
 mod selection_and_visual;
