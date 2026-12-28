@@ -741,7 +741,7 @@
   "No network devices were found. Finding devices that advertise themselves requires GVfs’s DNS-SD backend, commonly packaged as %{package} or %{alternative}.": "Không tìm thấy thiết bị mạng nào. Để tìm các thiết bị tự thông báo, cần có trình hỗ trợ DNS-SD của GVfs, thường có trong gói %{package} hoặc %{alternative}.",
   "Network discovery is off because the Avahi service isn’t running. Start %{service}, then try again.": "Tính năng khám phá mạng đang tắt vì dịch vụ Avahi không chạy. Hãy khởi động %{service}, rồi thử lại.",
   "Network discovery isn’t available because GVfs’s network backend isn’t installed or running. It is commonly packaged as %{package} or %{alternative}.": "Không thể khám phá mạng vì trình hỗ trợ mạng của GVfs chưa được cài đặt hoặc không chạy. Trình này thường có trong gói %{package} hoặc %{alternative}.",
-  "Press %{keys} to enter an address instead.": "Nhấn %{keys} để nhập địa chỉ thay thế.",
+  "Press %{keys} to enter an address instead.": "Thay vào đó, hãy nhấn %{keys} để nhập địa chỉ.",
   "The %{scheme}:// scheme isn't supported. Use an absolute local path or one of: smb://, sftp://, ftp://, ftps://, dav://, davs://, admin://, or recent:///.": "Không hỗ trợ lược đồ %{scheme}://. Hãy dùng đường dẫn cục bộ tuyệt đối hoặc một trong các lược đồ: smb://, sftp://, ftp://, ftps://, dav://, davs://, admin:// hoặc recent:///.",
   "The Strata executable path contains characters unsupported by keyboard shortcuts.": "Đường dẫn tệp thực thi Strata chứa ký tự mà phím tắt không hỗ trợ.",
   "The Strata keyboard shortcut block is ambiguous; restore it manually.": "Khối phím tắt của Strata không rõ ràng; hãy khôi phục thủ công.",
