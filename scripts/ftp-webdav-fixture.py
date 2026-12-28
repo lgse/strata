@@ -255,6 +255,9 @@ def main() -> int:
         # Under nohup the hang-up arrives ignored, and stays that way.
         if signal.getsignal(stop) != signal.SIG_IGN:
             signal.signal(stop, stop_on_signal)
+    # pyftpdlib makes multiprocessing locks when imported. Forked servers unlink them at once;
+    # Python 3.14's default start method reports each as leaked once its server is killed.
+    multiprocessing.set_start_method("fork")
     fixture = Path(tempfile.mkdtemp(prefix="strata-ftp-webdav-"))
     servers = None
     try:
