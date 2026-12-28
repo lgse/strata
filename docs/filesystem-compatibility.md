@@ -1932,23 +1932,24 @@ worker:
 The exceptions are:
 
 - The reads at start, before the first window shows: Strata's settings and state files, the shared
-  `gtk-3.0/bookmarks` file, the install marker beside Strata's executable and the check for a Flatpak
-  sandbox. Before any of them, and before anything asks GIO for its default VFS, which waits about
-  25 s on a `gvfsd` that does not answer, Strata checks in a subprocess that GVfs answers within
-  2 s; if it does not, Strata restarts with GIO's local file and volume backends. Loading the
-  settings already asks GIO for its default VFS, so a debug build stops at that check if anything
-  before it has loaded GIO's modules.
+  `gtk-3.0/bookmarks` file, the install marker beside Strata's executable and the check for a
+  Flatpak sandbox. Before any of them, and before anything asks GIO for its default VFS, which waits
+  about 25 s on a `gvfsd` that does not answer, Strata checks in a subprocess that GVfs answers
+  within 2 s; if it does not, Strata restarts with GIO's local file and volume backends. It asks GIO
+  for that VFS itself, once the settings are loaded and before Rune starts its threads. GIO loads
+  the VFS and the settings backend under one lock, and dconf's backend needs the VFS, so two threads
+  that load them at once can wait for each other forever.
 - GLib's volume monitor, which works only on the main thread. Strata takes it once, in the primary
-  instance's start-up, after checking that GVfs answers and before the first window shows.
-  Strata skips that check while the marker it wrote after the last passing check still matches the
-  running `gvfsd` processes. The marker does not list GVfs's volume monitors
+  instance's start-up, after checking that GVfs answers and before the first window shows. Strata
+  skips that check while the marker it wrote after the last passing check still matches the running
+  `gvfsd` processes. The marker lists neither GVfs's backends (`gvfsd-trash`, `gvfsd-sftp` and the
+  like), which start and stop with use and which this check does not ask, nor its volume monitors
   (`gvfs-udisks2-volume-monitor` and the like), which this first use asks, so neither a `gvfsd`
-  process that hangs without restarting nor a volume monitor that hangs, restarted or not, is
-  caught there.
-  Under GLib's own unix volume monitor (`GIO_USE_VOLUME_MONITOR=unix`, as without GVfs), that first
-  use checks every removable mount under `/run/media/$USER`; in the lab it hung for more than 10 s
-  while the daemon of such a FUSE mount (ntfs-3g, exfat-fuse) was stopped. Once the monitor exists,
-  later mount changes did not block it.
+  process that hangs without restarting nor a volume monitor that hangs, restarted or not, is caught
+  there. Under GLib's own unix volume monitor (`GIO_USE_VOLUME_MONITOR=unix`, as without GVfs), that
+  first use checks every removable mount under `/run/media/$USER`; in the lab it hung for more than
+  10 s while the daemon of such a FUSE mount (ntfs-3g, exfat-fuse) was stopped. Once the monitor
+  exists, later mount changes did not block it.
 - GIO's checks of an application's program while it lists or launches applications
   (`GDesktopAppInfo`), and system resources (fonts, desktop icons, MIME data) from
   system paths. Syntax highlighting uses Rune's built-in lexers compiled into the

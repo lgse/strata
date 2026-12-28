@@ -148,10 +148,9 @@ fn workers_udiskie_gvfs_portal_refresh_and_activation_tokens() {
     proc_entry("9", "gvfsd-fuse\n");
     proc_entry("77", "bash\n");
     let marker = root.path().join("marker");
-    std::fs::write(&marker, "9,2200").unwrap();
+    std::fs::write(&marker, "2200").unwrap();
     assert!(
-        gvfs::daemon_pids(root.path()) == [9, 2200]
-            && gvfs::marker_is_fresh_at(&marker, root.path())
+        gvfs::daemon_pids(root.path()) == [2200] && gvfs::marker_is_fresh_at(&marker, root.path())
     );
     std::fs::remove_dir_all(root.path().join("2200")).unwrap();
     assert!(!gvfs::marker_is_fresh_at(&marker, root.path()));

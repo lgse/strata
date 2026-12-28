@@ -48,6 +48,14 @@ pub(super) fn restart_with_local_vfs_if_unresponsive() {
     eprintln!("Unable to restart Strata with local filesystem and volume support: {error}");
 }
 
+/// Creates GIO's default VFS before Rune starts its threads. GIO holds one lock while it loads
+/// either the VFS or the settings backend, and dconf's backend asks for the VFS: with Rune's
+/// appearance thread loading the settings and GLib's worker the VFS, each waits for the other, and
+/// the volume monitor waits for GLib's worker before the first window shows.
+pub(super) fn load_default_vfs() {
+    let _vfs = gio::Vfs::default();
+}
+
 fn marker_path() -> Option<PathBuf> {
     marker_path_in(std::env::var_os("XDG_RUNTIME_DIR"))
 }
@@ -57,7 +65,8 @@ pub(super) fn marker_path_in(runtime: Option<OsString>) -> Option<PathBuf> {
     Some(Path::new(&runtime).join("strata-gvfs-probe-ok"))
 }
 
-/// The pids of the `gvfsd*` processes: a restarted daemon re-arms the probe.
+/// The pids of the `gvfsd` processes: a restarted daemon re-arms the probe. Its backends
+/// (`gvfsd-trash`, `gvfsd-sftp` and the like) come and go with use and the probe asks none.
 pub(super) fn daemon_pids(proc_root: &Path) -> Vec<u32> {
     let Ok(entries) = std::fs::read_dir(proc_root) else {
         return Vec::new();
@@ -67,7 +76,7 @@ pub(super) fn daemon_pids(proc_root: &Path) -> Vec<u32> {
         .filter_map(|entry| {
             let pid = entry.file_name().to_str()?.parse().ok()?;
             let comm = std::fs::read_to_string(entry.path().join("comm")).ok()?;
-            comm.trim_end().starts_with("gvfsd").then_some(pid)
+            (comm.trim_end() == "gvfsd").then_some(pid)
         })
         .collect();
     pids.sort_unstable();
