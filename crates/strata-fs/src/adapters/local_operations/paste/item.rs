@@ -69,7 +69,6 @@ impl<'a> Sequential<'a> {
         self.finish().await;
     }
 
-    /// The sources of the items from `position` on.
     fn sources_from(&self, position: usize) -> Vec<Location> {
         self.plan.sources_of(&self.order[position..])
     }

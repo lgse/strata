@@ -22,7 +22,6 @@ pub(super) struct FillRequest {
     pub(super) locations: Vec<Location>,
     pub(super) include_icon_details: bool,
     pub(super) time_budget: Duration,
-    /// How many updates one event carries.
     pub(super) event_size: usize,
 }
 
@@ -74,7 +73,6 @@ pub(super) fn unknown_update(location: &Location) -> MetadataUpdate {
 pub(super) const VIEWPORT_EVENT_SIZE: usize = 16;
 /// A sort waits for its whole folder, so smaller events would only cost the interface more.
 pub(super) const SORT_EVENT_SIZE: usize = 2048;
-/// How many updates a worker gathers before sending them on.
 const WORKER_BATCH_SIZE: usize = 16;
 const COALESCE_WINDOW: Duration = Duration::from_millis(24);
 

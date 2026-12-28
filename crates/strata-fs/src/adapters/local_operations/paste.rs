@@ -330,7 +330,6 @@ async fn run_parallel(
     .await
 }
 
-/// `unstarted` are the items no copy was started for.
 async fn stop_parallel(
     plan: &Plan,
     mut state: State,
