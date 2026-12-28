@@ -194,6 +194,7 @@ fn paste_destination_and_conflict_explanations() {
         origin_tab: TabKey(1),
         destination: Location::uri("admin:///etc"),
         move_sources: false,
+        link_sources: false,
         reveal: true,
         replace_cursor: false,
         focus: ConflictFocus::Replace,

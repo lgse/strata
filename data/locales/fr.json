@@ -689,6 +689,8 @@
   "Passwords do not match": "Les mots de passe ne correspondent pas",
   "Passwords typed into the address bar aren't accepted. Enter the address without a password, you'll be prompted to sign in securely.": "Les mots de passe saisis dans la barre d’adresse ne sont pas acceptés. Saisissez l’adresse sans mot de passe : vous serez invité à vous connecter de façon sécurisée.",
   "Paste": "Coller",
+  "Paste as Symlink": "Coller comme lien symbolique",
+  "Symlinks can only be created for local files and folders.": "Les liens symboliques ne peuvent être créés que pour les fichiers et dossiers locaux.",
   "Path copied": "Chemin copié",
   "Per item": "Par élément",
   "Percent of the default corner radius, 0–200. 0 squares every corner.": "Pourcentage du rayon d'angle par défaut, de 0 à 200. 0 rend tous les coins carrés.",

@@ -689,6 +689,8 @@
   "Passwords do not match": "パスワードが一致しません",
   "Passwords typed into the address bar aren't accepted. Enter the address without a password, you'll be prompted to sign in securely.": "アドレスバーに入力したパスワードは使用できません。パスワードを含めずにアドレスを入力すると、安全にサインインするよう求められます。",
   "Paste": "貼り付け",
+  "Paste as Symlink": "シンボリックリンクとして貼り付け",
+  "Symlinks can only be created for local files and folders.": "シンボリックリンクはローカルのファイルとフォルダーにのみ作成できます。",
   "Path copied": "パスをコピーしました",
   "Per item": "項目ごと",
   "Percent of the default corner radius, 0–200. 0 squares every corner.": "既定の角の半径に対する割合（0〜200）。0 にするとすべての角が直角になります。",

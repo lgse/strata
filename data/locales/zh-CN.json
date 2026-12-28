@@ -689,6 +689,8 @@
   "Passwords do not match": "两次输入的密码不一致",
   "Passwords typed into the address bar aren't accepted. Enter the address without a password, you'll be prompted to sign in securely.": "地址栏中不能输入密码。请输入不含密码的地址，随后会提示你安全登录。",
   "Paste": "粘贴",
+  "Paste as Symlink": "粘贴为软链接",
+  "Symlinks can only be created for local files and folders.": "只能为本地文件和文件夹创建软链接。",
   "Path copied": "已复制路径",
   "Per item": "逐项",
   "Percent of the default corner radius, 0–200. 0 squares every corner.": "默认圆角半径的百分比（0–200）。0 表示所有角都为直角。",

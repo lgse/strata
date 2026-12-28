@@ -1,0 +1,18 @@
+{"scenario":"paste-as-symlink","modes":["columns"],"layout":"us","mutation":null,"known_bug":null,"cost":{"columns":1.0},"quality":{"impact":4,"coverage":3,"criticality":3,"diagnostic":4,"score":33,"note":"Background context menu Paste as Symlink creates a link to the copied file and Ctrl+Z removes it; Rust tests cover conflicts, replace undo and filesystem edge cases"}}
+{"select":{"entry":"todo.txt"}}
+{"key":"ctrl+c"}
+{"select":{"entry":"archive"}}
+{"wait":{"directory":"archive"},"message":"the browser to be working in 'archive'"}
+{"settle":{"pane":"archive"}}
+{"move":{"pane":"archive"}}
+{"click":{"background":true},"button":3}
+{"wait":{"menu_items":{}},"message":"the pane context menu"}
+{"wait":{"present":{"menu_item":"Paste as Symlink"}},"message":"the menu item 'Paste as Symlink'"}
+{"expect":{"state":{"target":{"menu_item":"Paste as Symlink"},"sensitive":true}},"message":"copying should enable Paste as Symlink"}
+{"click":{"menu_item":"Paste as Symlink"}}
+{"wait":{"menu_items":null},"message":"the menu to close"}
+{"fs":{"path":"archive/todo.txt","is":"symlink"},"message":"the symlink to land in archive"}
+{"fs":{"path":"todo.txt","text":"todo\n"},"timeout_ms":0,"message":"the source file to stay"}
+{"key":"ctrl+z"}
+{"fs":{"path":"archive/todo.txt","exists":false},"message":"undo to remove the symlink"}
+{"fs":{"path":"todo.txt","text":"todo\n"},"timeout_ms":0}

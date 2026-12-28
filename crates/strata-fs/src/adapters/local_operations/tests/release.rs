@@ -207,6 +207,7 @@ fn preview_release_on_nfs_unresponsive_mount_merge_trash_and_symlink_rename()
         destination: into,
         items: vec![item],
         move_sources: false,
+        link_sources: false,
     });
     assert!(
         *seen.lock().expect("ok") == [true; 3]

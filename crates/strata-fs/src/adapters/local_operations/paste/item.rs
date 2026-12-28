@@ -4,7 +4,7 @@ use std::ops::ControlFlow;
 
 use super::*;
 use crate::services::PlacedSnapshot;
-use replacement::MergePlan;
+use replacement::{MergePlan, replace_link_owing};
 
 /// Pastes the items one at a time, in order.
 pub(super) struct Sequential<'a> {
@@ -92,7 +92,7 @@ impl<'a> Sequential<'a> {
             started,
             last: position + 1 == self.order.len(),
         };
-        if is_noop(plan, &item).await {
+        if !plan.request.link_sources && is_noop(plan, &item).await {
             self.skip_noop(&item).await;
             return ControlFlow::Continue(());
         }
@@ -151,6 +151,14 @@ impl<'a> Sequential<'a> {
         default_location: Option<Location>,
     ) -> Transferred {
         let plan = self.plan;
+        if plan.request.link_sources {
+            return match item.entry.conflict {
+                TransferConflict::ReplaceExisting if !item.is_duplicate => {
+                    self.replace_link(item, transfer, default_location).await
+                }
+                _ => self.place_new_link(item, transfer).await,
+            };
+        }
         if plan.refuses_link(item.index) {
             return Err(glib::Error::new(Unheld::Symlink, ""));
         }
@@ -209,6 +217,45 @@ impl<'a> Sequential<'a> {
             on_replaced: &move |original, placed| replaced.report(original, placed),
         };
         replace_owing(item.source.clone(), item.target.clone(), replacing)
+            .await
+            .map(|owed| (item.target.clone(), owed))
+    }
+
+    async fn place_new_link(&mut self, item: &Item<'_>, transfer: &mut Transfer) -> Transferred {
+        let plan = self.plan;
+        if transfer.taken == Taken::Fail
+            && case_variants::taken_by(&item.target, self.state.variants.earlier(item.index)).await
+        {
+            transfer.taken = self.state.variants.number_taken();
+            transfer.aliased = true;
+        }
+        plan.link_new(item, transfer).await
+    }
+
+    async fn replace_link(
+        &mut self,
+        item: &Item<'_>,
+        transfer: &Transfer,
+        replaced_target: Option<Location>,
+    ) -> Transferred {
+        let plan = self.plan;
+        let replaced = Replaced {
+            emit: plan.emit.clone(),
+            request_id: plan.request.id,
+            moving: false,
+            source: &item.entry.source,
+            target: replaced_target,
+            permanently: transfer.replaced_permanently.clone(),
+        };
+        let link_target = link_target_of(&item.entry.source)?;
+        let replacing = Replacing {
+            move_source: false,
+            cancellable: &plan.cancellable,
+            affected_locations: Some(&mut self.state.affected_locations),
+            copying: plan.copying_item(item),
+            on_replaced: &move |original, placed| replaced.report(original, placed),
+        };
+        replace_link_owing(link_target, item.target.clone(), replacing)
             .await
             .map(|owed| (item.target.clone(), owed))
     }
@@ -422,6 +469,24 @@ impl Plan {
         !self.request.move_sources && entry.conflict != TransferConflict::Merge
     }
 
+    async fn link_new(&self, item: &Item<'_>, transfer: &mut Transfer) -> Transferred {
+        let link_target = link_target_of(&item.entry.source)?;
+        let is_directory = self.sizes.kinds[item.index] == Some(gio::FileType::Directory);
+        let cancellable = self.cancellable.clone();
+        first_free_target(
+            &item.target,
+            (transfer.taken.clone(), is_directory),
+            &self.cancellable,
+            |candidate| {
+                let link_target = link_target.clone();
+                let cancellable = cancellable.clone();
+                async move { create_symlink(candidate, link_target, &cancellable).await }
+            },
+        )
+        .await
+        .map(|(target, ())| (target, Owed::default()))
+    }
+
     async fn copy_new(&self, item: &Item<'_>, transfer: &mut Transfer) -> Transferred {
         copy_new_with_ownership(
             item.source.clone(),
@@ -530,6 +595,43 @@ impl Plan {
             placed: HashMap::from([(location.clone(), placed)]),
         });
     }
+}
+
+fn link_target_of(source: &Location) -> Result<OsString, glib::Error> {
+    let path = source.native_path().ok_or_else(|| {
+        translated_io_error("Symlinks can only be created for local files and folders.")
+    })?;
+    let absolute = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir().map_err(io_error)?.join(path)
+    };
+    Ok(absolute.into_os_string())
+}
+
+async fn create_symlink(
+    target: gio::File,
+    link_target: OsString,
+    cancellable: &gio::Cancellable,
+) -> Result<(), glib::Error> {
+    if cancellable.is_cancelled() {
+        return Err(cancelled_local_operation());
+    }
+    let Some(path) = target.path().filter(|_| target.is_native()) else {
+        return Err(translated_io_error("Invalid local filesystem target"));
+    };
+    let path = path.to_path_buf();
+    run_blocking(move || std::os::unix::fs::symlink(&link_target, &path).map_err(symlink_io_error))
+        .await
+}
+
+fn symlink_io_error(error: std::io::Error) -> glib::Error {
+    let kind = match error.raw_os_error() {
+        Some(libc::EEXIST) => gio::IOErrorEnum::Exists,
+        Some(libc::ENOENT) => gio::IOErrorEnum::NotFound,
+        _ => gio::IOErrorEnum::Failed,
+    };
+    glib::Error::new(kind, &crate::services::io_error_detail(&error))
 }
 
 /// Reports an original that a replacing paste set aside.

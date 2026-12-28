@@ -12,6 +12,7 @@ fn dup(dest: &Path, src: &Path) {
             target_name: None,
         }],
         move_sources: false,
+        link_sources: false,
     });
 }
 

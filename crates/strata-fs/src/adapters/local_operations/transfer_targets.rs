@@ -78,6 +78,7 @@ pub async fn transfer_targets(
     destination: &Location,
     sources: &[Location],
     move_sources: bool,
+    link_sources: bool,
     cancellable: &gio::Cancellable,
 ) -> Result<Vec<TransferTarget>, glib::Error> {
     let destination = gio_file_for_location(destination);
@@ -115,7 +116,8 @@ pub async fn transfer_targets(
         )
         .map_err(|error| glib::Error::new(gio::IOErrorEnum::Exists, &placement_reason(error)))?;
         let left_out = |index: usize| {
-            kinds[index] == Some(gio::FileType::SymbolicLink)
+            !link_sources
+                && kinds[index] == Some(gio::FileType::SymbolicLink)
                 && profile.symlinks == Some(false)
                 && (crossing[index] || !move_sources)
         };
@@ -132,9 +134,10 @@ pub async fn transfer_targets(
             Some(path) => Existing::Found(existing_entries(&path, &looked_up)),
             None => Existing::Remote(looked_up),
         };
+        // A pasted symlink is not a folder even when its source is one.
         let folders = kinds
             .iter()
-            .map(|kind| *kind == Some(gio::FileType::Directory))
+            .map(|kind| !link_sources && *kind == Some(gio::FileType::Directory))
             .collect::<Vec<_>>();
         let targets = planned
             .into_iter()

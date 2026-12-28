@@ -689,6 +689,8 @@
   "Passwords do not match": "Wachtwoorden komen niet overeen",
   "Passwords typed into the address bar aren't accepted. Enter the address without a password, you'll be prompted to sign in securely.": "Wachtwoorden in de adresbalk worden niet geaccepteerd. Voer het adres zonder wachtwoord in; je wordt gevraagd je veilig aan te melden.",
   "Paste": "Plakken",
+  "Paste as Symlink": "Plakken als symbolische koppeling",
+  "Symlinks can only be created for local files and folders.": "Symbolische koppelingen kunnen alleen voor lokale bestanden en mappen worden gemaakt.",
   "Path copied": "Pad gekopieerd",
   "Per item": "Per item",
   "Percent of the default corner radius, 0–200. 0 squares every corner.": "Percentage van de standaardhoekradius, 0–200. Met 0 zijn alle hoeken recht.",

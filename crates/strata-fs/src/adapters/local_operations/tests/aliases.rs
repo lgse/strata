@@ -101,6 +101,7 @@ fn targets_in(
         &Location::local(dir),
         sources,
         moving,
+        false,
         &gio::Cancellable::new(),
     ))?)
 }

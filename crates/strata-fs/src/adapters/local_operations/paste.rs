@@ -81,6 +81,14 @@ async fn prepare(
     emit: Rc<dyn Fn(OperationEvent)>,
     cancellable: gio::Cancellable,
 ) -> Option<(Plan, State)> {
+    if request.link_sources && !link_request_supported(&request) {
+        (emit)(OperationEvent::TransferFailed {
+            request_id: request.id,
+            completed_locations: Vec::new(),
+            message: crate::i18n::tr("Symlinks can only be created for local files and folders."),
+        });
+        return None;
+    }
     let destination = gio_file_for_location(&request.destination);
     let request = in_copy_order(request, &destination);
     let affected_locations = source_folders(&request);
@@ -101,7 +109,11 @@ async fn prepare(
         .destination(&destination, &sources, &cancellable)
         .await;
     let max_file_size = pasted_into.profile.max_file_size;
-    let reads_contents = needing_copies(&request, &pasted_into);
+    let reads_contents = if request.link_sources {
+        vec![false; request.items.len()]
+    } else {
+        needing_copies(&request, &pasted_into)
+    };
     let sized = transfer_sizes_reading(&sources, reads_contents, &cancellable, max_file_size).await;
     let sizes = match sized {
         Ok(sizes) => Rc::new(sizes),
@@ -186,6 +198,15 @@ async fn prepare(
         operation,
     };
     Some((plan, state))
+}
+
+fn link_request_supported(request: &PasteRequest) -> bool {
+    !request.move_sources
+        && request.destination.native_path().is_some()
+        && request
+            .items
+            .iter()
+            .all(|item| item.source.native_path().is_some())
 }
 
 /// Which folders are read before anything is transferred. A rename takes the others whole; should
