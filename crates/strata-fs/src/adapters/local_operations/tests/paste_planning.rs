@@ -7,10 +7,12 @@ use std::{
 
 use rustix::io::Errno;
 
+use super::super::owed::Limits;
 use super::copy::{
     assert_files, block_on, dirs, fq_at, gf, paste_item, paste_req, q_fail, qd, write_files,
 };
 use super::fs_quirks::{Op, Racer};
+use super::sync::LimitsGuard;
 use super::*;
 use crate::services::{RenameCause, TransferConflict as TC};
 
@@ -424,6 +426,47 @@ fn a_mixed_selection_stops_at_its_first_failure() -> Result<(), Box<dyn Error>> 
         mixed.locations(|source| !copied(source))
     );
     assert!(result.failed.is_empty() && !mixed.dst.join("folder").exists());
+    Ok(())
+}
+
+#[test]
+fn a_failed_flush_keeps_every_source_it_was_for() -> Result<(), Box<dyn Error>> {
+    let _serial = serial()?;
+    // The files' batch closes while they transfer when it is short, and with the folder's if not.
+    for items in [3, 256] {
+        let mixed = Mixed::new()?;
+        let limits = Limits {
+            items,
+            bytes: u64::MAX,
+            age: Duration::MAX,
+        };
+        let _limits = LimitsGuard::set(limits);
+        let failing = q_fail(Quirks::ext4(), Op::SyncFs, "*", 0, Errno::IO);
+        let _scopes = (fq_at(&mixed.src, qd()), fq_at(&mixed.dst, failing));
+        let events = mixed.paste(true);
+        let Some(OperationEvent::TransferFailed {
+            completed_locations,
+            message,
+            ..
+        }) = terminal_transfer(&events)
+        else {
+            panic!("{items}: {:?}", terminal_transfer(&events));
+        };
+        assert!(
+            message.contains("writes may still be pending"),
+            "{items}: {message}"
+        );
+        let gone = mixed.locations(|source| !source.exists() && !source.is_symlink());
+        assert_eq!(*completed_locations, gone, "{items}");
+        assert_eq!(item_moves(&events).len(), gone.len(), "{items}");
+        assert!(gone.len() + items.min(12) <= mixed.sources.len(), "{items}");
+        assert_files(&mixed.src, &TREE, "the folder stays")?;
+        for index in 0..12 {
+            let name = format!("file-{index:02}");
+            let kept = [&mixed.src, &mixed.dst].map(|folder| folder.join(&name).exists());
+            assert!(kept.contains(&true), "{items}: {name}");
+        }
+    }
     Ok(())
 }
 

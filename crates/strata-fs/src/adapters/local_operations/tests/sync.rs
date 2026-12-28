@@ -199,9 +199,9 @@ fn calls_at_first_unlink(
     (q, rec)
 }
 
-struct LimitsGuard;
+pub(super) struct LimitsGuard;
 impl LimitsGuard {
-    fn set(l: Limits) -> Self {
+    pub(super) fn set(l: Limits) -> Self {
         super::super::owed::set_batch_limits_for_test(Some(l));
         Self
     }
