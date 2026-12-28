@@ -8,12 +8,13 @@ use strata_components::{
     dialog::{form, outline_button},
 };
 use strata_core::{i18n::tr, model::Location};
+use strata_fs::services::{NetworkDiscovery, is_network_root};
 use strata_kit::{icons::IconName, look::Look};
 
 use crate::{
     App, buttons,
     listing::{Column, Load},
-    shell,
+    location, shell,
 };
 
 pub(crate) const GRACE: Duration = Duration::from_millis(150);
@@ -34,6 +35,8 @@ pub(crate) enum Status<'a> {
     Loading(&'a str),
     /// Finished reading with no entries: rendered as the empty-directory message.
     Empty(&'a str),
+    /// The Network folder holds nothing: rendered as the reason, with Retry.
+    Undiscovered(String),
     /// Failed to read: rendered as the error message with Retry (and optional Administrator) actions.
     Failed(String),
 }
@@ -43,7 +46,7 @@ impl<'a> Status<'a> {
         match self {
             Self::Pending => Cow::Borrowed(""),
             Self::Loading(said) | Self::Empty(said) => Cow::Borrowed(said),
-            Self::Failed(said) => Cow::Owned(said.clone()),
+            Self::Undiscovered(said) | Self::Failed(said) => Cow::Owned(said.clone()),
         }
     }
 }
@@ -133,10 +136,17 @@ impl Surface {
             return None;
         }
         let announced = self.readings.get(place).is_some_and(|read| read.announced);
+        let network = is_network_root(listing.location());
         match listing.load() {
+            Load::Failed(message) if network => {
+                Some(Status::Failed(location::labels::with_address_hint(message)))
+            }
             Load::Failed(message) => Some(Status::Failed(unreadable(message))),
             _ if reading(listing) && announced => Some(Status::Loading(&self.loading)),
             _ if reading(listing) => Some(Status::Pending),
+            _ if network => Some(Status::Undiscovered(location::labels::with_address_hint(
+                &NetworkDiscovery::last().message(),
+            ))),
             _ => Some(Status::Empty(&self.empty)),
         }
     }
@@ -164,17 +174,18 @@ fn unreadable(message: &str) -> String {
     .into_owned()
 }
 
-pub(crate) fn drawn(app: &App, surface: &Surface, said: &str, failed: Option<usize>) -> El {
+/// The page of an empty or failed listing. `depth` is the column that Retry reads again.
+pub(crate) fn drawn(app: &App, surface: &Surface, status: &Status<'_>, depth: Option<usize>) -> El {
     let look = &app.look;
     let c = &look.kit.c;
     let column = surface.page == Page::Column;
-    let colour = match (failed, column) {
-        (Some(_), _) => c.text_accent,
-        (None, true) => c.text_muted,
-        (None, false) => c.text_base,
+    let colour = match (status, column) {
+        (Status::Failed(_), _) => c.text_accent,
+        (_, true) => c.text_muted,
+        (_, false) => c.text_base,
     };
     let justify = if column { Align::Center } else { Align::Start };
-    let message = text(said.to_owned())
+    let message = text(status.description().into_owned())
         .font(form::font(look, MESSAGE_EM))
         .color(colour)
         .align(justify)
@@ -187,7 +198,8 @@ pub(crate) fn drawn(app: &App, surface: &Surface, said: &str, failed: Option<usi
         .items_center()
         .justify_center()
         .child(message);
-    let Some(depth) = failed else {
+    let retries = matches!(status, Status::Failed(_) | Status::Undiscovered(_));
+    let Some(depth) = depth.filter(|_| retries) else {
         return page;
     };
     let button = |label: &str, key: String, act: fn(&mut App, usize, &mut Tx)| {

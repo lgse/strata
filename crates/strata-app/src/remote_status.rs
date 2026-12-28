@@ -14,7 +14,9 @@ use strata_components::{collection::element::RowMarks, contract::EntryId};
 use strata_core::model::{FileEntry, Location};
 use strata_fs::{
     adapters::remote_mounts,
-    services::{LoadHandle, RemoteMountEvent, is_network_share, remote_mount_root},
+    services::{
+        LoadHandle, RemoteMountEvent, is_network_root, is_network_share, remote_mount_root,
+    },
 };
 
 use crate::{App, shell, sidebar};
@@ -235,7 +237,7 @@ pub(crate) fn network_entry_description(app: &App, depth: usize, id: EntryId) ->
 pub(crate) fn network_entry_description_by_id(app: &App, id: EntryId) -> Option<String> {
     (0..)
         .map_while(|depth| app.browser.location_at(depth).map(|loc| (depth, loc)))
-        .filter(|(_, loc)| loc.uri_value() == Some("network:///"))
+        .filter(|(_, loc)| is_network_root(loc))
         .find_map(|(depth, _)| network_entry_description(app, depth, id))
 }
 
@@ -243,7 +245,7 @@ fn is_network_entry_errored(app: &App, depth: usize, id: EntryId) -> bool {
     let in_network = app
         .browser
         .location_at(depth)
-        .is_some_and(|location| location.uri_value() == Some("network:///"));
+        .is_some_and(|location| is_network_root(&location));
     if !in_network {
         return false;
     }

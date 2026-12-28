@@ -15,6 +15,7 @@ mod mount_errors;
 mod name_field;
 mod native_fs;
 mod navigation_history;
+pub(crate) mod network_discovery;
 pub mod network_error;
 mod operations;
 mod path_match;
@@ -60,13 +61,17 @@ pub use mime_type::{
 };
 pub use mount_errors::{
     MountStrategy, log_mount_finished, log_mount_started, mount_error_is_authentication_failure,
-    mount_error_is_cancelled, mount_failure_message, mount_result_is_ok, trust_question_result,
+    mount_error_is_cancelled, mount_failure_message, mount_result_is_ok,
+    share_disconnect_failure_message, trust_question_result,
 };
 pub use name_field::{Naming, name_field_error, rename_stem_end};
 pub(crate) use native_fs::{
     is_hidden_name, link_target_kind, listed_kind, native_hidden_names, native_kind, symlink_kind,
 };
 pub use navigation_history::NavigationHistory;
+pub use network_discovery::{
+    NetworkDiscovery, is_network_root, network_blocked_message, network_failure_message,
+};
 pub use operations::{
     ArchiveFormat, ArchiveMembers, CancelledOperation, CompressRequest, CreateDirectoryRequest,
     CreateFileRequest, DeleteBlocker, DeleteRequest, ExtractRequest, Holder, KeptCause, KeptItem,

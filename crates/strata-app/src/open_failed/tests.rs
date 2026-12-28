@@ -871,3 +871,32 @@ fn columns_mirror_preserves_inflight_mount_and_explicit_descent_cancels_it() {
         },
     );
 }
+
+#[test]
+fn a_network_folder_that_cannot_open_points_to_the_address_bar() {
+    let source = RemoteFileSource::new();
+    let network = Location::uri("network:///");
+    let share = Location::uri("smb://nas.test/share");
+    for location in [&network, &share] {
+        source.set_validation_error(
+            location,
+            LocationValidationError::BackendUnavailable("Backend missing.".into()),
+        );
+    }
+    hosted_with_source(
+        MODULE,
+        "a_network_folder_that_cannot_open_points_to_the_address_bar",
+        move || Rc::new(source),
+        move |mut host| {
+            for (location, hinted) in [(network, true), (share, false)] {
+                navigate(&mut host, location);
+                let (title, labels) = shown(&mut host);
+                assert_eq!(title, "Unable to open location");
+                let said = labels.join("\n");
+                assert!(said.contains("Backend missing."), "{said}");
+                assert_eq!(said.contains("Ctrl+L"), hinted, "{said}");
+                close_dialog(&mut host);
+            }
+        },
+    );
+}

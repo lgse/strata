@@ -1033,6 +1033,8 @@
   "This archive has no parent directory.": "Det här arkivet har ingen överordnad katalog.",
   "This archive uses a compression method or feature that Strata does not support.": "Det här arkivet använder en komprimeringsmetod eller funktion som Strata inte stöder.",
   "This directory is empty": "Den här katalogen är tom",
+  "No network devices were found. Some servers don’t advertise themselves, and a firewall can hide others.": "Inga nätverksenheter hittades. Vissa servrar annonserar inte sig själva och en brandvägg kan dölja andra.",
+  "Network discovery failed or was blocked. Check your network connection and firewall, then try again.": "Nätverksidentifieringen misslyckades eller blockerades. Kontrollera nätverksanslutningen och brandväggen och försök igen.",
   "Unable to read this directory": "Det går inte att läsa den här katalogen",
   "This download is not a supported image. Choose a JPEG, BMP, static WebP, GIF or PNG image.": "Den här nedladdningen är inte en bild som stöds. Välj en JPEG-, BMP-, statisk WebP-, GIF- eller PNG-bild.",
   "This exclusion has already been added.": "Det här undantaget har redan lagts till.",

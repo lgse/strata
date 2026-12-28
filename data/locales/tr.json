@@ -1033,6 +1033,8 @@
   "This archive has no parent directory.": "Bu arşivin üst dizini yok.",
   "This archive uses a compression method or feature that Strata does not support.": "Bu arşiv, Strata'nın desteklemediği bir sıkıştırma yöntemi ya da özelliği kullanıyor.",
   "This directory is empty": "Bu dizin boş",
+  "No network devices were found. Some servers don’t advertise themselves, and a firewall can hide others.": "Ağ aygıtı bulunamadı. Bazı sunucular kendilerini duyurmaz, bazılarını da güvenlik duvarı gizleyebilir.",
+  "Network discovery failed or was blocked. Check your network connection and firewall, then try again.": "Ağ keşfi başarısız oldu veya engellendi. Ağ bağlantınızı ve güvenlik duvarını denetleyin, ardından yeniden deneyin.",
   "Unable to read this directory": "Bu dizin okunamıyor",
   "This download is not a supported image. Choose a JPEG, BMP, static WebP, GIF or PNG image.": "Bu indirme desteklenen bir görüntü değil. JPEG, BMP, durağan WebP, GIF ya da PNG görüntüsü seçin.",
   "This exclusion has already been added.": "Bu hariç tutma zaten eklenmiş.",

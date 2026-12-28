@@ -38,8 +38,9 @@ use crate::{
         IdentityTraits, ItemIdentity, LoadHandle, LocationValidationError, MetadataOutcome,
         MetadataRequest, MetadataUpdate, MountToken, Proof, RequestId, Responsiveness, StampAnswer,
         WatchRequest, Watching, backend_unavailable_message, bytes_support_named_family,
-        file_activity, is_hidden_name, is_image_path, is_media_path, link_target_kind, listed_kind,
-        native_hidden_names, sanitize_failure_message, symlink_kind,
+        file_activity, is_hidden_name, is_image_path, is_media_path, is_network_root,
+        link_target_kind, listed_kind, native_hidden_names, network_blocked_message,
+        network_failure_message, sanitize_failure_message, symlink_kind,
     },
 };
 use futures_channel::oneshot;
@@ -83,6 +84,8 @@ fn uri_validation_result(
             LocationValidationError::NotMounted(location.clone())
         } else if location.is_administrator() && error.matches(gio::IOErrorEnum::PermissionDenied) {
             LocationValidationError::NotAuthorized
+        } else if is_network_root(location) {
+            LocationValidationError::BackendUnavailable(network_failure_message(&error))
         } else if error.matches(gio::IOErrorEnum::NotSupported) {
             LocationValidationError::BackendUnavailable(backend_unavailable_message(
                 location.uri_value().unwrap_or_default(),
@@ -124,10 +127,19 @@ fn name_hash(name: &OsStr) -> u64 {
     hasher.finish()
 }
 
-fn remote_directory_failure(request_id: RequestId, error: &glib::Error) -> DirectoryEvent {
+fn remote_directory_failure(
+    request_id: RequestId,
+    location: &Location,
+    error: &glib::Error,
+) -> DirectoryEvent {
+    let message = if is_network_root(location) {
+        network_failure_message(error)
+    } else {
+        crate::services::gio_backend_error_message(error)
+    };
     DirectoryEvent::Failed {
         request_id,
-        message: crate::services::gio_backend_error_message(error),
+        message,
         refused: false,
         denied: false,
         not_mounted: error.matches(gio::IOErrorEnum::NotMounted),
@@ -495,6 +507,9 @@ impl FileSource for LocalFileSource {
             let laned = mount_lanes::run_remote(authority, Class::Interactive, query);
             emit(match laned.await {
                 Ok(result) => uri_validation_result(&location, result),
+                Err(_) if is_network_root(&location) => Err(
+                    LocationValidationError::BackendUnavailable(network_blocked_message()),
+                ),
                 Err(refused) => Err(super::local_operations::probes::unavailable(refused)),
             });
         });

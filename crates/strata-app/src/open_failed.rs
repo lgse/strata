@@ -82,6 +82,7 @@ enum Opened {
 struct Rejection {
     opened: Opened,
     generation: u64,
+    location: Location,
     error: LocationValidationError,
     reported: Option<Option<Location>>,
 }
@@ -286,13 +287,23 @@ fn reported(
     }
 }
 
-fn report(app: &mut App, opened: Opened, error: &LocationValidationError, admin: Option<Location>) {
+/// `message`, with a way around network discovery when that is what failed.
+pub(super) fn explained(location: &Location, message: String) -> String {
+    if strata_fs::services::is_network_root(location) {
+        crate::location::labels::with_address_hint(&message)
+    } else {
+        message
+    }
+}
+
+fn report(app: &mut App, rejection: &Rejection, admin: Option<Location>) {
     let texts = &app.open_failed;
-    let title = match opened {
+    let title = match rejection.opened {
         Opened::FromListing { .. } => &texts.from_listing,
         Opened::ByPath => &texts.by_path,
     };
-    let failure = Error::new(title.clone(), error.message());
+    let message = explained(&rejection.location, rejection.error.message());
+    let failure = Error::new(title.clone(), message);
     let failure = match admin {
         Some(administrator) => failure.offering(Offer::new(
             texts.administrator.clone(),
@@ -403,7 +414,7 @@ fn handle_rejection(app: &mut App, rejection: Rejection, tx: &mut Tx) {
         return;
     }
     if let Some(admin) = reported {
-        report(app, rejection.opened, &rejection.error, admin);
+        report(app, &rejection, admin);
     }
     if restored && app.browser.active_location().is_none() {
         shell::tabs::session::fallback_restored_tab(app, tab, tx);
@@ -459,6 +470,7 @@ impl Part for OpenFailed {
                     },
                     generation: browser.navigation_generation(),
                     reported: reported(browser, location, error),
+                    location: location.clone(),
                     error: error.clone(),
                 };
                 heard.then(move |app: &mut App, tx: &mut Tx| {
@@ -471,6 +483,7 @@ impl Part for OpenFailed {
                     opened: Opened::ByPath,
                     generation: browser.navigation_generation(),
                     reported: reported(browser, location, error),
+                    location: location.clone(),
                     error: error.clone(),
                 };
                 heard.then(move |app: &mut App, tx: &mut Tx| {

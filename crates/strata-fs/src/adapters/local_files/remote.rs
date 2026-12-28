@@ -45,6 +45,20 @@ impl RemoteLoad<'_> {
             });
             return;
         }
+        if self.total_entries == 0 && is_network_root(self.location) {
+            tracing::warn!(
+                request_id = self.request.id.0,
+                "network discovery gave no answer"
+            );
+            (self.emit)(DirectoryEvent::Failed {
+                request_id: self.request.id,
+                message: network_blocked_message(),
+                refused: false,
+                denied: false,
+                not_mounted: false,
+            });
+            return;
+        }
         self.finish_truncated("time budget");
     }
 
@@ -75,7 +89,11 @@ impl RemoteLoad<'_> {
         self.admitted
             .progress()
             .answered(&Err::<(), _>(error.clone()));
-        (self.emit)(remote_directory_failure(self.request.id, error));
+        (self.emit)(remote_directory_failure(
+            self.request.id,
+            self.location,
+            error,
+        ));
     }
 
     /// Emits the folder's change stamp; `Break` once the time budget ran out.
@@ -229,6 +247,9 @@ impl RemoteLoad<'_> {
         match next {
             Ok(Ok(files)) if files.is_empty() => {
                 self.admitted.progress().beat();
+                if self.total_entries == 0 && is_network_root(self.location) {
+                    crate::services::network_discovery::examine().await;
+                }
                 self.finish();
                 ControlFlow::Break(())
             }

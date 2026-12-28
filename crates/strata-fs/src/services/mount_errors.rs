@@ -8,9 +8,12 @@ use strata_core::{
     model::{Location, authority_host_span},
 };
 
-use super::file_source::{
-    backend_unavailable_message, describes_refused_credentials, gio_backend_error_message,
-    gio_error_message, sanitize_failure_message, system_error_text,
+use super::{
+    file_source::{
+        backend_unavailable_message, describes_busy_device, describes_refused_credentials,
+        gio_backend_error_message, gio_error_message, sanitize_failure_message, system_error_text,
+    },
+    network_discovery::{is_network_root, network_failure_message},
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -115,6 +118,9 @@ pub fn mount_failure_message(location: &Location, error: &glib::Error) -> Option
     if mount_error_is_cancelled(error) || mount_error_is_unauthorized(location, error) {
         return None;
     }
+    if is_network_root(location) {
+        return Some(network_failure_message(error));
+    }
     if error.matches(gio::IOErrorEnum::NotSupported)
         && let Some(uri) = location.uri_value()
     {
@@ -136,6 +142,15 @@ pub fn mount_failure_message(location: &Location, error: &glib::Error) -> Option
     } else {
         gio_backend_error_message(error)
     })
+}
+
+/// Localized text for a share that could not be disconnected. GVfs's own wording can name the
+/// server and account, so it only reaches the log.
+pub fn share_disconnect_failure_message(error: &glib::Error) -> String {
+    if error.matches(gio::IOErrorEnum::Failed) && describes_busy_device(error.message()) {
+        return tr("The item is in use");
+    }
+    transport_failure_message(error).unwrap_or_else(|| gio_backend_error_message(error))
 }
 
 /// A TLS failure on `ftps://` or `davs://`. The backends never skip validation on their own,

@@ -1033,6 +1033,8 @@
   "This archive has no parent directory.": "To archiwum nie ma katalogu nadrzędnego.",
   "This archive uses a compression method or feature that Strata does not support.": "To archiwum używa metody lub funkcji kompresji nieobsługiwanej przez program Strata.",
   "This directory is empty": "Ten katalog jest pusty",
+  "No network devices were found. Some servers don’t advertise themselves, and a firewall can hide others.": "Nie znaleziono urządzeń sieciowych. Niektóre serwery nie ogłaszają swojej obecności, a inne może ukrywać zapora sieciowa.",
+  "Network discovery failed or was blocked. Check your network connection and firewall, then try again.": "Wykrywanie sieci nie powiodło się lub zostało zablokowane. Sprawdź połączenie sieciowe i zaporę sieciową, a następnie spróbuj ponownie.",
   "Unable to read this directory": "Nie można odczytać tego katalogu",
   "This download is not a supported image. Choose a JPEG, BMP, static WebP, GIF or PNG image.": "Pobrany plik nie jest obsługiwanym obrazem. Wybierz obraz JPEG, BMP, statyczny WebP, GIF lub PNG.",
   "This exclusion has already been added.": "To wykluczenie zostało już dodane.",

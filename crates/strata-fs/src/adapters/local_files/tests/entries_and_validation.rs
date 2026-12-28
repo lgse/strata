@@ -335,7 +335,7 @@ fn entry_mapping_recent_trash_thumbnails_validation_and_log_privacy() -> Result<
         panic!("unavailable")
     };
     let DirectoryEvent::Failed { message: emsg, .. } =
-        remote_directory_failure(RequestId(42), &err)
+        remote_directory_failure(RequestId(42), &loc, &err)
     else {
         panic!("failed")
     };

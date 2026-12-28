@@ -1033,6 +1033,8 @@
   "This archive has no parent directory.": "이 압축 파일에는 상위 디렉터리가 없습니다.",
   "This archive uses a compression method or feature that Strata does not support.": "이 압축 파일은 Strata에서 지원하지 않는 압축 방식이나 기능을 사용합니다.",
   "This directory is empty": "이 디렉터리는 비어 있습니다",
+  "No network devices were found. Some servers don’t advertise themselves, and a firewall can hide others.": "네트워크 장치를 찾을 수 없습니다. 일부 서버는 자신을 알리지 않으며, 방화벽에 가려진 서버도 있을 수 있습니다.",
+  "Network discovery failed or was blocked. Check your network connection and firewall, then try again.": "네트워크 검색에 실패했거나 차단되었습니다. 네트워크 연결과 방화벽을 확인한 후 다시 시도하세요.",
   "Unable to read this directory": "이 디렉터리를 읽을 수 없습니다",
   "This download is not a supported image. Choose a JPEG, BMP, static WebP, GIF or PNG image.": "다운로드한 파일이 지원되는 이미지가 아닙니다. JPEG, BMP, 정적 WebP, GIF 또는 PNG 이미지를 선택하세요.",
   "This exclusion has already been added.": "이 제외 항목은 이미 추가되었습니다.",

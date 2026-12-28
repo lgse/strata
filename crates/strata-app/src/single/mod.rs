@@ -230,13 +230,14 @@ fn shown_status<V: SinglePane>(app: &App) -> Option<El> {
     match surface_status::<V>(app)? {
         surface::Status::Pending => None,
         surface::Status::Loading(label) => Some(V::loading_skeleton(app, label)),
-        surface::Status::Empty(said) => {
-            Some(surface::drawn(app, &V::single(app).surface, said, None))
-        }
-        surface::Status::Failed(said) => {
+        status => {
             let single = V::single(app);
-            let depth = single.pane.depth()?;
-            Some(surface::drawn(app, &single.surface, &said, Some(depth)))
+            Some(surface::drawn(
+                app,
+                &single.surface,
+                &status,
+                single.pane.depth(),
+            ))
         }
     }
 }
@@ -247,7 +248,11 @@ fn status_page_shown<V: SinglePane>(app: &App) -> bool {
     !filtered
         && matches!(
             surface_status::<V>(app),
-            Some(surface::Status::Empty(_) | surface::Status::Failed(_))
+            Some(
+                surface::Status::Empty(_)
+                    | surface::Status::Undiscovered(_)
+                    | surface::Status::Failed(_)
+            )
         )
 }
 
