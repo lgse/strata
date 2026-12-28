@@ -5,6 +5,7 @@ use strata_core::model::Location;
 use super::{
     mount_error_is_authentication_failure, mount_error_is_cancelled, mount_failure_message,
     mount_result_is_ok, share_disconnect_failure_message, trust_question_result,
+    unsupported_message,
 };
 
 #[test]
@@ -143,6 +144,19 @@ fn mount_errors_classify_auth_cancel_host_key_and_localized_guidance() {
             let msg = mount_failure_message(&location, &error).expect("never silent");
             assert!(msg.contains(expected), "{expected:?} not in {msg:?}");
         }
+    }
+
+    // The WebDAV backend passes on the resolver's own error domain.
+    let unresolved = glib::Error::new(gio::ResolverError::NotFound, "Name or service not known");
+    let msg = mount_failure_message(&davs, &unresolved).expect("never silent");
+    assert!(msg.contains("couldn’t be found"), "{msg:?}");
+
+    for (uri, has_backend, expected) in [
+        ("ftps://host/pub", true, "secure connection"),
+        ("ftps://host/pub", false, "isn't installed"),
+    ] {
+        let msg = unsupported_message(&Location::uri(uri), uri, has_backend);
+        assert!(msg.contains(expected), "{expected:?} not in {msg:?}");
     }
 }
 

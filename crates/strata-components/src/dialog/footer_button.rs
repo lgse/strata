@@ -15,6 +15,8 @@ use super::action::Handler;
 use super::text::keep_words_whole;
 
 pub(super) const HEIGHT: f32 = 32.0;
+/// Short labels such as No and Yes share this width where the footer has room for it.
+pub(super) const MIN_WIDTH: f32 = 72.0;
 const PAD_X: f32 = 11.0;
 const BORDER: f32 = 1.0;
 const RADIUS: f32 = 5.0;

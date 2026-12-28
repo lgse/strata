@@ -509,6 +509,10 @@ fn connect_ask_question(
         let trust = state.kind != QuestionKind::Plain;
         let choices = question_choices(&choices, trust);
         let rejects: Vec<bool> = choices.iter().map(|choice| choice.rejects).collect();
+        // GVfs's certificate check ignores `Aborted` and reads the choice, which defaults to 0:
+        // "Yes". Preselecting the rejecting one keeps every way of aborting from accepting.
+        let rejecting = rejects.iter().position(|rejects| *rejects);
+        op.set_choice(i32::try_from(rejecting.unwrap_or(rejects.len())).unwrap_or(i32::MAX));
         let message = if trust {
             sanitize_failure_message(&message)
         } else {

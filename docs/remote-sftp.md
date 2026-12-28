@@ -40,6 +40,7 @@ history.
 
 When GVfs asks about an unrecognized or changed host key, Strata's themed trust
 dialog presents the backend's question and choices without answering for you.
+The accepting choice has focus, so <kbd>Enter</kbd> trusts the key.
 The backend may not supply a fingerprint (it can report `???`); verify the
 server's SSH host key through a trusted channel before choosing to continue.
 If you decline, the prior location remains active and no credential retry is

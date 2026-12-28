@@ -209,14 +209,15 @@ fn run_op_lifecycle(mut host: Offscreen) {
     wait_key(&mut host, "mount-password-dialog", false);
 
     // 2. Host-key and certificate questions scrub URI secrets, handle localized cancel, treat an
-    // unmarked second choice as rejecting, and convert decline to Cancelled.
+    // unmarked second choice as rejecting, and convert decline to Cancelled. Escape (no button)
+    // aborts with the rejecting choice, because GVfs's certificate check reads only the choice.
     for (uri, msg, accept, cancel, btn, want_choice, ok) in [
         (
             "sftp://host/home",
             "Identity of sftp://alice:secret@host unknown.",
             "Trotzdem anmelden",
             "Abbrechen",
-            "mount-question-secondary",
+            Some("mount-question-secondary"),
             1,
             false,
         ),
@@ -225,7 +226,7 @@ fn run_op_lifecycle(mut host: Offscreen) {
             "Trust fingerprint SHA256:abc?",
             "Log In Anyway",
             "Cancel",
-            "mount-question-primary",
+            Some("mount-question-primary"),
             0,
             true,
         ),
@@ -234,7 +235,7 @@ fn run_op_lifecycle(mut host: Offscreen) {
             "The site’s identity can’t be verified:\n  davs://alice:secret@host",
             "Ja",
             "Nein",
-            "mount-question-secondary",
+            Some("mount-question-secondary"),
             1,
             false,
         ),
@@ -243,9 +244,18 @@ fn run_op_lifecycle(mut host: Offscreen) {
             "The site’s identity can’t be verified:\n  Identity: host",
             "Yes",
             "No",
-            "mount-question-primary",
+            Some("mount-question-primary"),
             0,
             true,
+        ),
+        (
+            "davs://host/share",
+            "Identity Verification Failed",
+            "Yes",
+            "No",
+            None,
+            1,
+            false,
         ),
     ] {
         let bound = BoundOperation::new(
@@ -275,10 +285,17 @@ fn run_op_lifecycle(mut host: Offscreen) {
             cancel
         );
         assert!(!tree.to_string().contains("secret"));
-        click_key(&mut host, btn);
+        assert_eq!(bound.operation().choice(), 1, "unanswered must reject");
+        let reply = if let Some(btn) = btn {
+            click_key(&mut host, btn);
+            gio::MountOperationResult::Handled
+        } else {
+            press(&mut host, Key::Escape, Mods::default());
+            gio::MountOperationResult::Aborted
+        };
         assert!(
             host.run_until(PATIENCE, |_| rep.get().is_some())
-                && rep.get() == Some((gio::MountOperationResult::Handled, want_choice))
+                && rep.get() == Some((reply, want_choice))
         );
         let backend = if ok {
             Ok(())
