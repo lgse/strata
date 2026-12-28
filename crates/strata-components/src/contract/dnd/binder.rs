@@ -3,7 +3,7 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use rune::{DragItem, DragOperation, El};
+use rune::{DragItem, DragOperation, El, LazyDragData};
 
 use super::{
     DragPayload, DragSource, DropActions, DropData, DropHover, DropOffer, DropZone, Dropped,
@@ -244,7 +244,7 @@ fn rune_drop_zone<S: 'static>(el: El, zone: DropZone<S>) -> El {
 
 fn rune_drag_source<S: 'static>(el: El, source: DragSource<S>) -> El {
     let src = source.clone();
-    let el = el.drag_out(move |s: &S| src.payload(s).and_then(|p| drag_item(&p)));
+    let el = el.drag_out(move |s: &S| src.payload(s).and_then(drag_item));
     if source.hears_end() {
         el.on_drag_end(move |s: &mut S, outcome, tx| source.end(s, outcome, tx))
     } else {
@@ -252,7 +252,7 @@ fn rune_drag_source<S: 'static>(el: El, source: DragSource<S>) -> El {
     }
 }
 
-pub(super) fn drag_item(payload: &DragPayload) -> Option<DragItem> {
+pub(super) fn drag_item(payload: DragPayload) -> Option<DragItem> {
     let ops = [
         (DropActions::COPY, DragOperation::Copy),
         (DropActions::MOVE, DragOperation::Move),
@@ -274,7 +274,30 @@ pub(super) fn drag_item(payload: &DragPayload) -> Option<DragItem> {
         }
     }
     if !others.is_empty() {
+        // Rune's synthesized URI list only includes local paths. Override it with the
+        // complete selection, retaining the text fallback for non-file targets.
         item = item.text(others.join("\n"));
+        item.try_insert_lazy_data(URI_LIST, uri_drag_data(payload.uris)?)
+            .ok()?;
     }
     (!item.is_empty()).then_some(item)
+}
+
+fn uri_drag_data(uris: Vec<String>) -> Option<LazyDragData> {
+    let mut bytes = 0usize;
+    for uri in &uris {
+        if uri.is_empty() || uri.starts_with('#') || uri.contains(['\r', '\n', '\0']) {
+            return None;
+        }
+        bytes = bytes.checked_add(uri.len())?.checked_add(2)?;
+    }
+    let data = LazyDragData::new(move |out| {
+        for uri in &uris {
+            out.write_all(uri.as_bytes())?;
+            out.write_all(b"\r\n")?;
+        }
+        Ok(())
+    });
+    // Reject before starting: a partial Wayland write can look like a complete list.
+    (bytes <= data.byte_limit()).then_some(data)
 }

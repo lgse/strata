@@ -164,19 +164,46 @@ fn action_selection_zone_matching_uris_and_drag_item() {
         vec![EntryId::new(1), EntryId::new(2)],
         vec!["file:///a/b.txt".into(), "https://example.com/".into()],
     );
-    let item = drag_item(&payload).unwrap();
+    let item = drag_item(payload.clone()).unwrap();
     assert_eq!(item.paths(), [PathBuf::from("/a/b.txt")]);
     assert_eq!(item.plain_text(), Some("https://example.com/"));
     assert!(
         item.offers(DragOperation::Copy) && item.allows_move() && !item.offers(DragOperation::Link)
     );
     assert!(
-        drag_item(&payload.clone().actions(DropActions::LINK))
+        drag_item(payload.clone().actions(DropActions::LINK))
             .unwrap()
             .offers(DragOperation::Link)
     );
-    assert!(drag_item(&payload.actions(DropActions::NONE)).is_none());
-    assert!(drag_item(&DragPayload::new(vec![EntryId::new(1)], Vec::new())).is_none());
+    assert!(drag_item(payload.actions(DropActions::NONE)).is_none());
+    assert!(drag_item(DragPayload::new(vec![EntryId::new(1)], Vec::new())).is_none());
+}
+
+#[test]
+fn native_drag_replays_complete_uri_list_for_hover_and_drop() {
+    let uris = [
+        "sftp://host/a%20b",
+        "file:///tmp/c",
+        "smb://host/share/d",
+        "trash:///e",
+    ];
+    let payload = DragPayload::new(Vec::new(), uris.map(String::from).into());
+    let item = drag_item(payload).expect("mixed selection");
+    let producer = item.lazy_data_for(URI_LIST).expect("lazy URI offer");
+    for _ in 0..2 {
+        let mut bytes = Vec::new();
+        producer.write_to(&mut bytes).expect("read URI list");
+        assert_eq!(parse_uri_list(&bytes), uris);
+    }
+    for invalid in [
+        "sftp://host/a\nfile:///injected",
+        "smb://host/\0",
+        "#comment",
+        "",
+    ] {
+        let payload = DragPayload::new(Vec::new(), vec!["file:///tmp/c".into(), invalid.into()]);
+        assert!(drag_item(payload).is_none());
+    }
 }
 
 #[derive(Default)]
