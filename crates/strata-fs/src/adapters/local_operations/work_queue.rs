@@ -124,6 +124,10 @@ impl<J: Job> WorkQueue<J> {
         true
     }
 
+    pub(super) fn has_jobs(&self) -> bool {
+        !lock(&self.state).jobs.is_empty()
+    }
+
     pub(super) fn next_job(&self) -> Option<J> {
         let mut state = lock(&self.state);
         loop {

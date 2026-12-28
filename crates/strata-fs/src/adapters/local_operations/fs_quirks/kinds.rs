@@ -16,6 +16,7 @@ pub enum Op {
     Symlink,
     Readlink,
     Stat,
+    Size,
     StatFd,
     OpenParent,
     Create,

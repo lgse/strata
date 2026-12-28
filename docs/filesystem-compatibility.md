@@ -945,10 +945,21 @@ syncs only where its original or its source will be deleted: for moves, without 
 move to Trash fails after the copy was staged. Undoing moves is batched the same way; a restore copy
 flushes once per item.
 
-**Parallel moves.** A paste of more than eight native files into a native folder, none of them in
-conflict, copies or moves up to eight files at a time, one where either disk is rotational. A FAT,
-exFAT or NTFS destination whose device does not say counts as rotational. Each move tries a rename
-first; one that has to copy joins the batches.
+**Reading sizes.** A copy reads the size of everything selected before it starts, for the progress
+totals. A move into a folder that takes renames reads only the selected items themselves; a folder's
+contents are read, and added to the totals, once a rename has failed and the folder has to be copied.
+Undoing a move does the same. A merge, a location without a local path and a destination that limits
+file sizes are always read in full first, so that a file too large for the destination is refused
+before anything is transferred, even where a rename could have moved it. Local folders are read by
+up to eight workers, without following symbolic links.
+
+**Parallel transfers.** When a paste into a native folder has more than eight native regular files
+and nothing in it is in conflict, those files are copied or moved up to eight at a time, one where
+either disk is rotational, each starting as soon as a worker is free. The folders, links and other
+items follow one at a time, as do, in such a selection, files whose names differ only by case from
+another item's and files inside another selected item. A FAT, exFAT or NTFS destination whose device
+does not say counts as rotational. Each move tries a rename first; one that has to copy joins the
+batches.
 
 ### Restoring from Trash
 

@@ -30,7 +30,7 @@ struct UndoMove {
     affected_locations: HashSet<Location>,
     progress: Rc<TransferProgressTracker>,
     names: NamePolicy,
-    sizes: TransferSizes,
+    sizes: Rc<TransferSizes>,
     sources: Vec<gio::File>,
     replaced: Option<ReplacedMoves>,
     _operation: ActiveOperation,
@@ -96,6 +96,20 @@ fn report_unsized(
     });
 }
 
+/// Which items go back to another filesystem, where only a copy can take them.
+async fn needing_copies(request: &UndoMoveRequest) -> Vec<bool> {
+    let folder = |location: &Location| Some(location.native_path()?.parent()?.to_path_buf());
+    let moves = request
+        .items
+        .iter()
+        .map(|item| {
+            let record = &item.record;
+            folder(&record.current).zip(folder(&record.original))
+        })
+        .collect();
+    mount_profile::crossings(moves).await
+}
+
 async fn release_undone(
     operation: &ActiveOperation,
     request: &UndoMoveRequest,
@@ -157,8 +171,10 @@ impl UndoMove {
             .iter()
             .map(|item| gio_file_for_location(&item.record.current))
             .collect::<Vec<_>>();
-        let sizes = match transfer_sizes(&sources, &cancellable, None).await {
-            Ok(sizes) => sizes,
+        let reads_contents = needing_copies(&request).await;
+        let sized = transfer_sizes_reading(&sources, reads_contents, &cancellable, None).await;
+        let sizes = match sized {
+            Ok(sizes) => Rc::new(sizes),
             Err(error) => {
                 report_unsized(&request, &emit, &error, affected_locations);
                 return None;
@@ -166,13 +182,11 @@ impl UndoMove {
         };
         release_undone(&operation, &request, moved, &cancellable).await;
         let names = NamePolicy::new(request.names);
-        let (total_bytes, total_files) = replaced
+        let total = replaced
             .as_ref()
-            .map_or((sizes.total, sizes.total_files), |replaced| {
-                replaced.add_totals(sizes.total, sizes.total_files)
-            });
+            .map_or(sizes.total, |replaced| sizes.total.plus(replaced.total()));
         let progress =
-            TransferProgressTracker::new(request.id, total_bytes, total_files, emit.clone());
+            TransferProgressTracker::new(request.id, total.bytes, total.files, emit.clone());
         progress.emit();
         let undone = request
             .items
@@ -231,12 +245,8 @@ impl UndoMove {
         let item = &self.request.items[index];
         owed.follow_renames(&restore_renamed(&item.record, &self.progress).await);
         let reported = self.progress.reported().since(started);
-        self.progress.finish_item(
-            reported,
-            self.sizes.sizes[index],
-            self.sizes.files[index],
-            None,
-        );
+        self.progress
+            .finish_item(reported, self.sizes.contents(index), None);
         let done = Done {
             index,
             moved_to: Some(item.record.original.clone()),
@@ -257,6 +267,7 @@ impl UndoMove {
             progress: Some(self.progress.clone()),
             names: self.names.clone(),
             unlinks: Some(self.settling.unlinks()),
+            unread: UnreadFolder::of(&self.sizes, index, &source),
             ..Copying::default()
         };
         if item.conflict != TransferConflict::ReplaceExisting {

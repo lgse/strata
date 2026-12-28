@@ -422,6 +422,11 @@ pub(super) struct PasteDestination {
 }
 
 impl PasteDestination {
+    /// Whether a rename may move the item, as far as its folder's filesystem tells.
+    pub(super) fn may_rename(&self, index: usize) -> bool {
+        self.crossing[index] == Some(false)
+    }
+
     pub(super) fn fixing(&self, filesystems: &[Option<glib::GString>]) -> Vec<bool> {
         self.crossing
             .iter()
@@ -549,6 +554,42 @@ fn crosses_into(fs: &dyn FsOps, source: BorrowedFd<'_>, target: (u64, &Site)) ->
         (stat.identity.device, &Site::of(key, seen.names, source)),
         target,
     )
+}
+
+/// Whether each move between two folders leaves its filesystem, or may.
+pub(super) async fn crossings(moves: Vec<Option<(PathBuf, PathBuf)>>) -> Vec<bool> {
+    let count = moves.len();
+    gio::spawn_blocking(move || {
+        let mut known = HashMap::new();
+        let mut site = |folder: &Path| -> Option<(u64, Site)> {
+            *known
+                .entry(folder.to_path_buf())
+                .or_insert_with(|| site_at(fs(), folder))
+        };
+        moves
+            .iter()
+            .map(|folders| {
+                let Some((from, to)) = folders else {
+                    return true;
+                };
+                match (site(from), site(to)) {
+                    (Some((from, source)), Some((to, target))) => {
+                        crosses((from, &source), (to, &target))
+                    }
+                    _ => true,
+                }
+            })
+            .collect()
+    })
+    .await
+    .unwrap_or_else(|_| vec![true; count])
+}
+
+fn site_at(fs: &dyn FsOps, folder: &Path) -> Option<(u64, Site)> {
+    let dir = open_local_parent_directory(folder).ok()?;
+    let device = fs.stat_fd(dir.as_fd()).ok()?.identity.device;
+    let (key, seen) = known_mount(fs, dir.as_fd());
+    Some((device, Site::of(key, seen.names, dir.as_fd())))
 }
 
 /// GIO's id of the filesystem holding `file`, as Nautilus compares them.

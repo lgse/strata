@@ -7,7 +7,7 @@ use crate::{
 };
 use gio::prelude::*;
 
-use super::{await_cancellable, translated_io_error};
+use super::{Contents, await_cancellable, translated_io_error};
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
@@ -41,10 +41,9 @@ pub(super) struct TransferProgressTracker {
     pub(super) request_id: OperationRequestId,
     pub(super) completed_items: Cell<usize>,
     pub(super) completed_files: Cell<usize>,
-    pub(super) total_files: Option<usize>,
+    pub(super) total: Cell<Contents>,
     pub(super) current_file: RefCell<Option<String>>,
     pub(super) transferred_bytes: Cell<u64>,
-    pub(super) total_bytes: Option<u64>,
     /// What finished items reported beyond their estimates, as files that grew.
     pub(super) excess: Cell<Reported>,
     pub(super) last_emit: Cell<Option<Instant>>,
@@ -62,10 +61,12 @@ impl TransferProgressTracker {
             request_id,
             completed_items: Cell::new(0),
             completed_files: Cell::new(0),
-            total_files,
+            total: Cell::new(Contents {
+                bytes: total_bytes,
+                files: total_files,
+            }),
             current_file: RefCell::new(None),
             transferred_bytes: Cell::new(0),
-            total_bytes,
             excess: Cell::new(Reported::default()),
             last_emit: Cell::new(None),
             emit,
@@ -73,19 +74,25 @@ impl TransferProgressTracker {
     }
 
     pub(super) fn totals(&self) -> (Option<u64>, Option<usize>) {
-        let excess = self.excess.get();
+        let (total, excess) = (self.total.get(), self.excess.get());
         (
-            self.total_bytes.map(|total| {
+            total.bytes.map(|total| {
                 total
                     .saturating_add(excess.bytes)
                     .max(self.transferred_bytes.get())
             }),
-            self.total_files.map(|total| {
+            total.files.map(|total| {
                 total
                     .saturating_add(excess.files)
                     .max(self.completed_files.get())
             }),
         )
+    }
+
+    /// Raises the totals by what turned out to need a copy.
+    pub(super) fn expect_more(&self, more: Contents) {
+        self.total.set(self.total.get().plus(more));
+        self.emit();
     }
 
     pub(super) fn reported(&self) -> Reported {
@@ -221,14 +228,9 @@ impl TransferProgressTracker {
         }
     }
 
-    fn reconcile_reported(
-        &self,
-        reported: Reported,
-        expected_bytes: Option<u64>,
-        expected_files: Option<usize>,
-    ) {
+    fn reconcile_reported(&self, reported: Reported, expected: Contents) {
         let mut excess = self.excess.get();
-        if let Some(expected_bytes) = expected_bytes {
+        if let Some(expected_bytes) = expected.bytes {
             self.transferred_bytes.set(
                 self.transferred_bytes
                     .get()
@@ -238,7 +240,7 @@ impl TransferProgressTracker {
                 .bytes
                 .saturating_add(reported.bytes.saturating_sub(expected_bytes));
         }
-        if let Some(expected_files) = expected_files {
+        if let Some(expected_files) = expected.files {
             self.completed_files.set(
                 self.completed_files
                     .get()
@@ -254,11 +256,10 @@ impl TransferProgressTracker {
     pub(super) fn finish_item(
         &self,
         reported: Reported,
-        expected_bytes: Option<u64>,
-        expected_files: Option<usize>,
+        expected: Contents,
         created_location: Option<Location>,
     ) {
-        self.reconcile_reported(reported, expected_bytes, expected_files);
+        self.reconcile_reported(reported, expected);
         self.completed_items
             .set(self.completed_items.get().saturating_add(1));
         self.last_emit.set(Some(Instant::now()));
@@ -267,13 +268,8 @@ impl TransferProgressTracker {
 
     /// Reconciles extra transfer work (such as restoring a replaced original)
     /// without incrementing `completed_items` past the request item total.
-    pub(super) fn finish_extra(
-        &self,
-        reported: Reported,
-        expected_bytes: Option<u64>,
-        expected_files: Option<usize>,
-    ) {
-        self.reconcile_reported(reported, expected_bytes, expected_files);
+    pub(super) fn finish_extra(&self, reported: Reported, expected: Contents) {
+        self.reconcile_reported(reported, expected);
         self.last_emit.set(Some(Instant::now()));
         self.emit_progress(None);
     }

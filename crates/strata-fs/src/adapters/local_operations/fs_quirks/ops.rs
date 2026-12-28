@@ -195,6 +195,16 @@ impl FsOps for Scoped {
         }
     }
 
+    fn size(&self, at: Entry<'_>) -> Result<(FileType, u64), Errno> {
+        assert_off_main_thread();
+        let virtual_sizes =
+            scope_for(at.dir).is_some_and(|scope| scope.quirk(|quirks| quirks.virtual_sizes));
+        resolved_at(at, Op::Size, |at| System.size(at)).map(|(kind, size)| {
+            let empty = virtual_sizes && kind == FileType::RegularFile;
+            (kind, if empty { 0 } else { size })
+        })
+    }
+
     fn stat_fd(&self, fd: BorrowedFd<'_>) -> Result<EntryStat, Errno> {
         assert_off_main_thread();
         match scope_for(fd) {

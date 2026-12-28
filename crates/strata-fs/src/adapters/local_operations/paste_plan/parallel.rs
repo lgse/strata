@@ -1,5 +1,11 @@
 // SPDX-License-Identifier: MIT
 
+use std::{
+    collections::BTreeMap,
+    future::poll_fn,
+    task::{Context, Poll},
+};
+
 use super::*;
 
 #[derive(Clone)]
@@ -21,8 +27,11 @@ pub(in crate::adapters::local_operations) struct PastePlan<'a> {
     pub(in crate::adapters::local_operations) windows_disk: bool,
 }
 
+/// The regular files of a paste to copy or move in parallel, by how many workers. The items left
+/// out are pasted in order afterwards. `None` where every item is.
 pub(in crate::adapters::local_operations) async fn parallel_copy_plans(
     paste: PastePlan<'_>,
+    variants: &CaseVariants,
 ) -> Option<(Vec<ParallelCopyPlan>, usize)> {
     let PastePlan {
         request,
@@ -42,10 +51,24 @@ pub(in crate::adapters::local_operations) async fn parallel_copy_plans(
     {
         return None;
     }
+    // An item without a name fails the paste once those before it are done.
+    if planned.iter().any(Option::is_none) {
+        return None;
+    }
     let targets = regular_targets(planned, kinds, destination);
+    let has_variants = (0..sources.len())
+        .map(|index| variants.has_others(index))
+        .collect::<Vec<_>>();
     let (sources, destination) = (sources.to_vec(), destination.clone());
     gio::spawn_blocking(move || {
-        let plans = copy_plans(&sources, targets, &destination)?;
+        let mut plans = copy_plans(&sources, targets, &destination);
+        if plans.iter().any(Option::is_none) {
+            leave_dependent(&mut plans, &sources, &has_variants);
+        }
+        let plans = plans.into_iter().flatten().collect::<Vec<_>>();
+        if plans.len() <= MAX_LOCAL_IO_WORKERS {
+            return None;
+        }
         let available = thread::available_parallelism()
             .map(usize::from)
             .unwrap_or(1);
@@ -55,6 +78,33 @@ pub(in crate::adapters::local_operations) async fn parallel_copy_plans(
     .await
     .ok()
     .flatten()
+}
+
+/// Leaves out the files whose result depends on their turn among the items pasted in order: those
+/// inside another selected item, and those whose names differ from another's only in case.
+fn leave_dependent(
+    plans: &mut [Option<ParallelCopyPlan>],
+    sources: &[gio::File],
+    has_variants: &[bool],
+) {
+    let in_order = sources
+        .iter()
+        .zip(plans.iter())
+        .filter(|(_, plan)| plan.is_none())
+        .filter_map(|(source, _)| source.path())
+        .collect::<HashSet<_>>();
+    let mut inside = HashMap::new();
+    for (plan, has_variants) in plans.iter_mut().zip(has_variants) {
+        *plan = plan.take().filter(|plan| {
+            let Some(folder) = plan.source_path.parent() else {
+                return false;
+            };
+            let is_inside = *inside
+                .entry(folder.to_path_buf())
+                .or_insert_with(|| folder.ancestors().any(|folder| in_order.contains(folder)));
+            !has_variants && !is_inside
+        });
+    }
 }
 
 type PlannedTarget = Option<(gio::File, Option<RenameCause>)>;
@@ -80,7 +130,7 @@ fn copy_plans(
     sources: &[gio::File],
     targets: Vec<PlannedTarget>,
     destination: &gio::File,
-) -> Option<Vec<ParallelCopyPlan>> {
+) -> Vec<Option<ParallelCopyPlan>> {
     sources
         .iter()
         .zip(targets)
@@ -125,11 +175,17 @@ pub(in crate::adapters::local_operations) struct ParallelCopyOutcome {
     pub(in crate::adapters::local_operations) written_paths: Vec<PathBuf>,
 }
 
-/// Copies or moves planned regular files a chunk of workers at a time.
+/// How far copies may run ahead of the oldest unfinished one. Results are settled in plan order,
+/// and each waiting one keeps descriptors open.
+const AHEAD: usize = 32;
+
+/// Copies or moves planned regular files, starting the next as soon as a worker is free.
 pub(in crate::adapters::local_operations) struct ParallelCopy<'a> {
     pub(in crate::adapters::local_operations) plans: &'a [ParallelCopyPlan],
     pub(in crate::adapters::local_operations) sizes: &'a TransferSizes,
     pub(in crate::adapters::local_operations) worker_count: usize,
+    /// Whether no item is pasted after these.
+    pub(in crate::adapters::local_operations) ends_paste: bool,
     pub(in crate::adapters::local_operations) transferring: Transferring,
     pub(in crate::adapters::local_operations) settling: &'a mut Settling,
     pub(in crate::adapters::local_operations) variants: &'a mut CaseVariants,
@@ -143,109 +199,130 @@ pub(in crate::adapters::local_operations) struct Transferring {
     pub(in crate::adapters::local_operations) copying: Copying,
 }
 
-type Task = glib::JoinHandle<Result<(Transferred, bool), glib::Error>>;
+type Ended = Result<(Transferred, bool), glib::Error>;
+
+/// The copies started and not yet settled, by their position in the plans.
+#[derive(Default)]
+struct Window {
+    running: Vec<(usize, glib::JoinHandle<Ended>)>,
+    ended: BTreeMap<usize, Ended>,
+    settled: usize,
+}
+
+impl Window {
+    /// Waits for any running copy to end; `false` where none runs.
+    async fn wait(&mut self) -> bool {
+        if self.running.is_empty() {
+            return false;
+        }
+        let (position, ended) = poll_fn(|context| self.poll_ended(context)).await;
+        self.ended.insert(position, ended);
+        true
+    }
+
+    fn poll_ended(&mut self, context: &mut Context<'_>) -> Poll<(usize, Ended)> {
+        for slot in 0..self.running.len() {
+            if let Poll::Ready(ended) = Pin::new(&mut self.running[slot].1).poll(context) {
+                let (position, _) = self.running.swap_remove(slot);
+                let ended = ended.unwrap_or_else(|_| Err(io_error("Copy worker failed")));
+                return Poll::Ready((position, ended));
+            }
+        }
+        Poll::Pending
+    }
+
+    fn take_next(&mut self) -> Option<(usize, Ended)> {
+        let position = self.settled;
+        let ended = self.ended.remove(&position)?;
+        self.settled += 1;
+        Some((position, ended))
+    }
+}
 
 impl ParallelCopy<'_> {
+    /// Stops starting copies at a cancel or the first failure, and settles those that run.
     pub(in crate::adapters::local_operations) async fn run(mut self) -> ParallelCopyOutcome {
-        let plans = self.plans;
         let mut outcome = ParallelCopyOutcome {
             failed: Vec::new(),
             next: 0,
             written_paths: Vec::new(),
         };
-        while outcome.next < plans.len() && !self.transferring.cancellable.is_cancelled() {
-            let start = outcome.next;
-            let end = self.chunk_end(start);
-            let chunk = &plans[start..end];
-            outcome
-                .written_paths
-                .extend(chunk.iter().map(|plan| plan.written_path.clone()));
-            let tasks = self.spawn(chunk);
-            let renamed = self.collect(chunk, tasks, &mut outcome.failed).await;
-            if let Some(progress) = &self.transferring.copying.progress {
-                progress.report(TransferReport {
-                    renamed,
-                    ..TransferReport::default()
-                });
+        let mut window = Window::default();
+        loop {
+            while self.starts_next(&window, &outcome) {
+                let plan = &self.plans[outcome.next];
+                outcome.written_paths.push(plan.written_path.clone());
+                window.running.push((outcome.next, self.spawn(plan)));
+                outcome.next += 1;
             }
-            outcome.next = end;
-            if !outcome.failed.is_empty() || self.settling.failure().is_some() {
-                break;
+            if !window.wait().await {
+                return outcome;
+            }
+            while let Some((position, ended)) = window.take_next() {
+                match ended {
+                    Ok(transferred) => self.settle(position, transferred).await,
+                    Err(error) => outcome.failed.push((self.plans[position].index, error)),
+                }
             }
         }
-        outcome
+    }
+
+    fn starts_next(&self, window: &Window, outcome: &ParallelCopyOutcome) -> bool {
+        let next = outcome.next;
+        let has_room = window.running.len() < self.worker_count
+            && next < self.plans.len()
+            && next - window.settled < AHEAD;
+        has_room
+            && !self.is_stopped(window, outcome)
+            && !self.waits_for_variant(next, window.settled)
+    }
+
+    fn is_stopped(&self, window: &Window, outcome: &ParallelCopyOutcome) -> bool {
+        self.transferring.cancellable.is_cancelled()
+            || !outcome.failed.is_empty()
+            || window.ended.values().any(Result::is_err)
+            || self.settling.failure().is_some()
     }
 
     /// An item waits for the earlier ones whose names differ from its own only in case.
-    fn chunk_end(&self, start: usize) -> usize {
-        let plans = self.plans;
-        let full = (start + self.worker_count).min(plans.len());
-        (start + 1..full)
-            .find(|&position| {
-                plans[start..position]
-                    .iter()
-                    .any(|earlier| self.variants.follows(plans[position].index, earlier.index))
-            })
-            .unwrap_or(full)
-    }
-
-    fn spawn(&self, chunk: &[ParallelCopyPlan]) -> Vec<Task> {
-        let context = glib::MainContext::default();
-        chunk
+    fn waits_for_variant(&self, next: usize, settled: usize) -> bool {
+        let index = self.plans[next].index;
+        self.plans[settled..next]
             .iter()
-            .cloned()
-            .map(|plan| {
-                let (transferring, earlier, number_taken) = (
-                    self.transferring.clone(),
-                    self.variants.earlier(plan.index),
-                    self.variants.number_taken(),
-                );
-                context.spawn_local(async move {
-                    let target = gio::File::for_path(&plan.written_path);
-                    let aliased = case_variants::taken_by(&target, earlier).await;
-                    let taken = if aliased { number_taken } else { Taken::Fail };
-                    transfer_planned(&plan, taken, &transferring)
-                        .await
-                        .map(|transferred| (transferred, aliased))
-                })
-            })
-            .collect()
+            .any(|earlier| self.variants.follows(index, earlier.index))
     }
 
-    async fn collect(
-        &mut self,
-        chunk: &[ParallelCopyPlan],
-        tasks: Vec<Task>,
-        failed: &mut Vec<(usize, glib::Error)>,
-    ) -> Vec<RenamedItem> {
-        let mut renamed = Vec::new();
-        for (plan, task) in chunk.iter().zip(tasks) {
-            match task.await {
-                Ok(Ok((transferred, aliased))) => {
-                    self.settle(plan, (transferred, aliased), &mut renamed)
-                        .await;
-                }
-                Ok(Err(error)) => failed.push((plan.index, error)),
-                Err(_) => failed.push((plan.index, io_error("Copy worker failed"))),
-            }
-        }
-        renamed
+    fn spawn(&self, plan: &ParallelCopyPlan) -> glib::JoinHandle<Ended> {
+        let (plan, transferring, earlier, number_taken) = (
+            plan.clone(),
+            self.transferring.clone(),
+            self.variants.earlier(plan.index),
+            self.variants.number_taken(),
+        );
+        glib::MainContext::default().spawn_local(async move {
+            let target = gio::File::for_path(&plan.written_path);
+            let aliased = case_variants::taken_by(&target, earlier).await;
+            let taken = if aliased { number_taken } else { Taken::Fail };
+            transfer_planned(&plan, taken, &transferring)
+                .await
+                .map(|transferred| (transferred, aliased))
+        })
     }
 
-    async fn settle(
-        &mut self,
-        plan: &ParallelCopyPlan,
-        (transferred, aliased): (Transferred, bool),
-        renamed: &mut Vec<RenamedItem>,
-    ) {
+    async fn settle(&mut self, position: usize, (transferred, aliased): (Transferred, bool)) {
+        let plan = &self.plans[position];
         self.variants.saved(plan.index, &transferred.target).await;
-        renamed.extend(renamed_plan(plan, &transferred.target, aliased));
         let moving = self.transferring.moving;
         if let Some(progress) = &self.transferring.copying.progress {
+            progress.report(TransferReport {
+                renamed: renamed_plan(plan, &transferred.target, aliased)
+                    .into_iter()
+                    .collect(),
+                ..TransferReport::default()
+            });
             progress.finish_item(
                 transferred.reported,
-                self.sizes.sizes[plan.index],
-                self.sizes.files[plan.index],
+                self.sizes.contents(plan.index),
                 (!moving)
                     .then(|| location_for_file(&transferred.target))
                     .flatten(),
@@ -256,7 +333,7 @@ impl ParallelCopy<'_> {
             moved_to: location_for_file(&transferred.target),
         };
         let copied = transferred.reported.bytes;
-        let is_last = Some(plan.index) == self.plans.last().map(|plan| plan.index);
+        let is_last = self.ends_paste && position + 1 == self.plans.len();
         self.settling
             .owe(done, transferred.owed, copied, is_last)
             .await;

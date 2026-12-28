@@ -130,6 +130,8 @@ pub(super) trait FsOps: super::environment::FsEnvironment {
     fn readlink(&self, at: Entry<'_>) -> Result<OsString, Errno>;
     /// Never follows `at`; `force_sync` asks a network filesystem to revalidate.
     fn stat(&self, at: Entry<'_>, force_sync: bool) -> Result<EntryStat, Errno>;
+    /// The kind and size alone, which cost a listing less than [`Self::stat`]; never follows `at`.
+    fn size(&self, at: Entry<'_>) -> Result<(FileType, u64), Errno>;
     /// The open file or folder itself, from cached attributes.
     fn stat_fd(&self, fd: BorrowedFd<'_>) -> Result<EntryStat, Errno>;
     fn open_parent(&self, dir: BorrowedFd<'_>) -> Result<OwnedFd, Errno>;
@@ -492,6 +494,22 @@ impl FsOps for System {
             AtFlags::empty()
         };
         statx_at(at.dir, at.name, flags)
+    }
+
+    fn size(&self, at: Entry<'_>) -> Result<(FileType, u64), Errno> {
+        assert_off_main_thread();
+        let mask = StatxFlags::TYPE | StatxFlags::SIZE;
+        let flags = AtFlags::SYMLINK_NOFOLLOW | AtFlags::NO_AUTOMOUNT;
+        match rustix::fs::statx(at.dir, at.name, flags, mask) {
+            Ok(stat) => Ok((
+                FileType::from_raw_mode(u32::from(stat.stx_mode)),
+                stat.stx_size,
+            )),
+            Err(Errno::NOSYS) => rustix::fs::statat(at.dir, at.name, AtFlags::SYMLINK_NOFOLLOW)
+                .map(|stat| legacy_stat(&stat))
+                .map(|stat| (stat.kind, stat.size)),
+            Err(error) => Err(error),
+        }
     }
 
     fn stat_fd(&self, fd: BorrowedFd<'_>) -> Result<EntryStat, Errno> {

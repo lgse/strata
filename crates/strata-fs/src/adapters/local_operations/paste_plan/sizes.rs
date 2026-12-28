@@ -158,67 +158,207 @@ async fn add_children(
     Ok(())
 }
 
+/// What an item adds to the progress totals; `None` where that is unknown.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(in crate::adapters::local_operations) struct Contents {
+    pub(in crate::adapters::local_operations) bytes: Option<u64>,
+    pub(in crate::adapters::local_operations) files: Option<usize>,
+}
+
+impl Contents {
+    const EMPTY: Self = Self {
+        bytes: Some(0),
+        files: Some(0),
+    };
+
+    fn of(estimate: Option<&TransferEstimate>) -> Self {
+        Self {
+            bytes: estimate.and_then(|estimate| estimate.bytes),
+            files: estimate.map(|estimate| estimate.files),
+        }
+    }
+
+    pub(in crate::adapters::local_operations) fn plus(self, more: Self) -> Self {
+        Self {
+            bytes: self
+                .bytes
+                .zip(more.bytes)
+                .and_then(|(bytes, more)| bytes.checked_add(more)),
+            files: self
+                .files
+                .zip(more.files)
+                .map(|(files, more)| files.saturating_add(more)),
+        }
+    }
+}
+
 #[derive(Debug)]
 pub(in crate::adapters::local_operations) struct TransferSizes {
-    pub(in crate::adapters::local_operations) sizes: Vec<Option<u64>>,
-    pub(in crate::adapters::local_operations) total: Option<u64>,
-    pub(in crate::adapters::local_operations) files: Vec<Option<usize>>,
-    pub(in crate::adapters::local_operations) total_files: Option<usize>,
+    contents: RefCell<Vec<Contents>>,
+    /// Folders whose contents were left unread, which count as empty until they are.
+    unread: RefCell<HashSet<usize>>,
+    pub(in crate::adapters::local_operations) total: Contents,
     pub(in crate::adapters::local_operations) kinds: Vec<Option<gio::FileType>>,
+    /// Known only for items GIO read, whose names no mount's own rules decide.
     pub(in crate::adapters::local_operations) filesystems: Vec<Option<glib::GString>>,
 }
 
+impl TransferSizes {
+    fn new(estimates: Vec<Option<TransferEstimate>>, reads_contents: &[bool]) -> Self {
+        let contents = estimates
+            .iter()
+            .map(|estimate| Contents::of(estimate.as_ref()))
+            .collect::<Vec<_>>();
+        let kinds = estimates
+            .iter()
+            .map(|estimate| estimate.as_ref().map(|estimate| estimate.kind))
+            .collect::<Vec<_>>();
+        let unread = kinds
+            .iter()
+            .zip(reads_contents)
+            .enumerate()
+            .filter(|(_, (kind, reads))| **kind == Some(gio::FileType::Directory) && !**reads)
+            .map(|(index, _)| index)
+            .collect();
+        Self {
+            total: contents
+                .iter()
+                .copied()
+                .fold(Contents::EMPTY, Contents::plus),
+            contents: RefCell::new(contents),
+            unread: RefCell::new(unread),
+            kinds,
+            filesystems: estimates
+                .into_iter()
+                .map(|estimate| estimate?.filesystem)
+                .collect(),
+        }
+    }
+
+    pub(in crate::adapters::local_operations) fn contents(&self, index: usize) -> Contents {
+        self.contents.borrow()[index]
+    }
+}
+
+/// A folder a move left unread because a rename takes it whole.
+#[derive(Clone)]
+pub(in crate::adapters::local_operations) struct UnreadFolder {
+    sizes: Rc<TransferSizes>,
+    index: usize,
+    source: gio::File,
+}
+
+impl UnreadFolder {
+    pub(in crate::adapters::local_operations) fn of(
+        sizes: &Rc<TransferSizes>,
+        index: usize,
+        source: &gio::File,
+    ) -> Option<Self> {
+        sizes.unread.borrow().contains(&index).then(|| Self {
+            sizes: sizes.clone(),
+            index,
+            source: source.clone(),
+        })
+    }
+
+    /// Adds what a copy of the folder will transfer to the totals, once no rename could move it.
+    /// After a cancel nothing is added, and the copy stops by itself.
+    pub(in crate::adapters::local_operations) async fn count(
+        &self,
+        progress: Option<&TransferProgressTracker>,
+        cancellable: &gio::Cancellable,
+    ) {
+        if !self.sizes.unread.borrow_mut().remove(&self.index) {
+            return;
+        }
+        let Ok(read) = transfer_sizes(std::slice::from_ref(&self.source), cancellable, None).await
+        else {
+            return;
+        };
+        self.sizes.contents.borrow_mut()[self.index] = read.total;
+        if let Some(progress) = progress {
+            progress.expect_more(read.total);
+        }
+    }
+}
+
+/// Reads every item in full.
 pub(in crate::adapters::local_operations) async fn transfer_sizes(
     files: &[gio::File],
     cancellable: &gio::Cancellable,
     max_file_size: Option<u64>,
 ) -> Result<TransferSizes, glib::Error> {
-    let mut sizes = Vec::with_capacity(files.len());
-    let mut counts = Vec::with_capacity(files.len());
-    let mut total = Some(0_u64);
-    let mut total_files = Some(0_usize);
-    let mut kinds = Vec::with_capacity(files.len());
-    let mut filesystems = Vec::with_capacity(files.len());
-    for chunk in files.chunks(MAX_LOCAL_IO_WORKERS) {
-        let context = glib::MainContext::default();
-        let tasks = chunk
-            .iter()
-            .map(|file| {
-                context.spawn_local(transfer_size(
-                    file.clone(),
-                    cancellable.clone(),
-                    max_file_size,
-                ))
-            })
-            .collect::<Vec<_>>();
-        for task in tasks {
-            let size = match task.await {
-                Ok(Ok(size)) => Some(size),
-                Ok(Err(error))
-                    if was_cancelled(&error) || error.matches(gio::IOErrorEnum::NoSpace) =>
-                {
-                    return Err(error);
-                }
-                Ok(Err(_)) | Err(_) => None,
-            };
-            total = total.and_then(|total| {
-                size.as_ref()
-                    .and_then(|size| size.bytes.and_then(|bytes| total.checked_add(bytes)))
-            });
-            total_files = total_files
-                .and_then(|total| size.as_ref().map(|size| total.saturating_add(size.files)));
-            counts.push(size.as_ref().map(|size| size.files));
-            sizes.push(size.as_ref().and_then(|size| size.bytes));
-            kinds.push(size.as_ref().map(|size| size.kind));
-            filesystems.push(size.and_then(|size| size.filesystem));
+    transfer_sizes_reading(files, vec![true; files.len()], cancellable, max_file_size).await
+}
+
+/// Reads the contents of native folders only where `reads_contents` says so.
+pub(in crate::adapters::local_operations) async fn transfer_sizes_reading(
+    files: &[gio::File],
+    mut reads_contents: Vec<bool>,
+    cancellable: &gio::Cancellable,
+    max_file_size: Option<u64>,
+) -> Result<TransferSizes, glib::Error> {
+    let mut native = Vec::new();
+    let mut remote = Vec::new();
+    for (index, file) in files.iter().enumerate() {
+        match native_path(file) {
+            Some(path) => native.push((
+                index,
+                walk::Item {
+                    path,
+                    reads_contents: reads_contents[index],
+                },
+            )),
+            None => remote.push(index),
         }
     }
-    Ok(TransferSizes {
-        sizes,
-        total,
-        files: counts,
-        total_files,
-        kinds,
-        filesystems,
-    })
+    let (indices, items): (Vec<_>, Vec<_>) = native.into_iter().unzip();
+    let mut estimates = vec![None; files.len()];
+    match walk::native_estimates(items, cancellable, max_file_size).await {
+        Ok(sized) => {
+            for (index, estimate) in indices.into_iter().zip(sized) {
+                estimates[index] = estimate;
+            }
+        }
+        Err(error) if ends_sizing(&error) => return Err(error),
+        // The workers could not run, so GIO reads these items too.
+        Err(_) => remote.extend(indices),
+    }
+    for index in &remote {
+        reads_contents[*index] = true;
+    }
+    for (index, estimate) in gio_estimates(files, &remote, cancellable, max_file_size).await? {
+        estimates[index] = estimate;
+    }
+    Ok(TransferSizes::new(estimates, &reads_contents))
+}
+
+fn ends_sizing(error: &glib::Error) -> bool {
+    was_cancelled(error) || error.matches(gio::IOErrorEnum::NoSpace)
+}
+
+async fn gio_estimates(
+    files: &[gio::File],
+    indices: &[usize],
+    cancellable: &gio::Cancellable,
+    max_file_size: Option<u64>,
+) -> Result<Vec<(usize, Option<TransferEstimate>)>, glib::Error> {
+    let context = glib::MainContext::default();
+    let mut estimates = Vec::with_capacity(indices.len());
+    for chunk in indices.chunks(MAX_LOCAL_IO_WORKERS) {
+        let tasks = chunk
+            .iter()
+            .map(|index| {
+                let size = transfer_size(files[*index].clone(), cancellable.clone(), max_file_size);
+                (*index, context.spawn_local(size))
+            })
+            .collect();
+        for (index, sized) in join_local_tasks(tasks).await {
+            match sized {
+                Ok(Err(error)) if ends_sizing(&error) => return Err(error),
+                sized => estimates.push((index, sized.ok().and_then(Result::ok))),
+            }
+        }
+    }
+    Ok(estimates)
 }

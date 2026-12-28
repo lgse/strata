@@ -228,6 +228,7 @@ impl LocalReplace<'_> {
         plan: &Arc<ReplacePlan>,
         removal: Removal,
     ) -> Result<Owed, glib::Error> {
+        self.copying.count_unread(self.cancellable).await;
         let mut owed = Owed::default();
         owed.barrier = self.open_barrier(removal).await?;
         let progress = self.copying.progress.clone();

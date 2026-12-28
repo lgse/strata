@@ -5,8 +5,7 @@ use crate::adapters::trash_restore::RestoreContext;
 
 struct StagedEntry {
     entry: restore::RestoreEntry,
-    bytes: Option<u64>,
-    files: Option<usize>,
+    contents: Contents,
 }
 
 /// A failed lookup keeps its own message, which says more than its error code.
@@ -22,18 +21,9 @@ pub(super) struct SettleOutcome {
 /// Looks up every staged original once, rather than rescanning Trash per moved item.
 pub(super) struct ReplacedMoves {
     entries: HashMap<Location, Staged>,
-    total_bytes: Option<u64>,
-    total_files: Option<usize>,
+    total: Contents,
     context: RestoreContext,
     _operation: ActiveOperation,
-}
-
-fn add_optional_u64(first: Option<u64>, second: Option<u64>) -> Option<u64> {
-    first.and_then(|a| second.and_then(|b| a.checked_add(b)))
-}
-
-fn add_optional_usize(first: Option<usize>, second: Option<usize>) -> Option<usize> {
-    first.and_then(|a| second.map(|b| a.saturating_add(b)))
 }
 
 fn staged_file(entry: &restore::RestoreEntry) -> gio::File {
@@ -73,42 +63,25 @@ impl ReplacedMoves {
             }
         }
         let staged_files: Vec<_> = found.iter().map(staged_file).collect();
-        let sizes = transfer_sizes(&staged_files, cancellable, None).await?;
+        // Each goes back by a rename, or is copied only where no rename can place it.
+        let unread = vec![false; staged_files.len()];
+        let sizes = transfer_sizes_reading(&staged_files, unread, cancellable, None).await?;
         let operation = restore::release_trashed(&found, cancellable).await;
         cancellable.set_error_if_cancelled()?;
-        for (((location, entry), bytes), files) in found_locations
-            .into_iter()
-            .zip(found)
-            .zip(sizes.sizes)
-            .zip(sizes.files)
-        {
-            entries.insert(
-                location,
-                Ok(StagedEntry {
-                    entry,
-                    bytes,
-                    files,
-                }),
-            );
+        for (index, (location, entry)) in found_locations.into_iter().zip(found).enumerate() {
+            let contents = sizes.contents(index);
+            entries.insert(location, Ok(StagedEntry { entry, contents }));
         }
         Ok(Some(Self {
             entries,
-            total_bytes: sizes.total,
-            total_files: sizes.total_files,
+            total: sizes.total,
             context: RestoreContext::current().await,
             _operation: operation,
         }))
     }
 
-    pub(super) fn add_totals(
-        &self,
-        bytes: Option<u64>,
-        files: Option<usize>,
-    ) -> (Option<u64>, Option<usize>) {
-        (
-            add_optional_u64(bytes, self.total_bytes),
-            add_optional_usize(files, self.total_files),
-        )
+    pub(super) fn total(&self) -> Contents {
+        self.total
     }
 }
 
@@ -246,8 +219,7 @@ impl UndoMove {
         {
             Ok((report, identity)) => {
                 let reported = self.progress.reported().since(started);
-                self.progress
-                    .finish_extra(reported, staged.bytes, staged.files);
+                self.progress.finish_extra(reported, staged.contents);
                 self.report_restored(location, report, identity);
                 RestoreStep::Restored
             }

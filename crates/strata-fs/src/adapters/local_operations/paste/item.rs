@@ -10,12 +10,16 @@ use replacement::MergePlan;
 pub(super) struct Sequential<'a> {
     plan: &'a Plan,
     state: State,
+    /// The items left to paste.
+    order: Vec<usize>,
     records_copies: bool,
     written_paths: Vec<PathBuf>,
 }
 
 struct Item<'a> {
     index: usize,
+    /// Where `order` lists it.
+    position: usize,
     entry: &'a PasteItem,
     source: gio::File,
     target: gio::File,
@@ -35,31 +39,44 @@ struct Transfer {
 type Transferred = Result<(gio::File, Owed), glib::Error>;
 
 impl<'a> Sequential<'a> {
-    pub(super) async fn new(plan: &'a Plan, state: State) -> Self {
+    /// `written_paths` are those of the items pasted before.
+    pub(super) async fn new(
+        plan: &'a Plan,
+        state: State,
+        order: Vec<usize>,
+        written_paths: Vec<PathBuf>,
+    ) -> Self {
         Self {
             records_copies: records_copies(plan).await,
             plan,
             state,
-            written_paths: Vec::new(),
+            order,
+            written_paths,
         }
     }
 
     pub(super) async fn run(mut self) {
         let plan = self.plan;
-        for index in 0..plan.request.items.len() {
+        for position in 0..self.order.len() {
             if plan.cancellable.is_cancelled() || self.state.settling.failure().is_some() {
-                self.stop_before(index).await;
+                self.stop_before(position).await;
                 return;
             }
-            if self.paste_item(index).await.is_break() {
+            if self.paste_item(position).await.is_break() {
                 return;
             }
         }
         self.finish().await;
     }
 
-    async fn paste_item(&mut self, index: usize) -> ControlFlow<()> {
+    /// The sources of the items from `position` on.
+    fn sources_from(&self, position: usize) -> Vec<Location> {
+        self.plan.sources_of(&self.order[position..])
+    }
+
+    async fn paste_item(&mut self, position: usize) -> ControlFlow<()> {
         let plan = self.plan;
+        let index = self.order[position];
         let source = plan.sources[index].clone();
         let started = plan.progress.reported();
         let Some(target) = plan.targets[index].clone() else {
@@ -68,12 +85,13 @@ impl<'a> Sequential<'a> {
         };
         let item = Item {
             index,
+            position,
             entry: &plan.request.items[index],
             is_duplicate: !plan.request.move_sources && source.equal(&target),
             source,
             target,
             started,
-            last: index + 1 == plan.request.items.len(),
+            last: position + 1 == self.order.len(),
         };
         if is_noop(plan, &item).await {
             self.skip_noop(&item).await;
@@ -188,7 +206,7 @@ impl<'a> Sequential<'a> {
             move_source: plan.request.move_sources,
             cancellable: &plan.cancellable,
             affected_locations: Some(&mut self.state.affected_locations),
-            copying: plan.copying.clone(),
+            copying: plan.copying_item(item),
             on_replaced: &move |original, placed| replaced.report(original, placed),
         };
         replace_owing(item.source.clone(), item.target.clone(), replacing)
@@ -213,7 +231,7 @@ impl<'a> Sequential<'a> {
             Moving::new(
                 transfer.taken.clone(),
                 plan.cancellable.clone(),
-                plan.copying.clone(),
+                plan.copying_item(item),
             ),
         )
         .await
@@ -255,28 +273,22 @@ impl<'a> Sequential<'a> {
             moved_to: target_location,
         };
         let reported = plan.progress.reported().since(item.started);
-        plan.progress.finish_item(
-            reported,
-            plan.sizes.sizes[item.index],
-            plan.sizes.files[item.index],
-            created_location,
-        );
+        plan.progress
+            .finish_item(reported, plan.sizes.contents(item.index), created_location);
         self.state
             .settling
             .owe(done, owed, reported.bytes, item.last)
             .await;
     }
 
-    async fn stop_before(self, index: usize) {
+    async fn stop_before(self, position: usize) {
+        let not_attempted = self.sources_from(position);
         let mut state = self.state;
         state.settling.finish().await;
         let stop = TransferStop {
             completed: state.settling.completed(),
             failed: state.settling.failed(),
-            not_attempted: self.plan.request.items[index..]
-                .iter()
-                .map(|item| item.source.clone())
-                .collect(),
+            not_attempted,
             affected_locations: state.affected_locations,
             failure: state.settling.failure(),
             skip_flush: false,
@@ -306,22 +318,18 @@ impl<'a> Sequential<'a> {
 
     async fn stop_failed(&mut self, item: &Item<'_>, undone: bool, error: &glib::Error) {
         let plan = self.plan;
-        let settling = &mut self.state.settling;
-        settling.finish().await;
+        self.state.settling.finish().await;
         let (failure, skip_flush) =
             copy_failure_on_fat32(error, plan.profile.max_file_size.is_some());
         let untouched = undone && was_cancelled(error);
-        let mut failed = settling.failed();
+        let mut failed = self.state.settling.failed();
         if !untouched {
             failed.push(item.entry.source.clone());
         }
         let stop = TransferStop {
-            completed: settling.completed(),
+            completed: self.state.settling.completed(),
             failed,
-            not_attempted: plan.request.items[item.index + usize::from(!untouched)..]
-                .iter()
-                .map(|item| item.source.clone())
-                .collect(),
+            not_attempted: self.sources_from(item.position + usize::from(!untouched)),
             affected_locations: std::mem::take(&mut self.state.affected_locations),
             failure: joined_failures(failure, self.state.settling.failure()),
             skip_flush,
@@ -404,6 +412,13 @@ impl Plan {
         self.crossing[index] || !self.request.move_sources
     }
 
+    fn copying_item(&self, item: &Item<'_>) -> Copying {
+        Copying {
+            unread: UnreadFolder::of(&self.sizes, item.index, &item.source),
+            ..self.copying.clone()
+        }
+    }
+
     fn creates_copy(&self, entry: &PasteItem) -> bool {
         !self.request.move_sources && entry.conflict != TransferConflict::Merge
     }
@@ -430,8 +445,7 @@ impl Plan {
     fn finish_untransferred(&self, item: &Item<'_>) {
         self.progress.finish_item(
             self.progress.reported().since(item.started),
-            self.sizes.sizes[item.index],
-            self.sizes.files[item.index],
+            self.sizes.contents(item.index),
             None,
         );
     }
