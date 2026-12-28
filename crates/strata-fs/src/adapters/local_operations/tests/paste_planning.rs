@@ -12,7 +12,7 @@ use super::copy::{
 };
 use super::fs_quirks::{Op, Racer};
 use super::*;
-use crate::services::TransferConflict as TC;
+use crate::services::{RenameCause, TransferConflict as TC};
 
 const TREE: [(&str, &str); 3] = [
     ("folder/a.txt", "12345"),
@@ -441,5 +441,34 @@ fn a_file_inside_a_selected_folder_keeps_its_turn() -> Result<(), Box<dyn Error>
     ));
     assert_files(&mixed.dst, &TREE, "the folder moved whole")?;
     assert!(!mixed.dst.join("a.txt").exists());
+    Ok(())
+}
+
+#[test]
+fn a_file_named_like_a_folder_but_for_case_keeps_its_turn() -> Result<(), Box<dyn Error>> {
+    let _serial = serial()?;
+    for moving in [false, true] {
+        let mut mixed = Mixed::new()?;
+        let variant = mixed.src.join("FOLDER");
+        fs::write(&variant, "file")?;
+        mixed.sources.push(variant);
+        let folding = Quirks {
+            case_insensitive: true,
+            ..Quirks::ext4()
+        };
+        let _scopes = (
+            fq_at(&mixed.src, Quirks::ext4()),
+            fq_at(&mixed.dst, folding),
+        );
+        let events = mixed.paste(moving);
+        assert_pasted(&events, "a case variant of a folder");
+        assert_eq!(
+            renamed_beneath(&mixed.dst, &followed_report(&events)),
+            vec![("FOLDER".into(), "FOLDER (1)".into(), RenameCause::Alias)],
+            "moving={moving}"
+        );
+        assert_files(&mixed.dst, &TREE, "the folder came first")?;
+        assert_eq!(fs::read_to_string(mixed.dst.join("FOLDER (1)"))?, "file");
+    }
     Ok(())
 }
