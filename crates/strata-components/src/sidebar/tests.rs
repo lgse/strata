@@ -677,6 +677,40 @@ fn hidden_to_full_keeps_sidebar_fill_and_border_without_transparent_flash() {
 }
 
 #[test]
+fn selected_text_tokens_dress_only_the_open_locations_label() {
+    let mut look = Look::fallback(true);
+    let red = rune::Color::srgb(0xff0000);
+    look.slots.sidebar.selected_text = Some(red);
+    look.slots.sidebar.selected_weight = Some(700.0);
+    let base = (look.kit.c.text_base, look.kit.ty.ui_compact.weight);
+    let mut h = Host::new(look);
+    h.devices = vec![dev("usb").mounted(true).release(Release::Eject)];
+    h.current = Some(ItemId::Pin("docs".into()));
+    let mut r = Rig::new(h, (360.0, 500.0));
+    let label = |r: &Rig, text: &str| {
+        let el = r.0.elements().into_iter();
+        let mut labels = el.filter(|e| !e.exiting && e.key.as_deref() == Some("label"));
+        let el = labels
+            .find(|e| e.text.as_deref() == Some(text))
+            .expect(text);
+        (el.text_color.unwrap(), el.text_style.unwrap().weight)
+    };
+    assert_eq!(label(&r, "Docs"), (red, 700.0));
+    assert_eq!(label(&r, "usb"), base);
+
+    r.focus("places-device-usb-eject");
+    r.settle(2);
+    let tab_stop = r.0.state.sb.action_row.clone();
+    assert_eq!(tab_stop, Some(ItemId::Device("usb".into())));
+    assert_eq!(label(&r, "Docs"), (red, 700.0));
+    assert_eq!(
+        label(&r, "usb"),
+        base,
+        "the Tab stop is not the open location"
+    );
+}
+
+#[test]
 fn errored_remote_pin_renders_corner_error_chip_in_full_and_rail_modes() {
     let mut h = Host::new(Look::fallback(true));
     h.pins = vec![

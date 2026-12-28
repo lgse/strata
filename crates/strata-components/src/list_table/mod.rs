@@ -545,7 +545,7 @@ impl<S: 'static> ListTable<S> {
                     .w_full()
                     .grow(1.0)
                     .min_h(0.0)
-                    .fill(kit.c.bg_base)
+                    .fill(strata_kit::slots::pane::view_fill(look))
                     .a11y_hidden()
                     .inert(),
             )

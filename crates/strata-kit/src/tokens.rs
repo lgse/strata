@@ -19,6 +19,8 @@ pub enum Kind {
     Color,
     /// Points: finite and not negative.
     Length,
+    /// A length for every side, or one each for the top, right, bottom and left.
+    Insets,
     /// A unitless number in the token's range ([`Token::range`]).
     Number,
     /// On or off.
@@ -30,6 +32,7 @@ impl fmt::Display for Kind {
         f.write_str(match self {
             Kind::Color => "a colour",
             Kind::Length => "a length",
+            Kind::Insets => "a length or `[top, right, bottom, left]`",
             Kind::Number => "a number",
             Kind::Flag => "true or false",
         })
@@ -42,6 +45,7 @@ impl fmt::Display for Kind {
 pub enum Value {
     Color(Color),
     Length(f32),
+    Insets([f32; 4]),
     Number(f32),
     Flag(bool),
 }
@@ -51,6 +55,7 @@ impl Value {
         match self {
             Value::Color(_) => Kind::Color,
             Value::Length(_) => Kind::Length,
+            Value::Insets(_) => Kind::Insets,
             Value::Number(_) => Kind::Number,
             Value::Flag(_) => Kind::Flag,
         }
@@ -103,6 +108,7 @@ impl std::error::Error for TokenError {}
 enum Access {
     Color(fn(&Look) -> Color, fn(&mut Look, Color)),
     Number(fn(&Look) -> f32, fn(&mut Look, f32)),
+    Insets(fn(&Look) -> [f32; 4], fn(&mut Look, [f32; 4])),
     Flag(fn(&Look) -> bool, fn(&mut Look, bool)),
 }
 
@@ -116,18 +122,22 @@ pub struct Token {
 }
 
 impl Token {
+    const fn new(name: &'static str, kind: Kind, range: (f32, f32), access: Access) -> Token {
+        Token {
+            name,
+            kind,
+            min: range.0,
+            max: range.1,
+            access,
+        }
+    }
+
     pub const fn color(
         name: &'static str,
         get: fn(&Look) -> Color,
         set: fn(&mut Look, Color),
     ) -> Token {
-        Token {
-            name,
-            kind: Kind::Color,
-            min: 0.0,
-            max: 0.0,
-            access: Access::Color(get, set),
-        }
+        Token::new(name, Kind::Color, (0.0, 0.0), Access::Color(get, set))
     }
 
     /// A length in points: finite and not negative.
@@ -136,13 +146,18 @@ impl Token {
         get: fn(&Look) -> f32,
         set: fn(&mut Look, f32),
     ) -> Token {
-        Token {
-            name,
-            kind: Kind::Length,
-            min: 0.0,
-            max: f32::INFINITY,
-            access: Access::Number(get, set),
-        }
+        let range = (0.0, f32::INFINITY);
+        Token::new(name, Kind::Length, range, Access::Number(get, set))
+    }
+
+    /// Four lengths in points: top, right, bottom and left.
+    pub const fn insets(
+        name: &'static str,
+        get: fn(&Look) -> [f32; 4],
+        set: fn(&mut Look, [f32; 4]),
+    ) -> Token {
+        let range = (0.0, f32::INFINITY);
+        Token::new(name, Kind::Insets, range, Access::Insets(get, set))
     }
 
     /// A unitless number from `min` to `max`, both included.
@@ -153,13 +168,7 @@ impl Token {
         get: fn(&Look) -> f32,
         set: fn(&mut Look, f32),
     ) -> Token {
-        Token {
-            name,
-            kind: Kind::Number,
-            min,
-            max,
-            access: Access::Number(get, set),
-        }
+        Token::new(name, Kind::Number, (min, max), Access::Number(get, set))
     }
 
     pub const fn flag(
@@ -167,13 +176,7 @@ impl Token {
         get: fn(&Look) -> bool,
         set: fn(&mut Look, bool),
     ) -> Token {
-        Token {
-            name,
-            kind: Kind::Flag,
-            min: 0.0,
-            max: 0.0,
-            access: Access::Flag(get, set),
-        }
+        Token::new(name, Kind::Flag, (0.0, 0.0), Access::Flag(get, set))
     }
 
     pub fn name(&self) -> &'static str {
@@ -184,9 +187,21 @@ impl Token {
         self.kind
     }
 
-    /// The values a length or number takes, both ends included. `None` for colours and flags.
+    /// The values a length, side or number takes, both ends included. `None` for colours and flags.
     pub fn range(&self) -> Option<(f32, f32)> {
-        matches!(self.kind, Kind::Length | Kind::Number).then_some((self.min, self.max))
+        matches!(self.kind, Kind::Length | Kind::Insets | Kind::Number)
+            .then_some((self.min, self.max))
+    }
+
+    fn checked(&self, x: f32) -> Result<(), TokenError> {
+        if x.is_finite() && self.min <= x && x <= self.max {
+            return Ok(());
+        }
+        Err(TokenError::Range {
+            name: self.name,
+            min: self.min,
+            max: self.max,
+        })
     }
 
     pub fn get(&self, look: &Look) -> Value {
@@ -194,6 +209,7 @@ impl Token {
             (Access::Color(get, _), _) => Value::Color(get(look)),
             (Access::Number(get, _), Kind::Length) => Value::Length(get(look)),
             (Access::Number(get, _), _) => Value::Number(get(look)),
+            (Access::Insets(get, _), _) => Value::Insets(get(look)),
             (Access::Flag(get, _), _) => Value::Flag(get(look)),
         }
     }
@@ -211,14 +227,12 @@ impl Token {
         match (self.access, value) {
             (Access::Color(_, set), Value::Color(c)) => set(look, c),
             (Access::Number(_, set), Value::Length(x) | Value::Number(x)) => {
-                if !(x.is_finite() && self.min <= x && x <= self.max) {
-                    return Err(TokenError::Range {
-                        name: self.name,
-                        min: self.min,
-                        max: self.max,
-                    });
-                }
+                self.checked(x)?;
                 set(look, x);
+            }
+            (Access::Insets(_, set), Value::Insets(sides)) => {
+                sides.iter().try_for_each(|&side| self.checked(side))?;
+                set(look, sides);
             }
             (Access::Flag(_, set), Value::Flag(b)) => set(look, b),
             _ => return Err(wrong_kind()),

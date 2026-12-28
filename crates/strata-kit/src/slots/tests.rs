@@ -91,3 +91,28 @@ fn slot_inheritance_scaling_overrides_and_active_path_fills() {
         );
     }
 }
+
+#[test]
+fn the_rail_takes_the_full_sidebars_spacing_until_it_has_its_own() {
+    use super::sidebar as slot;
+    let mut look = Look::fallback(false);
+    let plain = slot::rail_width(&look);
+    let mut set = |name, x| {
+        tokens::set(&mut look, name, Value::Length(x)).unwrap();
+        look.clone()
+    };
+    set("sidebar.card.padding", 8.0);
+    set("sidebar.row.padding", 6.0);
+    let inherited = set("sidebar.row.radius", 14.0);
+    assert_eq!(slot::rail_width(&inherited), plain + 2.0 * (3.0 + 6.0));
+    assert_eq!(slot::rail_row_padding(&inherited), 6.0);
+    assert_eq!(slot::rail_row_radius(&inherited), 14.0);
+
+    set("sidebar.rail.padding", 2.0);
+    let own = set("sidebar.rail.row_radius", 3.0);
+    assert_eq!(slot::rail_padding(&own), 2.0);
+    assert_eq!(slot::rail_row_radius(&own), 3.0);
+
+    let narrow = set("sidebar.rail.width", slot::icon_box(&own) + 4.0);
+    assert_eq!(slot::rail_row_padding(&narrow), 0.0, "the icon still fits");
+}
