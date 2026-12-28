@@ -684,7 +684,8 @@ fn selected_text_tokens_dress_only_the_open_locations_label() {
     look.slots.sidebar.selected_weight = Some(700.0);
     let base = (look.kit.c.text_base, look.kit.ty.ui_compact.weight);
     let mut h = Host::new(look);
-    h.current = Some(ItemId::Device("mounted".into()));
+    h.devices = vec![dev("usb").mounted(true).release(Release::Eject)];
+    h.current = Some(ItemId::Pin("docs".into()));
     let mut r = Rig::new(h, (360.0, 500.0));
     let label = |r: &Rig, text: &str| {
         let el = r.0.elements().into_iter();
@@ -694,14 +695,19 @@ fn selected_text_tokens_dress_only_the_open_locations_label() {
             .expect(text);
         (el.text_color.unwrap(), el.text_style.unwrap().weight)
     };
-    assert_eq!(label(&r, "mounted"), (red, 700.0));
-    assert_eq!(label(&r, "Docs"), base);
-
-    // Focus on a row's action moves the Tab stop, not the open location.
-    r.0.update(|h, _| h.current = Some(ItemId::Pin("docs".into())));
-    r.settle(40);
     assert_eq!(label(&r, "Docs"), (red, 700.0));
-    assert_eq!(label(&r, "mounted"), base);
+    assert_eq!(label(&r, "usb"), base);
+
+    r.focus("places-device-usb-eject");
+    r.settle(2);
+    let tab_stop = r.0.state.sb.action_row.clone();
+    assert_eq!(tab_stop, Some(ItemId::Device("usb".into())));
+    assert_eq!(label(&r, "Docs"), (red, 700.0));
+    assert_eq!(
+        label(&r, "usb"),
+        base,
+        "the Tab stop is not the open location"
+    );
 }
 
 #[test]
