@@ -243,7 +243,18 @@ def parse_arguments() -> argparse.Namespace:
 
 def main() -> int:
     arguments = parse_arguments()
-    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
+    cleaning_up = False
+
+    def stop_on_signal(number: int, _frame: object) -> None:
+        # A closed terminal fails the read of standard input before its hang-up is handled, so
+        # the signal can arrive once the cleanup has begun. It must not interrupt it.
+        if not cleaning_up:
+            sys.exit(128 + number)
+
+    for stop in (signal.SIGTERM, signal.SIGHUP):
+        # Under nohup the hang-up arrives ignored, and stays that way.
+        if signal.getsignal(stop) != signal.SIG_IGN:
+            signal.signal(stop, stop_on_signal)
     fixture = Path(tempfile.mkdtemp(prefix="strata-ftp-webdav-"))
     servers = None
     try:
@@ -271,6 +282,7 @@ def main() -> int:
         print(error, file=sys.stderr)
         return 1
     finally:
+        cleaning_up = True
         if servers is not None:
             servers.stop_all()
         if arguments.keep:
