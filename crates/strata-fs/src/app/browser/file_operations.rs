@@ -319,6 +319,16 @@ impl Browser {
         self.start_transfer(transfer, false);
     }
 
+    pub fn transfer_links(
+        self: &Rc<Self>,
+        destination: Location,
+        items: Vec<PasteItem>,
+        reveal: bool,
+    ) {
+        let transfer = Transfer::links(destination, items, reveal);
+        self.start_transfer(transfer, false);
+    }
+
     pub fn transfer_replacing_cursor(
         self: &Rc<Self>,
         destination: Location,
@@ -335,6 +345,7 @@ impl Browser {
             destination,
             items,
             move_sources,
+            link_sources,
             reveal,
         } = transfer;
         if items.is_empty() || destination.is_recent_location() {
@@ -379,6 +390,7 @@ impl Browser {
                 destination,
                 items,
                 move_sources,
+                link_sources,
             },
             self.operation_callback(request_id, false, refresh_locations),
         );
@@ -672,6 +684,7 @@ struct Transfer {
     destination: Location,
     items: Vec<PasteItem>,
     move_sources: bool,
+    link_sources: bool,
     reveal: bool,
 }
 
@@ -681,6 +694,17 @@ impl Transfer {
             destination,
             items,
             move_sources,
+            link_sources: false,
+            reveal,
+        }
+    }
+
+    fn links(destination: Location, items: Vec<PasteItem>, reveal: bool) -> Self {
+        Self {
+            destination,
+            items,
+            move_sources: false,
+            link_sources: true,
             reveal,
         }
     }

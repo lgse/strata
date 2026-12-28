@@ -274,6 +274,7 @@ pub struct PasteRequest {
     pub destination: Location,
     pub items: Vec<PasteItem>,
     pub move_sources: bool,
+    pub link_sources: bool,
 }
 
 #[derive(Clone, Debug)]

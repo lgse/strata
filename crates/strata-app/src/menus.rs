@@ -259,10 +259,14 @@ fn folder_menu(app: &App, depth: usize) -> Option<Opening> {
     let name = location.display_name();
     let counts = app.browser.column_entry_counts(depth);
     let provider_paths = location.native_path().map(|p| vec![p.to_path_buf()]);
+    let can_paste = crate::clipboard::may_paste(app, &location);
     let model = folder(&FolderTarget {
         location: &location,
         has_entries: counts.is_some_and(|counts| counts.total > 0),
-        can_paste: crate::clipboard::may_paste(app, &location),
+        can_paste,
+        can_paste_symlink: can_paste
+            && crate::clipboard::has_files(app)
+            && location.native_path().is_some(),
         can_open_terminal: crate::terminal::can_open(&location),
         hidden_shown: app.browser.preferences().show_hidden,
         administrator_access: administrator_access_available(),
@@ -891,6 +895,8 @@ pub(crate) const DELETE_WITHOUT_TRASH: Row =
 pub(crate) const PASTE: Row = row("paste", "Paste", IconName::Paste)
     .hint(key::PASTE.shown())
     .tenxer_hint(key::PASTE_KEEP_BOTH.shown());
+pub(crate) const PASTE_AS_SYMLINK: Row =
+    row("paste-as-symlink", "Paste as Symlink", IconName::Symlink);
 pub(crate) const SELECT_ALL: Row =
     row("select-all", "Select All", IconName::ListChecks).hint(key::SELECT_ALL.shown());
 pub(crate) const REFRESH: Row =
@@ -946,6 +952,7 @@ const ROWS: &[Row] = &[
     DELETE,
     DELETE_WITHOUT_TRASH,
     PASTE,
+    PASTE_AS_SYMLINK,
     SELECT_ALL,
     REFRESH,
     SHOW_HIDDEN,
@@ -1337,6 +1344,7 @@ pub(crate) struct FolderTarget<'a> {
     /// The folder lists something: Select All has entries to select.
     pub(crate) has_entries: bool,
     pub(crate) can_paste: bool,
+    pub(crate) can_paste_symlink: bool,
     pub(crate) can_open_terminal: bool,
     pub(crate) hidden_shown: bool,
     pub(crate) administrator_access: bool,
@@ -1357,6 +1365,9 @@ pub(crate) fn folder(target: &FolderTarget<'_>) -> MenuModel {
             NEW_FOLDER.item(typing),
             NEW_FILE.item(typing),
             PASTE.item(typing).enabled(target.can_paste),
+            PASTE_AS_SYMLINK
+                .item(typing)
+                .enabled(target.can_paste_symlink && location.native_path().is_some()),
         ])
     } else {
         Section::default()

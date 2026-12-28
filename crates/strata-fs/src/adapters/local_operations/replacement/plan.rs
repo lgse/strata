@@ -80,6 +80,46 @@ pub(in crate::adapters::local_operations) fn plan_replace(
     Ok(Some(inspected.into_plan(strategy)))
 }
 
+pub(in crate::adapters::local_operations) fn plan_link_replace(
+    target_path: &Path,
+) -> Result<ReplacePlan, glib::Error> {
+    let (target_parent_path, target_name) = split_local_path(target_path)?;
+    let target_parent = open_local_parent_directory(&target_parent_path).map_err(io_error)?;
+    let target = inspect(&target_parent, &target_name, target_path)?;
+    if target.is_directory() {
+        return Err(glib::Error::new(
+            gio::IOErrorEnum::NotSupported,
+            &crate::i18n::tr("Safe replacement is unavailable at this destination"),
+        ));
+    }
+    let strategy = if fs().can_trash(target_path) {
+        ReplaceStrategy::Staged(Removal::Trash)
+    } else {
+        ReplaceStrategy::Staged(Removal::Without(displacement_without_trash(
+            &target_parent,
+            false,
+            &target_name.to_string_lossy(),
+        )?))
+    };
+    let target_pin = Pinned::at(
+        fs(),
+        Entry::new(&target_parent, &target_name),
+        &target,
+        known_mount(fs(), target_parent.as_fd()).1.identity,
+    );
+    let parent = Arc::new(target_parent);
+    Ok(ReplacePlan {
+        source_parent: parent.clone(),
+        source_name: target_name.clone(),
+        source: target,
+        target_parent: parent,
+        target_name,
+        target,
+        target_pin,
+        strategy,
+    })
+}
+
 /// Both items of a replace, stated through their pinned parents.
 struct Inspected {
     source_parent: OwnedFd,

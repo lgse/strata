@@ -32,6 +32,7 @@ fn folder_at(location: &Location) -> FolderTarget<'_> {
         location,
         has_entries: true,
         can_paste: true,
+        can_paste_symlink: true,
         can_open_terminal: crate::terminal::can_open(location),
         hidden_shown: false,
         administrator_access: true,

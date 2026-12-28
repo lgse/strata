@@ -40,7 +40,7 @@ fn same_directory(left: &Path, right: &Path) -> bool {
         )
 }
 
-fn same_entry(source: &gio::File, target: &gio::File) -> bool {
+pub(super) fn same_entry(source: &gio::File, target: &gio::File) -> bool {
     fs_ops::assert_off_main_thread();
     let (Some(source_path), Some(target_path)) = (source.path(), target.path()) else {
         return false;

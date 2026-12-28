@@ -150,6 +150,7 @@ fn request(id: u64, dest: &Path, items: Vec<PasteItem>, move_sources: bool) -> P
         destination: Location::local(dest),
         items,
         move_sources,
+        link_sources: false,
     }
 }
 

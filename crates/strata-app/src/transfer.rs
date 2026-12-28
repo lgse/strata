@@ -57,6 +57,7 @@ struct PreparingKey {
     destination: Location,
     sources: Vec<Location>,
     move_sources: bool,
+    link_sources: bool,
     reveal: bool,
     replace_cursor: bool,
     focus: ConflictFocus,
@@ -207,6 +208,7 @@ impl Part for Transfer {
             &[PASTE.ignoring(Modifiers::empty())],
         )
         .when(|_, at| !at.text() && !at.beside_files())]),
+        Action::new("paste-as-symlink", paste_as_symlink),
         // The entry menu's rows, which open the floating chooser (`crate::chooser::floating`).
         Action::new("move-to", crate::chooser::floating::move_to),
         Action::new("copy-to", crate::chooser::floating::copy_to),
@@ -688,6 +690,45 @@ fn paste(app: &mut App, call: &Call<'_>, tx: &mut Tx) -> Outcome {
     Outcome::Ran
 }
 
+fn paste_as_symlink(app: &mut App, call: &Call<'_>, tx: &mut Tx) -> Outcome {
+    let Some(destination) = resolve_paste_location(app, &call.on) else {
+        return Outcome::Ran;
+    };
+    if destination.native_path().is_none() {
+        symlink_paste_error(
+            app,
+            tr("Symlinks can only be created for local files and folders."),
+        );
+        return Outcome::Ran;
+    }
+    let origin_tab = shell::tabs::shown_tab(app);
+    clipboard::read_files(
+        app,
+        move |app, decoded, tx| {
+            let Some((sources, _)) = decoded else {
+                symlink_paste_error(app, tr("Nothing to paste"));
+                return;
+            };
+            if sources.iter().any(|source| source.native_path().is_none()) {
+                symlink_paste_error(
+                    app,
+                    tr("Symlinks can only be created for local files and folders."),
+                );
+                return;
+            }
+            let request = TransferRequest::links(destination, sources);
+            begin_transfer_request_for(app, origin_tab, request);
+            shell::settle(app, tx);
+        },
+        tx,
+    );
+    Outcome::Ran
+}
+
+fn symlink_paste_error(app: &mut App, message: String) {
+    error_dialog::show(app, Error::new(tr("Unable to transfer"), message));
+}
+
 /// What a paste says when the clipboard holds no files.
 pub(crate) type OnEmpty = std::rc::Rc<dyn Fn(&mut App, &mut Tx)>;
 
@@ -819,6 +860,7 @@ struct TransferRequest {
     destination: Location,
     sources: Vec<Location>,
     move_sources: bool,
+    link_sources: bool,
     reveal: bool,
     replace_cursor: bool,
     focus: ConflictFocus,
@@ -834,6 +876,22 @@ impl TransferRequest {
             destination,
             sources,
             move_sources,
+            link_sources: false,
+            reveal: true,
+            replace_cursor: false,
+            focus: ConflictFocus::Replace,
+            navigate_if_unrevealed: false,
+            send_to: None,
+            send_to_root: None,
+        }
+    }
+
+    fn links(destination: Location, sources: Vec<Location>) -> Self {
+        Self {
+            destination,
+            sources,
+            move_sources: false,
+            link_sources: true,
             reveal: true,
             replace_cursor: false,
             focus: ConflictFocus::Replace,
@@ -944,6 +1002,7 @@ fn begin_transfer_request_for(app: &mut App, origin_tab: TabKey, req: TransferRe
         destination,
         sources,
         move_sources,
+        link_sources,
         reveal,
         replace_cursor,
         focus,
@@ -954,9 +1013,16 @@ fn begin_transfer_request_for(app: &mut App, origin_tab: TabKey, req: TransferRe
     if transfer_refused(&destination, &sources, move_sources) {
         return;
     }
+    if link_sources
+        && (move_sources
+            || destination.native_path().is_none()
+            || sources.iter().any(|source| source.native_path().is_none()))
+    {
+        return;
+    }
     let sources: Vec<Location> = sources
         .into_iter()
-        .filter(|source| !transfer_is_noop(source, &destination, move_sources))
+        .filter(|source| link_sources || !transfer_is_noop(source, &destination, move_sources))
         .collect();
     if sources.is_empty() {
         return;
@@ -970,6 +1036,7 @@ fn begin_transfer_request_for(app: &mut App, origin_tab: TabKey, req: TransferRe
         destination: destination.clone(),
         sources: sources.clone(),
         move_sources,
+        link_sources,
         reveal,
         replace_cursor,
         focus,
@@ -1043,6 +1110,7 @@ fn try_prepare(app: &mut App, op_id: OpId) -> bool {
 
 async fn prepare_transfer_targets(task: &PreparingTask) -> PreparedTransfer {
     let move_sources = task.key.move_sources;
+    let link_sources = task.key.link_sources;
     let (destination, remembered) = match task.send_to_root.clone() {
         Some(device) => match device.destination().await {
             Ok((resolved, remembered)) => (resolved, remembered),
@@ -1057,7 +1125,7 @@ async fn prepare_transfer_targets(task: &PreparingTask) -> PreparedTransfer {
         .key
         .sources
         .iter()
-        .filter(|source| !transfer_is_noop(source, &destination, move_sources))
+        .filter(|source| link_sources || !transfer_is_noop(source, &destination, move_sources))
         .cloned()
         .collect();
     if sources.is_empty() {
@@ -1067,7 +1135,15 @@ async fn prepare_transfer_targets(task: &PreparingTask) -> PreparedTransfer {
             targets: Vec::new(),
         };
     }
-    match transfer_targets(&destination, &sources, move_sources, &task.cancellable).await {
+    match transfer_targets(
+        &destination,
+        &sources,
+        move_sources,
+        link_sources,
+        &task.cancellable,
+    )
+    .await
+    {
         Ok(targets) => PreparedTransfer::Ready {
             destination,
             remembered,
@@ -1215,6 +1291,7 @@ fn finish_preparing(app: &mut App, task: &PreparingTask, prepared: PreparedTrans
         origin_tab,
         destination,
         move_sources: key.move_sources,
+        link_sources: key.link_sources,
         reveal: key.reveal,
         replace_cursor: key.replace_cursor,
         focus: key.focus,

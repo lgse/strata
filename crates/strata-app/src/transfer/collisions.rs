@@ -49,6 +49,7 @@ pub(super) struct TransferPlan {
     pub(super) origin_tab: TabKey,
     pub(super) destination: Location,
     pub(super) move_sources: bool,
+    pub(super) link_sources: bool,
     pub(super) reveal: bool,
     pub(super) replace_cursor: bool,
     pub(super) focus: ConflictFocus,
@@ -244,7 +245,9 @@ pub(super) fn start_resolved_transfer(
     });
     let started = shell::tabs::with_tab_transfer(app, plan.origin_tab, |browser, transfer| {
         let before = browser.last_started_operation();
-        if plan.replace_cursor {
+        if plan.link_sources {
+            browser.transfer_links(destination, accepted, plan.reveal);
+        } else if plan.replace_cursor {
             browser.transfer_replacing_cursor(
                 destination,
                 accepted,
@@ -292,7 +295,8 @@ pub(super) fn resolve(
     let collision = collisions.remove(0);
     let name = collision.source.display_name();
     // Merge stages what it overwrites in Trash, which `admin://` lacks.
-    let allow_merge = collision.kinds.mergeable && !plan.destination.is_administrator();
+    let allow_merge =
+        collision.kinds.mergeable && !plan.link_sources && !plan.destination.is_administrator();
     let explanation = transfer_conflict_text(&collision, &plan, allow_merge);
     let (apply_to_all_visible, skip_visible) =
         ConflictPrompt::visibility(collisions.len(), accepted.len());

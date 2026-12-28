@@ -151,6 +151,7 @@ pub(super) fn paste_req(id: u64, dst: &Path, items: Vec<PasteItem>, moving: bool
         destination: Location::local(dst),
         items,
         move_sources: moving,
+        link_sources: false,
     }
 }
 

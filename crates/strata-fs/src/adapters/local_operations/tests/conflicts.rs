@@ -463,6 +463,7 @@ fn transfer_noops_prompt_targets_and_invalid_shown_name_rejection() -> Result<()
             &Location::local(&disk),
             &sources,
             false,
+            false,
             &gio::Cancellable::new(),
         ))?;
         let exp: Vec<_> = rows
@@ -757,6 +758,7 @@ fn a_vfat_short_name_alias_collides_but_never_offers_replace() -> Result<(), Box
     let targets = block_on(transfer_targets(
         &Location::local(&disk),
         &sources,
+        false,
         false,
         &gio::Cancellable::new(),
     ))?;

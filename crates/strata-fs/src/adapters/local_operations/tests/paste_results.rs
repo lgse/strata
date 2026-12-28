@@ -18,6 +18,7 @@ fn paste(dest: &Path, items: Vec<PasteItem>, mv: bool) -> Vec<OperationEvent> {
         destination: Location::local(dest),
         items,
         move_sources: mv,
+        link_sources: false,
     })
 }
 

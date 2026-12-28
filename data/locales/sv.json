@@ -689,6 +689,8 @@
   "Passwords do not match": "Lösenorden matchar inte",
   "Passwords typed into the address bar aren't accepted. Enter the address without a password, you'll be prompted to sign in securely.": "Lösenord som skrivs in i adressfältet accepteras inte. Ange adressen utan lösenord så blir du ombedd att logga in på ett säkert sätt.",
   "Paste": "Klistra in",
+  "Paste as Symlink": "Klistra in som symbolisk länk",
+  "Symlinks can only be created for local files and folders.": "Symboliska länkar kan bara skapas för lokala filer och mappar.",
   "Path copied": "Sökväg kopierad",
   "Per item": "Per objekt",
   "Percent of the default corner radius, 0–200. 0 squares every corner.": "Procent av standardhörnradien, 0–200. 0 gör alla hörn kantiga.",
