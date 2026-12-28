@@ -353,7 +353,7 @@ fn floating_cards_show_one_layer_of_the_window_behind_them() {
         "floating_cards_show_one_layer_of_the_window_behind_them",
         |mut host| {
             let dir = tempfile::tempdir().expect("tempdir");
-            std::fs::write(dir.path().join("readme.md"), b"hi\n").expect("readme");
+            std::fs::write(dir.path().join("notes.txt"), b"hi\n").expect("notes");
             let root = Location::local(dir.path());
             host.app().open(root.clone());
             wait_loc(&mut host, &root);
@@ -398,11 +398,7 @@ fn floating_cards_show_one_layer_of_the_window_behind_them() {
                     let beside = of("body-beside").expect("body").fill;
                     assert_eq!(beside == window, backdrop, "{ctx}: window behind the cards");
                     assert_eq!(of("body-files").expect("files").fill, fill, "{ctx}");
-                    let painted: Vec<_> = elements
-                        .iter()
-                        .filter(|e| e.path.contains("body-files") && e.fill == window)
-                        .map(|e| e.path.as_str())
-                        .collect();
+                    let painted = painted_as_window(&host);
                     if !backdrop && fill == Color::TRANSPARENT {
                         assert!(!painted.is_empty(), "{ctx}: the view's own background");
                     } else {
@@ -410,8 +406,46 @@ fn floating_cards_show_one_layer_of_the_window_behind_them() {
                     }
                 }
             }
+
+            configure_look(&mut host, false, true);
+            write_overrides(&mut host, "pane.card.fill = \"#00ff0080\"\n");
+            open_text_preview(&mut host, Location::local(dir.path().join("notes.txt")));
+            let painted = painted_as_window(&host);
+            assert_eq!(painted, [""; 0], "opaque window, text preview");
         },
     );
+}
+
+fn open_text_preview(host: &mut Offscreen, file: Location) {
+    host.runtime().update(move |app, tx| {
+        let select = shell::shown_view(app).expect("view").rows.select_only;
+        select(app, (0, shell::id_of(app, &file)), tx);
+        tx.focus(shell::view_focus(app).expect("focus").to_owned(), true);
+    });
+    idle(host);
+    send_key(
+        host,
+        KeyEvent {
+            key: Key::Text(" ".into()),
+            mods: Mods::default(),
+        },
+    );
+    let code = crate::preview::viewer::CODE_KEY;
+    assert!(host.run_until(PATIENCE, |h| {
+        let mut elements = h.runtime_ref().elements().into_iter();
+        elements.any(|e| !e.exiting && e.key.as_deref() == Some(code))
+    }));
+    idle(host);
+}
+
+/// The paths of what is drawn in the pane with the window's background as its fill.
+fn painted_as_window(host: &Offscreen) -> Vec<String> {
+    let window = host.app().look.kit.c.bg_base;
+    let elements = host.runtime_ref().elements().into_iter();
+    elements
+        .filter(|e| !e.exiting && e.path.contains("body-files") && e.fill == window)
+        .map(|e| e.path)
+        .collect()
 }
 
 fn element_index(host: &Offscreen, key: &str) -> usize {

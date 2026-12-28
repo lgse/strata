@@ -8,8 +8,10 @@ use rune::{
 };
 use strata_kit::icons::IconName;
 use strata_kit::look::Look;
+use strata_kit::slots::pane;
 
 use super::state::CodeState;
+use crate::thumbnails::src_over;
 
 /// How the view draws, from the look's Kit and strata-kit tokens.
 #[derive(Clone, Copy, Debug)]
@@ -20,6 +22,8 @@ pub(crate) struct Paint {
     pub muted: Color,
     pub number: Color,
     pub surface: Color,
+    /// Opaque in an opaque window, so the stuck line numbers hide code scrolled under them.
+    pub gutter: Color,
     pub divider: Color,
     pub selection: Color,
     pub matched: Color,
@@ -47,7 +51,12 @@ impl Paint {
             surface: if look.transparency.enabled {
                 Color::TRANSPARENT
             } else {
-                c.bg_base
+                pane::view_fill(look)
+            },
+            gutter: if look.transparency.enabled {
+                Color::TRANSPARENT
+            } else {
+                src_over(pane::card_fill(look), c.bg_base)
             },
             divider: c.border_base,
             selection: k.selection(),
@@ -186,10 +195,10 @@ fn build_gutter_cell<S: 'static>(ctx: &Rc<Ctx<S>>, (line, cont): (usize, bool), 
             .align(Align::End)
             .key("n")
     };
-    n = n.w(w + p.pad).pr(2.0 * p.pad).fill(p.surface).a11y_hidden();
-    if !ctx.wrap {
-        // The numbers stay while the code scrolls sideways under them.
-        n = n.sticky_left(0.0);
+    n = n.w(w + p.pad).pr(2.0 * p.pad).a11y_hidden();
+    if ctx.wrap {
+        return n.fill(p.surface);
     }
-    n
+    // The numbers stay while the code scrolls sideways under them.
+    n.fill(p.gutter).sticky_left(0.0)
 }

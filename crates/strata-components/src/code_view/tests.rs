@@ -475,6 +475,28 @@ fn code_view_selection_leave_divider_scrollbar_a11y_sticky_gutter_and_editor() {
 }
 
 #[test]
+fn a_filled_pane_card_shows_through_and_the_stuck_numbers_still_mask_the_code() {
+    let mut unwrapped = CodeState::new(format!("{}\n", "wide ".repeat(200)));
+    unwrapped.set_wrap(false);
+    let (mut rt, _) = code_runtime(unwrapped, (360.0, 200.0), Env::new(false, 1.0), false);
+    let card = rune::Color::srgb(0x101820);
+    rt.update(move |h, tx| {
+        h.look.slots.pane.card.fill = Some(card);
+        tx.scroll_to_instant("code-scroll", 120.0, 0.0);
+        tx.instant();
+    });
+    rt.frame(DT);
+    let view = rt
+        .elements()
+        .into_iter()
+        .find(|el| !el.exiting && el.key.as_deref() == Some("code-scroll"));
+    assert_eq!(view.unwrap().fill, rune::Color::TRANSPARENT);
+    let numbers = row_cell(&rt, 0, "/n");
+    assert!(numbers.stuck > 0.0);
+    assert_eq!(numbers.fill, card);
+}
+
+#[test]
 fn appended_text_keeps_the_view_and_find_and_trims_whole_lines() {
     let long: String = (0..200).map(|i| format!("line {i}\n")).collect();
     let (mut rt, _) = code_runtime(

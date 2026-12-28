@@ -54,7 +54,7 @@ impl Paint {
             pane: if look.transparency.enabled {
                 Color::TRANSPARENT
             } else {
-                k.c.bg_base
+                strata_kit::slots::pane::view_fill(look)
             },
             paper: look.transparency.opaque(k.c.layer_01),
             edge: k.c.border_muted,
