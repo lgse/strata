@@ -268,16 +268,18 @@ impl RemoteLoad<'_> {
 
     /// GVfs answers the first read of `network:///` before any device has replied to it, so an
     /// empty folder is read again for a moment rather than reported as a network without devices.
+    /// A read that does not come back empty forgets the reason an earlier one found.
     async fn await_first_device(&self) {
         let until = Instant::now() + DEVICE_SEARCH_WINDOW.min(self.remaining());
+        let mut found = NetworkDiscovery::Searched;
         while self.lists_nothing().await {
-            if network_discovery::examine().await != NetworkDiscovery::Searched
-                || Instant::now() >= until
-            {
-                return;
+            found = network_discovery::examine().await;
+            if found != NetworkDiscovery::Searched || Instant::now() >= until {
+                break;
             }
             glib::timeout_future(DEVICE_SEARCH_INTERVAL).await;
         }
+        found.remember();
     }
 
     /// A read that fails or gives no answer is left for [`Self::open`] to report.

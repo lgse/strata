@@ -44,14 +44,18 @@ impl NetworkDiscovery {
         }
     }
 
-    /// The state found by the last [`examine`] on this thread.
+    /// What the last read of the Network folder on this thread found.
     pub fn last() -> Self {
         LAST.get()
     }
 
+    pub(crate) fn remember(self) {
+        LAST.set(self);
+    }
+
     #[cfg(any(test, feature = "test-support"))]
     pub fn set_last_for_test(self) {
-        LAST.set(self);
+        self.remember();
     }
 
     pub fn message(self) -> String {
@@ -108,7 +112,6 @@ pub fn network_blocked_message() -> String {
     )
 }
 
-/// Finds out why the Network folder is empty, and keeps it for [`NetworkDiscovery::last`].
 pub(crate) async fn examine() -> NetworkDiscovery {
     let schemes = gio::Vfs::default().supported_uri_schemes();
     let mut found = NetworkDiscovery::classify(&schemes, None);
@@ -116,7 +119,6 @@ pub(crate) async fn examine() -> NetworkDiscovery {
         found = NetworkDiscovery::classify(&schemes, avahi_running().await);
     }
     tracing::debug!(state = ?found, "network folder is empty");
-    LAST.set(found);
     found
 }
 
