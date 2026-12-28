@@ -13,12 +13,10 @@ pub struct Pane {
     pub card: Card,
 }
 
-/// The space between the pane's edge and its contents.
 pub fn card_padding(look: &Look) -> f32 {
     look.slots.pane.card.padding.unwrap_or(0.0)
 }
 
-/// The pane's fill: `pane.card.fill`, else the window's background.
 pub fn card_fill(look: &Look) -> Color {
     look.slots.pane.card.fill.unwrap_or(look.kit.c.bg_base)
 }
@@ -50,7 +48,7 @@ pub fn view_fill(look: &Look) -> Color {
     }
 }
 
-/// Paints the pane on `el`. `empty` is set while no view is there to paint.
+/// `empty`: no view is there to paint the background.
 pub fn paint(look: &Look, el: El, empty: bool) -> El {
     let card = &look.slots.pane.card;
     let fill = match card.fill {
@@ -62,7 +60,6 @@ pub fn paint(look: &Look, el: El, empty: bool) -> El {
     card.paint(look, el, fill).padding(card_padding(look))
 }
 
-/// Stands the painted pane beside the sidebar.
 pub fn place(look: &Look, el: El) -> El {
     look.slots.pane.card.place(look, el).grow(1.0)
 }

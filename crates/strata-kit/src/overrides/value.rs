@@ -83,7 +83,6 @@ pub(super) fn read(token: &'static Token, value: &DeValue<'_>) -> Result<Setting
     }
 }
 
-/// A number in `token`'s range.
 fn ranged(token: &'static Token, value: &DeValue<'_>) -> Result<f32, Problem> {
     let name = token.name();
     let x = number(value).ok_or_else(|| Problem::Kind {
@@ -99,7 +98,6 @@ fn ranged(token: &'static Token, value: &DeValue<'_>) -> Result<f32, Problem> {
     }
 }
 
-/// One length for every side, or an array of four.
 fn insets(token: &'static Token, value: &DeValue<'_>) -> Result<[f32; 4], Problem> {
     let DeValue::Array(sides) = value else {
         return Ok([ranged(token, value)?; 4]);

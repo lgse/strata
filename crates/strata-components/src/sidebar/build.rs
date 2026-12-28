@@ -325,7 +325,6 @@ fn list_pad(look: &Look, rail: bool) -> f32 {
     }
 }
 
-/// A rail row's icon and the space before it.
 fn rail_icon_width(look: &Look) -> f32 {
     slot::rail_row_padding(look) + slot::icon_box(look)
 }

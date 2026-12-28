@@ -13,7 +13,6 @@ pub const ROW_INSET: f32 = 4.0;
 
 pub const ICON_BOX: f32 = 16.0;
 
-/// The default padding around the sidebar's rows.
 const LIST_PAD: f32 = 5.0;
 
 /// PlacesSidebar's slot tokens. `None` inherits.
@@ -40,7 +39,6 @@ pub struct Sidebar {
     pub pane_width: Option<f32>,
 }
 
-/// The space between the sidebar's edge and its rows.
 pub fn card_padding(look: &Look) -> f32 {
     look.slots.sidebar.card.padding.unwrap_or(LIST_PAD)
 }
@@ -49,7 +47,6 @@ pub fn card_fill(look: &Look) -> Color {
     look.slots.sidebar.card.fill.unwrap_or(look.kit.c.bg_deep)
 }
 
-/// Paints the sidebar on `el`. Without an edge of its own it has only a line beside the files.
 pub fn paint(look: &Look, el: El) -> El {
     let card = &look.slots.sidebar.card;
     let el = card.paint(look, el, card_fill(look));
@@ -59,7 +56,6 @@ pub fn paint(look: &Look, el: El) -> El {
     el.border_sides([0.0, 1.0, 0.0, 0.0], look.kit.c.border_base)
 }
 
-/// The width the sidebar's margins add beside it.
 pub fn margin_x(look: &Look) -> f32 {
     look.slots.sidebar.card.margin_x()
 }
@@ -74,7 +70,7 @@ pub fn row_gap(look: &Look) -> f32 {
     look.slots.sidebar.row_gap.unwrap_or(look.space.xxs)
 }
 
-/// A row's or heading's corners: `sidebar.row.radius`, else `radius.md`.
+/// For rows and headings.
 pub fn row_radius(look: &Look) -> f32 {
     look.slots.sidebar.row_radius.unwrap_or(look.kit.radius.md)
 }
@@ -189,7 +185,6 @@ pub fn rail_row_padding(look: &Look) -> f32 {
     room.clamp(0.0, row_padding(look))
 }
 
-/// A rail row's or heading's corners: `sidebar.rail.row_radius`, else the full sidebar's.
 pub fn rail_row_radius(look: &Look) -> f32 {
     look.slots
         .sidebar

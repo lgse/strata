@@ -4,7 +4,6 @@ use rune::{Color, El, col};
 
 use crate::look::Look;
 
-/// The highest `elevation` level.
 pub const MAX_ELEVATION: f32 = 3.0;
 
 /// A container's card tokens. `None` keeps what the container draws without a card.
@@ -26,7 +25,6 @@ impl Card {
         self.margin.unwrap_or_default()
     }
 
-    /// The left and right margins together.
     pub fn margin_x(&self) -> f32 {
         let [_, right, _, left] = self.margin();
         left + right
@@ -44,7 +42,7 @@ impl Card {
         self.border_width.unwrap_or(1.0)
     }
 
-    /// The width of the border on every side: setting either border token turns it on.
+    /// Setting either border token turns the border on, on every side.
     fn drawn_border(&self) -> Option<f32> {
         (self.border.is_some() || self.border_width.is_some()).then(|| self.border_width())
     }
@@ -63,7 +61,6 @@ impl Card {
         self.floats() || self.drawn_border().is_some()
     }
 
-    /// Paints the card on `el`.
     pub fn paint(&self, look: &Look, el: El, fill: Color) -> El {
         let mut el = el.fill(fill);
         if self.has_edge() {
@@ -86,7 +83,7 @@ impl Card {
         el.self_stretch().mt(top).mr(right).mb(bottom).ml(left)
     }
 
-    /// Keeps the place of a card that is out of sight.
+    /// [`Self::place`] without the margin, for a card collapsed to no width.
     pub fn place_hidden(&self, look: &Look, el: El) -> El {
         self.lift(look, el).h_full()
     }
