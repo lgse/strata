@@ -35,6 +35,8 @@ fn open_infinitexyz(host: &mut Offscreen, root: &Path) {
 }
 
 fn reopen_infinitexyz(host: &mut Offscreen) {
+    // The strip may still be scrolling to the new column, which would leave the click beside it.
+    idle(host);
     let infinitexyz = row_pt(host, 1, "infinitexyz", false);
     click_pt(host, infinitexyz);
     wait(host, "infinitexyz", |s| {
