@@ -554,3 +554,73 @@ fn run_spring_loading(mut host: Offscreen) {
     leave_offer(&mut host, &p1);
     assert_eq!(host.app().browser().active_location(), Some(root_loc));
 }
+
+#[test]
+fn drop_uses_the_volume_lookup_of_the_current_offer() {
+    crate::test_support::view::hosted_with(
+        MODULE,
+        "list",
+        "open_folder_after_drop = false\n".to_owned(),
+        "drop_uses_the_volume_lookup_of_the_current_offer",
+        |mut host| {
+            let p1 = bind_p1(&mut host);
+            set_strategy(&mut host, CrossVolumeDropStrategy::Ask);
+            let root = tempfile::tempdir().expect("drop fixture");
+            let dir = root.path().join("listing");
+            let parent = root.path().join("sources");
+            let source = parent.join("outside.txt");
+            let dest = dir.join("outside.txt");
+            std::fs::create_dir(&dir).expect("create listing");
+            std::fs::write(dir.join("item.txt"), b"x").expect("populate listing");
+            open_listed(&mut host, &dir);
+            let center = host.app().list.single.pane.collection().viewport().center();
+            let at = (center.x, center.y);
+            enter_offer(&mut host, &p1, ext_offer(&source, 201), at);
+            assert!(
+                host.run_until(PATIENCE, |h| h.app().dnd.volumes.resolved(201)),
+                "first offer did not resolve"
+            );
+            leave_offer(&mut host, &p1);
+            std::fs::create_dir(parent).expect("create source directory");
+            std::fs::write(&source, b"original").expect("write source file");
+
+            let offer = ext_offer(&source, 202);
+            let dropped = Dropped::new(
+                super::adapter::offer_of_p1(&offer),
+                DropData::new(vec![DropItem::new(URI_LIST, offer.peeked[0].1.clone())]),
+                Mods::default(),
+            );
+            let mut statuses = None;
+            upd(&mut host, |app, tx| {
+                statuses = Some(p1.enter_for_test(offer, at, app, tx))
+            });
+            let statuses = statuses.expect("offer entered");
+            assert!(host.run_until(PATIENCE, |_| {
+                statuses
+                    .lock()
+                    .expect("offer status lock")
+                    .last()
+                    .and_then(|(_, a)| *a)
+                    == Some(P1Action::Move)
+            }));
+            upd(&mut host, |app, tx| {
+                p1.leave_for_test(app, tx);
+                assert!(super::commit_file_drop(
+                    app,
+                    Location::local(&dir),
+                    &dropped,
+                    tx
+                ));
+            });
+            assert!(host.run_until(PATIENCE, |h| {
+                drop_dialog::is_open(h.app()) || (dest.exists() && !source.exists())
+            }));
+            assert!(
+                !drop_dialog::is_open(host.app()),
+                "unexpected volume prompt"
+            );
+            assert_eq!(std::fs::read(dest).expect("read moved file"), b"original");
+            assert!(!source.exists());
+        },
+    );
+}
