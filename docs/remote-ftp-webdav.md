@@ -25,9 +25,10 @@ for that connection and never saved, and a query or fragment is dropped.
 Before the first connection to an `ftp://` or `dav://` endpoint, Strata asks
 **Connect without encryption?** and names the endpoint by scheme, host and
 non-default port only, never the username, path or query. Nothing is sent to
-the server until you choose **Connect Anyway**. The safe choice, **Cancel**, has
-focus when the dialog opens. Cancelling, or pressing <kbd>Escape</kbd>, returns
-to the previous location without an error or a history entry.
+the server until you choose **Connect Anyway**, which has focus when the dialog
+opens, so <kbd>Enter</kbd> connects. If the address included a password, it is sent
+then without another prompt. Cancelling, or pressing <kbd>Escape</kbd>, returns to
+the previous location without an error or a history entry.
 
 Your answer covers that endpoint until Strata quits. It is kept in memory
 only, so no remote address is written to disk for it. Accepting
@@ -42,10 +43,10 @@ This warning is only about transport encryption. It never applies to
 Strata never turns off TLS validation for `ftps://` or `davs://`. When the
 backend cannot verify a server's certificate and asks whether to continue,
 Strata shows its **Verify server certificate** dialog with the backend's
-certificate details, any credentials in them removed. The rejecting choice has
-focus, and a two-choice question whose second choice Strata cannot recognize
-as a rejection still treats it as one, so the dialog never accepts a
-certificate for you. Declining, or closing the dialog, returns to the previous
+certificate details, any credentials in them removed. The accepting choice has
+focus, so <kbd>Enter</kbd> accepts the certificate; check the details first. A
+two-choice question whose second choice Strata cannot recognize as a rejection
+still treats it as one. Declining, or closing the dialog, returns to the previous
 location quietly.
 
 GVfs's certificate check looks only at which choice was made, not at whether the
@@ -126,7 +127,7 @@ under [Other failures](#other-failures).
 | Declined warning | Cancel or <kbd>Escape</kbd> | Previous location, no error, no history entry |
 | Accepted warning | **Connect Anyway** | Sign-in prompt or listing; reopening that endpoint does not ask again |
 | Trusted certificate | Trust the authority, open `ftps://` or `davs://` | No plaintext warning and no certificate question, only the sign-in prompt |
-| Untrusted certificate | Open `ftps://` or `davs://` without trusting the authority | **Verify server certificate** dialog with **No** focused |
+| Untrusted certificate | Open `ftps://` or `davs://` without trusting the authority | **Verify server certificate** dialog with **Yes** focused |
 | Expired certificate or wrong host | Trust the authority, run with `--cert expired` or `--cert wrong-host` | The same dialog, naming that reason |
 | Declined certificate | Answer **No**, press <kbd>Escape</kbd>, or close the dialog | Previous location; no sign-in prompt follows |
 | Accepted certificate | Answer **Yes** | Sign-in prompt, then the listing |

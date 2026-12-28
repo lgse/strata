@@ -296,10 +296,24 @@ fn password_prompt_focus_reveal_segmented_anonymous_and_refusals() {
 
 #[test]
 fn question_processes_and_body_scroll_margin() {
-    let mut q = mount(MountRequest::Question(host_key()));
-    assert_eq!(focused(&q).as_deref(), Some("m-question-secondary"));
-    press(&mut q, Key::Enter);
-    assert_eq!(q.state.answers, [(7, MountResponse::Choice(1))]);
+    for (kind, focus, enter) in [
+        (QuestionKind::HostKey, "m-question-primary", 0),
+        (QuestionKind::Certificate, "m-question-primary", 0),
+        (QuestionKind::PlaintextTransport, "m-question-primary", 0),
+        (QuestionKind::Plain, "m-question-secondary", 1),
+    ] {
+        let mut q = mount(MountRequest::Question(QuestionRequest {
+            kind,
+            ..host_key()
+        }));
+        assert_eq!(focused(&q).as_deref(), Some(focus), "{kind:?}");
+        press(&mut q, Key::Enter);
+        assert_eq!(
+            q.state.answers,
+            [(7, MountResponse::Choice(enter))],
+            "{kind:?}"
+        );
+    }
 
     let de = QuestionRequest {
         choices: vec![

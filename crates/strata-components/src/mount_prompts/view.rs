@@ -370,7 +370,7 @@ impl<S: 'static, T: 'static> MountPrompts<S, T> {
             StrataDialog::new(dk.clone(), title.clone(), self.abort())
                 .subtitle(subtitle.clone())
                 .icon(icon)
-                .tone(Tone::Danger)
+                .tone(Tone::Warning)
                 .message(q.message.clone())
                 .message(warning.clone())
         };
@@ -405,7 +405,8 @@ impl<S: 'static, T: 'static> MountPrompts<S, T> {
             }
         };
         d = d.width(MESSAGE_WIDTH);
-        self.choices(d, &q.choices).build(look, layer);
+        let confirms = q.kind != QuestionKind::Plain;
+        self.choices(d, &q.choices, confirms).build(look, layer);
     }
 
     fn processes(&self, look: &Look, p: &ProcessesRequest, layer: &mut Vec<El>) {
@@ -483,10 +484,11 @@ impl<S: 'static, T: 'static> MountPrompts<S, T> {
                     .children(rows),
             );
         }
-        self.choices(d, &p.choices).build(look, layer);
+        self.choices(d, &p.choices, false).build(look, layer);
     }
 
-    fn choices(&self, d: StrataDialog<S>, choices: &[Choice]) -> StrataDialog<S> {
+    /// `confirms` starts focus on the accepting choice, once a rejecting one is known.
+    fn choices(&self, d: StrataDialog<S>, choices: &[Choice], confirms: bool) -> StrataDialog<S> {
         let l = &*self.labels;
         let plan = footer(choices);
         let choose = |i: usize| {
@@ -509,9 +511,10 @@ impl<S: 'static, T: 'static> MountPrompts<S, T> {
         if let Some(i) = plan.primary {
             d = d.primary(choices[i].label.clone(), choose(i));
         }
-        d.initial_focus(match plan.secondary {
-            Some(_) => Focus::Secondary,
-            None => Focus::Close,
+        d.initial_focus(match (plan.primary, plan.secondary) {
+            (Some(_), Some(_)) if confirms => Focus::Primary,
+            (_, Some(_)) => Focus::Secondary,
+            _ => Focus::Close,
         })
     }
 }
