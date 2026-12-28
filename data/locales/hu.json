@@ -1035,6 +1035,8 @@
   "This archive has no parent directory.": "Ennek az archívumnak nincs szülőkönyvtára.",
   "This archive uses a compression method or feature that Strata does not support.": "Ez az archívum olyan tömörítési módszert vagy funkciót használ, amelyet a Strata nem támogat.",
   "This directory is empty": "Ez a könyvtár üres",
+  "No network devices were found. Some servers don’t advertise themselves, and a firewall can hide others.": "Nem találhatók hálózati eszközök. Egyes kiszolgálók nem hirdetik magukat, másokat pedig tűzfal rejthet el.",
+  "Network discovery failed or was blocked. Check your network connection and firewall, then try again.": "A hálózat felderítése nem sikerült, vagy le van tiltva. Ellenőrizze a hálózati kapcsolatot és a tűzfalat, majd próbálja újra.",
   "Unable to read this directory": "Ez a könyvtár nem olvasható",
   "This download is not a supported image. Choose a JPEG, BMP, static WebP, GIF or PNG image.": "A letöltött fájl nem támogatott képformátum. Válasszon JPEG, BMP, statikus WebP, GIF vagy PNG formátumú képet.",
   "This exclusion has already been added.": "Ez a kizárás már hozzá lett adva.",

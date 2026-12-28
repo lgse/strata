@@ -89,11 +89,10 @@ fn shown_status(app: &App, depth: usize) -> Option<El> {
                     .build(look),
             )
         }
-        surface::Status::Empty(said) => Some(surface::drawn(app, &app.columns.surface, said, None)),
-        surface::Status::Failed(said) => Some(surface::drawn(
+        status => Some(surface::drawn(
             app,
             &app.columns.surface,
-            &said,
+            &status,
             Some(depth),
         )),
     }

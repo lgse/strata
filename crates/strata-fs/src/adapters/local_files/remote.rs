@@ -2,6 +2,10 @@
 //! Listing GIO (non-native) folders through their remote mount lane.
 
 use super::*;
+use crate::services::{NetworkDiscovery, network_discovery};
+
+const DEVICE_SEARCH_WINDOW: Duration = Duration::from_millis(1500);
+const DEVICE_SEARCH_INTERVAL: Duration = Duration::from_millis(150);
 
 /// One remote directory load in its admitted lane.
 struct RemoteLoad<'a> {
@@ -45,6 +49,20 @@ impl RemoteLoad<'_> {
             });
             return;
         }
+        if self.total_entries == 0 && is_network_root(self.location) {
+            tracing::warn!(
+                request_id = self.request.id.0,
+                "network discovery gave no answer"
+            );
+            (self.emit)(DirectoryEvent::Failed {
+                request_id: self.request.id,
+                message: network_blocked_message(),
+                refused: false,
+                denied: false,
+                not_mounted: false,
+            });
+            return;
+        }
         self.finish_truncated("time budget");
     }
 
@@ -75,7 +93,11 @@ impl RemoteLoad<'_> {
         self.admitted
             .progress()
             .answered(&Err::<(), _>(error.clone()));
-        (self.emit)(remote_directory_failure(self.request.id, error));
+        (self.emit)(remote_directory_failure(
+            self.request.id,
+            self.location,
+            error,
+        ));
     }
 
     /// Emits the folder's change stamp; `Break` once the time budget ran out.
@@ -244,6 +266,49 @@ impl RemoteLoad<'_> {
         }
     }
 
+    /// GVfs answers the first read of `network:///` before any device has replied to it, so an
+    /// empty folder is read again for a moment rather than reported as a network without devices.
+    /// A read that does not come back empty forgets the reason an earlier one found.
+    async fn await_first_device(&self) {
+        let until = Instant::now() + DEVICE_SEARCH_WINDOW.min(self.remaining());
+        let mut found = NetworkDiscovery::Searched;
+        while self.lists_nothing().await {
+            found = network_discovery::examine().await;
+            if found != NetworkDiscovery::Searched || Instant::now() >= until {
+                break;
+            }
+            glib::timeout_future(DEVICE_SEARCH_INTERVAL).await;
+        }
+        found.remember();
+    }
+
+    /// A read that fails or gives no answer is left for [`Self::open`] to report.
+    async fn lists_nothing(&self) -> bool {
+        let read = async {
+            let enumerator = self
+                .directory
+                .enumerate_children_future(
+                    gio::FILE_ATTRIBUTE_STANDARD_NAME,
+                    gio::FileQueryInfoFlags::NONE,
+                    glib::Priority::DEFAULT,
+                )
+                .await?;
+            enumerator
+                .next_files_future(1, glib::Priority::DEFAULT)
+                .await
+        };
+        let answer = self
+            .admitted
+            .call(glib::future_with_timeout(self.remaining(), read))
+            .await;
+        let Ok(Ok(files)) = answer else {
+            return false;
+        };
+        // GVfs answered: the search window is not a stalled mount.
+        self.admitted.progress().beat();
+        files.is_empty()
+    }
+
     async fn run(&mut self) {
         if self.remaining().is_zero() {
             self.finish_time_budget();
@@ -252,6 +317,9 @@ impl RemoteLoad<'_> {
         if self.stamp().await.is_break() {
             self.finish_time_budget();
             return;
+        }
+        if is_network_root(self.location) {
+            self.await_first_device().await;
         }
         let Some(enumerator) = self.open().await else {
             return;

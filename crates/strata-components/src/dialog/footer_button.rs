@@ -5,7 +5,7 @@
 
 use std::rc::Rc;
 
-use rune::{Align, Color, El, Tx, icon, text};
+use rune::{Align, Color, El, Icon, TextStyle, Tx, icon, row, text};
 use rune_kit::{Button, ButtonVariant};
 use strata_kit::icons::IconName;
 use strata_kit::look::Look;
@@ -23,6 +23,7 @@ const MAX_LINES: usize = 2;
 /// An icon-only footer button's width, as GTK's back button drew it.
 pub const ICON_BUTTON_WIDTH: f32 = 48.0;
 const ICON_GLYPH: f32 = 14.0;
+const ICON_GAP: f32 = 6.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Kind {
@@ -52,7 +53,21 @@ pub(super) struct FooterButton<S> {
     pub kind: Kind,
     pub label: String,
     pub accessible_label: String,
+    /// Drawn before the label, as `.properties-action` drew its icon.
+    pub glyph: Option<IconName>,
     pub on_press: Option<Handler<S>>,
+}
+
+impl<S> FooterButton<S> {
+    fn named(kind: Kind, label: String, on_press: Option<Handler<S>>) -> Self {
+        Self {
+            kind,
+            accessible_label: label.clone(),
+            label,
+            glyph: None,
+            on_press,
+        }
+    }
 }
 
 /// GTK's icon-only `.action-dialog-cancel`, such as Custom Color's Back, with `label` as its
@@ -96,7 +111,22 @@ pub fn outline_button<S: 'static>(
     label: impl Into<String>,
     on_press: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
-    standalone(look, Kind::Cancel, label.into(), Some(Rc::new(on_press)))
+    let spec = FooterButton::named(Kind::Cancel, label.into(), Some(Rc::new(on_press)));
+    standalone(look, spec)
+}
+
+/// [`outline_button`] with `glyph` before its label.
+pub fn outline_button_with_icon<S: 'static>(
+    look: &Look,
+    glyph: IconName,
+    label: impl Into<String>,
+    on_press: impl Fn(&mut S, &mut Tx) + 'static,
+) -> El {
+    let spec = FooterButton {
+        glyph: Some(glyph),
+        ..FooterButton::named(Kind::Cancel, label.into(), Some(Rc::new(on_press)))
+    };
+    standalone(look, spec)
 }
 
 /// GTK's `.action-dialog-confirm` outside a dialog, at its natural width; disabled without
@@ -107,26 +137,34 @@ pub fn confirm_button<S: 'static>(
     on_press: Option<impl Fn(&mut S, &mut Tx) + 'static>,
 ) -> El {
     let on_press = on_press.map(|f| Rc::new(f) as Handler<S>);
-    standalone(look, Kind::Confirm, label.into(), on_press)
+    standalone(
+        look,
+        FooterButton::named(Kind::Confirm, label.into(), on_press),
+    )
 }
 
-fn standalone<S: 'static>(
-    look: &Look,
-    kind: Kind,
-    label: String,
-    on_press: Option<Handler<S>>,
-) -> El {
-    let (width, offset, ring) = focus_ring(kind, look);
-    build(
-        look,
-        FooterButton {
-            kind,
-            accessible_label: label.clone(),
-            label,
-            on_press,
-        },
-    )
-    .focus_ring(width, offset, ring)
+fn standalone<S: 'static>(look: &Look, spec: FooterButton<S>) -> El {
+    let (width, offset, ring) = focus_ring(spec.kind, look);
+    build(look, spec).focus_ring(width, offset, ring)
+}
+
+fn face(shown: &str, font: TextStyle, ink: Color, glyph: Option<(&'static Icon, Color)>) -> El {
+    let label = text(keep_words_whole(shown))
+        .key("label")
+        .font(font)
+        .color(ink)
+        .align(Align::Center)
+        .wrap_anywhere()
+        .max_lines(MAX_LINES)
+        .shrink();
+    match glyph {
+        Some((art, glyph_ink)) => row()
+            .gap(ICON_GAP)
+            .center_y()
+            .child(icon(art, ICON_GLYPH).color(glyph_ink).a11y_hidden())
+            .child(label),
+        None => label,
+    }
 }
 
 pub(super) fn build<S: 'static>(look: &Look, spec: FooterButton<S>) -> El {
@@ -143,20 +181,17 @@ pub(super) fn build<S: 'static>(look: &Look, spec: FooterButton<S>) -> El {
         (false, Kind::Confirm) => c.text_accent,
         (false, Kind::Danger) => c.danger.fg,
     };
+    let glyph_ink = if disabled {
+        c.text_muted
+    } else {
+        c.icon_accent
+    };
+    let glyph = spec.glyph.map(|glyph| (look.icon(glyph), glyph_ink));
     let font = hinted(kit.ty.ui);
     let shown = spec.label;
     let mut button = Button::new(spec.accessible_label)
         .variant(ButtonVariant::Ghost)
-        .label_with(move |_, _| {
-            text(keep_words_whole(&shown))
-                .key("label")
-                .font(font)
-                .color(ink)
-                .align(Align::Center)
-                .wrap_anywhere()
-                .max_lines(MAX_LINES)
-                .shrink()
-        });
+        .label_with(move |_, _| face(&shown, font, ink, glyph));
     button = match spec.on_press {
         Some(f) => button.on_press(move |s: &mut S, tx: &mut Tx| f(s, tx)),
         None => button.disabled(true),
