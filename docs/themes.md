@@ -47,7 +47,7 @@ color.bg_base = "#101018"
 
 ### Cards
 
-The sidebar and the main pane (the files, with the preview beside them) can each be drawn as a card. The same tokens exist under `[sidebar.card]` and `[pane.card]`. Without them, both are drawn edge to edge as usual.
+The sidebar and the main pane (the files, with the preview beside them) can each be drawn as a card. The same tokens exist under `[sidebar.card]` and `[pane.card]`. Without them, both are drawn edge to edge as usual. When changing Strata's code, see [Draw inside the sidebar and main pane](ui-style-guide.md#draw-inside-the-sidebar-and-main-pane).
 
 | Token | Value | Default |
 | --- | --- | --- |
