@@ -93,7 +93,6 @@ pub(in crate::adapters::local_operations) async fn replace_owing(
     .await
 }
 
-/// Replaces `target` with a symlink to `link_target`, reporting the original like a copy replace.
 pub(in crate::adapters::local_operations) async fn replace_link_owing(
     link_target: OsString,
     target: gio::File,

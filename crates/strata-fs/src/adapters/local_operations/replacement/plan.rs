@@ -80,7 +80,6 @@ pub(in crate::adapters::local_operations) fn plan_replace(
     Ok(Some(inspected.into_plan(strategy)))
 }
 
-/// Plans replacing an existing non-folder target with a symlink.
 pub(in crate::adapters::local_operations) fn plan_link_replace(
     target_path: &Path,
 ) -> Result<ReplacePlan, glib::Error> {

@@ -274,7 +274,6 @@ pub struct PasteRequest {
     pub destination: Location,
     pub items: Vec<PasteItem>,
     pub move_sources: bool,
-    /// Create symlinks to the sources instead of copying or moving them.
     pub link_sources: bool,
 }
 

@@ -886,7 +886,6 @@ impl TransferRequest {
         }
     }
 
-    /// A transfer that creates symlinks to `sources` instead of copying them.
     fn links(destination: Location, sources: Vec<Location>) -> Self {
         Self {
             destination,
