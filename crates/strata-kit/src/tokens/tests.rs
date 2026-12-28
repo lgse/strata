@@ -33,13 +33,20 @@ fn another(token: &Token, cur: Value) -> Value {
     }
 }
 
+fn is_slot(name: &str) -> bool {
+    slots::TOKENS
+        .iter()
+        .any(|(_, ts)| ts.iter().any(|t| t.name() == name))
+}
+
+/// An unset slot token follows the kit, and an unset rail token the full sidebar.
+fn follows(token: &str, written: &str) -> bool {
+    (is_slot(token) && !is_slot(written))
+        || (token.starts_with("sidebar.rail.") && written.starts_with("sidebar."))
+}
+
 #[test]
 fn registry_tokens_round_trip_isolate_writes_and_validate_names_and_values() {
-    let is_slot = |n: &str| {
-        slots::TOKENS
-            .iter()
-            .any(|(_, ts)| ts.iter().any(|t| t.name() == n))
-    };
     let fresh = Look::fallback(false);
     let mut seen = BTreeSet::new();
     for token in all() {
@@ -65,8 +72,7 @@ fn registry_tokens_round_trip_isolate_writes_and_validate_names_and_values() {
         assert!(
             all().all(|t| t.name() == name
                 || t.get(&look) == t.get(&fresh)
-                || (!is_slot(name) && is_slot(t.name()))
-                || (name.starts_with("sidebar.") && t.name().starts_with("sidebar.rail."))),
+                || follows(t.name(), name)),
             "{name}"
         );
     }

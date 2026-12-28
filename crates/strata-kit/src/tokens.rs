@@ -122,18 +122,22 @@ pub struct Token {
 }
 
 impl Token {
+    const fn new(name: &'static str, kind: Kind, range: (f32, f32), access: Access) -> Token {
+        Token {
+            name,
+            kind,
+            min: range.0,
+            max: range.1,
+            access,
+        }
+    }
+
     pub const fn color(
         name: &'static str,
         get: fn(&Look) -> Color,
         set: fn(&mut Look, Color),
     ) -> Token {
-        Token {
-            name,
-            kind: Kind::Color,
-            min: 0.0,
-            max: 0.0,
-            access: Access::Color(get, set),
-        }
+        Token::new(name, Kind::Color, (0.0, 0.0), Access::Color(get, set))
     }
 
     /// A length in points: finite and not negative.
@@ -142,13 +146,8 @@ impl Token {
         get: fn(&Look) -> f32,
         set: fn(&mut Look, f32),
     ) -> Token {
-        Token {
-            name,
-            kind: Kind::Length,
-            min: 0.0,
-            max: f32::INFINITY,
-            access: Access::Number(get, set),
-        }
+        let range = (0.0, f32::INFINITY);
+        Token::new(name, Kind::Length, range, Access::Number(get, set))
     }
 
     /// Four lengths in points: top, right, bottom and left.
@@ -157,13 +156,8 @@ impl Token {
         get: fn(&Look) -> [f32; 4],
         set: fn(&mut Look, [f32; 4]),
     ) -> Token {
-        Token {
-            name,
-            kind: Kind::Insets,
-            min: 0.0,
-            max: f32::INFINITY,
-            access: Access::Insets(get, set),
-        }
+        let range = (0.0, f32::INFINITY);
+        Token::new(name, Kind::Insets, range, Access::Insets(get, set))
     }
 
     /// A unitless number from `min` to `max`, both included.
@@ -174,13 +168,7 @@ impl Token {
         get: fn(&Look) -> f32,
         set: fn(&mut Look, f32),
     ) -> Token {
-        Token {
-            name,
-            kind: Kind::Number,
-            min,
-            max,
-            access: Access::Number(get, set),
-        }
+        Token::new(name, Kind::Number, (min, max), Access::Number(get, set))
     }
 
     pub const fn flag(
@@ -188,13 +176,7 @@ impl Token {
         get: fn(&Look) -> bool,
         set: fn(&mut Look, bool),
     ) -> Token {
-        Token {
-            name,
-            kind: Kind::Flag,
-            min: 0.0,
-            max: 0.0,
-            access: Access::Flag(get, set),
-        }
+        Token::new(name, Kind::Flag, (0.0, 0.0), Access::Flag(get, set))
     }
 
     pub fn name(&self) -> &'static str {
