@@ -28,7 +28,7 @@ use strata_desktop::keys::{
 
 use super::{
     NAME_KEY, accept,
-    source::{ChooserFileSource, CompiledFilter, chooser_entry_allowed, glob_matches},
+    source::{ChooserFileSource, CompiledFilter, Scope, chooser_entry_allowed, glob_matches},
 };
 use crate::{
     App,
@@ -122,17 +122,22 @@ fn glob_mime_filters_and_root_confinement_validate_entries() {
         fe("/tmp/r.txt", EntryKind::File),
     );
     let usb = PathBuf::from("/media/usb");
+    let local = Scope::default();
+    let on_usb = Scope {
+        root_limit: Some(&usb),
+        ..local
+    };
     assert!(
-        chooser_entry_allowed(Some(&png_f), false, None, &png)
-            && !chooser_entry_allowed(Some(&png_f), false, None, &txt)
-            && !chooser_entry_allowed(None, true, None, &png)
+        chooser_entry_allowed(Some(&png_f), false, local, &png)
+            && !chooser_entry_allowed(Some(&png_f), false, local, &txt)
+            && !chooser_entry_allowed(None, true, local, &png)
             && chooser_entry_allowed(
                 None,
                 false,
-                Some(&usb),
+                on_usb,
                 &fe("/media/usb/p.png", EntryKind::File)
             )
-            && !chooser_entry_allowed(None, false, Some(&usb), &png)
+            && !chooser_entry_allowed(None, false, on_usb, &png)
     );
 }
 

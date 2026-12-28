@@ -41,6 +41,7 @@ fn env(recent: bool, all_special: bool) -> Environment {
         home: PathBuf::from("/home/user"),
         special: if all_special { full } else { minimal },
         recent,
+        chooser: false,
         local_only: false,
     }
 }

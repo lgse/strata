@@ -37,12 +37,12 @@ use crate::{
 
 /// A destination check a floating chooser's host runs on the interface thread.
 pub(crate) type PendingValidation =
-    std::pin::Pin<Box<dyn std::future::Future<Output = Result<PathBuf, String>>>>;
+    std::pin::Pin<Box<dyn std::future::Future<Output = Result<Location, String>>>>;
 
 /// What closes a chooser's window once its request finishes, in place of `Tx::close_window`.
 pub(crate) type CloseWindow = Box<dyn FnOnce(&mut Tx)>;
 
-pub(crate) type ValidateDestination = Rc<dyn Fn(&Path) -> PendingValidation>;
+pub(crate) type ValidateDestination = Rc<dyn Fn(&Location) -> PendingValidation>;
 
 pub(crate) struct DestinationHost {
     pub(crate) allow_create: bool,
@@ -152,6 +152,10 @@ impl ActiveChooser {
         self.destination_host
             .as_ref()
             .is_none_or(|host| host.allow_create)
+    }
+
+    pub(crate) fn takes_remote(&self) -> bool {
+        self.source.takes_remote
     }
 
     pub(crate) fn is_confined(&self) -> bool {

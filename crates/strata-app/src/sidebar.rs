@@ -470,8 +470,10 @@ fn adopt_pins(app: &mut App, pins: Vec<(Location, String)>, tx: Option<&mut Tx>)
 }
 
 fn relist_environment(app: &App) -> Environment {
-    let env = Environment::current(app.sidebar.recent_watch.as_ref())
-        .local_only(app.browser.is_chooser_mode());
+    let env = Environment::current(app.sidebar.recent_watch.as_ref()).chooser(
+        app.browser.is_chooser_mode(),
+        crate::chooser::local_only(app),
+    );
     #[cfg(test)]
     if let Some(backend) = app.sidebar.recent_backend_override {
         let tracking = app
@@ -489,7 +491,7 @@ fn relist_environment(app: &App) -> Environment {
 
 fn relist(app: &mut App, mut tx: Option<&mut Tx>) {
     let env = relist_environment(app);
-    app.sidebar.local_only = env.local_only;
+    app.sidebar.local_only = env.chooser;
     let listed = places::listed(shell::preferences(app), &app.sidebar.pins, &env);
     let custom_collapsed = sections::collapsed(shell::preferences(app));
     app.sidebar.listed = listed;

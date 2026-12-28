@@ -137,6 +137,7 @@ pub(super) struct Environment {
     pub(super) home: PathBuf,
     pub(super) special: fn(UserDirectory) -> Option<PathBuf>,
     pub(super) recent: bool,
+    pub(super) chooser: bool,
     pub(super) local_only: bool,
 }
 
@@ -157,11 +158,13 @@ impl Environment {
             home: home_directory(),
             special: glib::user_special_dir,
             recent,
+            chooser: false,
             local_only: false,
         }
     }
 
-    pub(super) fn local_only(mut self, local_only: bool) -> Self {
+    pub(super) fn chooser(mut self, chooser: bool, local_only: bool) -> Self {
+        self.chooser = chooser;
         self.local_only = local_only;
         self
     }
@@ -494,12 +497,12 @@ fn place(
             let place = decorate_place(place, settings, &environment.home);
             (place, location, Navigation::Validate)
         }),
-        "trash" => (!environment.local_only && settings.sidebar_show_trash).then(|| {
+        "trash" => (!environment.chooser && settings.sidebar_show_trash).then(|| {
             let place = Place::trash(tr("Trash"), false).description("trash:///");
             let place = with_place_keycap(place, GO_TRASH);
             (place, Location::uri("trash:///"), Navigation::Direct)
         }),
-        "network" => (!environment.local_only && settings.sidebar_show_network).then(|| {
+        "network" => (!environment.chooser && settings.sidebar_show_network).then(|| {
             let location = Location::uri("network:///");
             let place = Place::other(id, tr("Network"), IconName::Network)
                 .description(location.display_path());

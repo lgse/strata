@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: MIT
 
-use std::{ffi::OsString, path::PathBuf};
+use std::{
+    ffi::OsString,
+    path::{Path, PathBuf},
+};
 
 use rune::Tx;
 use strata_core::{
@@ -15,6 +18,7 @@ use super::{
         NameInput, SavePathOutcome, active_local_folder, classify_name_input, inspect_open_path,
         inspect_save_path,
     },
+    source::is_remote_folder,
     state::{
         ActiveChooser, PendingValidation, active_folder, chosen_entries, has_fill,
         update_selected_filename,
@@ -44,19 +48,25 @@ pub(crate) fn complete_paths(
     writable: Option<bool>,
     tx: &mut Tx,
 ) {
+    let uris = paths.iter().map(|path| local_uri(path)).collect();
+    complete(app, uris, writable, tx);
+}
+
+fn complete(
+    app: &mut App,
+    uris: Result<Vec<String>, PortalError>,
+    writable: Option<bool>,
+    tx: &mut Tx,
+) {
     let Some(active) = app.chooser.active.as_mut() else {
         return;
     };
-    let result = paths
-        .iter()
-        .map(|path| local_uri(path))
-        .collect::<Result<Vec<_>, _>>()
-        .map(|uris| SelectedResult {
-            uris,
-            choices: active.selected_choices(),
-            current_filter: active.selected_filter(),
-            writable,
-        });
+    let result = uris.map(|uris| SelectedResult {
+        uris,
+        choices: active.selected_choices(),
+        current_filter: active.selected_filter(),
+        writable,
+    });
     active.finish(result, tx);
 }
 
@@ -129,11 +139,23 @@ fn accept_open(app: &mut App, directory: bool, multiple: bool, tx: &mut Tx) {
         .as_ref()
         .and_then(|active| active.destination_host.as_ref())
         .map(|host| host.validate.clone());
+    let remote = match entries.as_slice() {
+        [] => Some(&current),
+        [entry] => Some(&entry.location),
+        _ => None,
+    }
+    .filter(|location| app.chooser.takes_remote() && is_remote_folder(location));
+    if let (Some(location), Some(validate)) = (remote, &validate) {
+        accept_destination_host(app, validate(location));
+        return;
+    }
     match (
         open_selection(&entries, &current, directory, multiple),
         validate,
     ) {
-        (Ok(paths), Some(validate)) => accept_destination_host(app, validate(&paths[0])),
+        (Ok(paths), Some(validate)) => {
+            accept_destination_host(app, validate(&Location::local(&paths[0])));
+        }
         (Ok(paths), None) => complete_paths_writable(app, paths, tx),
         (Err(message), _) => {
             app.chooser.show_error(tr(message));
@@ -156,7 +178,13 @@ fn accept_destination_host(app: &mut App, validation: PendingValidation) {
                 return false;
             }
             match result {
-                Ok(path) => complete_paths(app, vec![path], None, tx),
+                Ok(location) => {
+                    let uri = match (location.native_path(), location.uri_value()) {
+                        (None, Some(uri)) => Ok(uri.to_owned()),
+                        (path, _) => local_uri(path.unwrap_or(Path::new(""))),
+                    };
+                    complete(app, uri.map(|uri| vec![uri]), None, tx);
+                }
                 Err(message) => app.chooser.show_error(message),
             }
             true

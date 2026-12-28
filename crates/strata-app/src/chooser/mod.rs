@@ -136,6 +136,12 @@ impl Chooser {
         self.active.as_ref().is_some_and(ActiveChooser::is_confined)
     }
 
+    pub(crate) fn takes_remote(&self) -> bool {
+        self.active
+            .as_ref()
+            .is_some_and(ActiveChooser::takes_remote)
+    }
+
     pub(crate) fn chooses_directory(&self) -> bool {
         self.active.as_ref().is_some_and(|active| {
             matches!(
@@ -231,6 +237,11 @@ impl Part for Chooser {
         }
         None
     }
+}
+
+/// Whether the window is a chooser that lists and answers with local folders and files alone.
+pub(crate) fn local_only(app: &App) -> bool {
+    app.browser.is_chooser_mode() && !app.chooser.takes_remote()
 }
 
 /// Whether the chooser's footer shows `message` as its error.

@@ -7,7 +7,6 @@ use std::{
 };
 
 use rune::{AppHandle, Tx, WindowHandle, WindowSpec};
-use strata_core::model::Location;
 
 use super::chooser_window::{self, ChooserWindow, chooser_app};
 use crate::{
@@ -306,13 +305,13 @@ fn build_chooser_window(pending: PendingOpen) -> (u64, u64, WindowSpec<App>) {
     } = pending;
     let FloatingRequest {
         request,
+        initial,
         source,
         destination,
         completion,
     } = request;
     let size = browser.size;
     let token = request.token.clone();
-    let initial = Location::local(request.initial_directory.clone());
     let mut state = App::new_chooser(
         &ui,
         settings,
