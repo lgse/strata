@@ -30,8 +30,9 @@ use std::{
 };
 
 use super::{
-    CopyInto, CopyRecord, GioNames, LeftOut, NamedChildren, TargetFolder, await_cancellable,
-    blocking_join_message, cancelled_local_operation, copy_engine, copy_failure_after_cleanup,
+    CopyInto, CopyRecord, GioNames, LeftOut, NamedChildren, TargetFolder, UnreadFolder,
+    await_cancellable, blocking_join_message, cancelled_local_operation, copy_engine,
+    copy_failure_after_cleanup,
     copying::{GioCopy, copy_tree},
     deletion::{
         PinnedEntry, local_delete_worker_count, parallel_delete_local,

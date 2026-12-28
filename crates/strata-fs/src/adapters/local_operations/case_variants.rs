@@ -61,6 +61,10 @@ impl CaseVariants {
         Taken::NumberAvoiding(Arc::clone(&self.reserved))
     }
 
+    pub(super) fn has_others(&self, index: usize) -> bool {
+        self.others.contains_key(&index)
+    }
+
     pub(super) fn follows(&self, index: usize, earlier: usize) -> bool {
         earlier < index
             && self

@@ -651,18 +651,15 @@ impl Column {
                 self.index();
             }
             Edit::Insert(insertions) => {
-                // One index for the whole edit: a merged batch interleaves many runs.
-                let mut spliced = false;
-                for (position, rows) in insertions {
-                    if spliced || position < self.rows.len() {
-                        let at = position.min(self.rows.len());
-                        self.rows.splice(at..at, rows);
-                        spliced = true;
-                    } else {
-                        self.append(rows);
-                    }
+                let mut insertions = insertions.into_iter().peekable();
+                while let Some((_, rows)) =
+                    insertions.next_if(|&(position, _)| position >= self.rows.len())
+                {
+                    self.append(rows);
                 }
-                if spliced {
+                if insertions.peek().is_some() {
+                    let splices = insertions.map(|(position, rows)| (position, 0, rows));
+                    self.splice_rows(splices.collect());
                     self.index();
                 }
             }
@@ -686,12 +683,35 @@ impl Column {
         for (_, _, rows) in &mut splices {
             self.keep_keys(rows, outdated);
         }
-        for (position, removed, rows) in splices {
+        self.splice_rows(splices);
+        self.index();
+    }
+
+    /// Applies splices in order. A run of them that moves down the list costs one pass, not a
+    /// shift of the following rows for each.
+    fn splice_rows(&mut self, mut splices: Vec<(usize, usize, Vec<Row>)>) {
+        if splices.len() == 1 {
+            let (position, removed, rows) = splices.remove(0);
             let start = position.min(self.rows.len());
             let end = start.saturating_add(removed).min(self.rows.len());
             self.rows.splice(start..end, rows);
+            return;
         }
-        self.index();
+        let length = self.rows.len();
+        let mut remaining = std::mem::take(&mut self.rows).into_iter();
+        let mut spliced = Vec::with_capacity(length);
+        for (position, removed, rows) in splices {
+            if position < spliced.len() {
+                spliced.extend(remaining);
+                remaining = std::mem::take(&mut spliced).into_iter();
+                spliced.reserve(length);
+            }
+            spliced.extend(remaining.by_ref().take(position - spliced.len()));
+            remaining.by_ref().take(removed).for_each(drop);
+            spliced.extend(rows);
+        }
+        spliced.extend(remaining);
+        self.rows = spliced;
     }
 
     fn append(&mut self, rows: Vec<Row>) {

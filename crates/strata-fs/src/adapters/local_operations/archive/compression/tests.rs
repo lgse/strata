@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 
 mod encoding;
+mod members;
 mod publishing;
 
 use super::super::fixtures::{

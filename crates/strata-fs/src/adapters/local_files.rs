@@ -547,6 +547,10 @@ impl FileSource for LocalFileSource {
             locations,
             include_icon_details: request.include_icon_details,
             time_budget: request.time_budget,
+            event_size: match request.full && !request.include_icon_details {
+                true => fill::SORT_EVENT_SIZE,
+                false => fill::VIEWPORT_EVENT_SIZE,
+            },
         };
         if all_native && !fill.locations.is_empty() {
             return fill_parallel(fill, emit);

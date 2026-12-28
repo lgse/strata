@@ -202,7 +202,8 @@ Local archive operations live under `crates/strata-fs/src/adapters/local_operati
 | Responsibility | Owner |
 | --- | --- |
 | Operation entry points, worker lifecycle and progress events | `archive.rs` in the parent directory |
-| Staged publication, source traversal and compression writers | `compression.rs` |
+| Staged publication, source traversal and the TAR writer | `compression.rs` |
+| 7z and ZIP members, encoded on several threads and written in traversal order | `compression/sevenz.rs`, `compression/zip.rs`, `compression/pipeline.rs`, `compression/source.rs` |
 | Per-operation extraction state, copying, cleanup, size preflight, hard-link resolution, deferred directory metadata and outcomes | `extraction.rs` |
 | Confined destination writes, link creation, mode and time restoration, path validation, staging folder lifecycle, publication, member names by the destination's rules and conflict naming | `destination.rs` |
 | ZIP, 7z, TAR (plain, gzip, xz, zstd, bzip2) and single compressed file decoding, member enumeration, passwords and decoder errors | `decoders.rs` |

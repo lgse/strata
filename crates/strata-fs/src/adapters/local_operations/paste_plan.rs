@@ -4,6 +4,7 @@ use super::*;
 
 mod parallel;
 mod sizes;
+mod walk;
 
 pub(super) use parallel::*;
 pub(super) use sizes::*;

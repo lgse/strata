@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-use std::collections::HashSet;
+use std::{collections::HashSet, sync::Arc};
 
 use crate::model::{FileEntry, Location};
 
@@ -246,7 +246,7 @@ impl NavigationState {
         }
         self.columns
             .get(depth)
-            .is_some_and(|column| column.selected_positions().contains(&position))
+            .is_some_and(|column| column.selected_positions().binary_search(&position).is_ok())
     }
 
     /// Clone-free length for hot selection paths.
@@ -275,20 +275,27 @@ impl NavigationState {
     }
 
     pub fn filled_entries(&self, depth: usize) -> Vec<FileEntry> {
-        let Some(column) = self.columns.get(depth) else {
-            return Vec::new();
-        };
-        if column.load_cursor.is_some() || column.selection_is_empty() {
-            return Vec::new();
-        }
-        let visible = |entry: &FileEntry| column.preferences.show_hidden || !entry.is_hidden;
-        column
-            .selected_positions()
-            .iter()
-            .map(|position| &column.entries[*position])
-            .filter(|entry| visible(entry))
+        self.filled(depth)
             .map(|entry| FileEntry::clone(entry))
             .collect()
+    }
+
+    pub fn has_filled_entries(&self, depth: usize) -> bool {
+        self.filled(depth).next().is_some()
+    }
+
+    fn filled(&self, depth: usize) -> impl Iterator<Item = &Arc<FileEntry>> {
+        self.columns
+            .get(depth)
+            .filter(|column| column.load_cursor.is_none() && !column.selection_is_empty())
+            .into_iter()
+            .flat_map(|column| {
+                column
+                    .selected_positions()
+                    .iter()
+                    .map(|position| &column.entries[*position])
+                    .filter(|entry| column.preferences.show_hidden || !entry.is_hidden)
+            })
     }
 
     /// `filled_entries`, or the pane's cursor item when nothing is filled.

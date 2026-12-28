@@ -57,7 +57,11 @@ fn async_helpers_progress_tracker_and_fat32_checks() -> Result<(), Box<dyn Error
     );
     tr.emit();
     tr.begin_file("a.iso".into(), false).finish(Some(100));
-    tr.finish_item(tr.reported(), Some(100), Some(1), None);
+    let first = Contents {
+        bytes: Some(100),
+        files: Some(1),
+    };
+    tr.finish_item(tr.reported(), first, None);
     let f2 = tr.begin_file("b.iso".into(), true);
     let rep = f2.reporter().expect("ok");
     thread::spawn(move || rep.record(20, 50))
@@ -108,8 +112,11 @@ fn async_helpers_progress_tracker_and_fat32_checks() -> Result<(), Box<dyn Error
     assert!(e.to_string().contains("big.iso") && e.to_string().contains("exFAT"));
     let sz = ctx.block_on(transfer_sizes(&[sf], &gio::Cancellable::new(), None))?;
     assert_eq!(
-        (sz.total, sz.total_files),
-        (Some(FAT32_MAX_FILE_SIZE + 1), Some(1))
+        sz.total,
+        Contents {
+            bytes: Some(FAT32_MAX_FILE_SIZE + 1),
+            files: Some(1),
+        }
     );
     Ok(())
 }

@@ -47,6 +47,7 @@ mod leftovers;
 mod merge;
 mod moves;
 mod naming;
+mod paste_planning;
 mod paste_results;
 mod paths;
 mod place_entry;
@@ -190,8 +191,8 @@ fn staged(
 }
 
 use super::{
-    CopyStep, DeletionTarget, FailedAction, LocalFileIdentity, LocalOperationProvider, MergeCopied,
-    MergeHooks, MergePlan, NamePolicy, PinnedEntry, RestoreEntry, StageOverwrite,
+    Contents, CopyStep, DeletionTarget, FailedAction, LocalFileIdentity, LocalOperationProvider,
+    MergeCopied, MergeHooks, MergePlan, NamePolicy, PinnedEntry, RestoreEntry, StageOverwrite,
     StagedOriginalLookup, TRANSFER_PROGRESS_INTERVAL, TransferProgressTracker, TransferStop,
     TrashError, await_cancellable, copy_failure_after_cleanup, copy_failure_on_fat32,
     copy_new_recursively_on_filesystem, copy_new_remote_file_with, copy_recursively,

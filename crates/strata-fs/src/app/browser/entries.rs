@@ -143,6 +143,11 @@ impl Browser {
         self.state.borrow().filled_entries(depth)
     }
 
+    /// Whether `filled_entries` has any, without copying them.
+    pub fn has_filled_entries(&self, depth: usize) -> bool {
+        self.state.borrow().has_filled_entries(depth)
+    }
+
     pub fn selected_count(&self) -> usize {
         self.state.borrow().selected_count()
     }

@@ -11,6 +11,20 @@ pub(in crate::adapters::local_operations) struct Copying {
     pub(in crate::adapters::local_operations) names: NamePolicy,
     pub(in crate::adapters::local_operations) placed_entries: Arc<AtomicUsize>,
     pub(in crate::adapters::local_operations) unlinks: Option<Arc<copy_engine::Unlinks>>,
+    /// Set for a folder to be moved whose contents the totals leave out.
+    pub(in crate::adapters::local_operations) unread: Option<UnreadFolder>,
+}
+
+impl Copying {
+    /// Before a move copies: counts what it left unread.
+    pub(in crate::adapters::local_operations) async fn count_unread(
+        &self,
+        cancellable: &gio::Cancellable,
+    ) {
+        if let Some(unread) = &self.unread {
+            unread.count(self.progress.as_deref(), cancellable).await;
+        }
+    }
 }
 
 impl Default for Copying {
@@ -20,6 +34,7 @@ impl Default for Copying {
             names: NamePolicy::default(),
             placed_entries: copy_engine::placed_budget(),
             unlinks: None,
+            unread: None,
         }
     }
 }

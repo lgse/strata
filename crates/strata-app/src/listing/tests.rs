@@ -66,7 +66,7 @@ fn photo(m: Option<i64>, s: Option<u64>) -> FileEntry {
 fn edits_hidden_refill_and_grouping() {
     const LISTED: &[&str] = &[".git/", "docs/", ".env", "a.txt", "b.txt"];
     type EditCase = (&'static str, fn(&Ids) -> Edit, &'static [&'static str]);
-    let cases: [EditCase; 3] = [
+    let cases: [EditCase; 4] = [
         (
             "insert",
             |ids| {
@@ -81,6 +81,18 @@ fn edits_hidden_refill_and_grouping() {
             "splice",
             |ids| Edit::Splice(vec![(1, 1, Vec::new()), (2, 2, rows(ids, &["z.txt"]))]),
             &["z.txt"],
+        ),
+        (
+            "splices that start over from the top",
+            |ids| {
+                Edit::Splice(vec![
+                    (1, 1, rows(ids, &["d.txt"])),
+                    (4, 1, Vec::new()),
+                    (0, 0, rows(ids, &["0.txt"])),
+                    (5, 0, rows(ids, &["z.txt"])),
+                ])
+            },
+            &["0.txt", "d.txt", "a.txt", "z.txt"],
         ),
         (
             "replace",

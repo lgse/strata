@@ -24,6 +24,7 @@ use crate::{
     services::MetadataUpdate,
 };
 
+mod change_batch;
 mod cursor;
 mod fill;
 mod history;
@@ -402,8 +403,12 @@ impl ColumnState {
             .map(|entry| entry.location.clone())
     }
 
-    fn position_of(&self, location: &Location) -> Option<usize> {
-        self.location_position(location)
+    /// Reads the entries as they are now, so it is right while a change is half applied and
+    /// `location_index` is stale. Costs less than building that index for one lookup.
+    fn scan_position(&self, location: &Location) -> Option<usize> {
+        self.entries
+            .iter()
+            .position(|entry| entry.location == *location)
     }
 
     pub(super) fn location_position(&self, location: &Location) -> Option<usize> {

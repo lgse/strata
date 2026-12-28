@@ -2,8 +2,15 @@
 
 //! Staged archive publication and the existing format-specific writers.
 
+mod pipeline;
+mod sevenz;
+mod source;
 #[cfg(test)]
 mod tests;
+mod zip;
+
+pub(super) use sevenz::compress_7z;
+pub(super) use zip::compress_zip;
 
 use super::super::{
     copy_engine,
@@ -27,8 +34,7 @@ use super::super::{
     typed_names,
 };
 use super::{
-    ArchiveError, COPY_BUF, archive_failed, check_archive_cancelled, copy_with_big_buf,
-    decoders::FILE_ATTRIBUTE_UNIX_EXTENSION, destination::process_umask,
+    ArchiveError, COPY_BUF, archive_failed, check_archive_cancelled, destination::process_umask,
 };
 use crate::{
     adapters::volume::Family,
@@ -539,22 +545,6 @@ fn errno_text(error: rustix::io::Errno) -> String {
     io_text(&error.into())
 }
 
-fn zip_text(error: zip::result::ZipError) -> String {
-    match error {
-        zip::result::ZipError::Io(error) => io_text(&error),
-        error => encoder_failure(&error),
-    }
-}
-
-fn sevenz_text(error: sevenz_rust2::Error) -> String {
-    match error {
-        sevenz_rust2::Error::Io(error, _) | sevenz_rust2::Error::FileOpen(error, _) => {
-            io_text(&error)
-        }
-        error => encoder_failure(&error),
-    }
-}
-
 /// Encoder diagnostics are untranslated library text, so they are only logged.
 fn encoder_failure(error: &dyn std::fmt::Display) -> String {
     tracing::warn!(%error, "archive encoder failed");
@@ -588,57 +578,6 @@ fn unix_seconds(time: SystemTime) -> Option<u64> {
     time.duration_since(UNIX_EPOCH)
         .ok()
         .map(|since_epoch| since_epoch.as_secs())
-}
-
-/// DOS timestamps use local time and can only represent 1980–2107.
-fn zip_datetime(modified: Option<SystemTime>) -> zip::DateTime {
-    let Some(local) = modified
-        .and_then(unix_seconds)
-        .and_then(|seconds| i64::try_from(seconds).ok())
-        .and_then(|seconds| glib::DateTime::from_unix_local(seconds).ok())
-    else {
-        return zip::DateTime::DEFAULT;
-    };
-    let part = |value: i32| u8::try_from(value).unwrap_or_default();
-    match u16::try_from(local.year()).unwrap_or_default() {
-        ..1980 => zip::DateTime::DEFAULT,
-        2108.. => zip::DateTime::from_date_and_time(2107, 12, 31, 23, 59, 58)
-            .unwrap_or(zip::DateTime::DEFAULT),
-        year => zip::DateTime::from_date_and_time(
-            year,
-            part(local.month()),
-            part(local.day_of_month()),
-            part(local.hour()),
-            part(local.minute()),
-            part(local.second()),
-        )
-        .unwrap_or(zip::DateTime::DEFAULT),
-    }
-}
-
-fn zip_member_options<'k, 'n>(
-    base: zip::write::FileOptions<'k, 'n, ()>,
-    modified: Option<SystemTime>,
-    mode: Option<u32>,
-) -> Result<zip::write::FullFileOptions<'k, 'n>, String> {
-    let mut options = base
-        .last_modified_time(zip_datetime(modified))
-        .into_full_options();
-    if let Some(mode) = mode {
-        options = options.unix_permissions(mode);
-    }
-    if let Some(seconds) = modified
-        .and_then(unix_seconds)
-        .and_then(|seconds| i32::try_from(seconds).ok())
-    {
-        // Flags byte 1: only the modification time follows.
-        let mut field = vec![1];
-        field.extend_from_slice(&seconds.to_le_bytes());
-        options
-            .add_extra_field(0x5455, field, false)
-            .map_err(zip_text)?;
-    }
-    Ok(options)
 }
 
 fn open_archive_source<Fd: AsFd>(parent: &Fd, name: &OsStr) -> Result<ArchiveSource, String> {
@@ -773,7 +712,8 @@ impl<T: Read> Read for CompressionIo<'_, T> {
 impl<T: Write> Write for CompressionIo<'_, T> {
     fn write(&mut self, buffer: &[u8]) -> io::Result<usize> {
         self.check()?;
-        self.inner.write(buffer)
+        // A finished member arrives in one piece; a slow disk would take it for seconds.
+        self.inner.write(&buffer[..buffer.len().min(COPY_BUF)])
     }
 
     fn flush(&mut self) -> io::Result<()> {
@@ -799,88 +739,6 @@ fn compression_result(
     // terminal cancellation event rather than a password/error retry.
     check_archive_cancelled(cancelled)?;
     result
-}
-
-pub(super) fn compress_zip(
-    file: impl Write + Seek,
-    entries: &[std::path::PathBuf],
-    password: Option<&str>,
-    progress: &Arc<AtomicUsize>,
-    cancelled: &AtomicBool,
-) -> Result<(), ArchiveError> {
-    compression_result(cancelled, || {
-        let writer =
-            std::io::BufWriter::with_capacity(COPY_BUF, CompressionIo::new(file, cancelled));
-        let mut writer = zip::ZipWriter::new(writer);
-        let deflated = zip::write::SimpleFileOptions::default()
-            .compression_method(zip::CompressionMethod::Deflated)
-            .compression_level(Some(6));
-        let stored = zip::write::SimpleFileOptions::default()
-            .compression_method(zip::CompressionMethod::Stored);
-        let deflated = if let Some(pw) = password {
-            deflated.with_aes_encryption(zip::AesMode::Aes256, pw)
-        } else {
-            deflated
-        };
-        let stored = if let Some(pw) = password {
-            stored.with_aes_encryption(zip::AesMode::Aes256, pw)
-        } else {
-            stored
-        };
-        visit_archive_entries(entries, cancelled, &mut |path, source| {
-            let name = path.to_str().ok_or_else(|| {
-                rust_i18n::t!(
-                    "ZIP cannot preserve the non-UTF-8 name of %{path}. Use TAR instead.",
-                    path = path.display()
-                )
-                .into_owned()
-            })?;
-            let (modified, mode) = source_metadata(source)?;
-            match source {
-                ArchiveSource::Directory(_) => {
-                    return writer
-                        .add_directory(name, zip_member_options(stored, modified, mode)?)
-                        .map_err(|error| archive_failed(zip_text(error)));
-                }
-                ArchiveSource::Symlink { target, .. } => {
-                    let target = target.to_str().ok_or_else(|| {
-                        rust_i18n::t!(
-                            "ZIP cannot preserve the non-UTF-8 link target of %{path}. Use TAR instead.",
-                            path = path.display()
-                        )
-                        .into_owned()
-                    })?;
-                    writer
-                        .add_symlink(name, target, zip_member_options(stored, modified, None)?)
-                        .map_err(zip_text)?;
-                }
-                ArchiveSource::File(file) => {
-                    let base = if is_incompressible(path) {
-                        stored
-                    } else {
-                        deflated
-                    };
-                    writer
-                        .start_file(name, zip_member_options(base, modified, mode)?)
-                        .map_err(zip_text)?;
-                    copy_with_big_buf(
-                        std::io::BufReader::with_capacity(COPY_BUF, file),
-                        &mut writer,
-                        cancelled,
-                    )?;
-                }
-            }
-            progress.fetch_add(1, Ordering::Relaxed);
-            Ok(())
-        })?;
-        check_archive_cancelled(cancelled)?;
-        writer
-            .finish()
-            .map_err(zip_text)?
-            .into_inner()
-            .map_err(|error| io_text(error.error()))?;
-        Ok(())
-    })
 }
 
 pub(super) fn compress_tar(
@@ -1012,107 +870,4 @@ fn is_incompressible(path: &Path) -> bool {
         .and_then(|e| e.to_str())
         .map(|e| INCOMPRESSIBLE_EXTS.contains(&e.to_lowercase().as_str()))
         .unwrap_or(false)
-}
-
-pub(super) fn compress_7z(
-    file: impl Write + Seek,
-    entries: &[std::path::PathBuf],
-    password: Option<&str>,
-    progress: &Arc<AtomicUsize>,
-    cancelled: &AtomicBool,
-) -> Result<(), ArchiveError> {
-    use sevenz_rust2::encoder_options::{AesEncoderOptions, EncoderOptions, Lzma2Options};
-    compression_result(cancelled, || {
-        let mut writer = sevenz_rust2::ArchiveWriter::new(CompressionIo::new(file, cancelled))
-            .map_err(sevenz_text)?;
-        let lzma2 = sevenz_rust2::EncoderConfiguration::new(sevenz_rust2::EncoderMethod::LZMA2)
-            .with_options(EncoderOptions::Lzma2(Lzma2Options::from_level(6)));
-        let copy = sevenz_rust2::EncoderConfiguration::new(sevenz_rust2::EncoderMethod::COPY);
-        let methods = |codec| {
-            if let Some(pw) = password {
-                // The last coder sees plaintext. Keep AES first for both codecs,
-                // including the final configuration used to encrypt the header.
-                vec![AesEncoderOptions::new(pw.into()).into(), codec]
-            } else {
-                vec![codec]
-            }
-        };
-        let compressed_methods = methods(lzma2);
-        let stored_methods = methods(copy);
-        writer.set_content_methods(compressed_methods.clone());
-        visit_archive_entries(entries, cancelled, &mut |path, source| {
-            let name = path.to_str().ok_or_else(|| {
-                archive_failed(rust_i18n::t!(
-                    "7z cannot preserve the non-UTF-8 name of %{path}. Use TAR instead.",
-                    path = path.display()
-                ))
-            })?;
-            let (mut entry, file) = match source {
-                ArchiveSource::Symlink { .. } => {
-                    return Err(archive_failed(rust_i18n::t!(
-                        "7z compression does not support symbolic links: %{path}. Use ZIP or TAR instead.",
-                        path = path.display()
-                    )));
-                }
-                ArchiveSource::Directory(file) => {
-                    (sevenz_rust2::ArchiveEntry::new_directory(name), file)
-                }
-                ArchiveSource::File(file) => (sevenz_rust2::ArchiveEntry::new_file(name), file),
-            };
-            let metadata = file.metadata().map_err(|error| io_text(&error))?;
-            entry.has_windows_attributes = true;
-            entry.windows_attributes = FILE_ATTRIBUTE_UNIX_EXTENSION
-                | (metadata.permissions().mode() << 16)
-                | if metadata.is_dir() { 0x10 } else { 0x20 };
-            if is_incompressible(path) {
-                writer.set_content_methods(stored_methods.clone());
-            } else {
-                // Members are encoded independently. Avoid a 64 MiB work queue and
-                // detached codec threads; cap the dictionary to the member size.
-                let mut options = Lzma2Options::from_level(6);
-                options.set_dictionary_size(metadata.len().min(8 << 20) as u32);
-                let codec =
-                    sevenz_rust2::EncoderConfiguration::new(sevenz_rust2::EncoderMethod::LZMA2)
-                        .with_options(EncoderOptions::Lzma2(options));
-                writer.set_content_methods(methods(codec));
-            }
-            if let Ok(modified) = metadata.modified()
-                && let Ok(date) = sevenz_rust2::NtTime::try_from(modified)
-            {
-                entry.last_modified_date = date;
-                entry.has_last_modified_date = u64::from(date) > 0;
-            }
-            if let Ok(created) = metadata.created()
-                && let Ok(date) = sevenz_rust2::NtTime::try_from(created)
-            {
-                entry.creation_date = date;
-                entry.has_creation_date = u64::from(date) > 0;
-            }
-            if let Ok(accessed) = metadata.accessed()
-                && let Ok(date) = sevenz_rust2::NtTime::try_from(accessed)
-            {
-                entry.access_date = date;
-                entry.has_access_date = u64::from(date) > 0;
-            }
-            let reader = if matches!(source, ArchiveSource::Directory(_)) {
-                None
-            } else {
-                Some(CompressionIo::new(file, cancelled))
-            };
-            let has_reader = reader.is_some();
-            writer
-                .push_archive_entry(entry, reader)
-                .map_err(|error| archive_failed(sevenz_text(error)))?;
-            check_archive_cancelled(cancelled)?;
-            if has_reader {
-                progress.fetch_add(1, Ordering::Relaxed);
-            }
-            Ok(())
-        })?;
-        check_archive_cancelled(cancelled)?;
-        writer
-            .finish()
-            .map_err(|error| archive_failed(io_text(&error)))?;
-        Ok(())
-    })
 }

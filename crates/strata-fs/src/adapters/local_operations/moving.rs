@@ -89,6 +89,7 @@ pub(super) async fn move_owing(
             owed: Owed::default(),
         });
     }
+    copying.count_unread(&cancellable).await;
     let mut owed = Owed::default();
     if let Some(target_path) = native_path(&target) {
         owed.barrier = Some(copy_engine::barrier(split_local_path(&target_path)?.0).await?);

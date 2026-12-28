@@ -1,20 +1,16 @@
 diff --git a/crates/strata-app/src/listing.rs b/crates/strata-app/src/listing.rs
-index 0f7a1ffe8..8a9bbaf64 100644
 --- a/crates/strata-app/src/listing.rs
 +++ b/crates/strata-app/src/listing.rs
-@@ -672,10 +672,14 @@ impl Column {
+@@ -683,8 +683,11 @@
          for (_, _, rows) in &mut splices {
              self.keep_keys(rows, outdated);
          }
-+        let mut removing = false;
-         for (position, removed, rows) in splices {
-             let start = position.min(self.rows.len());
-             let end = start.saturating_add(removed).min(self.rows.len());
-+            removing |= removed > 0;
-             self.rows.splice(start..end, rows);
-         }
++        let removing = splices.iter().any(|(_, removed, _)| *removed > 0);
+         self.splice_rows(splices);
 -        self.index();
 +        if removing {
 +            self.index();
 +        }
      }
+ 
+     /// Applies splices in order. A run of them that moves down the list costs one pass, not a

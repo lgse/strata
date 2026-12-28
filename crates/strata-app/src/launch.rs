@@ -281,6 +281,7 @@ fn open(arguments: Vec<OsString>, service: bool) -> Result<i32, String> {
         Claim::Standalone(primary, why) => (primary, Some(why)),
     };
     let settings = configure_open_settings(startup::initialize_process(), service);
+    gvfs::load_default_vfs();
     if let Some(why) = unclaimed {
         tracing::debug!(?why, "running alone, not as the session's one instance");
     }
@@ -304,6 +305,7 @@ fn open(arguments: Vec<OsString>, service: bool) -> Result<i32, String> {
 fn portal() -> Result<(), String> {
     gvfs::restart_with_local_vfs_if_unresponsive();
     let settings = startup::initialize_process();
+    gvfs::load_default_vfs();
     leave_launch_folder();
     let ui = startup::UiThread::claim()?;
     crate::plugins::start(settings.preferences().plugins_enabled);

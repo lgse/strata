@@ -66,12 +66,15 @@ fn dialog(h: &Offscreen) -> Option<String> {
         .first()
         .map(|n| text(n, "name"))
 }
+/// The operation outlives the file it puts there, and keys do not reach the listing until it ends.
 fn wait_disk(h: &mut Offscreen, path: &Path) {
     assert!(
-        h.run_until(PATIENCE, |_| path.exists()),
+        h.run_until(PATIENCE, |h| path.exists()
+            && !h.app().browser().has_foreground_operation()),
         "{} missing",
         path.display()
     );
+    while h.turn() {}
 }
 fn run_p(h: &mut Offscreen, trig: &str, input: &str) {
     k(h, trig);

@@ -84,12 +84,8 @@ pub(crate) fn context_entries(
             let position = (rows.position)(app, (depth, id))?;
             let entry = app.browser.entry_at(depth, position)?;
             // The selection when the entry is in it, else the entry alone.
-            let selected = app.browser.selected_entries();
-            let within = selected
-                .iter()
-                .any(|other| other.location == entry.location);
-            let entries = if within {
-                selected
+            let entries = if app.browser.active_selection_contains(depth, position) {
+                app.browser.selected_entries()
             } else {
                 vec![entry.clone()]
             };

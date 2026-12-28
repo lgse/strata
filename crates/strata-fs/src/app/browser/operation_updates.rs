@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-use std::{rc::Rc, sync::Arc};
+use std::rc::Rc;
 
 use crate::{
     app::navigation::{EntrySplice, NavigationPath, NavigationState},
@@ -80,49 +80,15 @@ impl OperationBatch {
     }
 
     fn apply(self, state: &mut NavigationState) -> Option<BatchPublication> {
-        let one_watched = self
-            .changes
-            .first()
-            .map(|(watched, _)| watched)
-            .filter(|watched| {
-                self.changes
-                    .iter()
-                    .all(|(candidate, _)| candidate == *watched)
-            });
-        if let Some(watched) = one_watched
-            && self
-                .changes
+        let one_watched = state.columns.get(self.depth).is_some_and(|column| {
+            self.changes
                 .iter()
-                .all(|(_, change)| matches!(change, DirectoryChange::Upsert(_)))
-        {
-            let entries = self
-                .changes
-                .iter()
-                .filter_map(|(_, change)| match change {
-                    DirectoryChange::Upsert(entry) => Some(Arc::new(entry.clone())),
-                    _ => None,
-                })
-                .collect();
-            if let Ok(application) = state.apply_new_entries_batch(self.depth, watched, entries) {
-                return application.map(|(splices, focused)| BatchPublication {
-                    splices,
-                    focused,
-                    positions: state.selected_positions(self.depth),
-                });
-            }
-        }
-        if let Some(watched) = one_watched
-            && self
-                .changes
-                .iter()
-                .all(|(_, change)| matches!(change, DirectoryChange::Remove(_)))
-        {
-            let locations = self.changes.iter().filter_map(|(_, change)| match change {
-                DirectoryChange::Remove(location) => Some(location.clone()),
-                _ => None,
-            });
+                .all(|(watched, _)| *watched == column.location)
+        });
+        if one_watched {
+            let changes = self.changes.into_iter().map(|(_, change)| change);
             return state
-                .apply_removals_batch(self.depth, watched, locations)
+                .apply_changes_batch(self.depth, changes.collect())
                 .map(|(splices, focused)| BatchPublication {
                     splices,
                     focused,

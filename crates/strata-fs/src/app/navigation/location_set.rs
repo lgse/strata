@@ -4,6 +4,9 @@ use std::{collections::HashSet, sync::Arc};
 
 use crate::model::{FileEntry, Location};
 
+/// Up to this many locations, comparing each entry costs less than hashing it.
+const SCANNED_LOCATIONS: usize = 4;
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) enum LocationSet {
     Explicit(HashSet<Location>),
@@ -122,6 +125,13 @@ impl LocationSet {
 
     pub(super) fn retain(&mut self, entries: &[Arc<FileEntry>], hide_hidden: bool) {
         match self {
+            Self::Explicit(locations) if locations.len() <= SCANNED_LOCATIONS => {
+                locations.retain(|location| {
+                    entries.iter().any(|entry| {
+                        entry.location == *location && (!hide_hidden || !entry.is_hidden)
+                    })
+                });
+            }
             Self::Explicit(locations) => {
                 let mut previous = std::mem::take(locations);
                 *locations = entries

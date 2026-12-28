@@ -223,11 +223,21 @@ selected filename extension.
 
 ZIP and 7Z can mix methods in one archive. 7Z currently writes independent,
 non-solid members: one file cannot borrow another file's compression dictionary.
-LZMA2 streams on the compression worker rather than buffering 64 MiB jobs for
-additional codec threads. Its dictionary is capped at the member's size (minimum
-4 KiB, maximum the level-6 default of 8 MiB). This avoids oversized per-file setup
-and keeps worker lifetime tied to the operation. It does not parallelize large
-individual members.
+Each member is one single-threaded LZMA2 stream, so the codec starts no threads of
+its own. Its dictionary is capped at the member's size (minimum 4 KiB, maximum the
+level-6 default of 8 MiB). This avoids oversized per-file setup.
+
+ZIP and 7Z encode up to 16 members at once, one per CPU core, and write them in
+the order the sources are listed. The encoders and the finished members that wait
+to be written share a memory budget: a quarter of the available memory, at most
+256 MiB for ZIP or 1 GiB for 7Z. The budget does not go below 128 MiB, or below half
+of the available memory where that is less. A member that would need more than a
+quarter of that budget, and an already-compressed member over 4 MiB, is encoded
+straight into the archive instead, so more cores do not speed up a single large
+file. Only one member at a time is encoded that way; its encoder comes on top of the
+budget and takes up to about 96 MiB for 7Z. On a rotational disk the encoders take turns to read. Progress counts
+the members that are written, so it can wait for a large one and then jump. TAR.GZ
+stays on one thread, because it is a single gzip stream.
 
 Gzip has no per-file method field. A mixed TAR.GZ therefore compresses *all* TAR
 bytes, including any already-compressed members. The all-compressed fast path
@@ -330,12 +340,12 @@ Finish or cancel running operations before closing their window. Completed
 cards are notifications, not active jobs, and do not block window closure.
 
 Cancellation is cooperative. Encoded output and TAR's input-to-encoder writes
-check cancellation, as do 7Z source reads and existing ZIP copy chunks. Errors
-from these checks become cancellation results, not corruption/password errors.
-The UI waits for the worker to return before removing progress and showing the
-cancellation summary. Compression staging is discarded rather than published,
-and replacing an existing archive leaves that archive intact on cancellation.
-Cancelled extraction keeps the members already written inside the
-archive-named folder described in [Extraction output](#extraction-output).
-Individual blocking filesystem calls and codec calls still have to return;
-cancellation is not an immediate thread kill.
+check cancellation, as do 7Z and ZIP source reads. All encoder threads end
+before the operation does. Errors from these checks become cancellation results,
+not corruption/password errors. The UI waits for the worker to return before
+removing progress and showing the cancellation summary. Compression staging is
+discarded rather than published, and replacing an existing archive leaves that
+archive intact on cancellation. Cancelled extraction keeps the members already
+written inside the archive-named folder described in [Extraction
+output](#extraction-output). Individual blocking filesystem calls and codec
+calls still have to return; cancellation is not an immediate thread kill.

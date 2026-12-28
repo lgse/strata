@@ -103,6 +103,27 @@ fn assert_7z_methods(
     Ok(())
 }
 
+/// A member that takes many writes to encode, then members that must not be reached.
+fn incompressible_then_small(root: &Path) -> std::io::Result<Vec<PathBuf>> {
+    let mut seed = 0x1234_5678_u32;
+    let payload: Vec<u8> = (0..3 * 1024 * 1024)
+        .map(|_| {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            seed as u8
+        })
+        .collect();
+    let mut entries = vec![root.join("payload.bin")];
+    fs::write(&entries[0], &payload)?;
+    for index in 0..40 {
+        let path = root.join(format!("later-{index}.txt"));
+        fs::write(&path, b"later")?;
+        entries.push(path);
+    }
+    Ok(entries)
+}
+
 #[test]
 fn encoders_stop_mid_member_when_cancelled() -> Result<(), Box<dyn Error>> {
     struct CancelOnOutput<'a>(Cursor<Vec<u8>>, &'a AtomicBool);
@@ -125,28 +146,16 @@ fn encoders_stop_mid_member_when_cancelled() -> Result<(), Box<dyn Error>> {
     }
 
     let root = tempfile::tempdir()?;
-    let mut seed = 0x1234_5678_u32;
-    let payload: Vec<u8> = (0..3 * 1024 * 1024)
-        .map(|_| {
-            seed ^= seed << 13;
-            seed ^= seed >> 17;
-            seed ^= seed << 5;
-            seed as u8
-        })
-        .collect();
-    let src = root.path().join("payload.bin");
-    fs::write(&src, &payload)?;
+    let entries = incompressible_then_small(root.path())?;
     for (format, password) in [
         (ArchiveFormat::Zip, None),
+        (ArchiveFormat::Zip, Some("pw")),
+        (ArchiveFormat::SevenZ, None),
         (ArchiveFormat::SevenZ, Some("pw")),
         (ArchiveFormat::Tar, None),
         (ArchiveFormat::TarGz, None),
     ] {
-        let (entries, flag, prog) = (
-            [src.clone()],
-            AtomicBool::new(false),
-            Arc::new(AtomicUsize::new(0)),
-        );
+        let (flag, prog) = (AtomicBool::new(false), Arc::new(AtomicUsize::new(0)));
         let out = CancelOnOutput(Cursor::new(Vec::new()), &flag);
         let res = match format {
             ArchiveFormat::Zip => compress_zip(out, &entries, password, &prog, &flag),
@@ -172,7 +181,7 @@ fn encoders_stop_mid_member_when_cancelled() -> Result<(), Box<dyn Error>> {
             flag.load(Ordering::Relaxed)
                 && res == Err(ArchiveError::Cancelled)
                 && prog.load(Ordering::Relaxed) == 0,
-            "{format:?}"
+            "{format:?} {password:?}"
         );
     }
     Ok(())

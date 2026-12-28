@@ -22,6 +22,7 @@ pub(super) struct FillRequest {
     pub(super) locations: Vec<Location>,
     pub(super) include_icon_details: bool,
     pub(super) time_budget: Duration,
+    pub(super) event_size: usize,
 }
 
 /// What a fill attempted, failed and left unfinished.
@@ -68,7 +69,11 @@ pub(super) fn unknown_update(location: &Location) -> MetadataUpdate {
     }
 }
 
-const COALESCE_BATCH_SIZE: usize = 16;
+/// Rows on screen fill in little by little.
+pub(super) const VIEWPORT_EVENT_SIZE: usize = 16;
+/// A sort waits for its whole folder, so smaller events would only cost the interface more.
+pub(super) const SORT_EVENT_SIZE: usize = 2048;
+const WORKER_BATCH_SIZE: usize = 16;
 const COALESCE_WINDOW: Duration = Duration::from_millis(24);
 
 /// Batches cheap stat updates per worker before sending to the coalescing receiver.
@@ -80,7 +85,7 @@ struct UpdateBatch {
 impl UpdateBatch {
     fn push(&mut self, update: MetadataUpdate, tx: &UnboundedSender<Vec<MetadataUpdate>>) {
         self.updates.push(update);
-        if self.updates.len() >= COALESCE_BATCH_SIZE {
+        if self.updates.len() >= WORKER_BATCH_SIZE {
             let _ = tx.unbounded_send(std::mem::take(&mut self.updates));
         }
     }
@@ -233,6 +238,7 @@ fn dedup_latest(updates: Vec<MetadataUpdate>) -> Vec<MetadataUpdate> {
 async fn next_coalesced_batch(
     rx: &mut futures_channel::mpsc::UnboundedReceiver<Vec<MetadataUpdate>>,
     cancelled: &gio::Cancellable,
+    event_size: usize,
 ) -> Option<Vec<MetadataUpdate>> {
     use futures_lite::StreamExt;
     let mut batch = rx.next().await?;
@@ -241,7 +247,7 @@ async fn next_coalesced_batch(
     }
     let deadline = Instant::now() + COALESCE_WINDOW;
     loop {
-        while batch.len() < COALESCE_BATCH_SIZE {
+        while batch.len() < event_size {
             match rx.try_recv() {
                 Ok(more) => batch.extend(more),
                 Err(futures_channel::mpsc::TryRecvError::Empty) => break,
@@ -253,7 +259,7 @@ async fn next_coalesced_batch(
         if cancelled.is_cancelled() {
             return None;
         }
-        if batch.len() >= COALESCE_BATCH_SIZE {
+        if batch.len() >= event_size {
             return Some(dedup_latest(batch));
         }
         let remaining = deadline.saturating_duration_since(Instant::now());
@@ -287,6 +293,7 @@ fn run_parallel_fill(
         locations,
         include_icon_details,
         time_budget,
+        event_size,
     } = request;
     let cancellable = gio::Cancellable::new();
     let cancel = cancellable.clone();
@@ -309,10 +316,10 @@ fn run_parallel_fill(
             tally
         });
 
-        while let Some(mut chunk) = next_coalesced_batch(&mut rx, &cancelled).await {
+        while let Some(mut chunk) = next_coalesced_batch(&mut rx, &cancelled, event_size).await {
             while !chunk.is_empty() && !cancelled.is_cancelled() {
-                let tail = if chunk.len() > COALESCE_BATCH_SIZE {
-                    chunk.split_off(COALESCE_BATCH_SIZE)
+                let tail = if chunk.len() > event_size {
+                    chunk.split_off(event_size)
                 } else {
                     Vec::new()
                 };
@@ -391,6 +398,7 @@ pub(super) fn fill_parallel_with_details(
         locations,
         include_icon_details,
         time_budget,
+        event_size: VIEWPORT_EVENT_SIZE,
     };
     run_parallel_fill(width, request, emit, fill_details)
 }
