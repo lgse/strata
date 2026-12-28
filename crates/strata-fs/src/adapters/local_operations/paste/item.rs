@@ -92,7 +92,7 @@ impl<'a> Sequential<'a> {
             started,
             last: position + 1 == self.order.len(),
         };
-        if !plan.request.link_sources && is_noop(plan, &item).await {
+        if is_noop(plan, &item).await {
             self.skip_noop(&item).await;
             return ControlFlow::Continue(());
         }
@@ -419,6 +419,9 @@ async fn records_copies(plan: &Plan) -> bool {
 }
 
 async fn is_noop(plan: &Plan, item: &Item<'_>) -> bool {
+    if plan.request.link_sources {
+        return replaces_itself(item).await;
+    }
     if item.is_duplicate {
         return item.entry.conflict == TransferConflict::ReplaceExisting;
     }
@@ -428,6 +431,17 @@ async fn is_noop(plan: &Plan, item: &Item<'_>) -> bool {
         item.target.clone(),
     );
     gio::spawn_blocking(move || transfer_is_noop(&source, &destination, &target))
+        .await
+        .unwrap_or(false)
+}
+
+/// Replacing would remove the source and leave a link to itself, as through a symlinked folder.
+async fn replaces_itself(item: &Item<'_>) -> bool {
+    if item.is_duplicate || item.entry.conflict != TransferConflict::ReplaceExisting {
+        return false;
+    }
+    let (source, target) = (item.source.clone(), item.target.clone());
+    gio::spawn_blocking(move || same_entry(&source, &target))
         .await
         .unwrap_or(false)
 }

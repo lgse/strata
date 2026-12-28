@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
 
+use std::os::unix::fs::symlink;
+
 use super::copy::{dirs, paste_item};
 use super::*;
 use crate::services::{TransferConflict as TC, UndoCopyRequest, UndoMergeRequest};
@@ -71,7 +73,6 @@ fn link_paste_creates_symlinks_numbers_conflicts_and_keeps_sources() -> Result<(
     assert!(fs::symlink_metadata(&file)?.file_type().is_file());
     assert!(folder.is_dir());
 
-    // Same-folder links are numbered instead of replacing the source entry.
     let events = run_paste(link_req(
         &dst,
         vec![paste_item(dst.join("note.txt"), TC::FailIfExists)],
@@ -81,7 +82,6 @@ fn link_paste_creates_symlinks_numbers_conflicts_and_keeps_sources() -> Result<(
     assert_eq!(fs::read_link(&duplicate)?, dst.join("note.txt"));
     assert_eq!(fs::read(&duplicate)?, b"hello");
 
-    // Keep Both numbers against an existing regular file.
     let incoming = src.join("report.txt");
     fs::write(&incoming, b"new")?;
     fs::write(dst.join("report.txt"), b"old")?;
@@ -191,5 +191,27 @@ fn link_replace_reports_undo_state_and_merge_undo_restores_original() -> Result<
     assert!(fs::symlink_metadata(&target)?.file_type().is_file());
     assert_eq!(fs::read(&target)?, b"old");
     assert_eq!(fs::read(&incoming)?, b"new");
+    Ok(())
+}
+
+#[test]
+fn link_replace_never_removes_the_source_reached_through_a_symlinked_folder()
+-> Result<(), Box<dyn Error>> {
+    let _serial = serial()?;
+    let (root, src, _dst) = dirs()?;
+    let file = src.join("note.txt");
+    fs::write(&file, b"hello")?;
+    let alias = root.path().join("alias");
+    symlink(&src, &alias)?;
+
+    let events = run_paste(link_req(
+        &alias,
+        vec![paste_item(&file, TC::ReplaceExisting)],
+    ));
+
+    assert!(matches!(events.last(), Some(OperationEvent::Pasted { .. })));
+    assert!(created_in(&events).is_empty());
+    assert!(fs::symlink_metadata(&file)?.file_type().is_file());
+    assert_eq!(fs::read(&file)?, b"hello");
     Ok(())
 }
