@@ -43,8 +43,7 @@ pub(crate) fn with_keys(message: &str, keyless: Option<&str>, keys: Keys) -> Str
     rust_i18n::t!(message, keys = label).into_owned()
 }
 
-/// `message`, then how to enter an address by hand. Browsing the network is one way to a server;
-/// the address bar works without it.
+/// `message`, then the shortcut for the address bar, which works without network discovery.
 pub(crate) fn with_address_hint(message: &str) -> String {
     let keys = keys::label(&Keys::One(LOCATION.shown()));
     if keys.is_empty() {

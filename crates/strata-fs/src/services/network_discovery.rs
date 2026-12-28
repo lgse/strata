@@ -54,7 +54,6 @@ impl NetworkDiscovery {
         LAST.set(self);
     }
 
-    /// Localized text for the empty Network folder.
     pub fn message(self) -> String {
         match self {
             Self::Searched => tr(
@@ -95,7 +94,6 @@ pub(super) fn unavailable_message() -> String {
     .into_owned()
 }
 
-/// Localized text for a Network folder that could not be opened or read.
 pub fn network_failure_message(error: &glib::Error) -> String {
     if error.matches(gio::IOErrorEnum::NotSupported) {
         unavailable_message()
@@ -104,7 +102,6 @@ pub fn network_failure_message(error: &glib::Error) -> String {
     }
 }
 
-/// Localized text for a Network folder that failed or gave no answer in time.
 pub fn network_blocked_message() -> String {
     tr(
         "Network discovery failed or was blocked. Check your network connection and firewall, then try again.",

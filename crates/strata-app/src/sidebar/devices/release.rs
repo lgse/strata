@@ -904,7 +904,6 @@ pub(super) fn disconnect_share(app: &mut App, share: ShareDisconnect, tx: &mut T
     );
 }
 
-/// A share to leave, with the calls that unmount it and say whether it is still there.
 struct Disconnecting<Unmount, StillMounted> {
     id: String,
     root: Location,
@@ -912,8 +911,6 @@ struct Disconnecting<Unmount, StillMounted> {
     still_mounted: StillMounted,
 }
 
-/// Leaves the share in every window, unmounts it, and goes back when that failed with the share
-/// still mounted.
 fn begin_disconnect<Unmount, Unmounting, StillMounted>(
     app: &mut App,
     share: Disconnecting<Unmount, StillMounted>,

@@ -111,7 +111,6 @@ fn mount_error_is_unauthorized(location: &Location, error: &glib::Error) -> bool
     location.is_administrator() && error.matches(gio::IOErrorEnum::PermissionDenied)
 }
 
-/// The user turned the attempt down: a dismissed prompt or a cancelled mount.
 fn mount_was_declined(location: &Location, error: &glib::Error) -> bool {
     mount_error_is_cancelled(error) || mount_error_is_unauthorized(location, error)
 }
@@ -149,8 +148,7 @@ pub fn mount_failure_message(location: &Location, error: &glib::Error) -> Option
     })
 }
 
-/// Localized text for a share that could not be disconnected. GVfs's own wording can name the
-/// server and account, so it only reaches the log.
+/// GVfs's own wording can name the server and account, so none of it is shown.
 pub fn share_disconnect_failure_message(error: &glib::Error) -> String {
     if error.matches(gio::IOErrorEnum::Failed) && describes_busy_device(error.message()) {
         return tr("The item is in use");
