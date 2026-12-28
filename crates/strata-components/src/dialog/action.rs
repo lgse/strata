@@ -247,6 +247,7 @@ impl<S: 'static> Action<S> {
                     .accessible_label
                     .clone()
                     .unwrap_or_else(|| self.label.clone()),
+                glyph: None,
                 on_press: self.on_press.clone(),
             },
         )

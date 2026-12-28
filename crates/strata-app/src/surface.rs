@@ -5,7 +5,7 @@ use std::{borrow::Cow, time::Duration};
 use rune::{Align, El, LiveRegion, Tx, col, icon, row, text};
 use strata_components::{
     contract::EntrySource,
-    dialog::{form, outline_button},
+    dialog::{form, outline_button, outline_button_with_icon},
 };
 use strata_core::{i18n::tr, model::Location};
 use strata_fs::services::{NetworkDiscovery, is_network_root};
@@ -212,24 +212,26 @@ pub(crate) fn drawn(app: &App, surface: &Surface, status: &Status<'_>, depth: Op
     let Some(depth) = depth.filter(|_| retries) else {
         return page;
     };
-    let button = |label: &str, key: String, act: fn(&mut App, usize, &mut Tx)| {
-        let button = outline_button(look, label.to_owned(), move |app: &mut App, tx| {
-            act(app, depth, tx)
-        });
-        buttons::on_return(key, button).mt(ACTION_MARGIN)
-    };
+    let placed = |key: String, button: El| buttons::on_return(key, button).mt(ACTION_MARGIN);
     let page = match administrator(app, depth) {
-        Some(_) => page.child(button(
-            &surface.administrator,
+        Some(_) => page.child(placed(
             format!("surface-administrator-{depth}"),
-            open_as_administrator,
+            outline_button(
+                look,
+                surface.administrator.clone(),
+                move |app: &mut App, tx| open_as_administrator(app, depth, tx),
+            ),
         )),
         None => page,
     };
-    page.child(button(
-        &surface.retry,
+    page.child(placed(
         format!("surface-retry-{depth}"),
-        retry,
+        outline_button_with_icon(
+            look,
+            IconName::Refresh,
+            surface.retry.clone(),
+            move |app: &mut App, tx| retry(app, depth, tx),
+        ),
     ))
 }
 
