@@ -301,7 +301,12 @@ impl RemoteLoad<'_> {
             .admitted
             .call(glib::future_with_timeout(self.remaining(), read))
             .await;
-        matches!(answer, Ok(Ok(files)) if files.is_empty())
+        let Ok(Ok(files)) = answer else {
+            return false;
+        };
+        // GVfs answered: the search window is not a stalled mount.
+        self.admitted.progress().beat();
+        files.is_empty()
     }
 
     async fn run(&mut self) {
