@@ -227,8 +227,6 @@ pub(in super::super) fn compress_7z(
     compression_result(cancelled, || {
         let output = BufWriter::with_capacity(COPY_BUF, CompressionIo::new(file, cancelled));
         let mut writer = ArchiveWriter::new(output).map_err(sevenz_text)?;
-        // The header is encrypted with the writer's own methods, whatever the members use.
-        writer.set_content_methods(member_methods(Path::new(""), LARGEST_DICTIONARY, password));
         let disk = SourceDisk::of(entries);
         encode_in_order(
             Limits::for_system(MOST_MEMORY),
@@ -241,6 +239,9 @@ pub(in super::super) fn compress_7z(
             },
         )?;
         check_archive_cancelled(cancelled)?;
+        // The header is encrypted with the writer's own methods. Fresh ones keep it from sharing
+        // the salt and IV of the last streamed member.
+        writer.set_content_methods(member_methods(Path::new(""), LARGEST_DICTIONARY, password));
         writer
             .finish()
             .map_err(|error| archive_failed(io_text(&error)))?;

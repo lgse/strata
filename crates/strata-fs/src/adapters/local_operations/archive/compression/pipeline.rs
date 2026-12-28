@@ -27,7 +27,9 @@ pub(super) const ENTRY_BYTES: usize = 4 << 10;
 /// What an encoder holds besides its dictionary.
 pub(super) const ENCODER_BYTES: usize = MIB;
 /// A member that waits to be streamed holds a file and not memory. This keeps such files few.
-pub(super) const OPEN_FILE_BYTES: usize = 8 * MIB;
+pub(super) const OPEN_FILE_BYTES: usize = 32 * MIB;
+/// The budget where a quarter of the available memory is less, as long as half of it is not.
+const MODEST_MEMORY: usize = 128 * MIB;
 /// How soon the writing thread notices a cancellation while it waits for a worker.
 const CANCELLATION_INTERVAL: Duration = Duration::from_millis(20);
 
@@ -38,18 +40,28 @@ pub(super) struct Limits {
     pub memory: usize,
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Limits for the archives that this thread writes.
+    pub(super) static TEST_LIMITS: std::cell::Cell<Option<Limits>> =
+        const { std::cell::Cell::new(None) };
+}
+
 impl Limits {
-    /// Uses at most `most_memory`, and at most a quarter of what the system has available.
+    /// Uses at most `most_memory`.
     pub(super) fn for_system(most_memory: usize) -> Self {
+        #[cfg(test)]
+        if let Some(limits) = TEST_LIMITS.get() {
+            return limits;
+        }
         let available = std::fs::read_to_string("/proc/meminfo")
             .ok()
-            .and_then(|meminfo| available_memory(&meminfo))
-            .unwrap_or(0);
+            .and_then(|meminfo| available_memory(&meminfo));
         Self {
             workers: thread::available_parallelism()
                 .map_or(1, usize::from)
                 .min(MAX_WORKERS),
-            memory: (available / 4).clamp(128 * MIB, most_memory),
+            memory: memory_budget(available, most_memory),
         }
     }
 
@@ -57,6 +69,13 @@ impl Limits {
     pub(super) fn allows(&self, charge: usize, size: u64, stored: bool) -> bool {
         charge <= self.memory / 4 && (!stored || size <= LARGEST_STORED_MEMBER)
     }
+}
+
+fn memory_budget(available: Option<usize>, most_memory: usize) -> usize {
+    let budget = available.map_or(MODEST_MEMORY, |available| {
+        (available / 4).max(MODEST_MEMORY.min(available / 2))
+    });
+    budget.min(most_memory)
 }
 
 fn available_memory(meminfo: &str) -> Option<usize> {
@@ -183,7 +202,8 @@ pub(super) struct Pipeline<'scope, 'env, 'write, M: Member> {
     limits: Limits,
     workers: usize,
     write: &'write mut dyn FnMut(M) -> Result<(), ArchiveError>,
-    failed: bool,
+    /// The first error, which every later call reports again.
+    failed: Option<ArchiveError>,
 }
 
 /// Runs `submit_all`, and calls `write` on this thread for every member in submission order.
@@ -214,12 +234,10 @@ pub(super) fn encode_in_order<'env, M: Member + 'env>(
             limits,
             workers: 0,
             write,
-            failed: false,
+            failed: None,
         };
         let submitted = submit_all(&mut pipeline);
-        if !pipeline.failed {
-            pipeline.write_until(|state| state.slots.is_empty())?;
-        }
+        pipeline.write_until(|state| state.slots.is_empty())?;
         submitted
     })
 }
@@ -292,6 +310,9 @@ impl<'env, M: Member + 'env> Pipeline<'_, 'env, '_, M> {
     }
 
     fn write_until(&mut self, done: impl Fn(&State<'env, M>) -> bool) -> Result<(), ArchiveError> {
+        if let Some(error) = &self.failed {
+            return Err(error.clone());
+        }
         let written = loop {
             match self.next_finished(&done) {
                 Ok(None) => break Ok(()),
@@ -303,7 +324,7 @@ impl<'env, M: Member + 'env> Pipeline<'_, 'env, '_, M> {
                 Err(error) => break Err(error),
             }
         };
-        self.failed |= written.is_err();
+        self.failed = written.clone().err();
         written
     }
 

@@ -178,6 +178,32 @@ fn a_failed_submission_is_reported_after_the_members_before_it() {
 }
 
 #[test]
+fn an_error_that_the_submission_ignores_is_still_reported() {
+    let (result, written) = finishes(|| {
+        let cancelled = AtomicBool::new(false);
+        let mut written = Vec::new();
+        let result = encode_in_order(
+            LIMITS,
+            &cancelled,
+            &mut |member: usize| {
+                written.push(member);
+                Ok(())
+            },
+            |pipeline| {
+                pipeline.encode(1, |_| Err(failure("first")))?;
+                // Costs all there is, so it waits for the first member.
+                let ignored = pipeline.encode(100, |_| Ok(1));
+                assert_eq!(ignored, Err(failure("first")));
+                assert_eq!(pipeline.pass(2), Err(failure("first")));
+                Ok(())
+            },
+        );
+        (result, written)
+    });
+    assert_eq!((result, written), (Err(failure("first")), Vec::new()));
+}
+
+#[test]
 fn a_cancellation_or_an_error_stops_running_workers() {
     for cancels in [true, false] {
         let (result, running) = finishes(move || {
@@ -235,4 +261,19 @@ fn available_memory_is_read_in_kibibytes() {
     let meminfo = "MemTotal:       64000000 kB\nMemAvailable:       2048 kB\n";
     assert_eq!(available_memory(meminfo), Some(2 << 20));
     assert_eq!(available_memory("MemTotal: 1 kB\n"), None);
+}
+
+#[test]
+fn the_memory_budget_shrinks_with_what_is_available() {
+    for (available, budget) in [
+        (Some(64 << 10), 256),
+        (Some(800), 200),
+        (Some(300), 128),
+        (Some(100), 50),
+        (Some(0), 0),
+        (None, 128),
+    ] {
+        let found = memory_budget(available.map(|mib| mib * MIB), 256 * MIB);
+        assert_eq!(found, budget * MIB, "{available:?} MiB available");
+    }
 }

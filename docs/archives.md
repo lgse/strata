@@ -229,11 +229,13 @@ level-6 default of 8 MiB). This avoids oversized per-file setup.
 
 ZIP and 7Z encode up to 16 members at once, one per CPU core, and write them in
 the order the sources are listed. The encoders and the finished members that wait
-to be written share a memory budget: a quarter of the available memory, at least
-128 MiB and at most 256 MiB for ZIP or 1 GiB for 7Z. A member that would need more
-than a quarter of that budget, and an already-compressed member over 4 MiB, is
-encoded straight into the archive instead, so more cores do not speed up a single
-large file. On a rotational disk the encoders take turns to read. Progress counts
+to be written share a memory budget: a quarter of the available memory, at most
+256 MiB for ZIP or 1 GiB for 7Z. The budget does not go below 128 MiB, or below half
+of the available memory where that is less. A member that would need more than a
+quarter of that budget, and an already-compressed member over 4 MiB, is encoded
+straight into the archive instead, so more cores do not speed up a single large
+file. Only one member at a time is encoded that way; its encoder comes on top of the
+budget and takes up to about 96 MiB for 7Z. On a rotational disk the encoders take turns to read. Progress counts
 the members that are written, so it can wait for a large one and then jump. TAR.GZ
 stays on one thread, because it is a single gzip stream.
 
