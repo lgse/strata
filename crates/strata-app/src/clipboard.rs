@@ -745,7 +745,8 @@ fn copied(app: &mut App, call: &Call<'_>, _: &mut Tx) -> Outcome {
 
 fn cut(app: &mut App, call: &Call<'_>, _: &mut Tx) -> Outcome {
     let entries = target_entries(app, &call.on);
-    if !cut_entries(app, &entries) && matches!(call.on, On::Focus) {
+    let explained = crate::write_access::holds(app, &entries);
+    if !cut_entries(app, &entries) && !explained && matches!(call.on, On::Focus) {
         return Outcome::Declined;
     }
     Outcome::Ran

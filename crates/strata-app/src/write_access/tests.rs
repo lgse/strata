@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-use std::{borrow::Cow, rc::Rc};
+use std::{borrow::Cow, cell::Cell, rc::Rc};
 
 use rune::{Key, KeyEvent, Mods};
 use serde_json::Value;
@@ -9,7 +9,7 @@ use strata_core::model::Location;
 
 use crate::{
     clipboard,
-    commands::{self, On},
+    commands::{self, On, Outcome},
     dnd,
     host::offscreen::Offscreen,
     shell,
@@ -151,9 +151,12 @@ fn a_read_only_remote_folder_refuses_changes_from_menus_shortcuts_paste_and_drop
                 "delete",
             ] {
                 select_report(&mut host);
+                let ran = Rc::new(Cell::new(false));
+                let outcome = ran.clone();
                 host.runtime().update(move |app, tx| {
-                    _ = commands::run(app, action, On::Focus, tx);
+                    outcome.set(commands::run(app, action, On::Focus, tx) == Outcome::Ran);
                 });
+                assert!(ran.get(), "{action} has the window redrawn");
                 assert!(
                     host.run_until(PATIENCE, |h| !dialogs(h).is_empty()),
                     "{action} says why nothing happened"

@@ -13,7 +13,7 @@ Strata asks the server about a folder when it lists it, and offers only what the
 | The folder takes no changes | Hides New Folder, New File, Rename, Duplicate, Cut and Delete, disables Paste and refuses drops. A shortcut explains that the location is read-only |
 | Nothing about changes | Offers everything; a refused operation shows the server's error |
 | It keeps a Trash | Offers **Move to Trash** |
-| It keeps no Trash, or nothing about one | Offers only **Delete Permanently**, which always asks first |
+| It keeps no Trash, or nothing about one | Offers only **Delete without Trash**, which always asks first |
 
 Few servers answer for folders. SFTP does for folders the signed-in account owns; SMB, FTP and
 WebDAV do not. A drop on a folder that is not open is not checked beforehand either.
