@@ -337,8 +337,9 @@ async fn copy_remote_file(
         cancellable,
         progress,
         names,
-        ..
+        left,
     } = copy;
+    let left = left.unwrap_or_default();
     copy_new_remote_file_with(
         source,
         target,
@@ -351,7 +352,7 @@ async fn copy_remote_file(
                 record: CopyRecord::Nothing,
                 placing: None,
                 progress: progress.clone(),
-                names: GioNames::new(names.clone(), LeftOut::default()),
+                names: GioNames::new(names.clone(), left.clone()),
                 replacing: None,
             };
             Box::pin(async move {

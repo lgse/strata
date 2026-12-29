@@ -10,21 +10,20 @@ use std::{
 };
 
 use super::{
+    copied_sources::CopiedSources,
     copy_engine::{self, Barrier, Manifest, Unlinks},
-    delete_moved_sources,
-    deletion::{permanently_delete_keeping, permanently_delete_maybe_local},
-    device_flush_failure, file_type, io_error,
+    delete_moved_sources, device_flush_failure, io_error,
     merge_aside::MergeAside,
     progress::TransferProgressTracker,
     removable_roots_for_paths,
     replacement::{DisplacedOriginal, original_not_removed, remove_displaced_original},
 };
 use crate::{
-    adapters::{location_for_file, volume::MountKey},
+    adapters::volume::MountKey,
     model::Location,
     services::{
-        KeptCause, KeptItem, OperationEvent, OperationRequestId, PasteRequest, SpecialKind,
-        TransferConflict, TransferReport,
+        KeptCause, KeptItem, OperationEvent, OperationRequestId, PasteRequest, TransferConflict,
+        TransferReport,
     },
 };
 
@@ -143,8 +142,8 @@ impl<T, I: Iterator, E> EntryDeleting<T, I, E> {
 
 pub(super) enum Deletion {
     Sources(gio::File, Manifest),
-    /// With the links a GIO copy left out of it, which stay.
-    Source(gio::File, Vec<gio::File>),
+    /// Copied by GIO.
+    Source(gio::File, CopiedSources),
     Displaced(DisplacedOriginal, PathBuf),
     Aside(MergeAside),
     StageError(glib::Error),
@@ -162,26 +161,15 @@ impl Deletion {
                 delete_moved_sources(&source, manifest, unlinks.clone(), progress, cancellable)
                     .await
             }
-            Self::Source(source, kept) if kept.is_empty() => {
-                let directory = file_type(&source, cancellable).await? == gio::FileType::Directory;
-                permanently_delete_maybe_local(source, directory, cancellable.clone()).await
-            }
-            Self::Source(source, kept) => {
+            Self::Source(source, copied) => {
+                let (kept, deleted) = copied.delete(&source, cancellable).await;
                 if let Some(progress) = progress {
                     progress.report(TransferReport {
-                        kept: kept
-                            .iter()
-                            .filter_map(|link| {
-                                Some(KeptItem {
-                                    location: location_for_file(link)?,
-                                    cause: KeptCause::Skipped(SpecialKind::Symlink),
-                                })
-                            })
-                            .collect(),
+                        kept,
                         ..TransferReport::default()
                     });
                 }
-                permanently_delete_keeping(source, Rc::new(kept), cancellable.clone()).await
+                deleted
             }
             Self::Displaced(original, target) => {
                 let kept_in = original.kept_in().to_os_string();

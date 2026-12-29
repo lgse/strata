@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-use super::{replacement::needs_copy, *};
+use super::{copied_sources::CopiedSources, replacement::needs_copy, *};
 
 mod errors;
 mod native;
@@ -150,7 +150,7 @@ impl MoveCopy {
         let target = gio::File::for_path(target_path.with_file_name(copied.name));
         let deletion = match copied.manifest {
             Some(sources) => Deletion::Sources(source, sources),
-            None => Deletion::Source(source, Vec::new()),
+            None => Deletion::Source(source, CopiedSources::default()),
         };
         Ok((target, copied.reported, deletion))
     }
@@ -186,7 +186,7 @@ impl MoveCopy {
         target: gio::File,
         owed: &Owed,
     ) -> Result<MoveCopied, glib::Error> {
-        let left = LeftOut::default();
+        let left = LeftOut::of_move();
         let target = copy_new_recursively_on_filesystem(
             source.clone(),
             target,
@@ -204,8 +204,8 @@ impl MoveCopy {
         if let Some(path) = native_path(&target).filter(|_| syncs_each_file) {
             copy_engine::sync_files(vec![path], &self.cancellable).await?;
         }
-        let kept = left.sources();
-        Ok((target, Reported::default(), Deletion::Source(source, kept)))
+        let deletion = Deletion::Source(source, left.copied_sources());
+        Ok((target, Reported::default(), deletion))
     }
 }
 

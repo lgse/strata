@@ -342,7 +342,55 @@ mod x2 {
         demo.quit();
     }
 
+    fn native_mixed_uri_offer(display: Display) {
+        let s = Session::start();
+        let mut cmd = s.command(example("dnd_wiring"), display);
+        cmd.arg("--native-source");
+        let mut app = s.spawn("native-source", cmd);
+        app.wait_json("frame", |v| v["ev"] == "frame");
+        let peer = s.peer(display);
+        peer.map("x2 peer");
+        s.wait_windows(&[peer.pid(), app.pid()]);
+        // Wayland does not distinguish a refused drop from cancellation.
+        let rejected = match display {
+            Display::Wayland => "Cancelled",
+            Display::X11 => "NotAccepted",
+            Display::None => unreachable!("drag requires a display"),
+        };
+        for (mime, expected) in [("image/png", rejected), (URI_LIST, "Copied")] {
+            peer.accept_drops_with(&[mime], &BOTH, Action::Copy, true, None);
+            peer.sync();
+            let start = app.line_count();
+            let source = s.focus(&s.wait_window(app.pid()));
+            let to = s.wait_window(peer.pid()).at(0.5, 0.5);
+            s.input().pointer_move(source.at(0.5, 0.5));
+            sleep_ms(150);
+            s.input().button(true);
+            s.input().path(source.at(0.65, 0.5));
+            s.input().path(to);
+            peer.wait_event("enter", |e| matches!(e, Event::DropEnter { .. }));
+            s.input().path((to.0 + 1.0, to.1));
+            sleep_ms(200);
+            s.input().button(false);
+            let (_, end) = app.wait_json_from(start, "end", |v| v["ev"] == "drag-end");
+            assert_eq!(end["outcome"], expected);
+        }
+        let Event::Dropped { data, action, .. } = peer.wait_event(
+            "URI list",
+            |e| matches!(e, Event::Dropped { mime, .. } if mime == URI_LIST),
+        ) else {
+            unreachable!()
+        };
+        assert_eq!(
+            data.text.as_deref(),
+            Some("sftp://host/a%20b\r\nfile:///tmp/c\r\ntrash:///d\r\n")
+        );
+        assert_eq!(action, Some(Action::Copy));
+        assert!(app.wait_exit().success());
+    }
+
     dual_tests! {
+        (wayland_native_mixed_uri_offer, x11_native_mixed_uri_offer) => native_mixed_uri_offer,
         (wayland_drag_and_drop_with_peer, x11_drag_and_drop_with_peer) => drag_and_drop_with_peer,
         (wayland_between_two_windows_takes_the_typed_payload, x11_between_two_windows_takes_the_typed_payload) => between_two_windows,
     }

@@ -5,9 +5,10 @@
 //! Rune ships Linux `drag_out` with custom MIME data and copy/move/ask/link negotiation, and
 //! drop targets for local files and text ([anomalyco/rune#171](https://github.com/anomalyco/rune/issues/171),
 //! [#526](https://github.com/anomalyco/rune/issues/526),
-//! [#532](https://github.com/anomalyco/rune/issues/532)). It still lacks reading any other offered
-//! MIME type on drop, with bounded reads, and URIs that are not `file://`
-//! ([#10645](https://github.com/anomalyco/rune/issues/10645)). Rune now distinguishes confirmed
+//! [#532](https://github.com/anomalyco/rune/issues/532)). Rune also supports bounded MIME reads
+//! ([#10645](https://github.com/anomalyco/rune/issues/10645)), URI hover previews
+//! ([#13077](https://github.com/anomalyco/rune/issues/13077)) and lazy custom producers
+//! ([#13109](https://github.com/anomalyco/rune/issues/13109)). Rune distinguishes confirmed
 //! and inferred moves ([#10644](https://github.com/anomalyco/rune/issues/10644)), negotiates X11
 //! target actions ([#12139](https://github.com/anomalyco/rune/issues/12139)), and can start a
 //! drag from a press the app already owns

@@ -28,7 +28,8 @@ pub(in crate::adapters::local_operations) struct MergeCopy {
 pub(in crate::adapters::local_operations) struct MergeCopied {
     pub(in crate::adapters::local_operations) sources: Option<copy_engine::Manifest>,
     pub(in crate::adapters::local_operations) nested: Vec<copy_engine::Barrier>,
-    pub(in crate::adapters::local_operations) left: Vec<gio::File>,
+    /// Where GIO copied what it could not record beforehand.
+    pub(in crate::adapters::local_operations) read: CopiedSources,
 }
 
 #[derive(Default)]
@@ -310,7 +311,7 @@ impl Merge<'_> {
         if self.move_source {
             owed.owe(match copied.sources {
                 Some(sources) => Deletion::Sources(self.source, sources),
-                None => Deletion::Source(self.source, copied.left),
+                None => Deletion::Source(self.source, copied.read),
             });
         }
         Ok(owed)

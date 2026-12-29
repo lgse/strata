@@ -31,8 +31,9 @@ use std::{
 
 use super::{
     CopyInto, CopyRecord, GioNames, LeftOut, NamedChildren, TargetFolder, UnreadFolder,
-    await_cancellable, blocking_join_message, cancelled_local_operation, copy_engine,
-    copy_failure_after_cleanup,
+    await_cancellable, blocking_join_message, cancelled_local_operation,
+    copied_sources::CopiedSources,
+    copy_engine, copy_failure_after_cleanup,
     copying::{GioCopy, copy_tree, gio_rename, make_copy_folder},
     deletion::{
         PinnedEntry, local_delete_worker_count, parallel_delete_local,
