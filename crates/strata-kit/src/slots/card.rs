@@ -3,6 +3,7 @@
 use rune::{Color, El, col};
 
 use crate::look::Look;
+use crate::tokens::Token;
 
 pub const MAX_ELEVATION: f32 = 3.0;
 
@@ -111,7 +112,7 @@ impl Card {
 /// The `card` tokens of the slot at `Look::slots.$slot`, whose own `padding` and `fill` getters
 /// give the defaults.
 macro_rules! card_tokens {
-    ($slot:ident, $id:literal, $padding:path, $fill:path) => {
+    ($slot:ident, $id:literal, $padding:expr, $fill:expr) => {
         &[
             Token::insets(
                 concat!($id, ".card.margin"),
@@ -151,3 +152,50 @@ macro_rules! card_tokens {
 }
 
 pub(super) use card_tokens;
+
+/// A horizontal window bar keeps its normal control insets inside the card.
+#[derive(Clone, Debug, Default)]
+#[non_exhaustive]
+pub struct Bar {
+    pub card: Card,
+}
+
+impl Bar {
+    pub fn padding(&self) -> f32 {
+        self.card.padding.unwrap_or_default()
+    }
+
+    fn fill(&self, look: &Look) -> Color {
+        self.card.fill.unwrap_or(look.kit.c.bg_deep)
+    }
+
+    pub fn paint(&self, look: &Look, row: El, divider: [f32; 4]) -> El {
+        let card = &self.card;
+        let mut row = card.paint(look, row, self.fill(look));
+        if !card.has_edge() {
+            row = row.border_sides(
+                divider,
+                look.transparency.frosted_border(look.kit.c.border_base),
+            );
+        }
+        let bar = card.lift(look, row).w_full();
+        if !card.floats() {
+            return bar;
+        }
+        let [top, right, bottom, left] = card.margin();
+        let mut holder = col().w_full().pt(top).pr(right).pb(bottom).pl(left);
+        if look.transparency.enabled {
+            holder = holder.fill(look.kit.c.bg_base);
+        }
+        holder.child(bar)
+    }
+}
+
+pub const HEADER: &[Token] = card_tokens!(header, "header", |l| l.slots.header.padding(), |l| l
+    .slots
+    .header
+    .fill(l));
+pub const FOOTER: &[Token] = card_tokens!(footer, "footer", |l| l.slots.footer.padding(), |l| l
+    .slots
+    .footer
+    .fill(l));

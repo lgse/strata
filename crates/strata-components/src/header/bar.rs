@@ -138,24 +138,20 @@ impl WindowControls<'_> {
 impl Header<'_> {
     pub fn build(self) -> El {
         let look = self.look;
-        let k = &look.kit;
+        let bar = &look.slots.header;
+        let pad = bar.padding();
         let middle = match self.center {
             Some(center) => row().grow(1.0).min_w(0.0).items_center().child(center),
             None => row().grow(1.0).min_w(0.0),
         };
-        row()
+        let content = row()
             .key(self.key)
             .w_full()
-            .h(look.frame.bar + 2.0 * look.frame.inset)
-            .pl(LEAD)
-            .pr(trailing_inset(look))
+            .h(look.frame.bar + 2.0 * (look.frame.inset + pad))
+            .pl(LEAD + pad)
+            .pr(trailing_inset(look) + pad)
             .gap(look.space.xs)
             .items_center()
-            .fill(k.c.bg_deep)
-            .border_sides(
-                [0.0, 0.0, 1.0, 0.0],
-                look.transparency.frosted_border(k.c.border_base),
-            )
             .window_drag()
             // GTK's headerbar put the breadcrumbs straight after the leading buttons.
             .child(
@@ -172,7 +168,8 @@ impl Header<'_> {
                     .items_center()
                     .children(self.actions)
                     .children(self.window),
-            )
+            );
+        bar.paint(look, content, [0.0, 0.0, 1.0, 0.0])
     }
 }
 

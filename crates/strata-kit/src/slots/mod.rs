@@ -25,6 +25,8 @@ mod tests;
 pub struct Slots {
     pub collection: collection::Collection,
     pub columns: columns::Columns,
+    pub footer: card::Bar,
+    pub header: card::Bar,
     pub icons: icons::Icons,
     pub list: list::List,
     pub media: media::Media,
@@ -37,10 +39,13 @@ pub struct Slots {
 pub const TOKENS: &[(&str, &[Token])] = &[
     ("collection", collection::TOKENS),
     ("columns", columns::TOKENS),
+    ("footer", card::FOOTER),
+    ("header", card::HEADER),
     ("icons", icons::TOKENS),
     ("list", list::TOKENS),
     ("media", media::TOKENS),
     ("pane", pane::TOKENS),
+    ("pane", pane::HEADER_TOKENS),
     ("scroll", scroll::TOKENS),
     ("sidebar", sidebar::TOKENS),
     ("sidebar", sidebar::CARD_TOKENS),

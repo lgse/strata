@@ -15,7 +15,7 @@ use strata_desktop::keys::{
         UP,
     },
 };
-use strata_kit::icons::IconName;
+use strata_kit::{icons::IconName, slots::pane};
 
 use crate::{
     App, buttons,
@@ -149,11 +149,8 @@ pub(crate) fn bar(app: &App, spec: PaneHeaderSpec<'_>) -> El {
         .pr(header::trailing_inset(look))
         .gap(look.space.md)
         .items_center()
-        .fill(look.kit.c.bg_deep)
-        .border_sides(
-            [0.0, 0.0, 1.0, 0.0],
-            look.transparency.frosted_border(look.kit.c.border_base),
-        )
+        .fill(pane::header_fill(look))
+        .border_sides([0.0, 0.0, 1.0, 0.0], pane::header_border(look))
         .on_drag(crate::pointer::leading_origin_drag)
         .focusable(false)
         .preserve_focus_on_press(true)

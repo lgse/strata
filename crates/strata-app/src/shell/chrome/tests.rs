@@ -345,6 +345,75 @@ fn write_overrides(host: &mut Offscreen, toml: &str) {
 }
 
 #[test]
+fn bar_cards_and_heading_strips_follow_live_overrides() {
+    hosted_with(
+        "shell::chrome::tests",
+        "list",
+        "show_keybinding_hints = true\nfrosted_glass = true\n".to_owned(),
+        "bar_cards_and_heading_strips_follow_live_overrides",
+        |mut host| {
+            let dir = tempfile::tempdir().unwrap();
+            std::fs::write(dir.path().join("notes.txt"), b"hi").unwrap();
+            let root = Location::local(dir.path());
+            host.app().open(root.clone());
+            wait_loc(&mut host, &root);
+            configure_look(&mut host, true, true);
+            let surfaces = |host: &Offscreen| {
+                let elements = host.runtime_ref().elements();
+                ["header", "footer", "list-header", "list-header-backdrop"].map(|key| {
+                    let el = elements
+                        .iter()
+                        .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+                        .unwrap_or_else(|| panic!("missing {key}"));
+                    (el.fill, el.border_color)
+                })
+            };
+            let defaults = surfaces(&host);
+            let look = &host.app().look;
+            assert!(look.transparency.frosted_glass);
+            let divider = look.transparency.frosted_border(look.kit.c.border_base);
+            assert_eq!(defaults[..3], [(look.kit.c.bg_deep, Some(divider)); 3]);
+            assert_eq!(
+                defaults[3],
+                (look.kit.c.bg_deep, Some(look.kit.c.border_base))
+            );
+
+            write_overrides(
+                &mut host,
+                r##"
+                [header.card]
+                fill = "#22334480"
+                margin = [8, 10, 0, 10]
+                elevation = 2
+                border = "alpha(@color.border_base, 0.0)"
+                [footer.card]
+                fill = "#33445580"
+                radius = 12
+                border_width = 0
+                [pane.header]
+                fill = "alpha(@color.bg_base, 0.0)"
+                border = "alpha(@color.border_base, 0.0)"
+                [list.heading]
+                fill = "#44556680"
+                border = "alpha(@color.border_base, 0.0)"
+            "##,
+            );
+            let [top, bottom, pane, list] = surfaces(&host);
+            let color = |hex| strata_kit::theme::Rgba8::parse(hex).unwrap().color();
+            assert_eq!(top.0, color("#22334480"));
+            assert_eq!(bottom.0, color("#33445580"));
+            assert_eq!(pane.0.a, 0.0);
+            assert_eq!(list.0, color("#44556680"));
+            for (_, border) in [top, bottom, pane, list] {
+                assert!(border.is_none_or(|c| c.a == 0.0));
+            }
+            write_overrides(&mut host, "");
+            assert_eq!(surfaces(&host), defaults);
+        },
+    );
+}
+
+#[test]
 fn floating_cards_show_one_layer_of_the_window_behind_them() {
     hosted_with(
         "shell::chrome::tests",

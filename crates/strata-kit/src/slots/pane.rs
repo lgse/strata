@@ -11,6 +11,19 @@ use crate::tokens::Token;
 #[non_exhaustive]
 pub struct Pane {
     pub card: Card,
+    pub header_fill: Option<Color>,
+    pub header_border: Option<Color>,
+}
+
+pub fn header_fill(look: &Look) -> Color {
+    look.slots.pane.header_fill.unwrap_or(look.kit.c.bg_deep)
+}
+
+pub fn header_border(look: &Look) -> Color {
+    look.slots
+        .pane
+        .header_border
+        .unwrap_or_else(|| look.transparency.frosted_border(look.kit.c.border_base))
 }
 
 pub fn card_padding(look: &Look) -> f32 {
@@ -65,3 +78,12 @@ pub fn place(look: &Look, el: El) -> El {
 }
 
 pub const TOKENS: &[Token] = card_tokens!(pane, "pane", card_padding, card_fill);
+
+pub const HEADER_TOKENS: &[Token] = &[
+    Token::color("pane.header.fill", header_fill, |l, v| {
+        l.slots.pane.header_fill = Some(v)
+    }),
+    Token::color("pane.header.border", header_border, |l, v| {
+        l.slots.pane.header_border = Some(v)
+    }),
+];
