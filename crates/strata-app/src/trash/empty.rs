@@ -142,7 +142,6 @@ pub(crate) fn is_running(app: &App) -> bool {
     app.trash.is_emptying()
 }
 
-/// Whether a tab of this window is emptying the Trash.
 pub(super) fn runs_in_window(app: &App) -> bool {
     let mut tabs = shell::tabs::tabs(app).iter();
     tabs.any(|&tab| shell::tabs::is_emptying_trash(app, tab))
@@ -313,7 +312,6 @@ pub(super) fn confirmed(app: &mut App) {
     empty.sync_running_count();
 }
 
-/// Takes up an Empty Trash confirmed since the last poll.
 pub(super) fn poll(app: &mut App, tx: &mut Tx) -> bool {
     let Some(generation) = app.trash.empty.confirmed.take() else {
         return false;
