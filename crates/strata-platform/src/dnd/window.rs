@@ -392,16 +392,30 @@ impl<S: 'static> Dnd<S> {
         s: &mut S,
         tx: &mut Tx,
     ) -> TestStatusLog {
+        self.enter_with_payload_for_test(offer, None, at, s, tx)
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    pub fn enter_with_payload_for_test(
+        &self,
+        offer: DropOffer,
+        payload: Option<Rc<dyn Any>>,
+        at: (f32, f32),
+        s: &mut S,
+        tx: &mut Tx,
+    ) -> TestStatusLog {
         let statuses = Arc::new(Mutex::new(Vec::new()));
         let port = Rc::new(TestStatusPort {
             statuses: statuses.clone(),
+            ..Default::default()
         });
         let peeks = offer.peeked.iter().map(|(m, _)| m.clone()).collect();
         let _ = self.0.end_hover(s, tx);
         *self.0.drag.borrow_mut() = Some(InDrag {
             port,
             offer,
-            local: None,
+            local: payload.map(|payload| (String::new(), payload)),
             landing: Landing::Nowhere,
             at,
             peeks,
@@ -409,6 +423,30 @@ impl<S: 'static> Dnd<S> {
         });
         self.0.pick(tx);
         statuses
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    pub fn drop_for_test(&self, s: &mut S, tx: &mut Tx) -> Rc<Cell<Option<Option<DragAction>>>> {
+        let finished = Rc::default();
+        if let Some(drag) = self.0.drag.borrow_mut().as_mut() {
+            drag.port = Rc::new(TestStatusPort {
+                bytes: drag.offer.peeked.clone(),
+                finished: Rc::clone(&finished),
+                ..Default::default()
+            });
+        }
+        self.0.dropped(s, tx);
+        finished
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    pub fn deliver_for_test(&self, s: &mut S, tx: &mut Tx) {
+        let ids: Vec<_> = self.0.pending.borrow().keys().copied().collect();
+        for id in ids {
+            self.0.deliver(id, s, tx);
+        }
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -754,8 +792,12 @@ impl<S: 'static> Core<S> {
             .filter(|(_, p)| target.takes_local(Some(p)))
             .map(|(_, p)| p.clone());
         let reads_nothing = local.is_some();
+        let mut offer = d.offer.clone();
+        offer.mods = offer
+            .mods
+            .or_else(|| target.fallback_mods.map(|held| held(s)));
         let data = DropData {
-            offer: d.offer.clone(),
+            offer,
             items: Vec::new(),
             failed: Vec::new(),
             action,
@@ -827,10 +869,10 @@ impl<S: 'static> Core<S> {
                 }
             }
         }
-        let action = data.action;
-        (target.on_drop)(s, data, tx);
+        let port = port.clone();
+        let reply = AskReply(Some(Box::new(move |a| port.finish(a))));
         guard.disarm();
-        port.finish(Some(action));
+        (target.on_drop)(s, data, reply, tx);
         true
     }
 }
@@ -848,7 +890,10 @@ fn next_read(next: &NextReadFn, data: &DropData) -> Option<String> {
 pub type TestStatusLog = Arc<Mutex<Vec<(Option<String>, Option<DragAction>)>>>;
 
 #[cfg(any(test, feature = "test-support"))]
+#[derive(Default)]
 struct TestStatusPort {
+    bytes: Vec<(String, Vec<u8>)>,
+    finished: Rc<Cell<Option<Option<DragAction>>>>,
     statuses: TestStatusLog,
 }
 
@@ -861,15 +906,23 @@ impl InPort for TestStatusPort {
             .push((accept.map(str::to_owned), action));
     }
 
-    fn read(&self, _mime: &str, done: Box<dyn FnOnce(Result<Vec<u8>, ReadError>) + Send>) {
-        done(Err(ReadError::NotOffered));
+    fn read(&self, mime: &str, done: Box<dyn FnOnce(Result<Vec<u8>, ReadError>) + Send>) {
+        done(
+            self.bytes
+                .iter()
+                .find(|(m, _)| m == mime)
+                .map(|(_, bytes)| bytes.clone())
+                .ok_or(ReadError::NotOffered),
+        );
     }
 
     fn dropped_action(&self, chosen: DragAction) -> DragAction {
         chosen
     }
 
-    fn finish(&self, _action: Option<DragAction>) {}
+    fn finish(&self, action: Option<DragAction>) {
+        self.finished.set(Some(action));
+    }
 }
 
 #[cfg(test)]

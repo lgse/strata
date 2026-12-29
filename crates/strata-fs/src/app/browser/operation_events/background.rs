@@ -236,6 +236,9 @@ impl Browser {
                 }
                 let mut report = job.report.take();
                 report.follow_renames();
+                if job.copying || job.deleting {
+                    self.files_settled(context.request_id, &event, &report);
+                }
                 match event {
                     OperationEvent::Pasted { .. } => {
                         let revealed = completion.destination.clone().filter(|_| {

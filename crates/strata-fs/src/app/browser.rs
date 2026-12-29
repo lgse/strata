@@ -291,6 +291,11 @@ pub enum BrowserEvent {
         request_id: OperationRequestId,
         event: Box<BrowserEvent>,
     },
+    /// Terminal file operation result, independent of foreground/background placement.
+    FilesSettled {
+        request_id: OperationRequestId,
+        completed: Option<usize>,
+    },
     TransferStarted {
         total: usize,
         moving: bool,

@@ -46,6 +46,7 @@ impl TransferCollision {
 /// The parts of a transfer that stay fixed while its collisions are resolved one by one.
 #[derive(Clone)]
 pub(super) struct TransferPlan {
+    pub(super) receipt: Option<std::rc::Rc<super::DropReceipt>>,
     pub(super) origin_tab: TabKey,
     pub(super) destination: Location,
     pub(super) move_sources: bool,
@@ -263,6 +264,9 @@ pub(super) fn start_resolved_transfer(
         }
         let started = browser.last_started_operation();
         if started != before {
+            if let (Some(id), Some(receipt)) = (started, plan.receipt) {
+                transfer.drops.insert(id, receipt);
+            }
             transfer.pending_navigate = pending_navigate;
             started
         } else {

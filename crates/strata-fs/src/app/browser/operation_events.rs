@@ -356,6 +356,30 @@ impl Browser {
         }
     }
 
+    fn files_settled(
+        &self,
+        request_id: OperationRequestId,
+        event: &OperationEvent,
+        report: &TransferReport,
+    ) {
+        // A successful terminal can still include skipped children or retained originals.
+        let completed = match event {
+            OperationEvent::Pasted { locations, .. }
+            | OperationEvent::Deleted { locations, .. }
+                if report.skipped.is_empty()
+                    && report.kept.is_empty()
+                    && report.kept_in_trash.is_empty() =>
+            {
+                Some(locations.len())
+            }
+            _ => None,
+        };
+        self.emit(BrowserEvent::FilesSettled {
+            request_id,
+            completed,
+        });
+    }
+
     fn finish_operation(self: &Rc<Self>, context: &OperationContext, event: OperationEvent) {
         self.current_operation.set(None);
         self.transfer_cancel_pending.set(false);
@@ -374,6 +398,9 @@ impl Browser {
         let load = self.operation_load.take();
         drop(load);
         let mut report = self.transfer_report.take();
+        if completion.moving.is_some() || completion.deleting {
+            self.files_settled(context.request_id, &event, &report);
+        }
         let outcome = Outcome {
             context,
             completion,

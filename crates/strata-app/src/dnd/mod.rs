@@ -59,6 +59,9 @@ pub(crate) struct Dnd {
     wiring: router::Wiring,
     volumes: policy::VolumeCache,
     spring: policy::Spring,
+    pub(crate) edge: Option<crate::single::EdgeScroll>,
+    pub(crate) repick_after_layout: bool,
+    pub(crate) reply: Option<strata_platform::dnd::AskReply>,
     out: Option<ActiveDrag>,
     scale: Cell<f32>,
 }
@@ -78,12 +81,19 @@ impl Part for Dnd {
             wiring: router::Wiring::new(),
             volumes: policy::VolumeCache::default(),
             spring: policy::Spring::default(),
+            edge: None,
+            repick_after_layout: false,
+            reply: None,
             out: None,
             scale: Cell::new(1.0),
         }
     }
 
     fn poll(app: &mut App, clock: f64, tx: &mut Tx) -> bool {
+        if std::mem::take(&mut app.dnd.repick_after_layout) {
+            repick(app, tx);
+        }
+        crate::single::scroll_drop(app, clock, tx);
         policy::poll_spring(app, clock, tx)
     }
 
@@ -423,6 +433,7 @@ pub(super) fn on_drag_ended(app: &mut App, _tx: &mut Tx) {
     crate::peek::close(app);
     crate::peek::hold_rest(app);
     app.dnd.out = None;
+    app.dnd.edge = None;
     app.dnd.spring.clear();
     app.dnd.volumes.clear();
     app.sidebar.end_external_drag();

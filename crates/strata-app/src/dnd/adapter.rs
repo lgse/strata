@@ -142,7 +142,7 @@ pub(crate) fn point_of_p1(point: DropPoint) -> PointerEvent {
     event
 }
 
-pub(crate) fn dropped_of_p1(data: &P1Data, held_mods: Mods) -> Dropped {
+fn dropped_of_p1(data: &P1Data) -> Dropped {
     let mut offer = offer_of_p1(&data.offer);
     // Keep the platform's drop actions distinct from `body.local.actions` for drop classification logs.
     offer.actions = actions_of_p1(data.offer.actions);
@@ -161,7 +161,7 @@ pub(crate) fn dropped_of_p1(data: &P1Data, held_mods: Mods) -> Dropped {
             offer = offer.uris(uris);
         }
     }
-    Dropped::new(offer, body, data.offer.mods.unwrap_or(held_mods))
+    Dropped::new(offer, body, data.offer.mods.unwrap_or_default())
         .point(data.point.map(point_of_p1))
 }
 
@@ -209,10 +209,26 @@ impl Reads for Reading<'_> {
 
 pub(crate) fn target_of(zone: DropZone<App>) -> DropTarget<App> {
     let dropped_zone = zone.clone();
-    let target = DropTarget::new(move |app: &mut App, data: P1Data, tx: &mut Tx| {
-        let held = shell::held_modifiers(app);
-        dropped_zone.deliver(app, dropped_of_p1(&data, held), tx);
+    let target = DropTarget::deferred(move |app: &mut App, data: P1Data, reply, tx: &mut Tx| {
+        // Strata removes its own originals, so its drag ends at the drop, not after the transfer.
+        if data.offer.local {
+            dropped_zone.deliver(app, dropped_of_p1(&data), tx);
+            reply.choose(data.action);
+            return;
+        }
+        let immediate = !content::zone_takes(&dropped_zone)
+            && data.action != DragAction::Move
+            && !data.items.is_empty();
+        app.dnd.reply = Some(reply);
+        dropped_zone.deliver(app, dropped_of_p1(&data), tx);
+        // File operations take ownership during dispatch. Unclaimed moves are refusals.
+        if let Some(reply) = app.dnd.reply.take()
+            && immediate
+        {
+            reply.choose(data.action);
+        }
     })
+    .fallback_modifiers(shell::held_modifiers)
     .mime_types(zone.preferred_mime_types());
     let mut target = if content::zone_takes(&zone) {
         debug_assert!(
