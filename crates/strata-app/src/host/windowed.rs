@@ -499,8 +499,8 @@ fn window(mut launch: WindowLaunch) -> rune::App<App> {
     .on_visibility(shell::window_shown)
     .on_rest(on_rest)
     // Empty for normal browser launches so Rune ignores Strata's CLI; populated by `strata --rune`.
-    .args(rune_args)
-    .window_options(super::window_options());
+    .args(rune_args);
+    let app = super::on_display(app, super::window_options());
     let handle = app.handle();
     // A window whose app's handle has the token is created with it.
     if let Some(token) = activation_token.filter(|token| !token.is_empty()) {
