@@ -71,6 +71,7 @@ pub(in crate::adapters::local_operations) async fn replace_owing(
     }
     if sets_aside_remotely(&target) {
         return RemoteReplace {
+            renames_source: replacing.move_source && !source.is_native(),
             source,
             target,
             replacing,

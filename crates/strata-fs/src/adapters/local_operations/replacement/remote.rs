@@ -17,6 +17,7 @@ pub(in crate::adapters::local_operations) struct RemoteReplace<'a> {
     pub(in crate::adapters::local_operations) source: gio::File,
     pub(in crate::adapters::local_operations) target: gio::File,
     pub(in crate::adapters::local_operations) replacing: Replacing<'a>,
+    pub(in crate::adapters::local_operations) renames_source: bool,
     pub(in crate::adapters::local_operations) rename: RemoteFileStageCommit,
 }
 
@@ -80,12 +81,13 @@ impl RemoteReplace<'_> {
 
     /// `None` where the source has to be copied: another server, or no rename there.
     async fn rename_source_beside(&self) -> Result<Option<gio::File>, glib::Error> {
-        if !self.replacing.move_source || self.source.is_native() {
+        if !self.renames_source {
             return Ok(None);
         }
         let stage = beside(&self.target, HiddenName::Rename)?;
-        let cancellable = self.replacing.cancellable.clone();
-        match (self.rename)(self.source.clone(), stage.clone(), cancellable).await {
+        // Not cancellable: GVfs answers a cancelled rename at once, and the server may still do it.
+        let uncancelled = gio::Cancellable::new();
+        match (self.rename)(self.source.clone(), stage.clone(), uncancelled).await {
             Ok(()) => Ok(Some(stage)),
             Err(error) if needs_copy(&error) => Ok(None),
             Err(error) => Err(error),

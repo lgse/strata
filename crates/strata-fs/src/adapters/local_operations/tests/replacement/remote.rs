@@ -9,7 +9,7 @@ use super::super::super::{
 use super::*;
 use crate::services::NameMode;
 
-/// Renames as a server does, failing the `failing`th rename and those after it.
+/// Renames as a server does, refusing those whose turn is in `failing`.
 fn renames(failing: std::ops::Range<usize>, kind: gio::IOErrorEnum) -> RemoteFileStageCommit {
     let done = Rc::new(Cell::new(0));
     Rc::new(move |from, to, _| {
@@ -28,7 +28,7 @@ fn renames(failing: std::ops::Range<usize>, kind: gio::IOErrorEnum) -> RemoteFil
 
 fn run(
     (src, tgt): (&Path, &Path),
-    move_source: bool,
+    (move_source, renames_source): (bool, bool),
     rename: RemoteFileStageCommit,
     cancellable: &gio::Cancellable,
 ) -> Result<(), glib::Error> {
@@ -43,6 +43,7 @@ fn run(
                 copying: Copying::default(),
                 on_replaced: &|_, _| {},
             },
+            renames_source,
             rename,
         }
         .run()
@@ -70,7 +71,12 @@ fn remote_replacement_swaps_the_finished_copy_in() -> Result<(), Box<dyn Error>>
             fs::write(tgt.join("old"), b"old")?;
         }
         let rename = renames(0..0, gio::IOErrorEnum::Failed);
-        run((&src, &tgt), false, rename, &gio::Cancellable::new())?;
+        run(
+            (&src, &tgt),
+            (false, false),
+            rename,
+            &gio::Cancellable::new(),
+        )?;
         assert_eq!(read_item(&tgt, directory)?, b"new");
         assert!(!tgt.join("old").exists());
         assert_eq!(listing(root.path())?, ["source", "target"]);
@@ -93,8 +99,13 @@ fn failed_remote_replacement_keeps_the_original_and_the_source() -> Result<(), B
             fs::write(&src, b"new")?;
             fs::write(&tgt, b"old")?;
             let rename = renames(failing.clone(), kind);
-            let error = run((&src, &tgt), move_source, rename, &gio::Cancellable::new())
-                .expect_err("the server refused");
+            let error = run(
+                (&src, &tgt),
+                (move_source, false),
+                rename,
+                &gio::Cancellable::new(),
+            )
+            .expect_err("the server refused");
             assert!(error.message().contains(message), "{error}");
             assert_eq!(
                 (fs::read(&src)?, fs::read(&tgt)?),
@@ -110,7 +121,13 @@ fn failed_remote_replacement_keeps_the_original_and_the_source() -> Result<(), B
     fs::write(&src, b"new")?;
     fs::write(&tgt, b"old")?;
     let rename = renames(1..3, gio::IOErrorEnum::Failed);
-    let error = run((&src, &tgt), true, rename, &gio::Cancellable::new()).expect_err("refused");
+    let error = run(
+        (&src, &tgt),
+        (true, false),
+        rename,
+        &gio::Cancellable::new(),
+    )
+    .expect_err("refused");
     let kept = listing(root.path())?
         .into_iter()
         .find(|name| error.message().contains(name.as_str()) && name.starts_with('.'))
@@ -122,8 +139,43 @@ fn failed_remote_replacement_keeps_the_original_and_the_source() -> Result<(), B
     cancelled.cancel();
     fs::write(&tgt, b"old")?;
     let rename = renames(0..9, gio::IOErrorEnum::Failed);
-    let error = run((&src, &tgt), false, rename, &cancelled).expect_err("cancelled");
+    let error = run((&src, &tgt), (false, false), rename, &cancelled).expect_err("cancelled");
     assert!(error.matches(gio::IOErrorEnum::Cancelled) && fs::read(&tgt)? == b"old");
+    Ok(())
+}
+
+#[test]
+fn a_source_renamed_beside_the_target_returns_when_the_move_fails() -> Result<(), Box<dyn Error>> {
+    let _serial = serial()?;
+    // The source is renamed first, then the original, then the source again.
+    for failing in 0..3 {
+        let root = tempfile::tempdir()?;
+        let (src, tgt) = setup_pair(root.path(), true)?;
+        let rename = renames(failing..failing + 1, gio::IOErrorEnum::Failed);
+        run((&src, &tgt), (true, true), rename, &gio::Cancellable::new()).expect_err("refused");
+        let left = (read_item(&src, true)?, read_item(&tgt, true)?);
+        assert_eq!(left, (b"new".into(), b"old".into()), "{failing}");
+        assert_eq!(listing(root.path())?, ["source", "target"], "{failing}");
+    }
+
+    // GVfs reports a cancelled rename as such even where the server has done it.
+    let root = tempfile::tempdir()?;
+    let (src, tgt) = setup_pair(root.path(), true)?;
+    let cancelled = gio::Cancellable::new();
+    let (cancel, renames) = (cancelled.clone(), renames(0..0, gio::IOErrorEnum::Failed));
+    let rename: RemoteFileStageCommit = Rc::new(move |from, to, cancellable| {
+        let renamed = renames(from, to, cancellable.clone());
+        let cancel = cancel.clone();
+        Box::pin(async move {
+            cancel.cancel();
+            renamed.await?;
+            cancellable.set_error_if_cancelled()
+        })
+    });
+    let error = run((&src, &tgt), (true, true), rename, &cancelled).expect_err("cancelled");
+    assert!(error.matches(gio::IOErrorEnum::Cancelled), "{error}");
+    assert_eq!(listing(root.path())?, ["source", "target"]);
+    assert_eq!(read_item(&tgt, true)?, b"old");
     Ok(())
 }
 
@@ -139,7 +191,7 @@ fn remote_replacement_refuses_a_file_for_a_folder_and_its_own_parent() -> Result
     fs::write(&file, b"file")?;
     for (src, tgt) in [(&file, &folder), (&folder, &file), (&inner, &folder)] {
         let rename = renames(0..9, gio::IOErrorEnum::Failed);
-        assert!(run((src, tgt), false, rename, &gio::Cancellable::new()).is_err());
+        assert!(run((src, tgt), (false, false), rename, &gio::Cancellable::new()).is_err());
     }
     assert!(inner.is_dir() && fs::read(&file)? == b"file");
     assert_eq!(listing(root.path())?, ["file", "folder"]);
