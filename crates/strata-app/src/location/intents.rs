@@ -80,6 +80,9 @@ fn crumb(app: &App, id: &str) -> Option<Location> {
 }
 
 fn open(app: &mut App, id: &str, via: Via, tx: &mut Tx) {
+    if matches!(via, Via::Spring) && !shell::preferences(app).drag_hover_navigation {
+        return;
+    }
     let Some(folder) = crumb(app, id) else {
         return;
     };

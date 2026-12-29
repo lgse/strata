@@ -1,6 +1,10 @@
 {
+  "Hold a dragged item over a folder or tab to open it.": "Mantenha o item arrastado sobre uma pasta ou um separador para o abrir.",
+  "Open folders and switch tabs while dragging": "Abrir pastas e mudar de separador ao arrastar",
+  "Share the last folder across apps": "Partilhar a última pasta entre aplicações",
   "Shelf": "Prateleira",
   "Add to shelf": "Adicionar à prateleira",
+  "Start Open and Save dialogs in the last folder used instead of the folder suggested by the app.": "Iniciar as janelas de abertura e gravação na última pasta utilizada em vez da pasta sugerida pela aplicação.",
   "Take off the shelf": "Tirar da prateleira",
   "Empty the shelf": "Esvaziar a prateleira",
   "Close the shelf": "Fechar a prateleira",

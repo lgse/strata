@@ -1,6 +1,10 @@
 {
+  "Hold a dragged item over a folder or tab to open it.": "드래그하는 항목을 폴더나 탭 위에 잠시 올려놓으면 열립니다.",
+  "Open folders and switch tabs while dragging": "드래그 중 폴더 열기 및 탭 전환",
+  "Share the last folder across apps": "앱 간에 마지막 폴더 공유",
   "Shelf": "선반",
   "Add to shelf": "선반에 추가",
+  "Start Open and Save dialogs in the last folder used instead of the folder suggested by the app.": "열기 및 저장 대화 상자를 앱에서 제안한 폴더 대신 마지막으로 사용한 폴더에서 시작합니다.",
   "Take off the shelf": "선반에서 내리기",
   "Empty the shelf": "선반 비우기",
   "Close the shelf": "선반 닫기",

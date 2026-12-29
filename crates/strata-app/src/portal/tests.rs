@@ -60,25 +60,35 @@ fn save_file_suggestion_precedence_and_fallbacks() {
         } else {
             default_save_folder()
         };
-        assert_eq!(run_async(accessible_folder(None, hint.clone())), want);
+        assert_eq!(
+            run_async(accessible_folder(Remembered::None, hint.clone())),
+            want
+        );
         assert_eq!(
             run_async(save_file_suggestion(
                 None,
                 hint,
                 Some("report.txt".into()),
-                None
+                Remembered::None
             )),
             (want, Some(OsString::from("report.txt")))
         );
     }
 
-    // The folder accepted last wins over the application's hint, and a gone one yields to it.
+    for (history, expected) in [
+        (Remembered::Shared(ip.clone()), &ip),
+        (Remembered::App(ip.clone()), &cp),
+    ] {
+        assert_eq!(
+            &run_async(accessible_folder(history, Some(cp.clone()))),
+            expected
+        );
+    }
     assert_eq!(
-        run_async(accessible_folder(Some(ip.clone()), Some(cp.clone()))),
-        ip
-    );
-    assert_eq!(
-        run_async(accessible_folder(Some(cp.join("gone")), Some(ip.clone()))),
+        run_async(accessible_folder(
+            Remembered::Shared(cp.join("gone")),
+            Some(ip.clone())
+        )),
         ip
     );
     assert_eq!(
@@ -86,7 +96,7 @@ fn save_file_suggestion_precedence_and_fallbacks() {
             Some(cp.join("missing/new.txt")),
             None,
             None,
-            Some(ip.clone())
+            Remembered::App(ip.clone())
         )),
         (ip.clone(), None)
     );
@@ -95,9 +105,9 @@ fn save_file_suggestion_precedence_and_fallbacks() {
             None,
             Some(cp.clone()),
             Some("notes.txt".into()),
-            Some(ip.clone())
+            Remembered::App(ip.clone())
         )),
-        (ip.clone(), Some(OsString::from("notes.txt")))
+        (cp.clone(), Some(OsString::from("notes.txt")))
     );
 
     let raw = OsString::from_vec(vec![b'n', 0xff]);
@@ -113,7 +123,7 @@ fn save_file_suggestion_precedence_and_fallbacks() {
                 Some(f.clone()),
                 Some(ip.clone()),
                 Some("ign.txt".into()),
-                Some(ip.clone())
+                Remembered::Shared(ip.clone())
             )),
             (cp.clone(), Some(name))
         );
@@ -130,9 +140,9 @@ fn save_file_suggestion_precedence_and_fallbacks() {
                 Some(bad),
                 Some(ip.clone()),
                 Some("ign.txt".into()),
-                None
+                Remembered::None
             )),
-            (default_save_folder(), None)
+            (ip.clone(), None)
         );
     }
 }

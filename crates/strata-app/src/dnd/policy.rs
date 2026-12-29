@@ -690,7 +690,10 @@ fn sidebar_spring_target(
 
 fn current_spring_target(app: &App) -> Option<SpringTarget> {
     let incoming = super::incoming_offer(app);
-    if (!super::is_dragging(app) && incoming.is_none()) || drops_blocked(app) {
+    if (!super::is_dragging(app) && incoming.is_none())
+        || drops_blocked(app)
+        || !shell::preferences(app).drag_hover_navigation
+    {
         return None;
     }
     let tab = shell::tabs::shown_tab(app);

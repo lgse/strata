@@ -225,7 +225,7 @@ struct CallParams {
     parent: Option<String>,
     title: String,
     options: glib::Variant,
-    remembered: Option<PathBuf>,
+    remembered: last_folder::Remembered,
 }
 
 fn unpack_call(params: &glib::Variant) -> Result<CallParams, PortalError> {
@@ -256,7 +256,7 @@ fn unpack_call(params: &glib::Variant) -> Result<CallParams, PortalError> {
         parent,
         title,
         options,
-        remembered: None,
+        remembered: last_folder::Remembered::None,
     })
 }
 
@@ -359,7 +359,8 @@ async fn dispatch_method(
 ) {
     let geometry_hints =
         window_geometry::portal_geometry_hints(&params.app_id, params.parent.as_deref()).await;
-    params.remembered = last_folder::remembered().await;
+    params.remembered = last_folder::remembered(&params.app_id).await;
+    let app_id = params.app_id.clone();
     let built = match method {
         "OpenFile" => build_open_request(params).await,
         "SaveFile" => build_save_file_request(params).await,
@@ -391,7 +392,7 @@ async fn dispatch_method(
             if let Ok(selected) = &result
                 && !accepted.load(Ordering::SeqCst)
             {
-                last_folder::remember(&kind, selected);
+                last_folder::remember(&app_id, &kind, selected);
             }
             done.borrow_mut().complete(result);
         }),

@@ -469,6 +469,21 @@ fn run_spring_loading(mut host: Offscreen) {
 
     let from = label_xy(&mut host, "todo.txt");
     let tab2_xy = key_xy(&mut host, &tab_key("tabs", TabId(second.0)));
+    let hover = |host: &mut Offscreen, enabled| {
+        upd(host, |app, _| {
+            shell::saved(app).change(|s| s.drag_hover_navigation = enabled)
+        });
+        assert!(host.run_until(
+            PATIENCE,
+            |h| shell::preferences(h.app()).drag_hover_navigation == enabled
+        ));
+    };
+    hover(&mut host, false);
+    drag(&mut host, from, tab2_xy, false, false);
+    dwell(&mut host, 0.9);
+    assert_eq!(shown_tab(host.app()), first);
+    esc_release(&mut host, tab2_xy);
+    hover(&mut host, true);
     drag(&mut host, from, tab2_xy, false, false);
     assert!(
         host.run_until(PATIENCE, |h| shown_tab(h.app()) == second)
@@ -508,6 +523,15 @@ fn run_spring_loading(mut host: Offscreen) {
 
     open_listed(&mut host, root);
     let arch_xy = label_xy(&mut host, "archive");
+    hover(&mut host, false);
+    enter_offer(&mut host, &p1, ext_offer(&ext, 5), arch_xy);
+    dwell(&mut host, 0.9);
+    assert_eq!(
+        host.app().browser().active_location(),
+        Some(root_loc.clone())
+    );
+    leave_offer(&mut host, &p1);
+    hover(&mut host, true);
     enter_offer(&mut host, &p1, ext_offer(&ext, 10), arch_xy);
     assert!(!super::is_dragging(host.app()) && super::has_incoming_drag(host.app()));
     dwell(&mut host, 0.4);

@@ -1,6 +1,10 @@
 {
+  "Hold a dragged item over a folder or tab to open it.": "Затримайте перетягуваний об’єкт над текою або вкладкою, щоб відкрити її.",
+  "Open folders and switch tabs while dragging": "Відкривати теки й перемикати вкладки під час перетягування",
+  "Share the last folder across apps": "Спільна остання тека для всіх програм",
   "Shelf": "Полиця",
   "Add to shelf": "Додати на полицю",
+  "Start Open and Save dialogs in the last folder used instead of the folder suggested by the app.": "Відкривати діалоги відкриття та збереження в останній використаній теці замість теки, запропонованої програмою.",
   "Take off the shelf": "Прибрати з полиці",
   "Empty the shelf": "Очистити полицю",
   "Close the shelf": "Закрити полицю",

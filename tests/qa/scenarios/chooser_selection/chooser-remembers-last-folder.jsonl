@@ -1,4 +1,4 @@
-{"scenario":"chooser-remembers-last-folder","modes":["columns"],"portal":true,"session_bus":true}
+{"scenario":"chooser-remembers-last-folder","modes":["columns"],"portal":true,"session_bus":true,"variants":[{"id":"app"},{"id":"shared","prefs":{"shared_chooser_folder":true}}]}
 {"portal_open":"Remember folder - cancelled","options":{"current_folder":"$fixture/pictures"}}
 {"adopt":"Remember folder - cancelled","timeout_ms":20000,"message":"first chooser to open in its current_folder with nothing remembered"}
 {"wait":{"all":[{"directory":"pictures"},{"entries":{"contains":["diagram.txt","photo.txt"]},"dir":"pictures"}]},"message":"current_folder to be used while nothing is remembered"}
@@ -18,6 +18,7 @@
 {"portal_response":{"done":true,"status":1},"timeout_ms":20000,"message":"Escape to cancel the reopened chooser"}
 {"portal_open":"Remember folder - hinted","options":{"current_folder":"$fixture/pictures"}}
 {"adopt":"Remember folder - hinted","timeout_ms":20000,"message":"chooser with another current_folder to open"}
-{"wait":{"all":[{"directory":"documents"},{"entries":{"contains":["notes.txt","report.md"]},"dir":"documents"}]},"message":"the folder accepted last to win over the application's current_folder"}
+{"wait":{"all":[{"directory":"documents"},{"entries":{"contains":["notes.txt","report.md"]},"dir":"documents"}]},"message":"shared history to win over the application's current_folder","variants":["shared"]}
+{"wait":{"all":[{"directory":"pictures"},{"entries":{"contains":["photo.txt"]},"dir":"pictures"}]},"message":"the requested folder to win over previous selections by default","variants":["app"]}
 {"key":"Escape"}
 {"portal_response":{"done":true,"status":1},"timeout_ms":20000,"message":"Escape to close the final chooser"}

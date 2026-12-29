@@ -14,9 +14,12 @@ use super::{
 use crate::{
     App, buttons,
     settings_dialog::{
-        controls::{DialogButton, PageCtx, dialog_button, group_card, row_pad},
+        controls::{
+            DialogButton, PageCtx, RowSpec, dialog_button, group_card, pref_switch, row_pad,
+        },
         step_aside,
     },
+    shell,
 };
 
 const PORTAL_DESCRIPTION: &str = "Use Strata for Open and Save dialogs, opening folders, and Reveal in File Manager. On Omarchy, this also sets file-manager keyboard shortcuts. Close open file dialogs before changing setup.";
@@ -77,7 +80,7 @@ const UDISKIE_ACTIONS: ActionConfig = ActionConfig {
 
 pub(in crate::settings_dialog) fn section(ctx: PageCtx<'_>) -> Option<El> {
     let state = &ctx.app.settings_dialog.desktop_integration;
-    let rows = if state.runtime_enabled() {
+    let mut rows = if state.runtime_enabled() {
         vec![portal_row(ctx, &state.portal), udiskie_row(ctx, state)]
     } else {
         vec![
@@ -90,6 +93,16 @@ pub(in crate::settings_dialog) fn section(ctx: PageCtx<'_>) -> Option<El> {
             ),
         ]
     };
+    rows.push(pref_switch(
+        ctx,
+        RowSpec::new(
+            "shared-chooser-folder",
+            "Share the last folder across apps",
+            "Start Open and Save dialogs in the last folder used instead of the folder suggested by the app.",
+        ),
+        shell::preferences(ctx.app).shared_chooser_folder,
+        |s, v| s.shared_chooser_folder = v,
+    ));
     group_card(&ctx.app.look, rows)
 }
 

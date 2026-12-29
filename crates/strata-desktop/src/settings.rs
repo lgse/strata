@@ -352,6 +352,10 @@ pub struct Preferences {
     pub cross_volume_drop_strategy: String,
     #[serde(default)]
     pub open_folder_after_drop: bool,
+    #[serde(default = "default_enabled")]
+    pub drag_hover_navigation: bool,
+    #[serde(default)]
+    pub shared_chooser_folder: bool,
     #[serde(default = "default_date_format")]
     pub date_format: String,
     #[serde(default = "defaults::default_custom_date_format")]

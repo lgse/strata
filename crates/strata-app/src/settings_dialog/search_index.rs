@@ -262,6 +262,13 @@ const TARGETS: &[TargetDef] = &[
         "file transfers copy move ask drive share cross volume",
     ),
     row!(
+        "drag-hover-navigation",
+        "general",
+        "transfers",
+        "Open folders and switch tabs while dragging",
+        "file transfers drag drop hover navigation spring loading",
+    ),
+    row!(
         "open-after-drop",
         "general",
         "transfers",
@@ -323,6 +330,13 @@ const TARGETS: &[TargetDef] = &[
         "desktop-integration",
         "System file manager",
         "desktop integration configure portal file chooser open save dialog default file manager",
+    ),
+    row!(
+        "shared-chooser-folder",
+        "general",
+        "desktop-integration",
+        "Share the last folder across apps",
+        "desktop integration portal file chooser open save dialog download export remember directory",
     ),
     row!(
         "udiskie-unlock",
