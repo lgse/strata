@@ -469,6 +469,21 @@ fn run_spring_loading(mut host: Offscreen) {
 
     let from = label_xy(&mut host, "todo.txt");
     let tab2_xy = key_xy(&mut host, &tab_key("tabs", TabId(second.0)));
+    let hover = |host: &mut Offscreen, enabled| {
+        upd(host, |app, _| {
+            shell::saved(app).change(|s| s.drag_hover_navigation = enabled)
+        });
+        assert!(host.run_until(
+            PATIENCE,
+            |h| shell::preferences(h.app()).drag_hover_navigation == enabled
+        ));
+    };
+    hover(&mut host, false);
+    drag(&mut host, from, tab2_xy, false, false);
+    dwell(&mut host, 0.9);
+    assert_eq!(shown_tab(host.app()), first);
+    esc_release(&mut host, tab2_xy);
+    hover(&mut host, true);
     drag(&mut host, from, tab2_xy, false, false);
     assert!(
         host.run_until(PATIENCE, |h| shown_tab(h.app()) == second)
@@ -508,6 +523,15 @@ fn run_spring_loading(mut host: Offscreen) {
 
     open_listed(&mut host, root);
     let arch_xy = label_xy(&mut host, "archive");
+    hover(&mut host, false);
+    enter_offer(&mut host, &p1, ext_offer(&ext, 5), arch_xy);
+    dwell(&mut host, 0.9);
+    assert_eq!(
+        host.app().browser().active_location(),
+        Some(root_loc.clone())
+    );
+    leave_offer(&mut host, &p1);
+    hover(&mut host, true);
     enter_offer(&mut host, &p1, ext_offer(&ext, 10), arch_xy);
     assert!(!super::is_dragging(host.app()) && super::has_incoming_drag(host.app()));
     dwell(&mut host, 0.4);
@@ -553,6 +577,186 @@ fn run_spring_loading(mut host: Offscreen) {
     dwell(&mut host, 0.9);
     leave_offer(&mut host, &p1);
     assert_eq!(host.app().browser().active_location(), Some(root_loc));
+}
+
+#[test]
+fn failed_windowed_moves_never_confirm_success() {
+    crate::test_support::view::hosted_in(
+        MODULE,
+        "list",
+        "failed_windowed_moves_never_confirm_success",
+        |mut host| {
+            let dir = fixture();
+            let p1 = bind_p1(&mut host);
+            open_listed(&mut host, dir.path());
+            let at = label_xy(&mut host, "archive");
+            for (serial, failure) in [(301, "read"), (302, "missing"), (303, "blocked")] {
+                let source = dir.path().join("todo.txt");
+                let mut offer = ext_offer(&source, serial);
+                offer.mods = Some(mods(false, true));
+                if failure == "read" {
+                    offer.peeked.clear();
+                }
+                enter_offer(&mut host, &p1, offer, at);
+                let mut result = None;
+                host.runtime().update(|app, tx| {
+                    let reply = p1.drop_for_test(app, tx);
+                    assert_eq!(reply.get(), None, "drop must reach the read stage");
+                    match failure {
+                        "missing" => std::fs::remove_file(&source).unwrap(),
+                        "blocked" => error_dialog::show(app, DialogError::new("Blocked", "modal")),
+                        _ => {}
+                    }
+                    p1.deliver_for_test(app, tx);
+                    result = Some(reply);
+                });
+                let result = result.unwrap();
+                assert!(
+                    host.run_until(PATIENCE, |_| result.get().is_some()),
+                    "{failure}"
+                );
+                assert_eq!(result.get(), Some(None), "{failure}");
+                assert!(!dir.path().join("archive/todo.txt").exists());
+                if failure == "missing" {
+                    std::fs::write(&source, b"todo").unwrap();
+                    press(&mut host, Key::Escape, Mods::default());
+                    idle(&mut host);
+                } else {
+                    assert!(source.exists());
+                }
+            }
+        },
+    );
+}
+
+#[test]
+fn own_windowed_drag_ends_at_the_drop() {
+    crate::test_support::view::hosted_in(
+        MODULE,
+        "list",
+        "own_windowed_drag_ends_at_the_drop",
+        |mut host| {
+            let dir = fixture();
+            let p1 = bind_p1(&mut host);
+            open_listed(&mut host, dir.path());
+            let at = label_xy(&mut host, "archive");
+            let source = dir.path().join("todo.txt");
+            let mut offer = ext_offer(&source, 351);
+            offer.local = true;
+            offer.mods = Some(mods(false, true));
+            let payload = Rc::new(DragPayload::new(Vec::new(), vec![file_uri(&source)]));
+            let entered = p1.clone();
+            upd(&mut host, move |app, tx| {
+                _ = entered.enter_with_payload_for_test(offer, Some(payload), at, app, tx)
+            });
+            let moved = dir.path().join("archive/todo.txt");
+            let mut result = None;
+            host.runtime().update(|app, tx| {
+                let reply = p1.drop_for_test(app, tx);
+                p1.deliver_for_test(app, tx);
+                result = Some(reply.get());
+            });
+            assert_eq!(result, Some(Some(Some(P1Action::Move))));
+            assert!(!moved.exists(), "the reply must not wait for the transfer");
+            wait_path(&mut host, &moved, true);
+        },
+    );
+}
+
+#[test]
+fn stationary_windowed_drop_list() {
+    crate::test_support::view::hosted_in(MODULE, "list", "stationary_windowed_drop_list", |host| {
+        stationary_drop(host, false)
+    });
+}
+
+#[test]
+fn stationary_windowed_drop_icons() {
+    crate::test_support::view::hosted_in(
+        MODULE,
+        "icons",
+        "stationary_windowed_drop_icons",
+        |host| stationary_drop(host, true),
+    );
+}
+
+fn stationary_drop(mut host: Offscreen, icons: bool) {
+    let dir = fixture();
+    let root = dir.path();
+    let archive = root.join("archive");
+    let p1 = bind_p1(&mut host);
+    open_listed(&mut host, root);
+    let at = label_xy(&mut host, "archive");
+    let source = root.join("todo.txt");
+    let mut offer = ext_offer(&source, 401);
+    offer.mods = None;
+    enter_offer(&mut host, &p1, offer, at);
+    dwell(&mut host, 0.9);
+    wait_loc(&mut host, &Location::local(&archive));
+    let mut result = None;
+    host.runtime().update(|app, tx| {
+        shell::modifiers(app, mods(icons, !icons), tx);
+        result = Some(p1.drop_for_test(app, tx));
+        shell::modifiers(app, mods(!icons, icons), tx);
+        p1.deliver_for_test(app, tx);
+    });
+    let result = result.unwrap();
+    assert_eq!(result.get(), None, "acknowledged before transfer");
+    assert!(host.run_until(PATIENCE, |_| result.get().is_some()));
+    assert_eq!(
+        result.get(),
+        Some(Some(if icons {
+            P1Action::Copy
+        } else {
+            P1Action::Move
+        }))
+    );
+    assert!(archive.join("todo.txt").exists());
+    assert_eq!(source.exists(), icons);
+
+    for i in 0..250 {
+        std::fs::write(root.join(format!("item-{i:03}")), b"x").unwrap();
+    }
+    open_listed(&mut host, root);
+    let listing = |app: &App| {
+        let pane = if icons {
+            &app.icons.single.pane
+        } else {
+            &app.list.single.pane
+        };
+        (
+            pane.collection().viewport(),
+            pane.collection().scroll_offset(),
+        )
+    };
+    let rect = listing(host.app()).0;
+    let at = (rect.center().x, rect.y + rect.h - 8.0);
+    enter_offer(
+        &mut host,
+        &p1,
+        ext_offer(&archive.join("todo.txt"), 402),
+        at,
+    );
+    let offset = |h: &Offscreen| listing(h.app()).1;
+    let start = offset(&host);
+    for _ in 0..20 {
+        host.step_virtual(0.02);
+    }
+    let held = offset(&host);
+    assert!(held > start, "stationary drag did not scroll");
+    for _ in 0..20 {
+        host.runtime().update(|_, tx| p1.repick(tx));
+        host.step_virtual(0.02);
+    }
+    let end = offset(&host);
+    let ratio = (end - held) / (held - start);
+    assert!(
+        (0.85..1.15).contains(&ratio),
+        "motion changed speed: {ratio}"
+    );
+    leave_offer(&mut host, &p1);
+    dwell(&mut host, 0.2);
+    assert_eq!(offset(&host), end);
 }
 
 #[test]

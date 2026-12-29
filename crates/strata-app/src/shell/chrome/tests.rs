@@ -416,6 +416,73 @@ fn floating_cards_show_one_layer_of_the_window_behind_them() {
     );
 }
 
+#[test]
+fn bars_float_over_the_window_and_strips_in_the_pane_take_their_own_colours() {
+    hosted_with(
+        "shell::chrome::tests",
+        "list",
+        "transparency_enabled = false\nreduce_motion = true\n".to_owned(),
+        "bars_float_over_the_window_and_strips_in_the_pane_take_their_own_colours",
+        |mut host| {
+            let dir = tempfile::tempdir().expect("tempdir");
+            std::fs::write(dir.path().join("notes.txt"), b"hi\n").expect("notes");
+            let root = Location::local(dir.path());
+            host.app().open(root.clone());
+            wait_loc(&mut host, &root);
+            configure_look(&mut host, true, true);
+
+            let red = strata_kit::theme::Rgba8::parse("#ff000080")
+                .unwrap()
+                .color();
+            let cases = [
+                ("", [false, false]),
+                ("header.card.margin = 10\n", [true, false]),
+                ("footer.card.radius = 14\n", [false, true]),
+                ("header.card.fill = \"#ff000080\"\n", [false, false]),
+            ];
+            for (toml, floats) in cases {
+                write_overrides(&mut host, toml);
+                let window = host.app().look.kit.c.bg_base;
+                for (key, floats) in ["header", "footer"].into_iter().zip(floats) {
+                    let behind = parent_of(&host, key).fill;
+                    let want = if floats { window } else { Color::TRANSPARENT };
+                    assert_eq!(behind, want, "{toml:?}: behind the {key}");
+                }
+                assert!(!painted_as_window(&host).is_empty(), "{toml:?}: the view");
+            }
+            assert_eq!(element(&host, "header").fill, red);
+
+            let deep = host.app().look.kit.c.bg_deep;
+            for (token, key) in [
+                ("pane.header", "list-header"),
+                ("list.heading", "list-header-backdrop"),
+            ] {
+                assert_eq!(element(&host, key).fill, deep, "{key}: default");
+                write_overrides(
+                    &mut host,
+                    &format!("[{token}]\nfill = \"#ff000080\"\nborder = \"#ff000080\"\n"),
+                );
+                let strip = element(&host, key);
+                assert_eq!((strip.fill, strip.border_color), (red, Some(red)), "{key}");
+            }
+        },
+    );
+}
+
+fn element(host: &Offscreen, key: &str) -> rune::ElementInfo {
+    let index = element_index(host, key);
+    host.runtime_ref().elements().swap_remove(index)
+}
+
+fn parent_of(host: &Offscreen, key: &str) -> rune::ElementInfo {
+    let path = element(host, key).path;
+    let (parent, _) = path.rsplit_once('/').expect("a parent");
+    let mut elements = host.runtime_ref().elements().into_iter();
+    elements
+        .find(|e| !e.exiting && e.path == parent)
+        .unwrap_or_else(|| panic!("{key}: parent {parent}"))
+}
+
 fn open_text_preview(host: &mut Offscreen, file: Location) {
     host.runtime().update(move |app, tx| {
         let select = shell::shown_view(app).expect("view").rows.select_only;

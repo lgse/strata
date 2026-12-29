@@ -1,6 +1,10 @@
 {
+  "Hold a dragged item over a folder or tab to open it.": "Tieni l’elemento trascinato sopra una cartella o una scheda per aprirla.",
+  "Open folders and switch tabs while dragging": "Apri cartelle e cambia scheda durante il trascinamento",
+  "Share the last folder across apps": "Condividi l’ultima cartella tra le app",
   "Shelf": "Scaffale",
   "Add to shelf": "Aggiungi allo scaffale",
+  "Start Open and Save dialogs in the last folder used instead of the folder suggested by the app.": "Avvia le finestre di apertura e salvataggio nell’ultima cartella usata anziché in quella suggerita dall’app.",
   "Take off the shelf": "Togli dallo scaffale",
   "Empty the shelf": "Svuota lo scaffale",
   "Close the shelf": "Chiudi lo scaffale",

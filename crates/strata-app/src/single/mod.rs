@@ -16,7 +16,7 @@ use strata_components::{
         dnd::{DropAction, DropOffer, Dropped},
     },
     rename::{By, Polled, RenameEditor},
-    scroll::{Autoscroll, AutoscrollSettings},
+    scroll::{Autoscroll, AutoscrollSettings, ScrollFeed},
 };
 use strata_core::{
     i18n::tr,
@@ -158,6 +158,7 @@ pub(crate) trait SinglePane: 'static {
     fn single_mut(app: &mut App) -> &mut Single;
 
     fn autoscroll(app: &App) -> &Autoscroll;
+    fn feed(app: &App) -> &ScrollFeed;
 
     fn fills_mut(app: &mut App) -> &mut crate::fills::Fills;
 
@@ -348,6 +349,7 @@ pub(crate) fn collection<V: SinglePane>(app: &App) -> Collection<App> {
     .dnd(crate::dnd::binder(app))
     .content_types(crate::dnd::CONTENT_TYPES)
     .on_drag_phase(|app: &mut App, d, key, tx| crate::dnd::drag_phase(app, d, key, tx))
+    .on_drag_over(edge_hover::<V>)
     .on_drop(dropped::<V>)
     .drop_action(drop_action::<V>)
     .marks(listing_marks::<V>)
@@ -622,6 +624,10 @@ pub(crate) fn apply<V: SinglePane>(app: &mut App, change: Change, tx: &mut Tx) -
         V::autoscroll(app).stop_now(tx);
     }
     if arrived {
+        if crate::dnd::active_drag_serial(app).is_some() {
+            app.dnd.repick_after_layout = true;
+            tx.wake_after(std::time::Duration::ZERO);
+        }
         focus::arrive::<V>(app, tx);
     }
     true
@@ -741,6 +747,64 @@ fn heard<V: SinglePane>(app: &mut App, intent: Intent, tx: &mut Tx) {
         _ => {}
     }
     shell::settle(app, tx);
+}
+
+pub(crate) struct EdgeScroll {
+    key: &'static str,
+    feed: ScrollFeed,
+    speed: f32,
+    last: f64,
+}
+
+fn edge_hover<V: SinglePane>(
+    app: &mut App,
+    at: Option<strata_components::contract::Point>,
+    tx: &mut Tx,
+) -> bool {
+    use strata_components::columns::drag_scroll::speed::{MAX_VERTICAL_SPEED, band_direction};
+    let viewport = pane::<V>(app).collection().viewport();
+    let speed =
+        at.map_or(0.0, |p| band_direction(p.y, viewport.y, viewport.h)) * MAX_VERTICAL_SPEED;
+    if let Some(edge) = &mut app.dnd.edge
+        && edge.key == V::KEY
+    {
+        edge.speed = speed;
+    } else if speed != 0.0 && V::feed(app).get().max[1] > 0.0 {
+        app.dnd.edge = Some(EdgeScroll {
+            key: V::KEY,
+            feed: V::feed(app).clone(),
+            speed,
+            last: tx.clock(),
+        });
+        tx.wake_after(std::time::Duration::from_millis(16));
+    }
+    false
+}
+
+pub(crate) fn scroll_drop(app: &mut App, clock: f64, tx: &mut Tx) {
+    let Some(mut edge) = app.dnd.edge.take() else {
+        return;
+    };
+    if edge.speed == 0.0 || crate::dnd::active_drag_serial(app).is_none() {
+        return;
+    }
+    let dt = (clock - edge.last).clamp(0.0, 0.05) as f32;
+    if dt > 0.0 {
+        let pos = edge.feed.get();
+        let y = (pos.offset[1] + edge.speed * dt).clamp(0.0, pos.max[1]);
+        if y == pos.offset[1] {
+            return;
+        }
+        tx.scroll_to_instant(
+            strata_components::collection::element::viewport_path(edge.key),
+            0.0,
+            y,
+        );
+        edge.last = clock;
+        app.dnd.repick_after_layout = true;
+    }
+    app.dnd.edge = Some(edge);
+    tx.wake_after(std::time::Duration::from_millis(16));
 }
 
 fn drop_destination<V: SinglePane>(app: &App, target: Option<EntryId>) -> Option<Location> {

@@ -1,6 +1,10 @@
 {
+  "Hold a dragged item over a folder or tab to open it.": "ドラッグ中の項目をフォルダーやタブの上で止めると開きます。",
+  "Open folders and switch tabs while dragging": "ドラッグ中にフォルダーを開いたりタブを切り替えたりする",
+  "Share the last folder across apps": "最後に使ったフォルダーをアプリ間で共有",
   "Shelf": "シェルフ",
   "Add to shelf": "シェルフに追加",
+  "Start Open and Save dialogs in the last folder used instead of the folder suggested by the app.": "開く・保存ダイアログで、アプリが提案するフォルダーの代わりに最後に使ったフォルダーを表示します。",
   "Take off the shelf": "シェルフから取り出す",
   "Empty the shelf": "シェルフを空にする",
   "Close the shelf": "シェルフを閉じる",

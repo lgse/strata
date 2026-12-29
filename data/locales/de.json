@@ -1,6 +1,10 @@
 {
+  "Hold a dragged item over a folder or tab to open it.": "Halte ein gezogenes Objekt über einen Ordner oder Tab, um ihn zu öffnen.",
+  "Open folders and switch tabs while dragging": "Beim Ziehen Ordner öffnen und Tabs wechseln",
+  "Share the last folder across apps": "Letzten Ordner für alle Apps verwenden",
   "Shelf": "Ablage",
   "Add to shelf": "Zur Ablage hinzufügen",
+  "Start Open and Save dialogs in the last folder used instead of the folder suggested by the app.": "Öffnen- und Speichern-Dialoge im zuletzt verwendeten Ordner starten statt im von der App vorgeschlagenen Ordner.",
   "Take off the shelf": "Aus der Ablage nehmen",
   "Empty the shelf": "Ablage leeren",
   "Close the shelf": "Ablage schließen",

@@ -259,6 +259,13 @@ pub fn index() -> SearchIndex {
             None,
         ),
         row(
+            "drag-hover-navigation",
+            "general",
+            "Open folders and switch tabs while dragging",
+            "file transfers drag drop hover navigation spring loading",
+            None,
+        ),
+        row(
             "open-after-drop",
             "general",
             "Open folder after dropping files",
@@ -305,6 +312,13 @@ pub fn index() -> SearchIndex {
             "general",
             "Desktop integration",
             "configure portal file chooser open save dialog default file manager encrypted udiskie",
+            None,
+        ),
+        row(
+            "shared-chooser-folder",
+            "general",
+            "Share the last folder across apps",
+            "desktop integration portal file chooser open save dialog download export remember directory",
             None,
         ),
         row(

@@ -173,7 +173,7 @@ fn build(app: &App, controls: Option<El>, frame: &mut Frame<'_, App>) -> Option<
     }
     let tabs = named(app);
     let data = TabsData::new(&tabs, Some(id(shown_tab(app))));
-    let spring = (!drops::blocked(app)).then_some(HOVER_DELAY);
+    let spring = can_spring(app).then_some(HOVER_DELAY);
     let strip = BrowserTabs::new(
         &data,
         &app.tab_strip.state,
@@ -261,13 +261,17 @@ fn icon(location: Option<&Location>, home: &Location) -> IconName {
     }
 }
 
+fn can_spring(app: &App) -> bool {
+    !drops::blocked(app) && shell::preferences(app).drag_hover_navigation
+}
+
 /// What the strip asked. True when the view has to run.
 fn route(app: &mut App, intent: TabsIntent, tx: &mut Tx) -> bool {
     match intent {
         TabsIntent::Select {
             id,
             via: Via::Spring,
-        } => !drops::blocked(app) && select(app, key(id), tx),
+        } => can_spring(app) && select(app, key(id), tx),
         TabsIntent::Select { id, .. } => select(app, key(id), tx),
         TabsIntent::Close { id } => close(app, key(id), tx),
         TabsIntent::New => {

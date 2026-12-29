@@ -23,7 +23,7 @@ use strata_desktop::keys::{
     bindings::{CHOOSE_FOLDER, ENTER, ESCAPE_ANY_SHIFT, OPEN, RENAME},
     label_in_map,
 };
-use strata_kit::{icons::IconName, look::Look};
+use strata_kit::{icons::IconName, look::Look, slots::footer};
 
 use super::{
     ChooserPrompt, NAME_KEY, accept,
@@ -94,19 +94,25 @@ pub(super) fn option_focus_keys(active: &ActiveChooser) -> Vec<String> {
 pub(crate) fn build_footer(app: &App, frame: &mut crate::slots::Frame<'_, App>) -> Option<El> {
     let active = app.chooser.active.as_ref()?;
     let look = &app.look;
-    let details = build_details(active, look, frame.layer);
+    let mut details = build_details(active, look, frame.layer);
     if name_suggestions_open(active) {
         build_name_suggestions(active, look, frame);
     }
-    let actions = build_actions(active, look, shell::preferences(app).tenxer_mode);
-    Some(
-        col()
-            .key("chooser-footer")
-            .w_full()
-            .fill(look.kit.c.bg_deep)
-            .children(details)
-            .child(actions),
-    )
+    let mut actions = build_actions(active, look, shell::preferences(app).tenxer_mode);
+    let ruled = footer::line(look).is_some();
+    if ruled || details.is_some() {
+        actions = actions.border_sides([1.0, 0.0, 0.0, 0.0], rule(look, 0.35));
+    }
+    if ruled {
+        details = details.map(|el| el.border_sides([1.0, 0.0, 0.0, 0.0], rule(look, 0.6)));
+    }
+    let bar = col()
+        .key("chooser-footer")
+        .w_full()
+        .padding(footer::card_padding(look))
+        .children(details)
+        .child(actions);
+    Some(footer::frame(look, bar))
 }
 
 fn build_details(active: &ActiveChooser, look: &Look, layer: &mut Vec<El>) -> Option<El> {
@@ -120,8 +126,7 @@ fn build_details(active: &ActiveChooser, look: &Look, layer: &mut Vec<El>) -> Op
         .w_full()
         .px(PAD_X)
         .py(DETAILS_PAD_Y)
-        .gap(DETAILS_GAP)
-        .border_sides([1.0, 0.0, 0.0, 0.0], rule(look, 0.6));
+        .gap(DETAILS_GAP);
     if let Some(first) = name_or_files {
         details = details.child(first);
     }
@@ -474,7 +479,6 @@ fn build_actions(active: &ActiveChooser, look: &Look, tenxer: bool) -> El {
         .py(ACTIONS_PAD_Y)
         .gap(ACTIONS_GAP)
         .items_center()
-        .border_sides([1.0, 0.0, 0.0, 0.0], rule(look, 0.35))
         .child(status)
         .child(cancel)
         .child(accept)

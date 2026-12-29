@@ -1,6 +1,10 @@
 {
+  "Hold a dragged item over a folder or tab to open it.": "Przytrzymaj przeciągany element nad folderem lub kartą, aby je otworzyć.",
+  "Open folders and switch tabs while dragging": "Otwieraj foldery i przełączaj karty podczas przeciągania",
+  "Share the last folder across apps": "Wspólny ostatni folder dla wszystkich aplikacji",
   "Shelf": "Półka",
   "Add to shelf": "Dodaj na półkę",
+  "Start Open and Save dialogs in the last folder used instead of the folder suggested by the app.": "Rozpoczynaj otwieranie i zapisywanie plików w ostatnio używanym folderze zamiast w folderze sugerowanym przez aplikację.",
   "Take off the shelf": "Zdejmij z półki",
   "Empty the shelf": "Opróżnij półkę",
   "Close the shelf": "Zamknij półkę",

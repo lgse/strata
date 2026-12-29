@@ -366,7 +366,12 @@ pub(crate) fn commit(app: &mut App, drop: FileDrop, dropped: &Dropped, tx: &mut 
     let Some(sources) = dropped_locations(&dropped.data) else {
         return false;
     };
+    let offered = sources.len();
     let sources = transferable_drop_sources(&destination, &sources);
+    if sources.len() != offered {
+        // A source may delete the entire offer on a successful move.
+        app.dnd.reply.take();
+    }
     if sources.is_empty() {
         return false;
     }
@@ -435,9 +440,12 @@ fn resolve_with_volume_lookup(app: &mut App, mut commit: Commit, base: ActionInp
         }
         DropVolumes::Pending(pending) => {
             let later = transfer::later(app);
+            let reply = app.dnd.reply.take();
             pending.wait(move |relation| {
                 later.then(move |app, tx| {
+                    app.dnd.reply = reply;
                     apply_resolved_lookup(app, (destination, sources), base, relation);
+                    app.dnd.reply.take();
                     shell::settle(app, tx);
                     true
                 });
@@ -512,6 +520,7 @@ pub(crate) fn commit_trash_drop(app: &mut App, dropped: &Dropped, tx: &mut Tx) -
         return false;
     }
     let later = transfer::later(app);
+    let reply = app.dnd.reply.take();
     glib::MainContext::default().spawn_local(async move {
         let mut entries = Vec::with_capacity(sources.len());
         for source in sources {
@@ -529,7 +538,17 @@ pub(crate) fn commit_trash_drop(app: &mut App, dropped: &Dropped, tx: &mut Tx) -
         }
         later.then(move |app, tx| {
             shell::publish(app);
+            let before = app.browser.last_started_operation();
+            let count = entries.len();
             crate::trash::trash_dropped(app, entries, tx);
+            if let Some(id) = app
+                .browser
+                .last_started_operation()
+                .filter(|id| Some(*id) != before)
+                && let Some(reply) = reply
+            {
+                app.transfer.track_trash_drop(id, reply, count);
+            }
             shell::settle(app, tx);
             true
         });
@@ -582,7 +601,7 @@ pub(crate) fn locations_from_uris(uris: &[String]) -> Option<Vec<Location>> {
         .iter()
         .filter_map(|uri| location_for_file(&gio::File::for_uri(uri)))
         .collect();
-    (!locations.is_empty()).then_some(locations)
+    (locations.len() == uris.len()).then_some(locations)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -690,7 +709,10 @@ fn sidebar_spring_target(
 
 fn current_spring_target(app: &App) -> Option<SpringTarget> {
     let incoming = super::incoming_offer(app);
-    if (!super::is_dragging(app) && incoming.is_none()) || drops_blocked(app) {
+    if (!super::is_dragging(app) && incoming.is_none())
+        || drops_blocked(app)
+        || !shell::preferences(app).drag_hover_navigation
+    {
         return None;
     }
     let tab = shell::tabs::shown_tab(app);

@@ -1,6 +1,10 @@
 {
+  "Hold a dragged item over a folder or tab to open it.": "Giữ mục đang kéo trên thư mục hoặc thẻ để mở.",
+  "Open folders and switch tabs while dragging": "Mở thư mục và chuyển thẻ khi kéo",
+  "Share the last folder across apps": "Dùng chung thư mục gần nhất giữa các ứng dụng",
   "Shelf": "Kệ",
   "Add to shelf": "Thêm lên kệ",
+  "Start Open and Save dialogs in the last folder used instead of the folder suggested by the app.": "Mở hộp thoại Mở và Lưu trong thư mục dùng gần nhất thay vì thư mục do ứng dụng đề xuất.",
   "Take off the shelf": "Lấy khỏi kệ",
   "Empty the shelf": "Dọn sạch kệ",
   "Close the shelf": "Đóng kệ",

@@ -1,4 +1,4 @@
-{"scenario":"preferences-sync-windows-restart","modes":["columns"],"prefs":{"folder_peeking":false,"type_to_search":false,"single_click_previews":false,"columns_mirror_selection":false,"filter_include_subfolders":false,"open_folder_after_drop":false},"layout":"us","mutation":null,"known_bug":null,"session_bus":true,"cost":{"columns":1.6},"quality":{"impact":4,"coverage":4,"criticality":3,"diagnostic":3,"score":45,"note":"Five prefs sync live across two windows and survive restart; only GUI guard of cross-window sync, settings unit tests pin apply and save"}}
+{"scenario":"preferences-sync-windows-restart","modes":["columns"],"prefs":{"folder_peeking":false,"type_to_search":false,"single_click_previews":false,"columns_mirror_selection":false,"filter_include_subfolders":false,"open_folder_after_drop":false},"layout":"us","mutation":null,"known_bug":null,"session_bus":true,"cost":{"columns":1.6},"quality":{"impact":4,"coverage":4,"criticality":3,"diagnostic":3,"score":45,"note":"Preferences sync live across two windows and survive restart; only GUI guard of cross-window sync, settings unit tests pin apply and save"}}
 {"launch":["$fixture"]}
 {"wait":{"windows":{"title":"Strata","count":2}},"message":"two windows in the same Strata application"}
 {"activate":{"role":"button","name":"Settings"}}
@@ -41,6 +41,10 @@
 {"activate":{"role":["check box","toggle button","switch"],"name":"Open folder after dropping files","rendered":false,"within":{"other_window":"Strata"}}}
 {"wait":{"all":[{"state":{"target":{"role":["check box","toggle button","switch"],"name":"Open folder after dropping files","rendered":false},"checked":false}},{"state":{"target":{"role":["check box","toggle button","switch"],"name":"Open folder after dropping files","rendered":false,"within":{"other_window":"Strata"}},"checked":false}}]},"message":"Open folder after dropping files to disable in both windows"}
 {"wait":{"pref":{"key":"open_folder_after_drop","value":false}},"message":"Open folder after dropping files to be saved"}
+{"activate":{"role":["check box","toggle button","switch"],"name":"Open folders and switch tabs while dragging","rendered":false}}
+{"activate":{"role":["check box","toggle button","switch"],"name":"Share the last folder across apps","rendered":false}}
+{"wait":{"all":[{"state":{"target":{"role":["check box","toggle button","switch"],"name":"Open folders and switch tabs while dragging","rendered":false,"within":{"other_window":"Strata"}},"checked":false}},{"state":{"target":{"role":["check box","toggle button","switch"],"name":"Share the last folder across apps","rendered":false,"within":{"other_window":"Strata"}},"checked":true}}]},"message":"drag navigation and chooser sharing to update in the second window"}
+{"wait":{"all":[{"pref":{"key":"drag_hover_navigation","value":false}},{"pref":{"key":"shared_chooser_folder","value":true}}]},"message":"drag navigation and chooser sharing to be saved"}
 {"restart":true}
 {"activate":{"role":"button","name":"Settings"}}
 {"wait":{"presented":{"role":["check box","toggle button","switch"],"name":"Folder peeking","rendered":false}},"message":"General settings to exist"}
@@ -49,3 +53,4 @@
 {"expect":{"state":{"target":{"role":["check box","toggle button","switch"],"name":"Single-click file previews","rendered":false},"checked":false}}}
 {"expect":{"state":{"target":{"role":["check box","toggle button","switch"],"name":"Include subfolders","rendered":false},"checked":false}}}
 {"expect":{"state":{"target":{"role":["check box","toggle button","switch"],"name":"Open folder after dropping files","rendered":false},"checked":false}}}
+{"expect":[{"state":{"target":{"role":["check box","toggle button","switch"],"name":"Open folders and switch tabs while dragging","rendered":false},"checked":false}},{"state":{"target":{"role":["check box","toggle button","switch"],"name":"Share the last folder across apps","rendered":false},"checked":true}}]}

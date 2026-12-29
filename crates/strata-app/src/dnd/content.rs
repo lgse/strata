@@ -123,19 +123,25 @@ fn commit_with_reveal(
 }
 
 fn save(
-    app: &App,
+    app: &mut App,
     (destination, directory): (Location, PathBuf),
     files: Vec<DroppedFile>,
     allow_reveal: bool,
 ) {
     let reveal = allow_reveal && shell::preferences(app).open_folder_after_drop;
     let navigation = app.browser.navigation_generation();
+    let reply = app.dnd.reply.take();
     let later = transfer::later(app);
     glib::MainContext::default().spawn_local(async move {
         let saved = gio::spawn_blocking(move || save_dropped_files(&directory, &files))
             .await
             .unwrap_or_else(|_| Err(std::io::Error::other("the save was interrupted")));
         later.then(move |app, tx| {
+            if saved.is_ok()
+                && let Some(reply) = reply
+            {
+                reply.choose(strata_platform::dnd::DragAction::Copy);
+            }
             match saved {
                 // Navigating away while saving outranks the preference.
                 Ok(paths) if reveal && app.browser.navigation_generation() == navigation => {

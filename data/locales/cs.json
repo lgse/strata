@@ -1,6 +1,10 @@
 {
+  "Hold a dragged item over a folder or tab to open it.": "Podržením přetahované položky nad složkou nebo kartou ji otevřete.",
+  "Open folders and switch tabs while dragging": "Při přetahování otevírat složky a přepínat karty",
+  "Share the last folder across apps": "Sdílet poslední složku mezi aplikacemi",
   "Shelf": "Odkladiště",
   "Add to shelf": "Přidat do odkladiště",
+  "Start Open and Save dialogs in the last folder used instead of the folder suggested by the app.": "Dialogy pro otevření a uložení začnou v poslední použité složce místo složky navržené aplikací.",
   "Take off the shelf": "Odebrat z odkladiště",
   "Empty the shelf": "Vyprázdnit odkladiště",
   "Close the shelf": "Zavřít odkladiště",

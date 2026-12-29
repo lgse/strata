@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
 
+use rune::Color;
+
 use crate::look::Look;
 use crate::tokens::Token;
 use crate::typography::gtk_line;
@@ -22,6 +24,8 @@ pub struct List {
     pub row_height: Option<f32>,
     pub heading_height: Option<f32>,
     pub heading_pad: Option<f32>,
+    pub heading_fill: Option<Color>,
+    pub heading_border: Option<Color>,
     pub cell_pad: Option<f32>,
     pub reorder_width: Option<f32>,
 }
@@ -41,6 +45,17 @@ pub fn heading_height(look: &Look) -> f32 {
 
 pub fn heading_pad(look: &Look) -> f32 {
     look.slots.list.heading_pad.unwrap_or(PAD)
+}
+
+pub fn heading_fill(look: &Look) -> Color {
+    look.slots.list.heading_fill.unwrap_or(look.kit.c.bg_deep)
+}
+
+pub fn heading_border(look: &Look) -> Color {
+    look.slots
+        .list
+        .heading_border
+        .unwrap_or(look.kit.c.border_base)
 }
 
 /// The space before a cell's text: `list.cell.pad`, else GTK's 12 px.
@@ -66,6 +81,12 @@ pub const TOKENS: &[Token] = &[
     }),
     Token::length("list.heading.pad", heading_pad, |l, v| {
         l.slots.list.heading_pad = Some(v)
+    }),
+    Token::color("list.heading.fill", heading_fill, |l, v| {
+        l.slots.list.heading_fill = Some(v)
+    }),
+    Token::color("list.heading.border", heading_border, |l, v| {
+        l.slots.list.heading_border = Some(v)
     }),
     Token::length("list.cell.pad", cell_pad, |l, v| {
         l.slots.list.cell_pad = Some(v)

@@ -101,6 +101,8 @@ impl Default for Preferences {
             browser_column_width: None,
             cross_volume_drop_strategy: default_cross_volume_drop_strategy(),
             open_folder_after_drop: false,
+            drag_hover_navigation: true,
+            shared_chooser_folder: false,
             date_format: default_date_format(),
             custom_date_format: default_custom_date_format(),
             release_channel: default_release_channel(),

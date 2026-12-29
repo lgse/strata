@@ -1,6 +1,10 @@
 {
+  "Hold a dragged item over a folder or tab to open it.": "Mantén el elemento que arrastras sobre una carpeta o pestaña para abrirla.",
+  "Open folders and switch tabs while dragging": "Abrir carpetas y cambiar de pestaña al arrastrar",
+  "Share the last folder across apps": "Compartir la última carpeta entre aplicaciones",
   "Shelf": "Estante",
   "Add to shelf": "Añadir al estante",
+  "Start Open and Save dialogs in the last folder used instead of the folder suggested by the app.": "Iniciar los diálogos de apertura y guardado en la última carpeta usada en lugar de la sugerida por la aplicación.",
   "Take off the shelf": "Quitar del estante",
   "Empty the shelf": "Vaciar el estante",
   "Close the shelf": "Cerrar el estante",

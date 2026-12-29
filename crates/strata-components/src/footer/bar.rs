@@ -7,6 +7,7 @@ use std::rc::Rc;
 
 use rune::{El, Tx, el, row, text};
 use strata_kit::look::Look;
+use strata_kit::slots::footer as slot;
 use strata_kit::typography::gtk_ui;
 
 use super::count::Count;
@@ -197,24 +198,22 @@ impl<S: 'static> Footer<S> {
     }
 
     pub fn build(self, s: &S, look: &Look) -> Option<El> {
-        let k = &look.kit;
-        let base = row()
+        let pad = slot::card_padding(look);
+        let mut base = row()
             .key(self.key.clone())
             .w_full()
-            .min_h(CONTENT_HEIGHT + 2.0 * look.space.xs)
-            .py(look.space.xs)
-            .pl(look.space.xs)
-            .pr(look.space.lg)
+            .min_h(CONTENT_HEIGHT + 2.0 * (look.space.xs + pad))
+            .py(look.space.xs + pad)
+            .pl(look.space.xs + pad)
+            .pr(look.space.lg + pad)
             .items_center()
-            .fill(k.c.bg_deep)
-            .border_sides(
-                [1.0, 0.0, 0.0, 0.0],
-                look.transparency.frosted_border(k.c.border_base),
-            )
             // Snap sibling layout changes so appearing or disappearing pills never overlap text.
             .instant_changes();
+        if let Some(line) = slot::line(look) {
+            base = base.border_sides([1.0, 0.0, 0.0, 0.0], line);
+        }
         if let Some(prompt) = self.prompt {
-            return Some(base.child(prompt));
+            return Some(slot::frame(look, base.child(prompt)));
         }
         let left = self.build_left(s, look);
         let has_left = !left.is_empty();
@@ -223,11 +222,11 @@ impl<S: 'static> Footer<S> {
             return None;
         }
         let gap = look.space.lg;
-        Some(
-            base.children(space_items(left, gap, false))
-                .child(el().grow(1.0).min_w(0.0))
-                .children(space_items(right, gap, has_left)),
-        )
+        let bar = base
+            .children(space_items(left, gap, false))
+            .child(el().grow(1.0).min_w(0.0))
+            .children(space_items(right, gap, has_left));
+        Some(slot::frame(look, bar))
     }
 
     fn build_left(&self, s: &S, look: &Look) -> Vec<El> {

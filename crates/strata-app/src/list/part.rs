@@ -86,6 +86,10 @@ impl SinglePane for List {
         &mut app.list.single
     }
 
+    fn feed(app: &App) -> &strata_components::scroll::ScrollFeed {
+        app.list.table.feed()
+    }
+
     fn autoscroll(app: &App) -> &Autoscroll {
         app.list.autoscroll()
     }
