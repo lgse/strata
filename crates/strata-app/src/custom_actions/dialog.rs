@@ -100,7 +100,7 @@ pub(super) fn build(app: &App, frame: &mut Frame<'_, App>) -> Option<El> {
     .open(app.custom_actions.confirm_open)
     .subtitle(action.name().to_owned())
     .icon(action_icon(action.definition.icon.as_deref()))
-    .tone(Tone::Danger)
+    .icon_tone(Tone::Danger)
     .message(summary.into_owned())
     .secondary(tr("Cancel"), cancelled)
     .primary_tx(tr("Run"), confirmed)
