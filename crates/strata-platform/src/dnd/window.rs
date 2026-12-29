@@ -392,6 +392,19 @@ impl<S: 'static> Dnd<S> {
         s: &mut S,
         tx: &mut Tx,
     ) -> TestStatusLog {
+        self.enter_with_payload_for_test(offer, None, at, s, tx)
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    pub fn enter_with_payload_for_test(
+        &self,
+        offer: DropOffer,
+        payload: Option<Rc<dyn Any>>,
+        at: (f32, f32),
+        s: &mut S,
+        tx: &mut Tx,
+    ) -> TestStatusLog {
         let statuses = Arc::new(Mutex::new(Vec::new()));
         let port = Rc::new(TestStatusPort {
             statuses: statuses.clone(),
@@ -402,7 +415,7 @@ impl<S: 'static> Dnd<S> {
         *self.0.drag.borrow_mut() = Some(InDrag {
             port,
             offer,
-            local: None,
+            local: payload.map(|payload| (String::new(), payload)),
             landing: Landing::Nowhere,
             at,
             peeks,

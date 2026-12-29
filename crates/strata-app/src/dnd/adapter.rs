@@ -210,9 +210,15 @@ impl Reads for Reading<'_> {
 pub(crate) fn target_of(zone: DropZone<App>) -> DropTarget<App> {
     let dropped_zone = zone.clone();
     let target = DropTarget::deferred(move |app: &mut App, data: P1Data, reply, tx: &mut Tx| {
+        // Strata removes its own originals, so its drag ends at the drop, not after the transfer.
+        if data.offer.local {
+            dropped_zone.deliver(app, dropped_of_p1(&data), tx);
+            reply.choose(data.action);
+            return;
+        }
         let immediate = !content::zone_takes(&dropped_zone)
             && data.action != DragAction::Move
-            && (data.local::<DragPayload>().is_some() || !data.items.is_empty());
+            && !data.items.is_empty();
         app.dnd.reply = Some(reply);
         dropped_zone.deliver(app, dropped_of_p1(&data), tx);
         // File operations take ownership during dispatch. Unclaimed moves are refusals.

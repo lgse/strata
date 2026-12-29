@@ -606,6 +606,40 @@ fn failed_windowed_moves_never_confirm_success() {
 }
 
 #[test]
+fn own_windowed_drag_ends_at_the_drop() {
+    crate::test_support::view::hosted_in(
+        MODULE,
+        "list",
+        "own_windowed_drag_ends_at_the_drop",
+        |mut host| {
+            let dir = fixture();
+            let p1 = bind_p1(&mut host);
+            open_listed(&mut host, dir.path());
+            let at = label_xy(&mut host, "archive");
+            let source = dir.path().join("todo.txt");
+            let mut offer = ext_offer(&source, 351);
+            offer.local = true;
+            offer.mods = Some(mods(false, true));
+            let payload = Rc::new(DragPayload::new(Vec::new(), vec![file_uri(&source)]));
+            let entered = p1.clone();
+            upd(&mut host, move |app, tx| {
+                _ = entered.enter_with_payload_for_test(offer, Some(payload), at, app, tx)
+            });
+            let moved = dir.path().join("archive/todo.txt");
+            let mut result = None;
+            host.runtime().update(|app, tx| {
+                let reply = p1.drop_for_test(app, tx);
+                p1.deliver_for_test(app, tx);
+                result = Some(reply.get());
+            });
+            assert_eq!(result, Some(Some(Some(P1Action::Move))));
+            assert!(!moved.exists(), "the reply must not wait for the transfer");
+            wait_path(&mut host, &moved, true);
+        },
+    );
+}
+
+#[test]
 fn stationary_windowed_drop_list() {
     crate::test_support::view::hosted_in(MODULE, "list", "stationary_windowed_drop_list", |host| {
         stationary_drop(host, false)
