@@ -20,6 +20,7 @@ pub(super) struct ChooserParts {
     /// The settings it reads: its browser window's, shared, or the portal process's own.
     pub(super) settings: Saved,
     pub(super) request: ChooserRequest,
+    pub(super) initial: Location,
     pub(super) source: Rc<ChooserFileSource>,
     pub(super) destination: Option<DestinationHost>,
     pub(super) completion: Completion,
@@ -54,7 +55,7 @@ impl Toplevel {
             size: (width, height),
         } = placement;
         let token = parts.request.token.clone();
-        let initial = Location::local(parts.request.initial_directory.clone());
+        let initial = parts.initial;
         let closed = Rc::new(Cell::new(false));
         let mut app = App::new_chooser(
             &ui,

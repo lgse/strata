@@ -366,6 +366,7 @@ fn dialogs(g: &Gallery, look: &Look, reduced: bool, layer: &mut Vec<El>, popups:
         .reduced_motion(reduced)
         .subtitle("photo.raw")
         .icon(IconName::Error)
+        .icon_tone(Tone::Danger)
         .message("The file is open in another application.")
         .secondary("Close", |g: &mut Gallery| finish(g, "Closed"))
         .primary("Retry", |g: &mut Gallery| finish(g, "Retried"))

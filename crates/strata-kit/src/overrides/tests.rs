@@ -94,6 +94,36 @@ fn overrides_scope_inherit_reference_and_win_over_settings() {
 }
 
 #[test]
+fn a_margin_takes_one_length_or_one_for_each_side() {
+    let o =
+        Overrides::parse("[sidebar.card]\nmargin = [10, 0, 12.5, 8]\n[pane.card]\nmargin = 10\n");
+    assert!(o.errors().is_empty());
+    let look = o.applied(theme_look(true));
+    assert_eq!(look.slots.sidebar.card.margin(), [10.0, 0.0, 12.5, 8.0]);
+    assert_eq!(look.slots.pane.card.margin(), [10.0; 4]);
+}
+
+#[derive(Clone, Copy)]
+enum Want {
+    Kind(tokens::Kind),
+    Range,
+    BadColor,
+    Sides,
+}
+
+impl Want {
+    fn is(self, problem: &Problem) -> bool {
+        match (self, problem) {
+            (Want::Kind(kind), Problem::Kind { expected, .. }) => kind == *expected,
+            (Want::Range, Problem::Range { .. })
+            | (Want::BadColor, Problem::BadColor { .. })
+            | (Want::Sides, Problem::Sides { .. }) => true,
+            _ => false,
+        }
+    }
+}
+
+#[test]
 fn diagnostics_and_syntax_error_isolation() {
     let u = Overrides::parse(
         "row.list = 30\n  list.row.length = 30\n[dark]\ncolor.bg_basee = \"#000\"\n\"list.row.height\" = 30\n",
@@ -114,40 +144,26 @@ fn diagnostics_and_syntax_error_isolation() {
     assert!(sc.is_empty() && sc.errors().len() == 2 && sc.errors()[1].scope == Scope::Light);
 
     let base = theme_look(true);
-    for (name, val, want_kind) in [
-        ("row.columns", "\"28px\"", 0),
-        ("glow.on", "1", 1),
-        ("color.bg_base", "0xff0000", 2),
-        ("collection.cut.opacity", "1.5", 3),
-        ("row.list", "-1", 3),
-        ("row.list", "nan", 3),
-        ("radius.md", "1e40", 3),
-        ("color.text_base", "\"nope\"", 4),
+    for (name, val, want) in [
+        ("row.columns", "\"28px\"", Want::Kind(tokens::Kind::Length)),
+        ("glow.on", "1", Want::Kind(tokens::Kind::Flag)),
+        ("color.bg_base", "0xff0000", Want::Kind(tokens::Kind::Color)),
+        ("collection.cut.opacity", "1.5", Want::Range),
+        ("row.list", "-1", Want::Range),
+        ("row.list", "nan", Want::Range),
+        ("radius.md", "1e40", Want::Range),
+        ("color.text_base", "\"nope\"", Want::BadColor),
+        (
+            "pane.card.margin",
+            "\"10 0\"",
+            Want::Kind(tokens::Kind::Insets),
+        ),
+        ("pane.card.margin", "[10, 0]", Want::Sides),
+        ("pane.card.margin", "[10, 0, 10, true]", Want::Sides),
+        ("pane.card.margin", "[10, 0, 10, -1]", Want::Range),
     ] {
         let o = Overrides::parse(&format!("space.md = 9\n{name} = {val}\n"));
-        let ok = matches!(
-            (want_kind, &o.errors()[0].problem),
-            (
-                0,
-                Problem::Kind {
-                    expected: tokens::Kind::Length,
-                    ..
-                },
-            ) | (
-                1,
-                Problem::Kind {
-                    expected: tokens::Kind::Flag,
-                    ..
-                },
-            ) | (
-                2,
-                Problem::Kind {
-                    expected: tokens::Kind::Color,
-                    ..
-                },
-            ) | (3, Problem::Range { .. })
-                | (4, Problem::BadColor { .. })
-        );
+        let ok = want.is(&o.errors()[0].problem);
         assert!(ok, "{name} = {val}");
         let look = o.applied(base.clone());
         assert!(tokens::get(&look, name) == tokens::get(&base, name) && look.space.md == 9.0);

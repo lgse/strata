@@ -6,7 +6,10 @@ use super::super::{
     fs_ops::OffMain,
     native_fs::LocalFileIdentity,
     progress::FileProgressReporter,
-    replacement::{StageContent, StagedSibling, discard_incomplete_staged},
+    replacement::{
+        StageContent, StagedSibling, beside, discard, discard_incomplete_staged, file_meets_folder,
+        place_over,
+    },
 };
 use super::*;
 
@@ -19,6 +22,8 @@ pub(in crate::adapters::local_operations) struct GioCopy {
     pub(in crate::adapters::local_operations) placing: Option<Arc<copy_engine::Placing>>,
     pub(in crate::adapters::local_operations) progress: Option<Rc<TransferProgressTracker>>,
     pub(in crate::adapters::local_operations) names: GioNames,
+    /// Set where each file already there is replaced by renames beside it.
+    pub(in crate::adapters::local_operations) replacing: Option<RemoteFileStageCommit>,
 }
 
 pub(in crate::adapters::local_operations) fn copy_tree(
@@ -180,7 +185,6 @@ async fn copy_file(
     let source_size = info
         .has_attribute(gio::FILE_ATTRIBUTE_STANDARD_SIZE)
         .then(|| info.size().max(0) as u64);
-    let flags = copy.into.file_flags() | gio::FileCopyFlags::NOFOLLOW_SYMLINKS;
     let track_bytes = source_size.is_none_or(|size| size >= BYTE_PROGRESS_MIN_FILE_SIZE);
     let file_progress = copy.progress.as_ref().map(|progress| {
         progress.begin_file(
@@ -195,23 +199,15 @@ async fn copy_file(
         .as_ref()
         .and_then(FileTransferProgress::reporter);
     let link = (info.file_type() == gio::FileType::SymbolicLink).then(|| source.clone());
-    let over_aside = copy
-        .placing
-        .zip(native_path(&target))
-        .filter(|(placing, path)| placing.is_aside(path));
-    let result = match over_aside {
-        Some((placing, target_path)) => {
-            let aside = AsideTarget {
-                source,
-                target_path,
-                placing,
-                link,
-            };
-            copy_file_over_aside(aside, copy.cancellable, reporter).await
-        }
-        None => copy_file_with_progress(source, target, flags, copy.cancellable, reporter)
-            .await
-            .map_err(|error| refused_link(link, error)),
+    let listed = source_size.filter(|_| link.is_none() && !source.is_native());
+    let files = (source, target, link);
+    let replaces = match copy.replacing {
+        Some(_) => replaceable_file(&files.1, &copy.cancellable).await?,
+        None => false,
+    };
+    let result = match &copy.replacing {
+        Some(rename) if replaces => replace_file(files, (&copy, rename), reporter, listed).await,
+        _ => write_file(files, copy, reporter, listed).await,
     };
     if result.is_ok()
         && let Some(file_progress) = file_progress
@@ -221,11 +217,85 @@ async fn copy_file(
     result
 }
 
+async fn write_file(
+    (source, target, link): (gio::File, gio::File, Option<gio::File>),
+    copy: GioCopy,
+    reporter: Option<FileProgressReporter>,
+    listed: Option<u64>,
+) -> Result<(), glib::Error> {
+    let over_aside = copy
+        .placing
+        .zip(native_path(&target))
+        .filter(|(placing, path)| placing.is_aside(path));
+    if let Some((placing, target_path)) = over_aside {
+        let aside = AsideTarget {
+            source,
+            target_path,
+            placing,
+            link,
+            listed,
+        };
+        return copy_file_over_aside(aside, copy.cancellable, reporter).await;
+    }
+    let downloads = !source.is_native() && target.is_native();
+    let files = (source, target);
+    if downloads && link.is_none() {
+        return download_file(files, copy.cancellable, reporter, listed).await;
+    }
+    let flags = copy.into.file_flags() | gio::FileCopyFlags::NOFOLLOW_SYMLINKS;
+    copy_whole_file(files, flags, copy.cancellable, reporter, listed)
+        .await
+        .map_err(|error| refused_link(link, error))
+}
+
+/// Fails for a folder, which a file may not replace.
+async fn replaceable_file(
+    file: &gio::File,
+    cancellable: &gio::Cancellable,
+) -> Result<bool, glib::Error> {
+    match file_type(file, cancellable).await {
+        Ok(gio::FileType::Directory) => Err(file_meets_folder()),
+        Ok(_) => Ok(true),
+        Err(error) if error.matches(gio::IOErrorEnum::NotFound) => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
+async fn replace_file(
+    (source, target, link): (gio::File, gio::File, Option<gio::File>),
+    (copy, rename): (&GioCopy, &RemoteFileStageCommit),
+    reporter: Option<FileProgressReporter>,
+    listed: Option<u64>,
+) -> Result<(), glib::Error> {
+    let stage = beside(&target, HiddenName::Copy)?;
+    let flags = CopyInto::New.file_flags() | gio::FileCopyFlags::NOFOLLOW_SYMLINKS;
+    let cancellable = copy.cancellable.clone();
+    let files = (source, stage.clone());
+    let copied = copy_whole_file(files, flags, cancellable, reporter, listed)
+        .await
+        .map_err(|error| refused_link(link, error))
+        .and_then(|()| copy.cancellable.set_error_if_cancelled());
+    let placed = match copied {
+        Ok(()) => {
+            let placing = (stage.clone(), target, false);
+            place_over(placing, rename, copy.progress.as_deref()).await
+        }
+        Err(error) => Err(error),
+    };
+    match placed {
+        Ok(()) => Ok(()),
+        // A link refused by the server is skipped, so its error keeps its kind.
+        Err(error) if unheld(&error).is_some() => Err(error),
+        Err(error) => Err(discard(stage, false, error).await),
+    }
+}
+
 struct AsideTarget {
     source: gio::File,
     target_path: PathBuf,
     placing: Arc<copy_engine::Placing>,
     link: Option<gio::File>,
+    listed: Option<u64>,
 }
 
 async fn copy_file_over_aside(
@@ -237,12 +307,12 @@ async fn copy_file_over_aside(
     let (staged, stage_path, target_name) = create_aside_stage(&aside.target_path).await?;
     let staged = OffMain::new(staged);
     let flags = gio::FileCopyFlags::ALL_METADATA | gio::FileCopyFlags::NOFOLLOW_SYMLINKS;
-    let copied = copy_file_with_progress(
-        aside.source,
-        gio::File::for_path(stage_path),
+    let copied = copy_whole_file(
+        (aside.source, gio::File::for_path(stage_path)),
         flags,
         cancellable.clone(),
         reporter,
+        aside.listed,
     )
     .await
     .map_err(|error| refused_link(aside.link, error))

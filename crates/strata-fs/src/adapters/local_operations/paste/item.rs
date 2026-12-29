@@ -138,7 +138,7 @@ impl<'a> Sequential<'a> {
         if let Some(target) = default_location.clone() {
             affected_locations.insert(target);
         }
-        if let Some(path) = item.target.path() {
+        if let Some(path) = native_path(&item.target) {
             self.written_paths.push(path);
         }
         default_location

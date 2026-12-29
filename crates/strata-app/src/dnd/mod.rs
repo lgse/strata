@@ -252,10 +252,11 @@ fn build_entries_payload(app: &App, entries: &[FileEntry]) -> Option<(DragPayloa
     }
     let can_move = entries
         .iter()
-        .all(|entry| clipboard::paths::can_remove(&entry.location));
+        .all(|entry| clipboard::paths::can_remove(&entry.location))
+        && !crate::write_access::holds(app, entries);
     let actions = adapter::allowed_actions(can_move);
     let payload = DragPayload::new(ids.clone(), uris).actions(actions);
-    let local_only = app.browser.is_chooser_mode();
+    let local_only = crate::chooser::local_only(app);
     let all_folders = entries.iter().all(FileEntry::is_directory);
     let folders = (all_folders
         && entries

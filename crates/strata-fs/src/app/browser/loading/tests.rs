@@ -111,6 +111,13 @@ fn native_and_remote_loading_capabilities_stale_filtering_failures_and_peek() {
         assert_eq!((col.count, col.loading, col.truncated), (1, false, true));
         assert_eq!(f.browser.can_trash_at(0), Some(false));
         assert_eq!(f.browser.can_delete_at(0), Some(true));
+        for can_write in [Some(false), None] {
+            f.browser.handle_directory_event(DirectoryEvent::Writable {
+                request_id: f.request(),
+                can_write,
+            });
+            assert_eq!(f.browser.can_write_to(&location), can_write);
+        }
         assert!(matches!(
             f.events.borrow().last(),
             Some(BrowserEvent::LoadFinished {

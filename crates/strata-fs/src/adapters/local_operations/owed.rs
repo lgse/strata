@@ -13,7 +13,7 @@ use super::{
     copy_engine::{self, Barrier, Manifest, Unlinks},
     delete_moved_sources,
     deletion::{permanently_delete_keeping, permanently_delete_maybe_local},
-    device_flush_failure, io_error,
+    device_flush_failure, file_type, io_error,
     merge_aside::MergeAside,
     progress::TransferProgressTracker,
     removable_roots_for_paths,
@@ -163,7 +163,8 @@ impl Deletion {
                     .await
             }
             Self::Source(source, kept) if kept.is_empty() => {
-                permanently_delete_maybe_local(source, true, cancellable.clone()).await
+                let directory = file_type(&source, cancellable).await? == gio::FileType::Directory;
+                permanently_delete_maybe_local(source, directory, cancellable.clone()).await
             }
             Self::Source(source, kept) => {
                 if let Some(progress) = progress {
@@ -239,6 +240,12 @@ struct OwedCore<B, D> {
 impl Owed {
     pub(super) fn owe(&mut self, deletion: Deletion) {
         self.deletions.push(deletion);
+    }
+
+    pub(super) fn absorb(&mut self, other: Self) {
+        self.nested
+            .extend(other.barrier.into_iter().chain(other.nested));
+        self.deletions.extend(other.deletions);
     }
 
     fn into_core(self) -> OwedCore<Barrier, Vec<Deletion>> {

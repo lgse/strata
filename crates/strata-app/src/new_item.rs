@@ -232,6 +232,7 @@ fn begin_at(app: &mut App, depth: usize, directory: bool, template: Option<Locat
     };
     if crate::remote_status::out_of_reach(app, Some(depth), &[])
         || crate::remote_status::is_location_disconnected(app, &parent)
+        || crate::write_access::refuse(app, &parent)
     {
         return;
     }
@@ -270,6 +271,9 @@ fn begin_group(app: &mut App, depth: usize, entries: &[FileEntry], tx: &mut Tx) 
     let search_shown = filter::targets::selected_with_depth(app).is_some_and(|(_, d)| d == depth);
     if search_shown || entries.is_empty() {
         return false;
+    }
+    if crate::write_access::refuse(app, &parent) {
+        return true;
     }
     let move_sources = entries.iter().map(|entry| entry.location.clone()).collect();
     start_pending(

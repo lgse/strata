@@ -204,7 +204,7 @@ fn build(app: &App, frame: &mut Frame<'_, App>) -> Option<rune::El> {
     .open(run.open)
     .subtitle(asked.name.clone())
     .icon(IconName::Terminal)
-    .tone(Tone::Danger)
+    .icon_tone(Tone::Danger)
     .message(message.into_owned())
     .secondary(tr("Cancel"), cancelled)
     .primary(tr("Run"), confirmed)

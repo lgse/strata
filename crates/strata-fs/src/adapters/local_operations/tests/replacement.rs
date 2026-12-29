@@ -2,6 +2,7 @@
 
 mod aside;
 mod moves;
+mod remote;
 mod staging;
 mod substitution;
 

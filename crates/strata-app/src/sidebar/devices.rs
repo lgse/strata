@@ -351,7 +351,7 @@ pub(super) fn start(app: &mut App, tx: Option<&mut Tx>) {
 /// otherwise keeps seeded rows so tests never list the machine's drives.
 pub(super) fn refresh(app: &mut App, tx: Option<&mut Tx>) {
     let generation = current_generation();
-    let local_only = app.browser.is_chooser_mode();
+    let local_only = crate::chooser::local_only(app);
     let saved = shell::preferences(app);
     let show = saved.sidebar_show_system_mounts;
     let hidden = saved.sidebar_hidden_system_mounts.clone();

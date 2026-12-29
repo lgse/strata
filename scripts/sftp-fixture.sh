@@ -53,6 +53,8 @@ chmod 700 "$fixture"
 
 cleanup() {
   if [[ -f "$fixture/sshd.pid" ]]; then
+    # Open connections outlive the listener.
+    pkill -P "$(cat "$fixture/sshd.pid")" 2>/dev/null || true
     kill "$(cat "$fixture/sshd.pid")" 2>/dev/null || true
   fi
   if [[ -z "$keep" ]]; then
@@ -61,7 +63,9 @@ cleanup() {
     echo "Fixture kept at $fixture" >&2
   fi
 }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 if [[ -z "$root" ]]; then
   root="$fixture/served"
@@ -115,6 +119,11 @@ LogLevel VERBOSE
 CONFIG
 
 "$sshd" -f "$fixture/sshd_config" -E "$fixture/sshd.log"
+# sshd returns before it has written its PID file, without which nothing would stop it.
+for _ in {1..100}; do
+  [[ -s "$fixture/sshd.pid" ]] && break
+  sleep 0.05
+done
 
 user="$(id -un)"
 cat <<SUMMARY
@@ -133,5 +142,7 @@ Press Ctrl-C to stop the server and delete the fixture.
 SUMMARY
 
 while [[ -f "$fixture/sshd.pid" ]] && kill -0 "$(cat "$fixture/sshd.pid")" 2>/dev/null; do
-  sleep 1
+  # Waited for, so a signal stops the fixture at once.
+  sleep 1 &
+  wait "$!"
 done

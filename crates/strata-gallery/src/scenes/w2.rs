@@ -293,7 +293,7 @@ fn slots_sheet(look: &Look) -> El {
         .scroll(ScrollSpec {
             stick_bottom: false,
         })
-        .children(slots::TOKENS.iter().map(|&(id, tokens)| {
+        .children(slots::TOKENS.iter().enumerate().map(|(i, &(id, tokens))| {
             let body = if tokens.is_empty() {
                 note(look, "no tokens yet".to_owned())
             } else {
@@ -301,7 +301,7 @@ fn slots_sheet(look: &Look) -> El {
                     .gap(s.xxs)
                     .children(tokens.iter().map(|t| slot_token(look, t)))
             };
-            section(look, id, body)
+            section(look, id, body).key(format!("w2-slot-{i}"))
         }))
 }
 
@@ -311,12 +311,14 @@ fn slot_token(look: &Look, token: &tokens::Token) -> El {
     let shown = match value {
         Value::Color(c) => c.hex(),
         Value::Length(x) | Value::Number(x) => x.to_string(),
+        Value::Insets(sides) => format!("{sides:?}"),
         Value::Flag(b) => b.to_string(),
         _ => "?".to_owned(),
     };
     let kind = match token.kind() {
         Kind::Color => "colour",
         Kind::Length => "length",
+        Kind::Insets => "insets",
         Kind::Number => "number",
         Kind::Flag => "flag",
         _ => "?",

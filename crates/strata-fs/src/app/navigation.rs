@@ -106,6 +106,7 @@ pub struct ColumnState {
     pub truncated: bool,
     pub can_trash: Option<bool>,
     pub can_delete: Option<bool>,
+    can_write: Option<bool>,
     preferences: ViewPreferences,
     request_id: RequestId,
     select_first_on_load: bool,
@@ -211,6 +212,20 @@ impl NavigationState {
 
     pub fn can_delete_at(&self, depth: usize) -> Option<bool> {
         self.columns.get(depth)?.can_delete
+    }
+
+    /// Whether `folder` takes changes, where it is open and its server says.
+    pub fn can_write_to(&self, folder: &Location) -> Option<bool> {
+        self.columns
+            .iter()
+            .find(|column| column.location == *folder)?
+            .can_write
+    }
+
+    pub(super) fn set_can_write(&mut self, request_id: RequestId, can_write: Option<bool>) {
+        if let Some((_, column)) = self.column_for_request_mut(request_id) {
+            column.can_write = can_write;
+        }
     }
 
     pub fn selection_revision(&self) -> u64 {

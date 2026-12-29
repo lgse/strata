@@ -29,6 +29,24 @@ Start with an existing Strata control that does the same job. Put each decision 
 
 For example, a selected file should keep its focus ring when the pointer crosses it. The [Icons tile](../crates/strata-components/src/icons_grid/tile.rs) resolves the ring separately from the [selected and hovered fills](../crates/strata-kit/src/slots/icons.rs). Follow that pattern when adding a state.
 
+### Draw inside the sidebar and main pane
+
+A theme can turn the sidebar and the main pane into [cards](themes.md#cards) with their own fill, padding, rounded corners and shadow. The container then paints the background, so a view that fills itself with `bg_base` covers the card or doubles a translucent fill.
+
+| When you draw | Use |
+| --- | --- |
+| The background of a view, preview or strip in the main pane | [`slots::pane::view_fill`](../crates/strata-kit/src/slots/pane.rs). It is transparent whenever the pane paints its own background. |
+| Something that must match or hide what is under it in the pane, such as an icon cutout or line numbers that stay put while code scrolls | `slots::pane::card_fill`. It can be translucent, so composite it over `bg_base` when it has to hide content in an opaque window. |
+| The same in the sidebar, such as a lifted row | [`slots::sidebar::card_fill`](../crates/strata-kit/src/slots/sidebar.rs) |
+| Sidebar rows and headings | `row_radius`, `row_padding`, `selected_text` and `selected_weight` from `slots::sidebar`, and `rail_row_radius` and `rail_row_padding` when it is collapsed |
+| The width the sidebar takes from the window | Its own width plus `slots::sidebar::margin_x` |
+
+To make another container a card, add a `Card` to its slot, list its tokens with `card_tokens!` and register them in [`slots::TOKENS`](../crates/strata-kit/src/slots/mod.rs). Draw the container with `Card::paint`, then position it with `Card::place`. Keep the two apart: `paint` clips to the rounded corners, which would also cut off a shadow on the same element.
+
+Token names have exactly three parts, starting with the slot's name, as in `sidebar.card.radius`. Without an override, a token must leave the current look unchanged. Document new ones in [Themes](themes.md#cards).
+
+Check a new view or preview with `[pane.card]` given a `fill`, with transparency both on and off, because each takes a different path. `floating_cards_show_one_layer_of_the_window_behind_them` in [the shell's tests](../crates/strata-app/src/shell/chrome/tests.rs) finds backgrounds painted twice. Add the view there.
+
 ## Layout and alignment
 
 **Let the parent align its children.** Define common edges for labels, values and actions. Use `look.space` for gaps and let the parent own the gap between siblings. Keep a description near its title and leave more space between unrelated groups.
@@ -102,7 +120,7 @@ Keep the information that distinguishes choices visible in the collection. Put a
 | --- | --- |
 | ![Open With places a filter above the application choices](assets/ui-style-guide/open-with.webp) | ![The deletion dialog identifies the affected files and separates Cancel from the destructive action](assets/ui-style-guide/delete-confirmation.webp) |
 
-**Make consequences explicit.** Separate opening a file once from changing its default application. When Trash is unavailable, explain why, identify the affected items and focus Cancel. Use the [dialog footer controls](../crates/strata-components/src/dialog/footer_button.rs) to keep actions reachable while long content scrolls.
+**Make consequences explicit.** Separate opening a file once from changing its default application. When Trash is unavailable, explain why, identify the affected items and focus Cancel. Use the [dialog footer controls](../crates/strata-components/src/dialog/footer_button.rs) to keep actions reachable while long content scrolls. Color the main button by what it does: `Tone::Danger` is for destructive actions, so an error that only offers **Close** uses `icon_tone` to mark the icon alone.
 
 **Return focus predictably.** Dismiss the innermost menu or editor first. Keep background commands inactive while a modal is open. Follow the [focus return rules](keyboard-navigation.md#closing-dialogs-and-overlays) for the invoking control, file cursor and active filter.
 

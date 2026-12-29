@@ -255,6 +255,9 @@ fn open(app: &mut App, target: Target, tx: &mut Tx) -> bool {
     let Some(view) = host(app).filter(|_| can_rename(&entry)) else {
         return false;
     };
+    if crate::write_access::refuse_changing(app, [&entry.location]) {
+        return false;
+    }
     let id = shell::id_of(app, &entry.location);
     optimistic::clear_for(app, id);
     // An edit still open ends for this one, and keeps its name: nothing to act on.
@@ -288,40 +291,26 @@ fn begin_focused(app: &mut App, tx: &mut Tx) -> bool {
         return false;
     }
     new_item::cancel(app);
-    if crate::filter::targets::selected(app).is_some() {
-        return match crate::filter::targets::under_cursor(app) {
-            Some((depth, entry)) => {
-                let naming = naming_of(&entry);
-                open(
-                    app,
-                    Target {
-                        depth,
-                        entry,
-                        naming,
-                        initial: Initial::Stem,
-                    },
-                    tx,
-                )
-            }
-            None => false,
-        };
+    let target = if crate::filter::targets::selected(app).is_some() {
+        crate::filter::targets::under_cursor(app)
+    } else {
+        let item = app.browser.rename_item();
+        item.map(|(depth, _, entry)| (depth, entry))
+    };
+    let Some((depth, entry)) = target else {
+        return false;
+    };
+    if can_rename(&entry) && crate::write_access::refuse_changing(app, [&entry.location]) {
+        return true;
     }
-    match app.browser.rename_item() {
-        Some((depth, _, entry)) => {
-            let naming = naming_of(&entry);
-            open(
-                app,
-                Target {
-                    depth,
-                    entry,
-                    naming,
-                    initial: Initial::Stem,
-                },
-                tx,
-            )
-        }
-        None => false,
-    }
+    let naming = naming_of(&entry);
+    let target = Target {
+        depth,
+        entry,
+        naming,
+        initial: Initial::Stem,
+    };
+    open(app, target, tx)
 }
 
 pub(crate) fn begin_on(app: &mut App, depth: usize, id: EntryId, tx: &mut Tx) {

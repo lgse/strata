@@ -20,6 +20,7 @@ use std::{
 };
 
 use rune::{Display, WindowPlacement};
+use strata_core::model::Location;
 
 use super::{
     BrowserHost, PREPARING, PendingOpen, build_chooser_window, close_with_browser,
@@ -127,13 +128,14 @@ fn pending_open(
             current_filter: None,
             choices: Vec::new(),
         },
+        initial: Location::local(dir),
         source: ChooserFileSource::new(None),
         destination: DestinationHost {
             allow_create: true,
             confined: false,
-            validate: Rc::new(|p| {
-                let p = p.to_path_buf();
-                Box::pin(async move { Ok(p) })
+            validate: Rc::new(|folder| {
+                let folder = folder.clone();
+                Box::pin(async move { Ok(folder) })
             }),
         },
         completion: Box::new(move |r| rec.borrow_mut().push(r)),

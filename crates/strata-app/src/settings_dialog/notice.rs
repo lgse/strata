@@ -62,7 +62,7 @@ pub(super) fn build_dialog(app: &App, frame: &mut Frame<'_, App>) {
         .stacked(stacked)
         .reduced_motion(frame.cx.is_reduced_motion())
         .icon(IconName::Close)
-        .tone(Tone::Danger)
+        .icon_tone(Tone::Danger)
         .subtitle(notice.summary.clone())
         .expose_subtitle(true)
         .message(notice.message.clone())

@@ -13,7 +13,7 @@ use strata_fs::{
     services::{
         DirectoryChange, DirectoryEvent, DirectoryRequest, FileSource, ItemIdentity, LoadHandle,
         LocationValidationError, MetadataRequest, Responsiveness, StampAnswer, WatchRequest,
-        Watching, guess_content_type,
+        Watching, guess_content_type, is_network_root,
     },
 };
 
@@ -135,16 +135,37 @@ pub(crate) struct ChooserFileSource {
     filter: Rc<RefCell<Option<CompiledFilter>>>,
     pub(crate) directory_only: Rc<Cell<bool>>,
     pub(crate) root_limit: Option<PathBuf>,
+    pub(crate) takes_remote: bool,
 }
 
 impl ChooserFileSource {
     pub(crate) fn new(root_limit: Option<PathBuf>) -> Rc<Self> {
+        Self::over(Rc::new(LocalFileSource), root_limit, false)
+    }
+
+    pub(crate) fn with_remote() -> Rc<Self> {
+        Self::over(Rc::new(LocalFileSource), None, true)
+    }
+
+    pub(crate) fn over(
+        source: Rc<dyn FileSource>,
+        root_limit: Option<PathBuf>,
+        takes_remote: bool,
+    ) -> Rc<Self> {
         Rc::new(Self {
-            source: Rc::new(LocalFileSource),
+            source,
             filter: Rc::new(RefCell::new(None)),
             directory_only: Rc::new(Cell::new(false)),
             root_limit,
+            takes_remote,
         })
+    }
+
+    fn scope(&self) -> Scope<'_> {
+        Scope {
+            root_limit: self.root_limit.as_deref(),
+            takes_remote: self.takes_remote,
+        }
     }
 
     pub(crate) fn set_filter(&self, filter: Option<CompiledFilter>) {
@@ -155,7 +176,7 @@ impl ChooserFileSource {
         if !self.allows_navigation(location) {
             return Err(LocationValidationError::Refused(OUTSIDE_ROOT));
         }
-        if location.native_path().is_none() && !location.is_recent_root() {
+        if !self.scope().reaches(location) && !location.is_recent_root() {
             return Err(LocationValidationError::Refused(LOCAL_ONLY_REFUSAL));
         }
         Ok(())
@@ -171,7 +192,7 @@ impl FileSource for ChooserFileSource {
         chooser_entry_allowed(
             self.filter.borrow().as_ref(),
             self.directory_only.get(),
-            self.root_limit.as_deref(),
+            self.scope(),
             entry,
         )
     }
@@ -207,7 +228,7 @@ impl FileSource for ChooserFileSource {
     }
 
     fn supports_metadata_fill(&self, location: &Location) -> bool {
-        (location.native_path().is_some() || location.is_recent_root())
+        (self.scope().reaches(location) || location.is_recent_root())
             && self.source.supports_metadata_fill(location)
     }
 
@@ -222,12 +243,15 @@ impl FileSource for ChooserFileSource {
     fn enumerate(&self, request: DirectoryRequest, emit: Rc<dyn Fn(DirectoryEvent)>) -> LoadHandle {
         let filter = self.filter.clone();
         let directory_only = self.directory_only.clone();
-        let root_limit = self.root_limit.clone();
+        let (root_limit, takes_remote) = (self.root_limit.clone(), self.takes_remote);
         let emit: Rc<dyn Fn(DirectoryEvent)> = Rc::new(move |event| {
             emit(filter_directory_event(
                 filter.borrow().as_ref(),
                 directory_only.get(),
-                root_limit.as_deref(),
+                Scope {
+                    root_limit: root_limit.as_deref(),
+                    takes_remote,
+                },
                 event,
             ));
         });
@@ -260,12 +284,15 @@ impl FileSource for ChooserFileSource {
     ) -> LoadHandle {
         let filter = self.filter.clone();
         let directory_only = self.directory_only.clone();
-        let root_limit = self.root_limit.clone();
+        let (root_limit, takes_remote) = (self.root_limit.clone(), self.takes_remote);
         let notify: Rc<dyn Fn(DirectoryChange)> = Rc::new(move |change| {
             notify(filter_directory_change(
                 filter.borrow().as_ref(),
                 directory_only.get(),
-                root_limit.as_deref(),
+                Scope {
+                    root_limit: root_limit.as_deref(),
+                    takes_remote,
+                },
                 change,
             ));
         });
@@ -325,6 +352,15 @@ impl FileSource for ChooserFileSource {
     }
 }
 
+/// A folder on a server or device: not Trash, Recent, the Network screen or an administrator view.
+pub(crate) fn is_remote_folder(location: &Location) -> bool {
+    location.native_path().is_none()
+        && !crate::clipboard::paths::is_trash(location)
+        && !location.is_recent_location()
+        && !location.is_administrator()
+        && !is_network_root(location)
+}
+
 fn after_containment(
     root: PathBuf,
     path: PathBuf,
@@ -354,14 +390,26 @@ pub(crate) fn chooser_location_allowed(root: Option<&Path>, location: &Location)
     })
 }
 
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Scope<'a> {
+    pub(crate) root_limit: Option<&'a Path>,
+    pub(crate) takes_remote: bool,
+}
+
+impl Scope<'_> {
+    fn reaches(self, location: &Location) -> bool {
+        location.native_path().is_some() || (self.takes_remote && is_remote_folder(location))
+    }
+}
+
 pub(crate) fn chooser_entry_allowed(
     filter: Option<&CompiledFilter>,
     directory_only: bool,
-    root_limit: Option<&Path>,
+    scope: Scope<'_>,
     entry: &FileEntry,
 ) -> bool {
-    chooser_location_allowed(root_limit, &entry.location)
-        && entry.location.native_path().is_some()
+    chooser_location_allowed(scope.root_limit, &entry.location)
+        && scope.reaches(&entry.location)
         && (!directory_only || entry.is_directory())
         && filter.is_none_or(|filter| filter.matches_entry(entry))
 }
@@ -369,7 +417,7 @@ pub(crate) fn chooser_entry_allowed(
 fn filter_directory_event(
     filter: Option<&CompiledFilter>,
     directory_only: bool,
-    root_limit: Option<&Path>,
+    scope: Scope<'_>,
     event: DirectoryEvent,
 ) -> DirectoryEvent {
     match event {
@@ -377,8 +425,7 @@ fn filter_directory_event(
             request_id,
             mut entries,
         } => {
-            entries
-                .retain(|entry| chooser_entry_allowed(filter, directory_only, root_limit, entry));
+            entries.retain(|entry| chooser_entry_allowed(filter, directory_only, scope, entry));
             DirectoryEvent::Batch {
                 request_id,
                 entries,
@@ -391,17 +438,17 @@ fn filter_directory_event(
 fn filter_directory_change(
     filter: Option<&CompiledFilter>,
     directory_only: bool,
-    root_limit: Option<&Path>,
+    scope: Scope<'_>,
     change: DirectoryChange,
 ) -> DirectoryChange {
     match change {
         DirectoryChange::Upsert(entry)
-            if !chooser_entry_allowed(filter, directory_only, root_limit, &entry) =>
+            if !chooser_entry_allowed(filter, directory_only, scope, &entry) =>
         {
             DirectoryChange::Remove(entry.location)
         }
         DirectoryChange::Move { from, entry }
-            if !chooser_entry_allowed(filter, directory_only, root_limit, &entry) =>
+            if !chooser_entry_allowed(filter, directory_only, scope, &entry) =>
         {
             DirectoryChange::Remove(from)
         }

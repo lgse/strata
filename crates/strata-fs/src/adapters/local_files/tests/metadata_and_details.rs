@@ -377,3 +377,24 @@ fn icon_details_cache_probes_fences_and_staged_publishing() -> Result<(), Box<dy
     });
     Ok(())
 }
+
+#[test]
+fn a_folder_of_root_is_never_reported_read_only() {
+    for (uid, can_write, expected) in [
+        (Some(1000), Some(false), Some(false)),
+        (Some(1000), Some(true), Some(true)),
+        (Some(1000), None, None),
+        (Some(0), Some(false), None),
+        (Some(0), Some(true), Some(true)),
+        (None, Some(false), Some(false)),
+    ] {
+        let info = gio::FileInfo::new();
+        if let Some(uid) = uid {
+            info.set_attribute_uint32(gio::FILE_ATTRIBUTE_UNIX_UID, uid);
+        }
+        if let Some(can_write) = can_write {
+            info.set_attribute_boolean(gio::FILE_ATTRIBUTE_ACCESS_CAN_WRITE, can_write);
+        }
+        assert_eq!(info_can_write(&info), expected, "{uid:?} {can_write:?}");
+    }
+}
