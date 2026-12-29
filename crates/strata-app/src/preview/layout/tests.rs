@@ -181,7 +181,7 @@ layout_test!(
         resize(&mut h, (900.0, 480.0));
         open_preview(&mut h, &dir.path().join("todo.txt"));
         let r = &DrawerRules::STRATA;
-        let full = h.app().sidebar.full_width();
+        let full = h.app().sidebar.full_width(&h.app().look);
         let (pt, nt) = (
             full + r.files_min + r.line + h.app().preview.drawer.demand(r),
             full + r.files_min,
@@ -198,6 +198,29 @@ layout_test!(
         resize(&mut h, (nt - 20.0, 480.0));
         assert_rail(&h, Step::Rail, true);
         resize(&mut h, (nt + 10.0, 480.0));
+        assert_rail(&h, Step::Full, false);
+    }
+);
+
+layout_test!(
+    card_margins_count_against_the_room_for_a_full_sidebar,
+    |h| {
+        let dir = fixture();
+        open_view(&mut h, dir.path(), "list", (1200.0, 480.0));
+        let bare = h.app().sidebar.full_width(&h.app().look) + DrawerRules::STRATA.files_min;
+        let path = strata_core::storage::config_directory().join("overrides.toml");
+        std::fs::write(
+            path,
+            "sidebar.card.margin = [0, 10, 0, 30]\npane.card.margin = 20\n",
+        )
+        .unwrap();
+        assert!(h.run_until(PATIENCE, |h| h.app().look.slots.pane.card.floats()));
+        settle(&mut h);
+
+        let needed = bare + 40.0 + 40.0;
+        resize(&mut h, (needed - 20.0, 480.0));
+        assert_rail(&h, Step::Rail, true);
+        resize(&mut h, (needed + 10.0, 480.0));
         assert_rail(&h, Step::Full, false);
     }
 );
@@ -227,7 +250,8 @@ layout_test!(
         settle(&mut h);
         open_preview(&mut h, &dir.path().join("Alpha.csv"));
         let focused = crate::columns::view(h.app()).fit(h.app(), r).keep_focused;
-        let base = h.app().sidebar.full_width() + r.line + h.app().preview.drawer.demand(r);
+        let base =
+            h.app().sidebar.full_width(&h.app().look) + r.line + h.app().preview.drawer.demand(r);
         assert!(focused > 0.0 && focused < r.files_min - 40.0);
         resize(&mut h, (base + (focused + r.files_min) * 0.5, 760.0));
         assert_rail(&h, Step::Full, false);
@@ -241,8 +265,10 @@ layout_test!(
         settle(&mut h);
         resize(&mut h, (1440.0, 760.0));
         dblclick_col_edge(&mut h, &root);
-        let cap =
-            h.app().sidebar.full_width() + r.files_min + r.line + h.app().preview.drawer.demand(r);
+        let cap = h.app().sidebar.full_width(&h.app().look)
+            + r.files_min
+            + r.line
+            + h.app().preview.drawer.demand(r);
         assert!(crate::columns::view(h.app()).fit(h.app(), r).keep_focused > r.files_min + 150.0);
         resize(&mut h, (cap + 30.0, 760.0));
         assert_rail(&h, Step::Full, false);

@@ -19,7 +19,7 @@ use strata_fs::{
     app::{Browser, BrowserEvent},
     services::io_error_message,
 };
-use strata_kit::look::Look;
+use strata_kit::{look::Look, slots::sidebar as slot};
 
 use crate::{
     App,
@@ -519,7 +519,7 @@ impl Sidebar {
         if self.state.width.shown() != Step::Rail {
             return 0.0;
         }
-        let rail = strata_kit::slots::sidebar::rail_width(look);
+        let rail = slot::rail_width(look);
         (self.state.width.full_width() - rail).max(0.0)
     }
 
@@ -548,8 +548,9 @@ impl Sidebar {
         }
     }
 
-    pub(crate) fn full_width(&self) -> f32 {
-        self.state.width.full_width()
+    /// The width a full sidebar takes from the window, its margins included.
+    pub(crate) fn full_width(&self, look: &Look) -> f32 {
+        self.state.width.full_width() + slot::margin_x(look)
     }
 
     pub(crate) fn shown_width(&self, look: &Look) -> f32 {
@@ -557,8 +558,8 @@ impl Sidebar {
             return 0.0;
         }
         match self.state.width.shown() {
-            Step::Full => self.state.width.full_width(),
-            Step::Rail => strata_kit::slots::sidebar::rail_width(look),
+            Step::Full => self.full_width(look),
+            Step::Rail => slot::rail_width(look) + slot::margin_x(look),
             Step::Hidden => 0.0,
         }
     }

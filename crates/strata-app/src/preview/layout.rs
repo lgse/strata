@@ -143,7 +143,7 @@ fn sync_sidebar_rail(app: &mut App, content_width: f32) -> bool {
         return false;
     }
     let rules = &DrawerRules::STRATA;
-    let room_after_full_sidebar = content_width - app.sidebar.full_width();
+    let room_after_full_sidebar = content_width - app.sidebar.full_width(&app.look);
     let preview = app.preview.preview_present(app) && !covered(app);
     let needs = sidebar_needs(app, rules, preview);
     let margin = if preview && app.sidebar.is_auto_railed() {

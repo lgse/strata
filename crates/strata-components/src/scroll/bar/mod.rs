@@ -118,7 +118,7 @@ impl BarLook {
         Self {
             horizontal: true,
             margin: tokens::strip_margin(look),
-            base: Some(look.kit.c.bg_base),
+            base: Some(strata_kit::slots::pane::view_fill(look)),
             ring: Some(tokens::trough_at(look, tokens::strip_ring_opacity(look))),
             ..Self::app(look)
         }

@@ -52,9 +52,9 @@ const USAGE_DANGER_THRESHOLD: f32 = 0.95;
 fn icon_cutout(look: &Look, selected: bool, lifted: bool) -> rune::Color {
     let c = &look.kit.c;
     let base = if lifted {
-        over(c.pressed, c.bg_deep)
+        over(c.pressed, slot::card_fill(look))
     } else {
-        c.bg_deep
+        slot::card_fill(look)
     };
     if selected {
         over(slot::selected_fill(look), base)
@@ -88,10 +88,7 @@ fn icon_slot(look: &Look, icon_el: El, dimmed: bool, error_cutout: Option<rune::
 }
 
 fn interactive_shell(look: &Look, el: El, selected: bool, interactive: bool) -> El {
-    let el = el
-        .w_full()
-        .radius(look.kit.radius.md)
-        .motion(look.kit.motion.control);
+    let el = el.w_full().motion(look.kit.motion.control);
     if interactive {
         look.kit.interactive(
             el.hover_group()
@@ -105,7 +102,12 @@ fn interactive_shell(look: &Look, el: El, selected: bool, interactive: bool) -> 
 }
 
 fn row_shell(look: &Look, leading: El, selected: bool, interactive: bool) -> El {
-    let r = row().h(slot::row_height(look)).center_y().child(leading);
+    let r = row()
+        .h(slot::row_height(look))
+        .pl(slot::rail_row_padding(look))
+        .radius(slot::rail_row_radius(look))
+        .center_y()
+        .child(leading);
     interactive_shell(look, r, selected, interactive)
 }
 
@@ -125,6 +127,9 @@ fn rail_row(look: &Look, icon: El, selected: bool, spec: &Spec<'_>) -> El {
 struct FullRow<'a> {
     icon: El,
     label: &'a str,
+    /// The row is the open location, which dresses its label.
+    current: bool,
+    /// The row stands for the list in the Tab order.
     selected: bool,
     dimmed: bool,
     error_cutout: Option<rune::Color>,
@@ -132,10 +137,16 @@ struct FullRow<'a> {
 }
 
 fn full_row_line(look: &Look, spec: FullRow<'_>) -> El {
+    let mut font = look.kit.ty.ui_compact;
+    let mut color = look.kit.c.text_base;
+    if spec.current {
+        font.weight = slot::selected_weight(look);
+        color = slot::selected_text(look);
+    }
     let mut label = text(spec.label)
         .key("label")
-        .font(look.kit.ty.ui_compact)
-        .color(look.kit.c.text_base)
+        .font(font)
+        .color(color)
         .truncate()
         .grow(1.0)
         .shrink()
@@ -147,7 +158,8 @@ fn full_row_line(look: &Look, spec: FullRow<'_>) -> El {
         .w_full()
         .h(slot::row_height(look))
         .center_y()
-        .pr(look.space.md)
+        .pl(slot::row_padding(look))
+        .pr(slot::row_padding(look) + look.space.md)
         .gap(look.space.md)
         .child(icon_slot(look, spec.icon, spec.dimmed, spec.error_cutout))
         .child(label);
@@ -160,7 +172,8 @@ fn full_row_line(look: &Look, spec: FullRow<'_>) -> El {
 fn full_row(look: &Look, spec: FullRow<'_>) -> El {
     let selected = spec.selected;
     let interactive = !spec.dimmed;
-    interactive_shell(look, full_row_line(look, spec), selected, interactive)
+    let line = full_row_line(look, spec).radius(slot::row_radius(look));
+    interactive_shell(look, line, selected, interactive)
 }
 
 /// Device rows always use a `col()` container with a keyed `"line"` child so asynchronously
@@ -174,7 +187,9 @@ fn device_full_row(
 ) -> El {
     let selected = spec.selected;
     let interactive = !spec.dimmed;
-    let mut stack = col().child(full_row_line(look, spec).key("line"));
+    let mut stack = col()
+        .radius(slot::row_radius(look))
+        .child(full_row_line(look, spec).key("line"));
     if let Some(usage) = usage {
         stack = stack.child(device_usage_bar(look, key_prefix, usage));
     }
@@ -213,8 +228,8 @@ fn device_usage_bar(look: &Look, key_prefix: &str, usage: DeviceUsage) -> El {
     row()
         .key(format!("{key_prefix}-usage"))
         .w_full()
-        .pl(left)
-        .pr(look.space.md)
+        .pl(slot::row_padding(look) + left)
+        .pr(slot::row_padding(look) + look.space.md)
         .pb(look.space.xs)
         .a11y_hidden()
         .child(track)
@@ -530,7 +545,7 @@ fn dress<S>(ctx: &Ctx<'_, S>, el: El, spec: &Spec<'_>) -> El {
     );
     let mut el = named(el.key(spec.item.key(ctx.key)), spec);
     if spec.selected && spec.lifted {
-        let lift = over(c.pressed, c.bg_deep);
+        let lift = over(c.pressed, slot::card_fill(look));
         el = el.fill(over(slot::selected_fill(look), lift));
     } else if spec.selected {
         el = el.fill(slot::selected_fill(look));
@@ -621,6 +636,7 @@ pub(crate) fn folder_row<S: 'static>(
             FullRow {
                 icon,
                 label: spec.label,
+                current: spec.selected,
                 selected: focus_selected,
                 dimmed: false,
                 error_cutout,
@@ -825,6 +841,7 @@ fn pending_device_el<S>(ctx: &Ctx<'_, S>, d: &Device, selected: bool, focus_sele
         FullRow {
             icon,
             label: d.label.as_str(),
+            current: selected,
             selected: focus_selected,
             dimmed: true,
             error_cutout: None,
@@ -872,6 +889,7 @@ pub(crate) fn device_row<S: 'static>(
         let row_spec = FullRow {
             icon,
             label: d.label.as_str(),
+            current: selected,
             selected: focus_selected,
             dimmed: false,
             error_cutout: None,
@@ -1114,6 +1132,7 @@ pub(crate) fn custom_row<S: 'static>(
             FullRow {
                 icon,
                 label: &entry.label,
+                current: selected,
                 selected: focus_selected,
                 dimmed: entry.disabled,
                 error_cutout: None,

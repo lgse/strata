@@ -161,19 +161,20 @@ impl<'a, S: 'static> PlacesSidebar<'a, S> {
         if self.state.last_shown.replace(Some(shown)) != Some(shown) || shown == Step::Hidden {
             self.state.scroll_bar.release();
         }
+        let card = &look.slots.sidebar.card;
         // Keep fill and border color attached while hidden (at zero width) so
         // `Hidden -> Full` disclosure motion never interpolates from transparent.
         let root = col()
             .key(self.key.clone())
-            .h_full()
             .min_h(0.0)
-            .fill(look.kit.c.bg_deep)
             .motion(look.kit.motion.disclosure);
         if shown == Step::Hidden {
-            return root
+            let root = root
                 .w(0.0)
+                .fill(slot::card_fill(look))
                 .border_sides([0.0; 4], look.kit.c.border_base)
                 .a11y_hidden();
+            return card.place_hidden(look, root);
         }
         let rail = shown == Step::Rail;
         let bar_look = sidebar_bar_look(look, rail);
@@ -228,18 +229,16 @@ impl<'a, S: 'static> PlacesSidebar<'a, S> {
                 background_drag: self.background_drag,
             },
         );
-        let mut root = root
-            .w(width)
-            .border_sides([0.0, 1.0, 0.0, 0.0], look.kit.c.border_base)
-            .child(scroll);
+        let mut root = slot::paint(look, root.w(width)).child(scroll);
         if let Some(f) = self.footer {
             root = root.child(f(shown));
         }
-        self.dnd.drop_zone_keyed(
+        let root = self.dnd.drop_zone_keyed(
             root,
             self.key.clone(),
             drops::background(self.access, &self.emit),
-        )
+        );
+        card.place(look, root).motion(look.kit.motion.disclosure)
     }
 }
 
@@ -252,10 +251,10 @@ fn build_list<S: 'static>(
 ) -> El {
     let fill_empty_pins =
         empty_pins_fill_list(ctx, data) && !custom_sections.iter().any(CustomSection::is_visible);
-    let pad = slot::LIST_PAD;
+    let pad = list_pad(ctx.look, ctx.rail);
     let pr = list_trailing_pad(ctx.look, ctx.rail, ctx.bar_shown, bar_look);
     let pl = if ctx.rail {
-        (slot::rail_width(ctx.look) - pr - slot::icon_box(ctx.look)).clamp(0.0, pad)
+        (slot::rail_width(ctx.look) - pr - rail_icon_width(ctx.look)).clamp(0.0, pad)
     } else {
         pad
     };
@@ -318,21 +317,35 @@ pub(crate) fn full_grip_width(look: &Look) -> f32 {
     look.space.sm + 1.0
 }
 
+fn list_pad(look: &Look, rail: bool) -> f32 {
+    if rail {
+        slot::rail_padding(look)
+    } else {
+        slot::card_padding(look)
+    }
+}
+
+fn rail_icon_width(look: &Look) -> f32 {
+    slot::rail_row_padding(look) + slot::icon_box(look)
+}
+
 /// Trailing padding on the list container: balanced `space.xs`, as GTK's overlay scrollbar
 /// rested in that margin at the pane's edge. The narrow rail makes room for its bar.
 fn list_trailing_pad(look: &Look, rail: bool, bar_shown: bool, bar_look: BarLook) -> f32 {
+    let pad = list_pad(look, rail);
     if !(rail && bar_shown) {
-        return slot::LIST_PAD;
+        return pad;
     }
-    let max_pr = (slot::rail_width(look) - slot::icon_box(look)).max(slot::LIST_PAD);
+    let max_pr = (slot::rail_width(look) - rail_icon_width(look)).max(pad);
     (bar_look.edge + bar_look.thickness + 1.0)
         .min(max_pr)
-        .max(slot::LIST_PAD)
+        .max(pad)
 }
 
 fn sidebar_bar_look(look: &Look, rail: bool) -> BarLook {
     let mut bar_look = BarLook::app(look);
-    bar_look.ends = look.space.xs;
+    // Clear of the card's rounded corners, which would cut the bar off.
+    bar_look.ends = look.space.xs.max(look.slots.sidebar.card.radius());
     // The full sidebar's bar rests against the pane's 1 px right border, as GTK's did.
     bar_look.edge = if rail { look.space.xxs } else { 1.0 };
     bar_look
@@ -890,7 +903,8 @@ fn custom_section<S: 'static>(
 
 fn custom_status_caption<S>(ctx: &Ctx<'_, S>, section_id: &str, message: &str) -> El {
     let look = ctx.look;
-    let pl = ((slot::icon_box(look) - slot::icon_glyph(look)) / 2.0).floor();
+    let pl =
+        slot::row_padding(look) + ((slot::icon_box(look) - slot::icon_glyph(look)) / 2.0).floor();
     row()
         .key(format!("{}-custom-status-{section_id}", ctx.key))
         .w_full()
