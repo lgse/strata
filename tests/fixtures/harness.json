@@ -45,6 +45,8 @@
     "check_for_updates": false,
     "watch_network_folders": true,
     "cross_volume_drop_strategy": "always-ask",
+    "drag_hover_navigation": true,
+    "shared_chooser_folder": false,
     "release_channel": "stable",
     "video_preview_backend": "automatic",
     "preview_muted": true,

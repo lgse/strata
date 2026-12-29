@@ -1,6 +1,10 @@
 {
+  "Hold a dragged item over a folder or tab to open it.": "將拖曳的項目停留在資料夾或分頁上即可開啟。",
+  "Open folders and switch tabs while dragging": "拖曳時開啟資料夾和切換分頁",
+  "Share the last folder across apps": "在應用程式間共用上次使用的資料夾",
   "Shelf": "檔案架",
   "Add to shelf": "加入檔案架",
+  "Start Open and Save dialogs in the last folder used instead of the folder suggested by the app.": "開啟和儲存對話框時，顯示上次使用的資料夾，而非應用程式建議的資料夾。",
   "Take off the shelf": "從檔案架取下",
   "Empty the shelf": "清空檔案架",
   "Close the shelf": "關閉檔案架",

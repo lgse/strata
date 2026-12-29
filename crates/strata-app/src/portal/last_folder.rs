@@ -20,38 +20,118 @@ use super::{ChooserKind, PATH_IO_TIMEOUT, SelectedResult};
 
 const STORE_VERSION: u32 = 1;
 const FILE_NAME: &str = "chooser-last-folders.toml";
+const MAX_APP_ENTRIES: usize = 128;
+const MAX_APP_ID_BYTES: usize = 256;
 
-/// Earlier versions also kept an `apps` table of per-application folders: it is ignored.
+#[derive(Default, Debug, Eq, PartialEq)]
+struct FolderMemory {
+    global: Option<PathBuf>,
+    /// Most recently used first.
+    apps: Vec<(String, PathBuf)>,
+}
+
 #[derive(Deserialize, Serialize)]
 struct StoredFolders {
     #[serde(default)]
     version: u32,
-    /// The folder accepted last, by any application.
     #[serde(default)]
     global: Option<String>,
+    #[serde(default)]
+    apps: Vec<StoredAppFolder>,
+}
+
+#[derive(Deserialize, Serialize)]
+struct StoredAppFolder {
+    #[serde(default)]
+    app_id: String,
+    #[serde(default)]
+    uri: String,
+}
+
+#[derive(Default)]
+pub(super) enum Remembered {
+    #[default]
+    None,
+    App(PathBuf),
+    Shared(PathBuf),
+}
+
+impl Remembered {
+    pub(super) fn candidates(self, hint: Option<PathBuf>) -> Vec<PathBuf> {
+        match self {
+            Self::None => hint.into_iter().collect(),
+            Self::App(folder) => hint.into_iter().chain([folder]).collect(),
+            Self::Shared(folder) => std::iter::once(folder).chain(hint).collect(),
+        }
+    }
+}
+
+impl FolderMemory {
+    fn lookup(&self, app_id: Option<&str>, shared: bool) -> Remembered {
+        if shared {
+            return self
+                .global
+                .clone()
+                .map(Remembered::Shared)
+                .unwrap_or_default();
+        }
+        self.apps
+            .iter()
+            .find(|(id, _)| Some(id.as_str()) == app_id)
+            .map(|(_, folder)| Remembered::App(folder.clone()))
+            .unwrap_or_default()
+    }
+
+    fn record(&mut self, app_id: Option<String>, folder: PathBuf) {
+        if let Some(app_id) = app_id {
+            self.apps.retain(|(existing, _)| *existing != app_id);
+            self.apps.insert(0, (app_id, folder.clone()));
+            self.apps.truncate(MAX_APP_ENTRIES);
+        }
+        self.global = Some(folder);
+    }
 }
 
 fn history_path() -> PathBuf {
     storage::state_directory().join(FILE_NAME)
 }
 
-/// The folder the last accepted request, from any application, was in.
-pub(super) async fn remembered() -> Option<PathBuf> {
+pub(super) async fn remembered(app_id: &str) -> Remembered {
+    let app_id = normalize_app_id(app_id);
     let path = history_path();
-    let load = writer::run(move || load_from(&path));
-    glib::future_with_timeout(PATH_IO_TIMEOUT, load)
-        .await
-        .ok()
-        .and_then(Result::ok)
-        .flatten()
+    let load = writer::run(move || {
+        let (prefs, _, _) = strata_desktop::settings::read_loaded_preferences();
+        load_from(&path).lookup(app_id.as_deref(), prefs.shared_chooser_folder)
+    });
+    match glib::future_with_timeout(PATH_IO_TIMEOUT, load).await {
+        Ok(Ok(candidates)) => candidates,
+        Ok(Err(_)) | Err(_) => Remembered::None,
+    }
 }
 
-pub(super) fn remember(kind: &ChooserKind, result: &SelectedResult) {
+pub(super) fn remember(app_id: &str, kind: &ChooserKind, result: &SelectedResult) {
     let Some(folder) = accepted_folder(kind, &result.uris) else {
         return;
     };
+    let app_id = normalize_app_id(app_id);
     let path = history_path();
-    drop(writer::run(move || save_to(&path, &folder)));
+    drop(writer::run(move || {
+        let mut memory = load_from(&path);
+        memory.record(app_id, folder);
+        save_to(&path, &memory);
+    }));
+}
+
+fn normalize_app_id(app_id: &str) -> Option<String> {
+    // Unsandboxed callers can share the portal's empty ID, separate from named apps.
+    if app_id.is_empty() {
+        return Some(String::new());
+    }
+    let trimmed = app_id.trim();
+    let usable = !trimmed.is_empty()
+        && trimmed.len() <= MAX_APP_ID_BYTES
+        && !trimmed.bytes().any(|byte| byte.is_ascii_control());
+    usable.then(|| trimmed.to_owned())
 }
 
 fn accepted_folder(kind: &ChooserKind, uris: &[String]) -> Option<PathBuf> {
@@ -102,33 +182,57 @@ fn decode_folder(uri: &str) -> Option<PathBuf> {
     path.is_absolute().then_some(path)
 }
 
-fn load_from(path: &Path) -> Option<PathBuf> {
+fn load_from(path: &Path) -> FolderMemory {
     ui_thread::assert_off();
     let text = match std::fs::read_to_string(path) {
         Ok(text) => text,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return None,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return FolderMemory::default();
+        }
         Err(error) => {
             tracing::warn!(path = %path.display(), %error, "unable to read chooser folder history");
-            return None;
+            return FolderMemory::default();
         }
     };
     let stored: StoredFolders = match toml::from_str(&text) {
         Ok(stored) => stored,
         Err(error) => {
             tracing::warn!(path = %path.display(), %error, "ignoring malformed chooser folder history");
-            return None;
+            return FolderMemory::default();
         }
     };
     if stored.version != STORE_VERSION {
-        return None;
+        return FolderMemory::default();
     }
-    stored.global.as_deref().and_then(decode_folder)
+    let mut apps: Vec<(String, PathBuf)> = Vec::new();
+    for entry in stored.apps.into_iter().take(MAX_APP_ENTRIES) {
+        if let (Some(app_id), Some(folder)) =
+            (normalize_app_id(&entry.app_id), decode_folder(&entry.uri))
+            && !apps.iter().any(|(existing, _)| *existing == app_id)
+        {
+            apps.push((app_id, folder));
+        }
+    }
+    FolderMemory {
+        global: stored.global.as_deref().and_then(decode_folder),
+        apps,
+    }
 }
 
-fn save_to(path: &Path, folder: &Path) {
+fn save_to(path: &Path, memory: &FolderMemory) {
     let stored = StoredFolders {
         version: STORE_VERSION,
-        global: encode_folder(folder),
+        global: memory.global.as_deref().and_then(encode_folder),
+        apps: memory
+            .apps
+            .iter()
+            .filter_map(|(app_id, folder)| {
+                encode_folder(folder).map(|uri| StoredAppFolder {
+                    app_id: app_id.clone(),
+                    uri,
+                })
+            })
+            .collect(),
     };
     let contents = match toml::to_string(&stored) {
         Ok(contents) => contents,

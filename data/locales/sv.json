@@ -1,6 +1,10 @@
 {
+  "Hold a dragged item over a folder or tab to open it.": "Håll objektet du drar över en mapp eller flik för att öppna den.",
+  "Open folders and switch tabs while dragging": "Öppna mappar och byt flik när du drar",
+  "Share the last folder across apps": "Dela den senaste mappen mellan appar",
   "Shelf": "Hylla",
   "Add to shelf": "Lägg på hyllan",
+  "Start Open and Save dialogs in the last folder used instead of the folder suggested by the app.": "Starta dialogrutorna för att öppna och spara i den senast använda mappen i stället för den som appen föreslår.",
   "Take off the shelf": "Ta bort från hyllan",
   "Empty the shelf": "Töm hyllan",
   "Close the shelf": "Stäng hyllan",

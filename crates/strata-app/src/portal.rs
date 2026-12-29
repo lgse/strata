@@ -22,6 +22,7 @@ use std::{
 };
 
 use gio::prelude::*;
+use last_folder::Remembered;
 use strata_core::{
     i18n::tr,
     model::{FileEntry, Location},
@@ -370,12 +371,8 @@ pub(crate) fn invalid_argument<T>(message: impl Into<String>) -> Result<T, Porta
     Err(PortalError::InvalidArgument(message.into()))
 }
 
-/// The folder a request opens in: the one accepted last, then the application's hint.
-pub(crate) async fn accessible_folder(
-    remembered: Option<PathBuf>,
-    suggestion: Option<PathBuf>,
-) -> PathBuf {
-    let candidates = remembered.into_iter().chain(suggestion).collect();
+async fn accessible_folder(remembered: Remembered, suggestion: Option<PathBuf>) -> PathBuf {
+    let candidates = remembered.candidates(suggestion);
     glib::future_with_timeout(PATH_IO_TIMEOUT, first_accessible_folder(candidates))
         .await
         .unwrap_or_else(|_| default_save_folder())
@@ -401,11 +398,11 @@ pub(crate) async fn directory_is_accessible(path: &Path) -> bool {
     .is_ok()
 }
 
-pub(crate) async fn save_file_suggestion(
+async fn save_file_suggestion(
     current_file: Option<PathBuf>,
     current_folder: Option<PathBuf>,
     current_name: Option<String>,
-    remembered: Option<PathBuf>,
+    remembered: Remembered,
 ) -> (PathBuf, Option<OsString>) {
     let fallback = (default_save_folder(), None);
     glib::future_with_timeout(
@@ -420,22 +417,19 @@ async fn resolve_save_file_suggestion(
     current_file: Option<PathBuf>,
     current_folder: Option<PathBuf>,
     current_name: Option<String>,
-    remembered: Option<PathBuf>,
+    remembered: Remembered,
 ) -> (PathBuf, Option<OsString>) {
+    let candidates = remembered.candidates(current_folder);
     if let Some(file) = current_file {
         return match suggested_file(&file).await {
             Some(suggestion) => suggestion,
-            None => (
-                first_accessible_folder(remembered.into_iter().collect()).await,
-                None,
-            ),
+            None => (first_accessible_folder(candidates).await, None),
         };
     }
     let name = current_name
         .as_deref()
         .filter(|name| validate_basename(name).is_ok())
         .map(OsString::from);
-    let candidates = remembered.into_iter().chain(current_folder).collect();
     (first_accessible_folder(candidates).await, name)
 }
 

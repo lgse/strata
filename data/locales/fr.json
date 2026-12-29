@@ -1,6 +1,10 @@
 {
+  "Hold a dragged item over a folder or tab to open it.": "Maintenez l’élément glissé sur un dossier ou un onglet pour l’ouvrir.",
+  "Open folders and switch tabs while dragging": "Ouvrir les dossiers et changer d’onglet pendant le glissement",
+  "Share the last folder across apps": "Partager le dernier dossier entre les applications",
   "Shelf": "Étagère",
   "Add to shelf": "Ajouter à l’étagère",
+  "Start Open and Save dialogs in the last folder used instead of the folder suggested by the app.": "Ouvrir les boîtes de dialogue d’ouverture et d’enregistrement dans le dernier dossier utilisé plutôt que dans celui proposé par l’application.",
   "Take off the shelf": "Retirer de l’étagère",
   "Empty the shelf": "Vider l’étagère",
   "Close the shelf": "Fermer l’étagère",

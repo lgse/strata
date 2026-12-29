@@ -1,6 +1,10 @@
 {
+  "Hold a dragged item over a folder or tab to open it.": "Açmak için sürüklediğiniz öğeyi bir klasörün veya sekmenin üzerinde bekletin.",
+  "Open folders and switch tabs while dragging": "Sürüklerken klasörleri aç ve sekme değiştir",
+  "Share the last folder across apps": "Son klasörü uygulamalar arasında paylaş",
   "Shelf": "Raf",
   "Add to shelf": "Rafa ekle",
+  "Start Open and Save dialogs in the last folder used instead of the folder suggested by the app.": "Aç ve Kaydet iletişim kutularını uygulamanın önerdiği klasör yerine son kullanılan klasörde başlat.",
   "Take off the shelf": "Raftan kaldır",
   "Empty the shelf": "Rafı boşalt",
   "Close the shelf": "Rafı kapat",

@@ -122,6 +122,16 @@ fn transfers_section(ctx: PageCtx<'_>, menu_layer: &mut Vec<El>) -> Option<El> {
             pref_switch(
                 ctx,
                 RowSpec::new(
+                    "drag-hover-navigation",
+                    "Open folders and switch tabs while dragging",
+                    "Hold a dragged item over a folder or tab to open it.",
+                ),
+                prefs.drag_hover_navigation,
+                |s, v| s.drag_hover_navigation = v,
+            ),
+            pref_switch(
+                ctx,
+                RowSpec::new(
                     "open-after-drop",
                     "Open folder after dropping files",
                     "Show the destination folder after a successful drag and drop.",

@@ -122,6 +122,11 @@ fn build(app: &App, frame: &mut Frame<'_, App>) -> Option<El> {
     .dnd(crate::dnd::binder(app))
     .content_types(crate::dnd::CONTENT_TYPES)
     .drop_action(intents::drop_action)
+    .spring_delay(
+        shell::preferences(app)
+            .drag_hover_navigation
+            .then_some(strata_components::location_bar::SPRING_DELAY),
+    )
     .open_in_new(!app.browser.is_chooser_mode())
     .complete_keys(&complete)
     .labels(&labels)

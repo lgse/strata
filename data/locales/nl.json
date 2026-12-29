@@ -1,6 +1,10 @@
 {
+  "Hold a dragged item over a folder or tab to open it.": "Houd een gesleept item boven een map of tabblad om dit te openen.",
+  "Open folders and switch tabs while dragging": "Mappen openen en van tabblad wisselen tijdens slepen",
+  "Share the last folder across apps": "Laatste map delen tussen apps",
   "Shelf": "Plank",
   "Add to shelf": "Op de plank leggen",
+  "Start Open and Save dialogs in the last folder used instead of the folder suggested by the app.": "Start de dialoogvensters voor openen en opslaan in de laatst gebruikte map in plaats van de door de app voorgestelde map.",
   "Take off the shelf": "Van de plank halen",
   "Empty the shelf": "Plank leegmaken",
   "Close the shelf": "Plank sluiten",

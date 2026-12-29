@@ -1,6 +1,10 @@
 {
+  "Hold a dragged item over a folder or tab to open it.": "Задержите перетаскиваемый объект над папкой или вкладкой, чтобы открыть её.",
+  "Open folders and switch tabs while dragging": "Открывать папки и переключать вкладки при перетаскивании",
+  "Share the last folder across apps": "Общая последняя папка для всех приложений",
   "Shelf": "Полка",
   "Add to shelf": "Добавить на полку",
+  "Start Open and Save dialogs in the last folder used instead of the folder suggested by the app.": "Открывать диалоги открытия и сохранения в последней использованной папке, а не в предложенной приложением.",
   "Take off the shelf": "Убрать с полки",
   "Empty the shelf": "Очистить полку",
   "Close the shelf": "Закрыть полку",

@@ -5,30 +5,59 @@ use std::{ffi::OsString, fs, os::unix::ffi::OsStringExt as _};
 use super::*;
 use crate::portal::local_uri;
 
-#[test]
-fn the_folder_accepted_last_is_kept_across_restarts() {
+fn saved_and_reloaded(memory: &FolderMemory) -> FolderMemory {
     let dir = tempfile::tempdir().expect("state dir");
     let path = dir.path().join("strata").join(FILE_NAME);
-    let docs = dir.path().join("docs");
-    let raw = dir.path().join(OsString::from_vec(b"pics-\xff".to_vec()));
-    assert_eq!(load_from(&path), None);
-
-    save_to(&path, &docs);
-    assert_eq!(load_from(&path), Some(docs));
-    save_to(&path, &raw);
-    assert_eq!(load_from(&path), Some(raw));
+    save_to(&path, memory);
+    load_from(&path)
 }
 
 #[test]
-fn history_from_per_app_versions_keeps_its_last_folder() {
-    let dir = tempfile::tempdir().expect("dir");
-    let path = dir.path().join(FILE_NAME);
-    fs::write(
-        &path,
-        "version = 1\nglobal = \"file:///srv/last\"\n\n[[apps]]\napp_id = \"com.google.Chrome\"\nuri = \"file:///srv/chrome\"\n",
-    )
-    .expect("history");
-    assert_eq!(load_from(&path), Some(PathBuf::from("/srv/last")));
+fn history_separates_apps_unless_sharing_is_enabled() {
+    let root = tempfile::tempdir().expect("root");
+    let docs = root.path().join("docs");
+    let raw = root.path().join(OsString::from_vec(b"pics-\xff".to_vec()));
+    let mut memory = FolderMemory::default();
+    memory.record(normalize_app_id("org.gnome.Reco"), docs.clone());
+    memory.record(normalize_app_id(" org.mozilla.firefox "), raw.clone());
+    memory.record(normalize_app_id(""), root.path().join("anonymous"));
+
+    let reloaded = saved_and_reloaded(&memory);
+    let folders = |id, shared| reloaded.lookup(Some(id), shared).candidates(None);
+    assert_eq!(folders("org.gnome.Reco", false), [docs]);
+    assert_eq!(folders("org.mozilla.firefox", false), [raw]);
+    assert!(folders("com.example.Other", false).is_empty());
+    assert_eq!(folders("", false), [root.path().join("anonymous")]);
+    assert_eq!(
+        folders("org.gnome.Reco", true),
+        [root.path().join("anonymous")]
+    );
+}
+
+#[test]
+fn app_history_is_bounded_and_keeps_the_most_recent_apps() {
+    let root = tempfile::tempdir().expect("root");
+    let mut memory = FolderMemory::default();
+    for index in 0..MAX_APP_ENTRIES {
+        memory.record(
+            Some(format!("app.{index}")),
+            root.path().join(format!("{index}")),
+        );
+    }
+    memory.record(Some("app.0".into()), root.path().join("again"));
+    memory.record(Some("app.new".into()), root.path().join("new"));
+
+    let reloaded = saved_and_reloaded(&memory);
+    assert!(
+        reloaded
+            .lookup(Some("app.1"), false)
+            .candidates(None)
+            .is_empty()
+    );
+    assert_eq!(
+        reloaded.lookup(Some("app.0"), false).candidates(None),
+        [root.path().join("again")]
+    );
 }
 
 #[test]
@@ -41,7 +70,18 @@ fn unreadable_history_starts_empty() {
         "version = 1\nglobal = \"https://example.com/folder\"\n",
     ] {
         fs::write(&path, contents).expect("history");
-        assert_eq!(load_from(&path), None, "{contents}");
+        assert_eq!(load_from(&path), FolderMemory::default(), "{contents}");
+    }
+    assert_eq!(
+        load_from(&dir.path().join("missing.toml")),
+        FolderMemory::default()
+    );
+}
+
+#[test]
+fn untrusted_app_ids_are_not_remembered() {
+    for app_id in ["   ", "bad\napp", &"a".repeat(MAX_APP_ID_BYTES + 1)] {
+        assert_eq!(normalize_app_id(app_id), None, "{app_id:?}");
     }
 }
 

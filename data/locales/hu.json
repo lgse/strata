@@ -1,6 +1,10 @@
 {
+  "Hold a dragged item over a folder or tab to open it.": "A megnyitáshoz tartsa a húzott elemet egy mappa vagy lap fölött.",
+  "Open folders and switch tabs while dragging": "Mappák megnyitása és lapváltás húzás közben",
+  "Share the last folder across apps": "Az utolsó mappa megosztása az alkalmazások között",
   "Shelf": "Polc",
   "Add to shelf": "Hozzáadás a polchoz",
+  "Start Open and Save dialogs in the last folder used instead of the folder suggested by the app.": "A megnyitási és mentési párbeszédablakok az alkalmazás által javasolt mappa helyett a legutóbb használt mappában induljanak.",
   "Take off the shelf": "Levétel a polcról",
   "Empty the shelf": "Polc ürítése",
   "Close the shelf": "Polc bezárása",
