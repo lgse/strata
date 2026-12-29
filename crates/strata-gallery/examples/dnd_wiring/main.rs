@@ -158,9 +158,48 @@ fn spawn_stdin(stdin_handles: Handles) {
     });
 }
 
+// Run without attaching the shim: it would compete with Rune for the same data device.
+fn native_source() {
+    use strata_components::contract::dnd::{Dnd, DragPayload, DragSource};
+
+    let spec = AppSpec::new(
+        "Native drag",
+        (480.0, 320.0),
+        || (),
+        |_, _| {
+            let source = DragSource::new(|_: &()| {
+                let uris = ["sftp://host/a%20b", "file:///tmp/c", "trash:///d"];
+                Some(DragPayload::new(Vec::new(), uris.map(String::from).into()))
+            })
+            .on_end(|_, outcome, tx| {
+                log(
+                    "main",
+                    "drag-end",
+                    json!({"outcome": format!("{outcome:?}")}),
+                );
+                if outcome == rune::DragOutcome::Copied {
+                    tx.quit();
+                }
+            });
+            Dnd::rune().drag_source(rune::el().w_full().h_full(), source)
+        },
+    );
+    App::new(spec)
+        .window_options(WindowOptions::default().text_drag_and_drop(false))
+        .on_frame_drawn(|_| log("main", "frame", json!({})))
+        .try_run()
+        .expect("native drag source");
+}
+
 fn main() {
-    let (root, title, apply, two_windows) = parse_args();
     rune::tooling::set_app_id("strata-dnd-wiring");
+    if rune::tooling::extra_args()
+        .iter()
+        .any(|a| a == "--native-source")
+    {
+        return native_source();
+    }
+    let (root, title, apply, two_windows) = parse_args();
     let handles: Handles = Arc::default();
     let mut app = window_app(title, "main", root.clone(), apply, &handles);
     if two_windows {
