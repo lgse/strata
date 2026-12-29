@@ -577,7 +577,7 @@ fn is_preparing(app: &App, key: TabKey) -> bool {
         })
 }
 
-fn is_emptying_trash(app: &App, key: TabKey) -> bool {
+pub(crate) fn is_emptying_trash(app: &App, key: TabKey) -> bool {
     if key == app.window.here.key {
         return crate::trash::empty::is_running(app);
     }

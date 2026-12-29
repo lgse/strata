@@ -32,6 +32,7 @@ use crate::{
 mod chosen;
 mod collisions;
 mod dock;
+pub(crate) mod emptying;
 mod image_paste;
 mod report;
 pub(crate) mod reveal;
@@ -49,7 +50,6 @@ pub(crate) use send_to::{
     send_to_removable_device,
 };
 pub(crate) use tenxer::{InPlaceTransfer, paste_preferring, start_in_place_transfer};
-pub(crate) use words::translated as progress_words;
 
 #[derive(Clone, PartialEq, Eq)]
 struct PreparingKey {

@@ -8,6 +8,10 @@ use gio::prelude::*;
 
 use super::{ActiveOperation, MountTable, gio_close, mount_watch};
 
+const ITEM_ATTRIBUTES: &str = "standard::name,standard::display-name,id::file,trash::deletion-date";
+/// Items listed at once, and deleted between two progress reports.
+const BATCH: usize = 64;
+
 pub struct EmptyTrashOutcome {
     pub(crate) deleted: usize,
     pub failed: usize,
@@ -65,11 +69,12 @@ pub(super) async fn already_removed(
     .is_err_and(|probe| probe.matches(gio::IOErrorEnum::NotFound))
 }
 
-/// Deletes one batch at a time, independently of any prior measurement's budget or truncation.
+/// Deletes what the Trash holds now, reporting how many of how many are done. Items trashed
+/// while this runs were never confirmed for deletion, so they stay.
 pub async fn empty_trash(
     root: &gio::File,
     cancellable: &gio::Cancellable,
-    on_progress: impl FnMut(usize),
+    on_progress: impl FnMut(usize, usize),
 ) -> Result<EmptyTrashOutcome, glib::Error> {
     let roots = trash_file_roots(
         &glib::user_data_dir().join("Trash"),
@@ -104,13 +109,63 @@ async fn next_children(
     let cancellable = cancellable.clone();
     gio::GioFuture::new(enumerator, move |enumerator, _, result| {
         enumerator.next_files_async(
-            64,
+            BATCH as i32,
             glib::Priority::DEFAULT,
             Some(&cancellable),
             move |output| result.resolve(output),
         );
     })
     .await
+}
+
+async fn list_items(
+    root: &gio::File,
+    cancellable: &gio::Cancellable,
+) -> Result<Vec<gio::FileInfo>, glib::Error> {
+    let enumerator = normalize_cancelled(
+        cancellable,
+        gio_close::enumerate_children(
+            root,
+            ITEM_ATTRIBUTES,
+            gio::FileQueryInfoFlags::NOFOLLOW_SYMLINKS,
+            Some(cancellable),
+        )
+        .await,
+    )?;
+    let mut items = Vec::new();
+    loop {
+        let batch =
+            normalize_cancelled(cancellable, next_children(&enumerator, cancellable).await)?;
+        if batch.is_empty() {
+            return Ok(items);
+        }
+        items.extend(batch);
+    }
+}
+
+/// Whether another item has taken the listed one's name since: a file restored and trashed
+/// again keeps its name and inode, but not its deletion date.
+async fn replaced(
+    file: &gio::File,
+    listed: &gio::FileInfo,
+    cancellable: &gio::Cancellable,
+) -> bool {
+    let cancellable = cancellable.clone();
+    let now = gio::GioFuture::new(file, move |file, _, result| {
+        file.query_info_async(
+            ITEM_ATTRIBUTES,
+            gio::FileQueryInfoFlags::NOFOLLOW_SYMLINKS,
+            glib::Priority::DEFAULT,
+            Some(&cancellable),
+            move |output| result.resolve(output),
+        );
+    })
+    .await;
+    now.is_ok_and(|now| {
+        ["id::file", "trash::deletion-date"]
+            .iter()
+            .any(|key| now.attribute_as_string(key) != listed.attribute_as_string(key))
+    })
 }
 
 async fn delete_file(file: &gio::File, cancellable: &gio::Cancellable) -> Result<(), glib::Error> {
@@ -128,36 +183,23 @@ async fn empty_releasing(
     root: &gio::File,
     roots: Vec<PathBuf>,
     cancellable: &gio::Cancellable,
-    mut on_progress: impl FnMut(usize),
+    mut on_progress: impl FnMut(usize, usize),
 ) -> Result<EmptyTrashOutcome, glib::Error> {
     cancellable.set_error_if_cancelled()?;
+    // Before waiting for previews to let go, which can take a while.
+    let items = list_items(root, cancellable).await?;
     let operation = ActiveOperation::begin([]);
     operation.release_lexically(roots, cancellable).await;
     cancellable.set_error_if_cancelled()?;
-    let enumerator = normalize_cancelled(
-        cancellable,
-        gio_close::enumerate_children(
-            root,
-            "standard::name,standard::display-name",
-            gio::FileQueryInfoFlags::NOFOLLOW_SYMLINKS,
-            Some(cancellable),
-        )
-        .await,
-    )?;
     let mut outcome = EmptyTrashOutcome {
         deleted: 0,
         failed: 0,
         errors: Vec::new(),
     };
-    loop {
-        let children =
-            normalize_cancelled(cancellable, next_children(&enumerator, cancellable).await)?;
-        if children.is_empty() {
-            break;
-        }
-        for info in children {
-            cancellable.set_error_if_cancelled()?;
-            let file = root.child(info.name());
+    let total = items.len();
+    for (index, info) in items.iter().enumerate() {
+        let file = root.child(info.name());
+        if !replaced(&file, info, cancellable).await {
             let result = delete_file(&file, cancellable).await;
             cancellable.set_error_if_cancelled()?;
             if let Err(error) = &result
@@ -166,11 +208,14 @@ async fn empty_releasing(
                 return Err(error.clone());
             }
             outcome
-                .record_deletion(&file, &info, result, cancellable)
+                .record_deletion(&file, info, result, cancellable)
                 .await;
-            cancellable.set_error_if_cancelled()?;
         }
-        on_progress(outcome.deleted + outcome.failed);
+        cancellable.set_error_if_cancelled()?;
+        let done = index + 1;
+        if done.is_multiple_of(BATCH) || done == total {
+            on_progress(done, total);
+        }
     }
     Ok(outcome)
 }

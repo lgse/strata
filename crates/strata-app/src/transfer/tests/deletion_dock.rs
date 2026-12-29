@@ -13,7 +13,7 @@ use strata_kit::icons::IconName;
 
 use super::{a11y_node, dir_entry, dock, dock_op, dock_op_for, file_entries, last_op};
 use crate::{
-    error_dialog,
+    App, error_dialog,
     host::offscreen::Offscreen,
     shell,
     test_support::{hosted, send_key},
@@ -247,6 +247,16 @@ fn run_deletion_dock(mut host: Offscreen) {
         (op.spec.placement, op.spec.destination.as_deref()),
         (Placement::Dock, Some(returns_to.as_str()))
     );
+    host.runtime().update(|app: &mut App, tx| {
+        crate::commands::run(app, "empty-trash", crate::commands::On::Focus, tx);
+    });
+    host.step_virtual(0.0);
+    assert_eq!(
+        error_dialog::shown_details(host.app()).map(|d| d.2),
+        Some("Another operation is active")
+    );
+    send_key(&mut host, KeyEvent::from(Key::Escape));
+    host.step_virtual(0.0);
     held.emit(
         r_req,
         OperationEvent::RestoreProgress {

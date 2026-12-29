@@ -132,7 +132,7 @@ Keep the information that distinguishes choices visible in the collection. Put a
 | --- | --- |
 | Selection changes during loading | Update the highlight immediately. Use the [preview session](../crates/strata-app/src/preview/session.rs) and [loader](../crates/strata-app/src/preview/load.rs) to delay transient loading indicators and discard stale results. Moving from a photo to a text file must never let a late image replace the text. |
 | The shelf opens | Follow the [shelf drawer rules](preview-panel-layout.md#shelf-drawer). The shelf takes the preview’s place. Keep the preview preference and follow selection so closing the shelf restores the current file. |
-| A file operation is queued or running | Never block the window, except while emptying Trash. Show the destination and status in the [progress dock](../crates/strata-components/src/progress_dock/). Reserve room for changing rates and units so Cancel stays under the pointer. Completion must leave focus in any open dialog. |
+| A file operation is queued or running | Never block the window. Show the destination and status in the [progress dock](../crates/strata-components/src/progress_dock/). Reserve room for changing rates and units so Cancel stays under the pointer. Completion must leave focus in any open dialog. |
 | A name conflicts | Show both paths and explain what Replace, Merge or Keep Both will do. Keep the affected item visible during recovery. |
 | A [mount stops responding](filesystem-compatibility.md#unresponsive-mounts) | Retain known rows, explain the refresh failure and keep other locations available. |
 

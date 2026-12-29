@@ -114,6 +114,12 @@ impl Browser {
                 || self.archive_operation.get())
     }
 
+    /// Whether items are still being taken back from the Trash, which emptying it would delete.
+    pub fn is_restoring_from_trash(&self) -> bool {
+        self.current_operation.get().is_some()
+            && (self.restoration_operation.get() || self.undo_claim.borrow().is_some())
+    }
+
     fn cancellation_pending(&self) -> bool {
         self.transfer_cancel_pending.get()
             || self

@@ -82,7 +82,7 @@ fn empty_trash_deletes_every_top_level_entry_in_bounded_batches() {
         .block_on(empty_trash(
             &gio::File::for_path(&root),
             &gio::Cancellable::new(),
-            move |processed| {
+            move |processed, _| {
                 progress_tick.set(processed);
             },
         ))
@@ -102,6 +102,47 @@ fn empty_trash_deletes_every_top_level_entry_in_bounded_batches() {
 }
 
 #[test]
+fn items_trashed_while_the_trash_is_emptied_are_kept() {
+    let outside = tempfile::tempdir().expect("outside");
+    let root = tempfile::tempdir().expect("trash");
+    for index in 0..100 {
+        std::fs::write(root.path().join(format!("file-{index}")), b"old").expect("file");
+    }
+    let mut reports = Vec::new();
+    let mut reused = None;
+    let outcome = PrivateContext::new()
+        .block_on(empty_trash(
+            &gio::File::for_path(root.path()),
+            &gio::Cancellable::new(),
+            |processed, total| {
+                reports.push((processed, total));
+                if reused.is_some() {
+                    return;
+                }
+                let waiting = std::fs::read_dir(root.path()).expect("trash").next();
+                let waiting = waiting.expect("an item not deleted yet").expect("entry");
+                let replacement = outside.path().join("replacement");
+                std::fs::write(&replacement, b"new").expect("replacement");
+                std::fs::rename(&replacement, waiting.path()).expect("reuse the name");
+                std::fs::write(root.path().join("late"), b"new").expect("late");
+                reused = Some(waiting.path());
+            },
+        ))
+        .expect("outcome");
+
+    assert_eq!(reports, [(64, 100), (100, 100)]);
+    assert_eq!((outcome.deleted, outcome.failed), (99, 0));
+    let mut kept: Vec<_> = std::fs::read_dir(root.path())
+        .expect("trash")
+        .map(|entry| entry.expect("entry").path())
+        .collect();
+    kept.sort();
+    let mut expected = vec![reused.expect("a reused name"), root.path().join("late")];
+    expected.sort();
+    assert_eq!(kept, expected);
+}
+
+#[test]
 fn aborting_empty_trash_stops_deletion_mid_flight() {
     let root = unique_fixture_root("abort-empty-trash-mid-flight");
     std::fs::create_dir_all(&root).expect("the trash fixture should be created");
@@ -118,9 +159,11 @@ fn aborting_empty_trash_stops_deletion_mid_flight() {
             let progress_tick = progress.clone();
             let trash_root = gio::File::for_path(&root);
             let task = context.spawn_local(async move {
-                empty_trash(&trash_root, &gio::Cancellable::new(), move |processed| {
-                    progress_tick.set(processed)
-                })
+                empty_trash(
+                    &trash_root,
+                    &gio::Cancellable::new(),
+                    move |processed, _| progress_tick.set(processed),
+                )
                 .await
             });
 
@@ -175,7 +218,7 @@ fn deletion_caps_errors_and_still_processes_successful_siblings() {
         .block_on(empty_trash(
             &gio::File::for_path(root.path()),
             &gio::Cancellable::new(),
-            |processed| progress.push(processed),
+            |processed, _| progress.push(processed),
         ))
         .expect("deletion outcome");
     assert_eq!(outcome.deleted, 4);
@@ -241,7 +284,7 @@ fn emptying_the_trash_releases_a_preview_of_a_trashed_file() {
             &gio::File::for_path(&root),
             vec![root.clone()],
             &gio::Cancellable::new(),
-            |_| {},
+            |_, _| {},
         ))
         .expect("a plain directory tree should empty without error");
     let present = reader.join().expect("the preview's worker");
@@ -265,7 +308,7 @@ fn cancelling_empty_trash_via_cancellable_stops_deletion_mid_flight() {
         .block_on(empty_trash(
             &gio::File::for_path(pre.path()),
             &pre_cancelled,
-            |_| panic!("pre-cancelled empty_trash must not report progress"),
+            |_, _| panic!("pre-cancelled empty_trash must not report progress"),
         ))
         .err()
         .expect("pre-cancelled empty_trash must return Cancelled");
@@ -293,7 +336,7 @@ fn cancelling_empty_trash_via_cancellable_stops_deletion_mid_flight() {
             let finished = Rc::new(std::cell::RefCell::new(None));
             let finished_slot = finished.clone();
             let _task = context.spawn_local(async move {
-                let outcome = empty_trash(&trash_root, &task_cancellable, move |processed| {
+                let outcome = empty_trash(&trash_root, &task_cancellable, move |processed, _| {
                     progress_tick.set(processed);
                 })
                 .await;
@@ -395,7 +438,7 @@ fn concurrent_cancellation_normalizes_non_cancelled_errors_to_cancelled() {
             let finished = Rc::new(std::cell::RefCell::new(None));
             let finished_slot = finished.clone();
             let _task = context.spawn_local(async move {
-                let outcome = empty_trash(&trash_root, &task_cancellable, move |processed| {
+                let outcome = empty_trash(&trash_root, &task_cancellable, move |processed, _| {
                     progress_tick.set(processed);
                 })
                 .await;

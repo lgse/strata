@@ -419,7 +419,7 @@ fn restore_listing_focus(app: &App, op_id: OpId, tx: &mut Tx) {
 }
 
 pub(super) fn cancel_op(app: &mut App, op_id: OpId) {
-    if super::cancel_preparing(app, op_id) {
+    if super::cancel_preparing(app, op_id) || crate::trash::empty::cancel(app, op_id) {
         return;
     }
     let Some((tab, request_id)) = app.progress_dock.ops.target_for_op(op_id) else {
@@ -1014,7 +1014,7 @@ pub(super) fn discard_revealed_animations(app: &mut App) {
     }
 }
 
-fn removal_sample(completed: usize, total: usize) -> Sample {
+pub(super) fn removal_sample(completed: usize, total: usize) -> Sample {
     if total == 0 {
         return Sample::new(Progress::Unknown).status(tr("Preparing…"));
     }

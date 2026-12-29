@@ -79,6 +79,7 @@ fn stale_filtering_cancel_gating_observer_reentrancy_and_weak_drop() {
         let running = browser.begin_operation();
         occupy(&browser);
         assert!(!browser.can_start_operation(), "{name}");
+        assert_eq!(browser.is_restoring_from_trash(), name == "restore");
         assert!(browser.try_begin_operation().is_none(), "{name}");
         assert!(browser.is_current_operation(running), "{name}");
         assert!(has_ev!(events, BrowserEvent::OperationInProgress), "{name}");

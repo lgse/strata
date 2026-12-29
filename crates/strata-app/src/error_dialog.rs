@@ -421,8 +421,7 @@ fn dialog(app: &App, frame: &mut Frame<'_, App>) -> Option<rune::El> {
         .summary
         .clone()
         .unwrap_or_else(|| labels.summary.clone());
-    let stacked = crate::trash::empty::dialog_open(app)
-        || conflict_dialog::is_open(app)
+    let stacked = conflict_dialog::is_open(app)
         || app.settings_dialog.dialog_open()
         || drop_dialog::is_open(app)
         || crate::drive_dialogs::is_open(app);
