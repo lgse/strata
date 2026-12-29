@@ -449,7 +449,6 @@ fn transfer_op_spec(spec: TransferSpec) -> OpSpec {
         (IconName::Copy, tr("Copying items"), tr("Cancel copying"))
     };
     let mut op = OpSpec::new(icon, title, spec.info);
-    op.subtitle = Some(tr("Cancelling will not undo completed changes"));
     op.destination = (!spec.destination.is_empty()).then_some(spec.destination);
     op.destination_description =
         (!spec.destination_description.is_empty()).then_some(spec.destination_description);
@@ -811,7 +810,6 @@ fn track_archive(app: &mut App, tab: TabKey, card: ArchiveCard, tx: &mut Tx) {
     };
     let reveal_after = archive_reveal_after(app, op_id, &start);
     let mut spec = OpSpec::new(IconName::Archive, title, start.info);
-    spec.subtitle = Some(tr("Cancelling will not undo completed changes"));
     spec.destination = (!start.destination.is_empty()).then_some(start.destination);
     spec.destination_description =
         (!start.destination_description.is_empty()).then_some(start.destination_description);
@@ -954,7 +952,6 @@ pub(super) fn on_removal_started(app: &mut App, tab: TabKey, start: StartedRemov
         (IconName::Trash, tr("Deleting items"), tr("Cancel deleting"))
     };
     let mut spec = OpSpec::new(icon, title, start.info);
-    spec.subtitle = Some(tr("Cancelling will not undo completed changes"));
     spec.destination = (!start.destination.is_empty()).then_some(start.destination);
     spec.destination_description =
         (!start.destination_description.is_empty()).then_some(start.destination_description);

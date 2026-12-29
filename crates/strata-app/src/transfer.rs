@@ -1368,7 +1368,7 @@ pub(crate) fn show_notice_card(
 
 /// Starts a non-cancellable docked progress card for a drive formatting operation.
 pub(crate) fn start_drive_format(app: &mut App, display_name: &str, tx: &mut Tx) -> OpId {
-    use strata_components::progress_dock::{OpSpec, Placement, Progress, Sample};
+    use strata_components::progress_dock::{OpSpec, Progress, Sample};
     use strata_kit::icons::IconName;
 
     let ops = &mut app.progress_dock.ops;
@@ -1381,7 +1381,6 @@ pub(crate) fn start_drive_format(app: &mut App, display_name: &str, tx: &mut Tx)
     spec.destination =
         Some(rust_i18n::t!("Drive: %{display_name}", display_name = display_name).into_owned());
     spec.cancellable = false;
-    spec.placement = Placement::Dock;
     spec.reveal_after = 0.0;
     let now = tx.clock();
     ops.dock.start(op_id, spec, tx);

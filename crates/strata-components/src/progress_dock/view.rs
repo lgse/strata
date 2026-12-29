@@ -11,7 +11,7 @@ use strata_kit::look::Look;
 
 use crate::dialog::form;
 
-use super::model::{Dock, DockIntent, DockNotice, EndKind, Op, OpId, Placement};
+use super::model::{Dock, DockIntent, DockNotice, EndKind, Op, OpId};
 
 pub const CARD_RADIUS: f32 = 12.0;
 
@@ -26,8 +26,6 @@ pub const DOCK_BOTTOM: f32 = 48.0;
 
 /// `.file-operation-card .modal-progress trough`: 4 px inside a 1 px border.
 pub const CARD_BAR: f32 = 6.0;
-/// `.modal-progress trough`: 8 px inside a 1 px border.
-pub const DIALOG_BAR: f32 = 10.0;
 
 /// `.file-operation-card button.column-header-action`: a 14 px icon in a 1 px pad.
 const CARD_ACTION: f32 = 16.0;
@@ -103,7 +101,7 @@ impl<S: 'static> DockView<S> {
         let mut rows: Vec<(u64, Row)> = dock
             .ops
             .iter()
-            .filter(|o| o.revealed && o.spec.placement == Placement::Dock)
+            .filter(|o| o.revealed)
             .map(|o| (o.order, Row::Card(o)))
             .chain(dock.notices.iter().map(|n| (n.order, Row::Notice(n))))
             .collect();
@@ -504,18 +502,6 @@ impl Bar {
         animations: bool,
         get_mut: fn(&mut S) -> &mut Dock,
     ) -> El {
-        self.progress_described(look, op, animations, get_mut, &op.shown.description)
-    }
-
-    /// [`Bar::progress`] with its own description.
-    pub(crate) fn progress_described<S: 'static>(
-        &self,
-        look: &Look,
-        op: &Op,
-        animations: bool,
-        get_mut: fn(&mut S) -> &mut Dock,
-        description: &str,
-    ) -> El {
         let shown = &op.shown;
         let fill = self.fill(look);
         let fill = match (op.shown.fraction, op.track) {
@@ -529,7 +515,7 @@ impl Bar {
         };
         let track = self.trough(look, fill, op.id, get_mut);
         let value = shown.fraction.zip(shown.value.clone());
-        self.wrapper(value, description).child(track)
+        self.wrapper(value, &shown.description).child(track)
     }
 
     fn countdown<S: 'static>(
@@ -551,17 +537,6 @@ impl Bar {
         self.wrapper(Some((left, format!("{percent}%"))), description)
             .child(track)
     }
-}
-
-pub(crate) fn wake_beacon<S: 'static>(key: &str, generation: u64) -> El {
-    el().key(format!("{key}-wake-{generation}"))
-        .absolute(0.0, 0.0)
-        .size(0.0, 0.0)
-        .a11y_hidden()
-        .on_layout_tx(|_: &mut S, _, tx: &mut Tx| {
-            tx.wake_after(std::time::Duration::ZERO);
-            tx.live_only();
-        })
 }
 
 fn glow(look: &Look, e: El) -> El {

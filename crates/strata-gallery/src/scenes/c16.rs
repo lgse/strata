@@ -5,8 +5,7 @@ use rune_kit::Button;
 use strata_components::dialog::{Focus, StrataDialog};
 use strata_components::progress_dock::jobs::{JobRow, JobStatus, Jobs, JobsIntent, JobsState};
 use strata_components::progress_dock::{
-    Dock, DockIntent, DockView, Notice, OpId, OpSpec, Placement, Progress, ProgressDialog,
-    REVEAL_DELAY, Sample, Transfer,
+    Dock, DockIntent, DockView, Notice, OpId, OpSpec, Progress, REVEAL_DELAY, Sample, Transfer,
 };
 use strata_kit::icons::IconName;
 use strata_kit::look::Look;
@@ -59,8 +58,6 @@ pub struct Demo {
     pub fakes: Vec<Fake>,
     pub next_id: OpId,
     pub path: CancelPath,
-    /// The blocking dialog's operation.
-    pub dialog: Option<OpId>,
     /// Strata's "Operation cancelled" dialog, with its summary.
     pub cancelled: Option<String>,
     pub jobs: Vec<JobRow>,
@@ -95,11 +92,7 @@ impl Demo {
         self.next_id += 1;
         let id = self.next_id;
         let mut tx = Tx::default();
-        let placement = spec.placement;
         self.dock.start(id, spec, &mut tx);
-        if placement == Placement::Dialog {
-            self.dialog = Some(id);
-        }
         self.fakes.push(Fake {
             id,
             kind,
@@ -119,16 +112,6 @@ impl Demo {
         spec.destination_description = Some("/home/ada/Pictures".into());
         spec.cancel_label = "Cancel copying".into();
         self.add(spec, photos(40_000_000, 10, 8_000_000.0))
-    }
-
-    /// A move in the blocking dialog: 120 MB in 30 files at 20 MB/s.
-    pub fn move_in_dialog(&mut self) -> OpId {
-        let mut spec = OpSpec::new(IconName::Folder, "Moving items", "Raw footage");
-        spec.transfer = true;
-        spec.placement = Placement::Dialog;
-        spec.subtitle = Some("Cancelling will not undo completed changes".into());
-        spec.cancel_label = "Cancel moving".into();
-        self.add(spec, photos(120_000_000, 30, 20_000_000.0))
     }
 
     /// A compression of two items into photos.zip.
@@ -258,9 +241,6 @@ impl Demo {
                         );
                     }
                 }
-            }
-            if self.dialog == Some(id) {
-                self.dialog = None;
             }
         }
         // A real worker reports as it goes; the fake one polls each frame while it runs.
@@ -418,10 +398,6 @@ fn notices(g: &mut Gallery) {
     );
 }
 
-fn dialog(g: &mut Gallery) {
-    demo(g).move_in_dialog();
-}
-
 fn jobs(g: &mut Gallery) {
     let d = demo(g);
     d.jobs = sample_jobs();
@@ -477,19 +453,6 @@ fn cancel_notice(g: &mut Gallery) {
     d.copy();
 }
 
-fn dialog_preparing(g: &mut Gallery) {
-    let d = demo(g);
-    let id = d.move_in_dialog();
-    d.fakes.retain(|f| f.id != id);
-    let mut tx = Tx::default();
-    d.dock.progress(
-        id,
-        Sample::new(Progress::Transfer(Transfer::default())),
-        0.0,
-        &mut tx,
-    );
-}
-
 fn reduced(g: &mut Gallery) {
     g.look.animations = false;
     g.c16.dock.set_animations(false);
@@ -506,8 +469,6 @@ pub const SCENES: &[Scene] = &[
     pair!("c16-complete", complete, dark),
     pair!("c16-notices", notices),
     pair!("c16-notices", notices, dark),
-    pair!("c16-dialog", dialog),
-    pair!("c16-dialog", dialog, dark),
     pair!("c16-jobs", jobs),
     pair!("c16-jobs", jobs, dark),
 ];
@@ -525,8 +486,6 @@ pub const REVIEW: &[Scene] = &[
     pair!("c16-jobs-many", many_jobs, dark),
     pair!("c16-cancel-notice", cancel_notice),
     pair!("c16-cancel-notice", cancel_notice, dark),
-    pair!("c16-dialog-preparing", dialog_preparing),
-    pair!("c16-dialog-preparing", dialog_preparing, dark),
     pair!("c16-reduced", |g: &mut Gallery| {
         card(g);
         reduced(g)
@@ -563,15 +522,6 @@ pub fn view(g: &Gallery, cx: &mut Cx<Gallery>) -> El {
     .return_focus("c16-cursor")
     .build(g, look, &mut layer);
     let base = window(g, look, jobs);
-    if let Some(id) = g.c16.dialog {
-        ProgressDialog::new("c16-progress", dock, dock_mut, id)
-            .return_focus("c16-cursor")
-            .on_intent(|g: &mut Gallery, intent| {
-                let now = g.c16.now;
-                g.c16.hear(intent, now)
-            })
-            .build(g, look, &mut layer);
-    }
     if let Some(summary) = &g.c16.cancelled {
         StrataDialog::new("c16-cancelled", "Operation cancelled", |g: &mut Gallery| {
             g.c16.cancelled = None
@@ -642,13 +592,6 @@ fn window(g: &Gallery, look: &Look, jobs: Option<El>) -> El {
         .padding(space.lg)
         .child(opener("copy", "Copy", |d| {
             d.copy();
-        }))
-        .child(opener("move", "Move (dialog)", |d| {
-            d.move_in_dialog();
-        }))
-        .child(opener("move-stuck", "Move from a stalled device", |d| {
-            let id = d.move_in_dialog();
-            d.stick(id);
         }))
         .child(opener("compress", "Compress", |d| {
             d.compress();

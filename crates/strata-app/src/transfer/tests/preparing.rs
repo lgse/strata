@@ -13,7 +13,7 @@ use std::{
 
 use gio::prelude::*;
 use rune::{Key, KeyEvent};
-use strata_components::progress_dock::{OpId, Placement};
+use strata_components::progress_dock::OpId;
 use strata_core::model::Location;
 use strata_fs::{
     adapters::{FsOp, FsQuirks, Quirks},
@@ -117,7 +117,7 @@ fn assert_revealed(host: &Offscreen, op_id: OpId, moving: bool) {
     assert!(
         op.revealed() && op.shown.count.is_none() && &*op.live.meta.get() == "Preparing items…"
     );
-    assert!(op.spec.placement == Placement::Dock);
+    assert!(!shell::modal_open(host.app()));
     assert_eq!(
         op.spec.cancel_label,
         if moving {

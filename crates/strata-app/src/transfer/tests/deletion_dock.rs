@@ -3,7 +3,7 @@
 use std::{collections::HashSet, rc::Rc};
 
 use rune::{Key, KeyEvent};
-use strata_components::progress_dock::{EndKind, IMMEDIATE_ITEMS, OpId, Placement};
+use strata_components::progress_dock::{EndKind, IMMEDIATE_ITEMS, OpId};
 use strata_core::model::{FileEntry, Location};
 use strata_fs::{
     services::{CancelledOperation, OperationEvent, OperationRequestId, RestoreTrashItem},
@@ -71,10 +71,7 @@ fn run_deletion_dock(mut host: Offscreen) {
         let locs: Vec<Location> = entries.iter().map(|e| e.location.clone()).collect();
         let (req, op_id) = start_delete(&mut host, trash, entries);
         let op = dock_op(&host, op_id).expect("op");
-        assert_eq!(
-            (op.spec.placement, op.spec.destination.as_deref()),
-            (Placement::Dock, Some(dest))
-        );
+        assert_eq!(op.spec.destination.as_deref(), Some(dest));
 
         held.emit(
             req,
@@ -243,10 +240,8 @@ fn run_deletion_dock(mut host: Offscreen) {
         .foreground_op_id(shell::tabs::shown_tab(host.app()))
         .expect("fg");
     let op = dock_op(&host, r_op).expect("op");
-    assert_eq!(
-        (op.spec.placement, op.spec.destination.as_deref()),
-        (Placement::Dock, Some(returns_to.as_str()))
-    );
+    assert_eq!(op.spec.destination.as_deref(), Some(returns_to.as_str()));
+    assert!(!shell::modal_open(host.app()));
     host.runtime().update(|app: &mut App, tx| {
         crate::commands::run(app, "empty-trash", crate::commands::On::Focus, tx);
     });
@@ -267,7 +262,10 @@ fn run_deletion_dock(mut host: Offscreen) {
         },
     );
     host.step_virtual(0.3);
-    assert_eq!(&*dock_op(&host, r_op).expect("op").live.status.get(), "25%");
+    assert_eq!(
+        &*dock_op(&host, r_op).expect("op").live.percent.get(),
+        "25%"
+    );
     held.emit(
         r_req,
         OperationEvent::Restored {
