@@ -79,6 +79,11 @@ the package repository.
 if [ -f vendor-git-config.toml ]; then
     cat vendor-git-config.toml >> .cargo/config.toml
 fi
+# Some crates publish executable sources. In the debug source package, rpm would read their
+# leading `#![...]` attribute as an invalid interpreter line and fail the build.
+find . -type f -name '*.rs' -perm /111 -exec chmod a-x {} +
+# This build has no UnRAR code, so %%files must not ship its license.
+rm -f data/licenses/UnRAR.txt
 
 %build
 export STRATA_UPDATER=disabled
@@ -112,12 +117,8 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/io.github.lgse.Strata
 
 %files
 %license LICENSE THIRD_PARTY_LICENSES.md LICENSE.dependencies cargo-vendor.txt
-%license data/licenses/Catppuccin-VSCode-Icons-MIT.txt
-%license data/licenses/JetBrainsMono-OFL-1.1.txt
-%license data/licenses/KaTeX-Fonts-OFL-1.1.txt
-%license data/licenses/Lucide-ISC.txt
-%license data/licenses/Apache-2.0.txt
-%license data/licenses/Tinted-Theming-MIT.txt
+# A glob, because this spec also rebuilds older tags, which bundle other assets.
+%license data/licenses/*.txt
 %doc README.md docs/portal-file-chooser.md
 %{_bindir}/strata
 %{_datadir}/applications/io.github.lgse.Strata.desktop
