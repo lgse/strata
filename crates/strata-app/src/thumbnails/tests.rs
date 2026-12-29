@@ -157,6 +157,50 @@ fn check_pool(
 }
 
 #[test]
+fn thumbnail_decode_preserves_tagged_samples_and_rejects_bad_input() {
+    let mut png = encode_png(2, 1);
+    // Display P3 cICP chunk (including length and CRC) immediately after IHDR.
+    png.splice(
+        33..33,
+        [
+            0, 0, 0, 4, b'c', b'I', b'C', b'P', 12, 13, 0, 1, 110, 3, 227, 239,
+        ],
+    );
+    assert_eq!(
+        decode(&png, 2),
+        Outcome::Ready {
+            width: 2,
+            height: 1,
+            rgba: [40, 160, 210, 255].repeat(2),
+        }
+    );
+    png[29] ^= 1; // IHDR CRC
+    assert_eq!(decode(&png, 2), Outcome::Failed);
+    let too_wide = thumbnail_cache::MAX_CACHED_DIMENSION + 1;
+    assert_eq!(decode(&encode_png(too_wide, 1), 96), Outcome::Failed);
+}
+
+#[test]
+fn foreign_high_depth_thumbnail_is_resized_before_quantization() {
+    let pixels =
+        image::ImageBuffer::<image::Rgb<u16>, _>::from_raw(2, 1, vec![0, 0, 0, 129, 65535, 65535])
+            .unwrap();
+    let mut png = std::io::Cursor::new(Vec::new());
+    pixels.write_to(&mut png, image::ImageFormat::Png).unwrap();
+    let expected = image::DynamicImage::ImageRgb16(pixels)
+        .resize(1, 1, image::imageops::FilterType::Triangle)
+        .into_rgba8();
+    assert_eq!(
+        decode(png.get_ref(), 1),
+        Outcome::Ready {
+            width: 1,
+            height: 1,
+            rgba: expected.into_raw(),
+        }
+    );
+}
+
+#[test]
 fn viewer_decode_stale_failure_cancellation_refill_and_pool_scheduling() {
     // 1) Decode aspect ratio + corrupt rejection.
     let Outcome::Ready {

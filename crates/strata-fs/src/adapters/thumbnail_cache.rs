@@ -14,8 +14,8 @@ use super::private_volumes;
 pub const CANONICAL_MAX_EDGE: i32 = 256;
 /// Canonical PNG files are tens of kilobytes; anything past this is hostile or corrupt and is a miss without being read.
 const MAX_DISK_THUMBNAIL_BYTES: u64 = 2 * 1024 * 1024;
-/// Foreign spec-following `large` entries peak at 256 px too; anything wider is rejected before allocation.
-const MAX_CACHED_DIMENSION: u32 = 512;
+/// Largest accepted side of a cached thumbnail, including foreign entries.
+pub const MAX_CACHED_DIMENSION: u32 = 512;
 const MAX_CACHED_PIXELS: u64 = 512 * 512;
 /// Only guards the normalization decode against absurd inputs.
 const MAX_RENDER_BYTES: usize = 32 * 1024 * 1024;

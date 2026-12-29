@@ -592,9 +592,35 @@ fn made(rendered: Result<Thumbnail, String>, edge: u32) -> Made {
     }
 }
 
+fn thumbnail_pixels(png: &[u8]) -> Option<image::DynamicImage> {
+    use rune::image::{
+        ColorSpaceConversion, ImageLimits, PngDecodeOptions, png_rgba8_with_options,
+    };
+    use thumbnail_cache::MAX_CACHED_DIMENSION;
+
+    // A foreign 16-bit PNG must retain its precision until after resizing. IHDR's
+    // bit depth only selects the decoder; both paths validate the PNG themselves.
+    if png.get(24) == Some(&16) {
+        let mut limits = image::Limits::default();
+        limits.max_image_width = Some(MAX_CACHED_DIMENSION);
+        limits.max_image_height = Some(MAX_CACHED_DIMENSION);
+        let mut reader =
+            image::ImageReader::with_format(std::io::Cursor::new(png), image::ImageFormat::Png);
+        reader.limits(limits);
+        return reader.decode().ok();
+    }
+    // Keep the sandbox/cache samples unchanged, including wide-gamut color tags.
+    let options = PngDecodeOptions::new()
+        .with_limits(ImageLimits::new().with_max_side(MAX_CACHED_DIMENSION))
+        .with_color_space_conversion(ColorSpaceConversion::None);
+    let rgba = png_rgba8_with_options(png, options).ok()?;
+    let (width, height) = rgba.dimensions();
+    image::RgbaImage::from_raw(width, height, rgba.into_raw()).map(image::DynamicImage::ImageRgba8)
+}
+
 /// The PNG's pixels, scaled down so the long edge is at most `edge`.
 fn decode(png: &[u8], edge: u32) -> Outcome {
-    let Ok(image) = image::load_from_memory_with_format(png, image::ImageFormat::Png) else {
+    let Some(image) = thumbnail_pixels(png) else {
         return Outcome::Failed;
     };
     let edge = edge.max(1);
