@@ -63,7 +63,6 @@ impl RemoteFileSource {
         self.listings.borrow_mut().insert(normalize(uri), entries);
     }
 
-    /// What the server answers when asked whether `uri` takes changes.
     pub(crate) fn set_writable(&self, uri: &str, writable: bool) {
         self.writable.borrow_mut().insert(normalize(uri), writable);
     }

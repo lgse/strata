@@ -61,7 +61,6 @@ impl ErrorAction {
         }
     }
 
-    /// Marks an action that destroys something.
     pub(crate) fn dangerous(mut self) -> Self {
         self.tone = Tone::Danger;
         self

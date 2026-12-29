@@ -135,7 +135,6 @@ pub(crate) struct ChooserFileSource {
     filter: Rc<RefCell<Option<CompiledFilter>>>,
     pub(crate) directory_only: Rc<Cell<bool>>,
     pub(crate) root_limit: Option<PathBuf>,
-    /// Whether folders only GIO can reach are listed and chosen too.
     pub(crate) takes_remote: bool,
 }
 

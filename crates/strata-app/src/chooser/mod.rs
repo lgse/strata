@@ -239,7 +239,6 @@ impl Part for Chooser {
     }
 }
 
-/// Whether the window is a chooser that lists and answers with local folders and files alone.
 pub(crate) fn local_only(app: &App) -> bool {
     app.browser.is_chooser_mode() && !app.chooser.takes_remote()
 }

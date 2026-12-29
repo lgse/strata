@@ -300,7 +300,6 @@ pub(super) const LOOKUPS_WITHOUT_LISTING: usize = 32;
 pub(super) struct Occupant {
     pub(super) folder: bool,
     pub(super) short_alias: bool,
-    /// The server refuses to rename it, so it cannot be set aside for a replacement.
     pub(super) fixed: bool,
 }
 
