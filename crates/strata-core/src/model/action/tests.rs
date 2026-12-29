@@ -78,6 +78,14 @@ fn parses_round_trips_and_validates_manifests() {
             m(&format!("id = \"a1\"\nname = \"{name}\""), "", SH_RUN),
             Err(E::InvalidName)
         );
+        assert_eq!(
+            m(
+                &format!("id = \"a1\"\nname = \"A\"\nsubmenu = \"{name}\""),
+                "",
+                SH_RUN
+            ),
+            Err(E::InvalidSubmenu)
+        );
     }
     assert_eq!(
         m("id = \"a1\"\nname = \"A\"\nicon = \"../x\"", "", SH_RUN),

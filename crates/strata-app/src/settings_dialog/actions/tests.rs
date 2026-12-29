@@ -212,6 +212,7 @@ fn run_observer_and_crud(mut host: Offscreen) {
     ed_mut(&mut host, |e| {
         e.name.replace_text("Convert Images");
         e.description.replace_text("Converts images");
+        e.submenu.replace_text(" Image tools ");
     });
     click(&mut host, icon_chooser::MORE_ICONS_BTN_KEY);
     click(&mut host, "settings-action-icon-printer");
@@ -243,6 +244,7 @@ fn run_observer_and_crud(mut host: Offscreen) {
     let saved = fs::read_to_string(dir.join("convert-images/action.toml")).expect("saved action");
     let action = ActionDefinition::parse(&saved).expect("valid action manifest");
     assert_eq!(action.description.as_deref(), Some("Updated desc"));
+    assert_eq!(action.submenu.as_deref(), Some("Image tools"));
     assert_eq!(action.run.jobs_panel, JobsPanel::Never);
 
     confirm_delete(&mut host, "convert-images");
