@@ -344,12 +344,10 @@ fn run_batch_extraction(mut host: Offscreen) {
     );
     assert!(!shell::modal_open(host.app()));
 
-    // Another extraction in the tab is refused and leaves the running batch alone.
     run_row(&mut host, "extract", &batch_dir.path().join("c.zip"));
     assert!(held.asked() == 2 && has_a11y(&host.tree(), "dialog", "Another operation is active"));
     press(&mut host, Key::Escape, Mods::default());
 
-    // The batch goes on while another tab is shown.
     let origin = shell::tabs::shown_tab(host.app());
     let elsewhere = Location::local(folder.path());
     let there = elsewhere.clone();
@@ -393,7 +391,6 @@ fn run_batch_extraction(mut host: Offscreen) {
     idle(&mut host);
     assert!(held.asked() == 3 && host.app().archive.batch.is_none());
 
-    // Extract to… leaves a tab that has browsed on where it is.
     let archive = dummy_archive(&batch_dir.path().join("a.zip"), "a.zip");
     let chosen = Location::local(folder.path().join("documents"));
     host.runtime()

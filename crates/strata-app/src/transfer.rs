@@ -1201,7 +1201,6 @@ pub(crate) fn start_preparing_replay(app: &mut App, tab: TabKey, row: PreparingR
     op_id
 }
 
-/// Hands off a preparing row to a newly started browser transfer operation.
 pub(crate) fn handoff_preparing(
     app: &mut App,
     tab: TabKey,

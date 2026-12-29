@@ -211,7 +211,6 @@ pub(crate) struct ErrorDialog {
     open: bool,
 }
 
-/// Shows `error` over the window, queueing behind any error already open.
 pub(crate) fn show_operation_active(app: &mut App) {
     show(
         app,
@@ -222,6 +221,7 @@ pub(crate) fn show_operation_active(app: &mut App) {
     );
 }
 
+/// Shows `error` over the window, queueing behind any error already open.
 pub(crate) fn show(app: &mut App, error: Error) {
     let dialog = &mut app.error_dialog;
     if dialog.open || !dialog.queued.is_empty() {

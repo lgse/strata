@@ -1000,7 +1000,6 @@ pub(super) fn on_removal_started(app: &mut App, tab: TabKey, start: StartedRemov
     }
 }
 
-/// Discards prepared animations for any tracked operation whose progress card has revealed.
 pub(super) fn discard_revealed_animations(app: &mut App) {
     let ops = &app.progress_dock.ops;
     let revealed: Vec<(TabKey, Option<OperationRequestId>)> = ops
