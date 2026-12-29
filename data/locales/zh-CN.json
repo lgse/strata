@@ -4,7 +4,7 @@
   "Share the last folder across apps": "在应用间共享上次使用的文件夹",
   "Shelf": "文件架",
   "Add to shelf": "添加到文件架",
-  "Start Open and Save dialogs in the last folder used instead of the folder suggested by the app.": "打开和保存对话框时，显示上次使用的文件夹，而不是应用建议的文件夹。",
+  "Start Open and Save dialogs in the last folder used instead of the folder suggested by the app.": "“打开”和“保存”对话框从上次使用的文件夹开始，而不是应用建议的文件夹。",
   "Take off the shelf": "从文件架取下",
   "Empty the shelf": "清空文件架",
   "Close the shelf": "关闭文件架",
