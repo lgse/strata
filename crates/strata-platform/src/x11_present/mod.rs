@@ -4,10 +4,10 @@
 //!
 //! Mesa's hardware Vulkan drivers present on X11 through DRI3. On a display without it, such as
 //! an xrdp session, Rune moves on to Mesa's software Vulkan driver, which reports success but
-//! shows a black window with Mesa 22.3 (Debian 12). Rune opens a transparent X11 window on its
-//! CPU renderer only when GPU startup fails, so it keeps the black window
-//! ([lgse/strata#3709](https://github.com/lgse/strata/issues/3709)). An app that asks
-//! [`needs_cpu_renderer`] first can open an opaque window with `CpuFirst::Only` instead.
+//! shows a black window with Mesa 22.3 (Debian 12). Rune opens a transparent window on its CPU
+//! renderer only when GPU startup fails
+//! ([anomalyco/rune#13568](https://github.com/anomalyco/rune/issues/13568)). Until it handles
+//! this, an app can ask [`needs_cpu_renderer`] and open an opaque window with `CpuFirst::Only`.
 
 use rune::wgpu::AdapterInfo;
 use x11rb::connection::RequestConnection as _;
@@ -22,10 +22,8 @@ const NVIDIA_VENDOR_ID: u32 = 0x10de;
 /// answer.
 pub fn needs_cpu_renderer() -> bool {
     let set = |name| std::env::var_os(name).is_some_and(|value| !value.is_empty());
-    if set("WAYLAND_DISPLAY") || set("WAYLAND_SOCKET") || set("WGPU_ADAPTER_NAME") {
-        return false;
-    }
-    lacks_dri3() && only_software_presents(&rune::gpu_adapters())
+    let ruled_out = ["WAYLAND_DISPLAY", "WAYLAND_SOCKET", "WGPU_ADAPTER_NAME"];
+    !ruled_out.into_iter().any(set) && lacks_dri3() && only_software_presents(&rune::gpu_adapters())
 }
 
 /// `false` too when the display can't be asked: Rune then reports why it can't open a window.

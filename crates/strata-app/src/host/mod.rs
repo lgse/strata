@@ -30,8 +30,7 @@ pub(crate) fn window_options() -> WindowOptions {
 
 /// `app` with `options`, on a renderer its display can show.
 ///
-/// Rune keeps a transparent X11 window on software Vulkan where no GPU can present, and that
-/// window can stay black. An opaque one opens on the CPU renderer, and `Only` keeps it there.
+/// The CPU renderer needs an opaque window: `CpuFirst::Only` has no effect on a transparent one.
 pub(crate) fn on_display<S: 'static>(app: rune::App<S>, options: WindowOptions) -> rune::App<S> {
     static NEEDS_CPU_RENDERER: OnceLock<bool> = OnceLock::new();
     if *NEEDS_CPU_RENDERER.get_or_init(strata_platform::x11_present::needs_cpu_renderer) {
