@@ -35,6 +35,7 @@ pub(super) const MAX_ARGUMENTS_FIELD_CHARS: usize = MAX_ARGUMENTS * (MAX_ARGUMEN
 
 pub(super) const EDITOR_NAME_KEY: &str = "settings-action-editor-name";
 pub(super) const EDITOR_ID_KEY: &str = "settings-action-editor-id";
+pub(super) const EDITOR_SUBMENU_KEY: &str = "settings-action-editor-submenu";
 pub(super) const EDITOR_DESCRIPTION_KEY: &str = "settings-action-editor-description";
 pub(super) const EDITOR_ENTRYPOINT_KEY: &str = "settings-action-editor-entrypoint";
 pub(super) const EDITOR_PROGRAM_KEY: &str = "settings-action-editor-program";
@@ -61,6 +62,7 @@ struct EditorFields<S> {
     name: S,
     id: S,
     description: S,
+    submenu: S,
     icon: S,
     enabled: bool,
     runtime: ActionRuntime,
@@ -89,6 +91,7 @@ impl EditorFields<String> {
             name: def.name.clone(),
             id: def.id.clone(),
             description: def.description.clone().unwrap_or_default(),
+            submenu: def.submenu.clone().unwrap_or_default(),
             icon: resolved_icon_slug(def.icon.as_deref()).to_owned(),
             enabled: def.enabled,
             runtime: def.run.runtime,
@@ -123,6 +126,7 @@ impl EditorFields<String> {
             name: self.name.as_str(),
             id: self.id.as_str(),
             description: self.description.as_str(),
+            submenu: self.submenu.as_str(),
             icon: self.icon.as_str(),
             enabled: self.enabled,
             runtime: self.runtime,
@@ -155,6 +159,7 @@ pub(super) struct EditorSession {
     pub(super) name: TextEdit,
     pub(super) id: TextEdit,
     pub(super) description: TextEdit,
+    pub(super) submenu: TextEdit,
     pub(super) selected_icon: Option<String>,
     pub(super) more_icons_open: bool,
     pub(super) enabled: bool,
@@ -225,6 +230,7 @@ impl EditorSession {
             name: TextEdit::new(&initial.name),
             id: TextEdit::new(&initial.id),
             description: TextEdit::new(&initial.description),
+            submenu: TextEdit::new(&initial.submenu),
             selected_icon: def.icon.clone(),
             more_icons_open: false,
             enabled: initial.enabled,
@@ -278,6 +284,7 @@ impl EditorSession {
             name: self.name.text.as_str(),
             id: self.id.text.as_str(),
             description: self.description.text.as_str(),
+            submenu: self.submenu.text.as_str(),
             icon: self.icon_slug(),
             enabled: self.enabled,
             runtime: self.runtime,
@@ -352,6 +359,7 @@ impl EditorSession {
         self.name.focused
             || self.id.focused
             || self.description.focused
+            || self.submenu.focused
             || self.entrypoint.focused
             || self.python_editor.edit.focused
             || self.bash_editor.edit.focused
@@ -470,6 +478,7 @@ impl EditorSession {
                 .filter(|icon| is_known_action_icon(icon)),
             enabled: self.enabled,
             menu: self.placement,
+            submenu: self.read_submenu(),
             when: ActionConditions {
                 kinds,
                 extensions: self.read_extensions(),
@@ -484,6 +493,11 @@ impl EditorSession {
             .map_err(|error| self.validation_error(&error))?;
         let script = self.read_script(&definition);
         Ok((definition, script))
+    }
+
+    fn read_submenu(&self) -> Option<String> {
+        let label = self.submenu.text.trim();
+        (self.placement == MenuPlacement::Submenu && !label.is_empty()).then(|| label.to_owned())
     }
 
     fn read_name(&self) -> Result<String, ValidationError> {
@@ -630,6 +644,7 @@ impl EditorSession {
         let (tab, field_key) = match error {
             ActionError::InvalidId(_) => (GENERAL_TAB, EDITOR_ID_KEY),
             ActionError::InvalidName => (GENERAL_TAB, EDITOR_NAME_KEY),
+            ActionError::InvalidSubmenu => (BEHAVIOR_TAB, EDITOR_SUBMENU_KEY),
             ActionError::InvalidDescription => (GENERAL_TAB, EDITOR_DESCRIPTION_KEY),
             ActionError::InvalidExtension(_) | ActionError::TooManyConditions(_) => {
                 (BEHAVIOR_TAB, EDITOR_EXTENSIONS_KEY)
@@ -727,6 +742,7 @@ pub(super) fn draft_definition(runtime: ActionRuntime, mode: ExecutionMode) -> A
         icon: None,
         enabled: true,
         menu: MenuPlacement::Submenu,
+        submenu: None,
         when: ActionConditions {
             kinds: Vec::new(),
             extensions: Vec::new(),

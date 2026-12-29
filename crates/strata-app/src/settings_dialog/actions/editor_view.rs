@@ -32,8 +32,8 @@ use super::{
     editor::{
         BEHAVIOR_TAB, EDITOR_ARGUMENTS_KEY, EDITOR_DESCRIPTION_KEY, EDITOR_ENTRYPOINT_KEY,
         EDITOR_EXTENSIONS_KEY, EDITOR_FILES_KEY, EDITOR_ID_KEY, EDITOR_MAX_ITEMS_KEY,
-        EDITOR_NAME_KEY, EDITOR_PROGRAM_KEY, EditorMode, EditorSession, GENERAL_TAB, SCRIPT_TAB,
-        default_entrypoint,
+        EDITOR_NAME_KEY, EDITOR_PROGRAM_KEY, EDITOR_SUBMENU_KEY, EditorMode, EditorSession,
+        GENERAL_TAB, SCRIPT_TAB, default_entrypoint,
     },
     examples, icon_chooser, readiness,
 };
@@ -507,17 +507,32 @@ fn arguments_box(look: &Look, edit: &TextEdit) -> El {
 }
 
 fn behavior_tab(look: &Look, session: &EditorSession) -> El {
-    let rows = [
+    let mut rows = vec![
         run_mode_row(look, session),
         failure_policy_row(look, session),
         jobs_panel_row(look, session),
         working_dir_row(look, session),
         placement_row(look, session),
+    ];
+    if session.placement == MenuPlacement::Submenu {
+        rows.push(condition_input_row(
+            look,
+            ConditionInput {
+                key: EDITOR_SUBMENU_KEY,
+                title: "Submenu name",
+                placeholder: "Actions",
+                description: "Leave blank to use Actions",
+                edit: &session.submenu,
+                on_edit: |app| &mut editor_mut(app).submenu,
+            },
+        ));
+    }
+    rows.extend([
         applies_to_row(look, session),
         extensions_row(look, session),
         max_items_row(look, session),
         confirm_row(look, session),
-    ];
+    ]);
     let divider = option_divider(look);
     let mut stack = col().w_full();
     for (idx, item) in rows.into_iter().enumerate() {
@@ -688,7 +703,7 @@ fn placement_row(look: &Look, session: &EditorSession) -> El {
                     Rc::new(|app, _| editor_mut(app).placement = MenuPlacement::Top),
                 ),
                 (
-                    tr("Actions submenu"),
+                    tr("Submenu"),
                     session.placement == MenuPlacement::Submenu,
                     Rc::new(|app, _| editor_mut(app).placement = MenuPlacement::Submenu),
                 ),
@@ -953,7 +968,7 @@ fn behavior_control_width(look: &Look) -> f32 {
         &["Continue", "Stop"],
         &["Always", "On error", "Never"],
         &["Invoking", "Home", "Action"],
-        &["Menu item", "Actions submenu"],
+        &["Menu item", "Submenu"],
     ];
     let font = form::entry_font(look);
     let natural = |labels: &[&str]| {

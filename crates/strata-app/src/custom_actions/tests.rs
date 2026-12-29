@@ -240,8 +240,20 @@ fn menu_placement_icons_reload_stability_confirmation_and_jobs_lifecycle() {
                 "beta-sub",
                 "schema_version = 1\nid = \"beta-sub\"\nname = \"Beta sub\"\nicon = \"code-xml\"\nmenu = \"submenu\"\n[when]\n[run]\nruntime = \"command\"\nprogram = \"/bin/true\"\nargs = [\"{paths}\"]\n",
             );
+            for (id, name, group) in [
+                ("gif-small", "Small", "Video to GIF"),
+                ("compress", "Balanced", "compress video"),
+                ("gif-clear", "Clear", "Video to GIF"),
+            ] {
+                write_action(
+                    id,
+                    &format!(
+                        "schema_version = 1\nid = \"{id}\"\nname = \"{name}\"\nsubmenu = \"{group}\"\n[when]\n[run]\nruntime = \"command\"\nprogram = \"true\"\nargs = [\"{{paths}}\"]\n"
+                    ),
+                );
+            }
             open_folder(&mut host, folder.path());
-            assert!(host.run_until(PATIENCE, |h| cat_len(h) == 2));
+            assert!(host.run_until(PATIENCE, |h| cat_len(h) == 5));
 
             let id = shell::id_of(host.app(), &Location::local(folder.path().join("todo.txt")));
             open_menu(&mut host, id);
@@ -253,9 +265,26 @@ fn menu_placement_icons_reload_stability_confirmation_and_jobs_lifecycle() {
                 .unwrap();
             assert_eq!(
                 (&secs[ci][..], secs[ci + 1][0].as_str()),
-                (&["Alpha Printer".into(), "Actions".into()][..], "Cut")
+                (
+                    &[
+                        "Alpha Printer".into(),
+                        "Actions".into(),
+                        "compress video".into(),
+                        "Video to GIF".into()
+                    ][..],
+                    "Cut"
+                )
             );
             let cs = custom_sec(&model).unwrap();
+            let children = |index: usize| {
+                cs.items[index].submenu.as_ref().unwrap()[0]
+                    .items
+                    .iter()
+                    .map(|item| item.label.as_str())
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(children(2), ["Balanced"]);
+            assert_eq!(children(3), ["Clear", "Small"]);
             let (Some(MenuIcon::Named(pi)), Some(MenuIcon::Named(si))) = (
                 &cs.items[0].icon,
                 &cs.items[1].submenu.as_ref().unwrap()[0].items[0].icon,
@@ -277,12 +306,13 @@ fn menu_placement_icons_reload_stability_confirmation_and_jobs_lifecycle() {
             host.runtime().update(|app, _| {
                 let _ = super::shared_registry(app);
             });
-            assert!(host.run_until(PATIENCE, |h| cat_len(h) == 3));
+            assert!(host.run_until(PATIENCE, |h| cat_len(h) == 6));
             while host.turn() {}
             let sub_len = |h: &Offscreen| {
                 custom_sec(h.app().menu.state.model()?)?
                     .items
-                    .last()?
+                    .iter()
+                    .find(|item| item.label == "Actions")?
                     .submenu
                     .as_ref()
                     .map(|s| s[0].items.len())

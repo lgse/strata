@@ -44,6 +44,8 @@ pub struct ActionDefinition {
     pub enabled: bool,
     #[serde(default)]
     pub menu: MenuPlacement,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub submenu: Option<String>,
     pub when: ActionConditions,
     pub run: RunSpec,
 }
@@ -236,6 +238,7 @@ pub enum ActionError {
     },
     InvalidId(String),
     InvalidName,
+    InvalidSubmenu,
     InvalidDescription,
     InvalidIcon,
     MissingEntrypoint,
@@ -277,7 +280,7 @@ impl fmt::Display for ActionError {
                 formatter,
                 "The action id “{id}” must start with a lowercase letter or digit and use only lowercase letters, digits, dots, dashes, or underscores"
             ),
-            Self::InvalidName => write!(
+            Self::InvalidName | Self::InvalidSubmenu => write!(
                 formatter,
                 "Enter a name of 1–{MAX_ACTION_NAME_CHARS} characters without control characters"
             ),
@@ -385,7 +388,7 @@ impl ActionError {
                 "The action id “%{id}” must start with a lowercase letter or digit and use only lowercase letters, digits, dots, dashes, or underscores",
                 id = id
             ),
-            Self::InvalidName => t!(
+            Self::InvalidName | Self::InvalidSubmenu => t!(
                 "Enter a name of 1–%{max} characters without control characters",
                 max = MAX_ACTION_NAME_CHARS
             ),
@@ -552,6 +555,11 @@ impl ActionDefinition {
         validate_text(&self.name, MAX_ACTION_NAME_CHARS)
             .then_some(())
             .ok_or(ActionError::InvalidName)?;
+        if let Some(label) = &self.submenu
+            && !validate_text(label, MAX_ACTION_NAME_CHARS)
+        {
+            return Err(ActionError::InvalidSubmenu);
+        }
         if let Some(description) = &self.description
             && (!validate_text(description, MAX_ACTION_DESCRIPTION_CHARS) || description.is_empty())
         {
