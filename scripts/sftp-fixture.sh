@@ -119,6 +119,11 @@ LogLevel VERBOSE
 CONFIG
 
 "$sshd" -f "$fixture/sshd_config" -E "$fixture/sshd.log"
+# sshd returns before it has written its PID file, without which nothing would stop it.
+for _ in {1..100}; do
+  [[ -s "$fixture/sshd.pid" ]] && break
+  sleep 0.05
+done
 
 user="$(id -un)"
 cat <<SUMMARY
