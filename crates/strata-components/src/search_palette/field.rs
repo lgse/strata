@@ -116,6 +116,9 @@ pub(super) fn on_key(
         return (st.open_highlighted(true, tx), true);
     }
     let plain = !(m.ctrl || m.alt || m.cmd || m.logo);
+    if ev.key == Key::Tab && plain && !m.shift && st.has_provider_choices() {
+        return (st.cycle_provider(), true);
+    }
     match ev.key {
         // Enter and Shift+Enter (Strata's ENTER_ANY_SHIFT).
         Key::Enter if plain => {

@@ -12,6 +12,7 @@ use rune_kit::{Spinner, TableStyle};
 use strata_kit::density::{PALETTE_LINE_GAP, PALETTE_RULE, PALETTE_THUMB};
 use strata_kit::icons::IconName;
 use strata_kit::look::Look;
+use strata_kit::typography::line_of;
 
 use super::data::PaletteItem;
 use super::intent::{PaletteIntent, Via};
@@ -228,6 +229,41 @@ fn bar<S: 'static>(
                 .a11y_hidden(),
         )
         .child(combobox);
+    if mode.has_provider_choices() {
+        let (access, emit) = (cx.access, cx.emit.clone());
+        let label = mode
+            .active_provider()
+            .map_or_else(String::new, |provider| provider.label.clone());
+        bar = bar.child(
+            row()
+                .key(format!("{}-provider", cx.key))
+                .role("button")
+                .label(mode.provider_label.clone())
+                .h(look.frame.control)
+                .px(look.space.sm)
+                .gap(look.space.xs)
+                .items_center()
+                .fill(k.c.surface_weak)
+                .hover(k.c.hover)
+                .preserve_focus_on_press(true)
+                .on_background_press(move |s: &mut S, tx: &mut Tx| {
+                    let polled = access(s).cycle_provider();
+                    route(&emit, s, polled, tx);
+                })
+                .child(
+                    text(label)
+                        .font(k.ty.small)
+                        .color(k.c.text_muted)
+                        .truncate()
+                        .a11y_hidden(),
+                )
+                .child(
+                    icon(look.icon(IconName::ChevronDown), HINT_ICON)
+                        .color(k.c.icon_accent)
+                        .a11y_hidden(),
+                ),
+        );
+    }
     if state.busy() {
         bar = bar.child(
             el().key(format!("{}-busy", cx.key))
@@ -327,11 +363,17 @@ fn results<S: 'static>(
     } = list;
     let rows_key = format!("{}-rows", cx.key);
     let viewport_key = results_key(&cx.key);
+    let row_h = if mode.snippets {
+        look.row.palette + PALETTE_LINE_GAP + line_of(look.kit.ty.small)
+    } else {
+        look.row.palette
+    };
     let shared = Rc::new(Rows {
         key: cx.key.clone(),
         look: look.clone(),
         look_key: look_key(look),
         kind: mode.kind,
+        row_h,
         get,
         access: cx.access,
         thumbs: thumbs.filter(|_| mode.kind == ResultKind::Files),
@@ -344,7 +386,7 @@ fn results<S: 'static>(
         .growth(GrowthSpec::default())
         .virtual_rows(
             state.items().len(),
-            look.row.palette,
+            row_h,
             move |s: &S, i| option_key(&key_rows.key, &(key_rows.get)(s).items()[i].id).into(),
             move |s: &S, i| build_rows.row(s, i),
         )
@@ -386,6 +428,7 @@ struct Rows<S> {
     look: Look,
     look_key: u64,
     kind: ResultKind,
+    row_h: f32,
     get: fn(&S) -> &PaletteState,
     access: fn(&mut S) -> &mut PaletteState,
     thumbs: Option<Thumbs<S>>,
@@ -543,21 +586,29 @@ fn row_content<S>(
         .color(path_color)
         .build(k)
         .truncate_middle();
+    let mut lines = col()
+        .grow(1.0)
+        .min_w(0.0)
+        .gap(PALETTE_LINE_GAP)
+        .child(name)
+        .child(path);
+    if let Some(snippet) = &item.snippet {
+        lines = lines.child(
+            text(snippet.clone())
+                .font(k.ty.small)
+                .color(path_color)
+                .truncate()
+                .a11y_hidden(),
+        );
+    }
     let mut content = row()
         .w_full()
-        .h(look.row.palette - PALETTE_RULE)
+        .h(rows.row_h - PALETTE_RULE)
         .px(PAD_X)
         .gap(ROW_GAP)
         .items_center()
         .child(row_picture(rows, item, thumb))
-        .child(
-            col()
-                .grow(1.0)
-                .min_w(0.0)
-                .gap(PALETTE_LINE_GAP)
-                .child(name)
-                .child(path),
-        );
+        .child(lines);
     if active {
         let selected = TableStyle::from_kit(k).selected;
         content = content.fill(selected).outline(1.0, -1.0, k.c.border_focus);
@@ -599,7 +650,7 @@ fn result_row<S: 'static>(
         .label(item.detail.clone())
         .focus_selected(active)
         .w_full()
-        .h(look.row.palette)
+        .h(rows.row_h)
         .preserve_focus_on_press(true)
         // Secondary press stays on the inner pointer box so `active_descendant` does not steal
         // `Menu` / `Shift+F10` from the focused search field's text-editing menu.
@@ -687,6 +738,7 @@ fn hash_item(item: &PaletteItem, h: &mut impl Hasher) {
     item.matched.hash(h);
     item.detail.hash(h);
     item.detail_matched.hash(h);
+    item.snippet.hash(h);
     item.icon.hash(h);
     item.icon_key.hash(h);
     item.glyph.hash(h);

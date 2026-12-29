@@ -460,6 +460,36 @@ allowed_paths = ["/localapi/v0/status"]
 }
 
 #[test]
+fn search_plugin_indexes_label_and_kind_keyword() {
+    crate::startup::install_key_library().unwrap();
+    let search_plugin = descriptor_from_toml(
+        PluginSource::Bundled,
+        r#"
+id = "strata.local-docs"
+name = "Local Document Index"
+version = "1.0.0"
+api_version = 4
+description = "Searches local documents"
+entry = "init.luau"
+kinds = ["search"]
+
+[search]
+label = "Documents"
+"#,
+    );
+    let descriptors = [search_plugin];
+    let keymap = Keymap::defaults();
+    let s = control();
+    let target = plugins::plugin_target_id("strata.local-docs");
+
+    for (loc, q) in [("en", "Search"), ("en", "Documents"), ("ja", "検索")] {
+        let idx = build_index_in(loc, 1, all_avail(), &keymap, None, Some(&descriptors));
+        let (_, h) = query(&idx, q);
+        assert!(s.shows_row(&h, &target), "{loc}:{q} -> {target}");
+    }
+}
+
+#[test]
 fn a_user_plugin_is_found_by_its_own_translation_and_by_its_english_text() {
     crate::startup::install_key_library().unwrap();
     let mut user = descriptor_from_toml(PluginSource::User, GIT_STATUS_MANIFEST);

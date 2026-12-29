@@ -20,12 +20,14 @@ A plugin declares one or more `kinds` in its `manifest.toml`:
   - Icon chips and status dots on files and folders, unified item dimming, Columns-view semantic name tinting, header indicator pills, and sortable List view columns (such as Git status).
 - **Sidebar sections (`"sidebar"`, `api_version >= 3`):**
   - Collapsible sidebar lists with navigable URIs (`sftp://`, `smb://`, `file://`, and more), status badges, context-menu actions, optional periodic polling, and mounted network share deduplication.
+- **Search providers (`"search"`, `api_version >= 4`):**
+  - Adds a source to Ctrl+K that queries an external tool over a local Unix socket (via `capabilities = ["unix_http"]` and `[unix_http]`). The plugin runs only when the user searches with that source selected, never in the background; results may include an optional in-file location and snippet.
 
 ### Plugins vs. Custom actions vs. Integrations
 
 | Extension mechanism | Runs as | Best for |
 | --- | --- | --- |
-| **Luau Plugins** *(this section)* | Sandboxed `.luau` VM (`bwrap`-jailed subprocesses when opted in) | File previews, folder/item annotations, sortable columns, and dynamic sidebar sections. |
+| **Luau Plugins** *(this section)* | Sandboxed `.luau` VM (`bwrap`-jailed subprocesses when opted in) | File previews, folder/item annotations, sortable columns, dynamic sidebar sections, and Ctrl+K search providers. |
 | **[Custom actions](../custom-actions.md)** | Trusted local Python, Bash, or command scripts (unsandboxed) | Context-menu file operations and batch jobs that modify or transform files on disk. |
 | **[External file providers](../file-providers.md)** | Opt-in host integrations from `integrations/` | Plugging external desktop services and devices into context menus and **Send to…**. |
 
@@ -66,7 +68,7 @@ Open **Settings → Plugins** (<kbd>Ctrl</kbd>+<kbd>,</kbd>). One list holds eve
 
 Select a plugin name to open its details directly below the row. Select it again to close the drawer, or select another plugin to switch drawers. With the name focused, press **Enter** or **Space** to toggle the drawer.
 
-- **Enable plugins:** Global master switch (`plugins_enabled` in `settings.toml`, default `true`) that enables or disables preview, annotation, and sidebar plugins live across all windows.
+- **Enable plugins:** Global master switch (`plugins_enabled` in `settings.toml`, default `true`) that enables or disables preview, annotation, sidebar, and search plugins live across all windows.
 - **Folder and updates:** Opens the rows for the plugins folder and automatic updates. **Open plugins folder** jumps to `~/.config/strata/plugins/` (creating it if missing), and **Reload plugins** forces a full rediscovery across all roots.
 - **Search plugins:** Narrows the list to the plugins whose name, description, ID, category, topics, or maintainer contain every word you type.
 - **All / Installed / Updates:** Shows every plugin, only the ones on your computer, or only the ones with an update.

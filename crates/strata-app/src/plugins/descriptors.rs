@@ -39,6 +39,7 @@ struct DescriptorSnapshots {
     preview: Option<Vec<PluginDescriptor>>,
     annotations: Option<Vec<PluginDescriptor>>,
     sidebar: Option<Vec<PluginDescriptor>>,
+    search: Option<Vec<PluginDescriptor>>,
 }
 
 pub(crate) struct DescriptorStore {
@@ -57,6 +58,7 @@ impl DescriptorStore {
                 preview: None,
                 annotations: None,
                 sidebar: None,
+                search: None,
             }),
             merged: RwLock::new(Arc::new(Vec::new())),
             revision: AtomicU64::new(1),
@@ -93,16 +95,28 @@ impl DescriptorStore {
         self.republish_locked(&guard);
     }
 
+    pub(crate) fn update_search(&self, search: Vec<PluginDescriptor>) {
+        let mut guard = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
+        guard.search = Some(search);
+        self.republish_locked(&guard);
+    }
+
     fn republish_locked(&self, guard: &DescriptorSnapshots) {
-        let [preview, annotations, sidebar] =
-            [&guard.preview, &guard.annotations, &guard.sidebar].map(Option::as_deref);
+        let [preview, annotations, sidebar, search] = [
+            &guard.preview,
+            &guard.annotations,
+            &guard.sidebar,
+            &guard.search,
+        ]
+        .map(Option::as_deref);
         let next = Arc::new(merge_descriptors(
             preview.unwrap_or_default(),
             annotations.unwrap_or_default(),
             sidebar.unwrap_or_default(),
+            search.unwrap_or_default(),
         ));
         *self.merged.write().unwrap_or_else(PoisonError::into_inner) = next;
-        if preview.is_some() && annotations.is_some() && sidebar.is_some() {
+        if preview.is_some() && annotations.is_some() && sidebar.is_some() && search.is_some() {
             self.discovered.store(true, Ordering::Release);
         }
         self.revision.fetch_add(1, Ordering::Release);
@@ -126,9 +140,10 @@ pub(crate) fn merge_descriptors(
     preview: &[PluginDescriptor],
     annotations: &[PluginDescriptor],
     sidebar: &[PluginDescriptor],
+    search: &[PluginDescriptor],
 ) -> Vec<PluginDescriptor> {
     let mut by_id: BTreeMap<String, PluginDescriptor> = BTreeMap::new();
-    for slice in [preview, annotations, sidebar] {
+    for slice in [preview, annotations, sidebar, search] {
         for desc in slice {
             match by_id.get_mut(&desc.manifest.id) {
                 Some(existing) => {

@@ -55,6 +55,9 @@ fn push_kind_chips(look: &Look, desc: &PluginDescriptor, chips: &mut Vec<El>) {
     if desc.manifest.has_kind(PluginKind::Sidebar) {
         chips.push(badge_pill(look, tr("Sidebar"), BadgeTone::Muted));
     }
+    if desc.manifest.has_kind(PluginKind::Search) {
+        chips.push(badge_pill(look, tr("Search"), BadgeTone::Muted));
+    }
 }
 
 fn push_preview_chips(look: &Look, desc: &PluginDescriptor, chips: &mut Vec<El>) {

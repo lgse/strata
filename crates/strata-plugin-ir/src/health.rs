@@ -32,6 +32,8 @@ pub struct PluginMetrics {
     pub annotations: u64,
     #[serde(default)]
     pub sidebar_refreshes: u64,
+    #[serde(default)]
+    pub search_queries: u64,
     pub reloads: u64,
     pub errors: u64,
     pub last_open_us: u64,
@@ -40,6 +42,8 @@ pub struct PluginMetrics {
     pub last_annotate_us: u64,
     #[serde(default)]
     pub last_sidebar_us: u64,
+    #[serde(default)]
+    pub last_search_us: u64,
 }
 
 impl PluginMetrics {
@@ -52,12 +56,14 @@ impl PluginMetrics {
         self.sidebar_refreshes = self
             .sidebar_refreshes
             .saturating_add(other.sidebar_refreshes);
+        self.search_queries = self.search_queries.saturating_add(other.search_queries);
         self.reloads = self.reloads.saturating_add(other.reloads);
         self.errors = self.errors.saturating_add(other.errors);
         self.last_open_us = self.last_open_us.max(other.last_open_us);
         self.last_render_us = self.last_render_us.max(other.last_render_us);
         self.last_annotate_us = self.last_annotate_us.max(other.last_annotate_us);
         self.last_sidebar_us = self.last_sidebar_us.max(other.last_sidebar_us);
+        self.last_search_us = self.last_search_us.max(other.last_search_us);
     }
 }
 

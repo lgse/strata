@@ -35,6 +35,10 @@ pub enum By {
 #[non_exhaustive]
 pub enum PaletteIntent {
     Query(PaletteQuery),
+    /// The user asked for the search source `id`.
+    Provider {
+        id: String,
+    },
     Open {
         id: String,
         new_tab: bool,

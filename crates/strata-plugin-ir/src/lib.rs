@@ -12,6 +12,7 @@ pub mod listing;
 pub mod manifest;
 pub mod messages;
 pub mod preview;
+pub mod search;
 pub mod sidebar;
 pub mod view_node;
 
@@ -33,9 +34,9 @@ pub use manifest::{
     AnnotationMatcher, AnnotationsManifest, CURRENT_PLUGIN_API_VERSION, Capability, ColumnAlign,
     ColumnDeclaration, ColumnSortDir, EnumOption, MAX_SCHEMA_DEPTH,
     MIN_SUPPORTED_PLUGIN_API_VERSION, ManifestError, PluginKind, PluginManifest, PluginSource,
-    PreviewMatcher, ProcessPolicy, ProcessScope, SettingFieldKind, SettingFieldSchema,
-    SidebarManifest, SidebarSectionDeclaration, UnixHttpPolicy, validate_unix_http_host,
-    validate_unix_http_path, validate_unix_http_socket_path,
+    PreviewMatcher, ProcessPolicy, ProcessScope, SearchManifest, SettingFieldKind,
+    SettingFieldSchema, SidebarManifest, SidebarSectionDeclaration, UnixHttpPolicy,
+    validate_unix_http_host, validate_unix_http_path, validate_unix_http_socket_path,
 };
 pub use messages::{
     ExtraMessages, LOCALES_DIR, MAX_LOCALE_FILE_BYTES, MAX_LOCALE_FILES, locale_of_file,
@@ -44,6 +45,10 @@ pub use preview::{
     InfoEntry, PanelCtx, PanelPreview, PluginFindStatus, PluginKeyEvent, PluginPreviewOutput,
     PreviewBadge, PreviewCtx, PreviewFileInfo, PreviewViewportCtx, SimpleAction, SimpleImage,
     SimplePreview,
+};
+pub use search::{
+    MAX_SEARCH_LABEL_BYTES, MAX_SEARCH_LOCATION_BYTES, MAX_SEARCH_PATH_BYTES, MAX_SEARCH_RESULTS,
+    MAX_SEARCH_SNIPPET_BYTES, SearchResponse, SearchResult,
 };
 pub use sidebar::{
     MAX_ALLOWED_UNIX_HTTP_PATHS, MAX_ALLOWED_UNIX_SOCKETS, MAX_SIDEBAR_ACTION_ID_BYTES,

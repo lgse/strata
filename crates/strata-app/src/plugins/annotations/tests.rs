@@ -79,6 +79,7 @@ fn manifest_with_annotations(
         process: None,
         sidebar: None,
         unix_http: None,
+        search: None,
         defaults: serde_json::Map::new(),
         settings_schema: Vec::new(),
     }

@@ -1112,7 +1112,7 @@ fn unsupported_api_version_isolates_plugin_and_luau_exposes_api_version() {
         local M = {}
         function M.preview(ctx)
             assert(type(strata.api_version) == "number", "api_version must be a number")
-            assert(strata.api_version == 3, "expected strata.api_version == 3")
+            assert(strata.api_version == 4, "expected strata.api_version == 4")
             return ui.simple_preview({
                 header_details = { "api=" .. tostring(strata.api_version) },
             })
@@ -1159,7 +1159,7 @@ fn unsupported_api_version_isolates_plugin_and_luau_exposes_api_version() {
     let PluginPreviewOutput::Simple(simple) = out else {
         panic!("expected Simple preview");
     };
-    assert_eq!(simple.header_details, vec!["api=3"]);
+    assert_eq!(simple.header_details, vec!["api=4"]);
 }
 
 #[test]

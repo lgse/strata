@@ -495,3 +495,65 @@ fn field_menu_and_context_menu_keys_keep_result_row_right_click_separate() {
         );
     }
 }
+
+#[test]
+fn provider_switcher_cycles_with_tab_and_shows_snippets() {
+    let mut mode = search();
+    mode.providers = vec![
+        PaletteProvider {
+            id: String::new(),
+            label: "Name search".into(),
+        },
+        PaletteProvider {
+            id: "acme.docs".into(),
+            label: "Documents".into(),
+        },
+    ];
+    mode.provider_label = "Search source".into();
+    let mut state = PaletteState::new();
+    let _ = state.open(mode.clone());
+    let g = query(&state.set_query("budget")).generation;
+    let _ = state.deliver(
+        Answer::new(g, items(&["report.md"])).done(),
+        &mut Tx::default(),
+    );
+    let mut rt = Runtime::new(
+        Host::new(state),
+        host_view,
+        (960.0, 640.0),
+        Env::new(false, 1.0),
+    );
+    rt.frame(0.0);
+    find(&rt, "p-provider");
+    rt.key(KeyEvent::from(Key::Tab));
+    rt.frame(1.0 / 60.0);
+    assert!(
+        rt.state
+            .heard
+            .iter()
+            .any(|i| matches!(i, PaletteIntent::Provider { id } if id == "acme.docs")),
+        "Tab asks the host for the next source"
+    );
+
+    let mut switched = mode;
+    switched.active_provider = 1;
+    switched.snippets = true;
+    let polled = rt.state.palette.set_mode(switched);
+    let asked = query(&polled);
+    assert_eq!(asked.text, "budget");
+    assert!(rt.state.palette.items().is_empty());
+    let _ = rt.state.palette.deliver(
+        Answer::new(
+            asked.generation,
+            vec![
+                PaletteItem::new("report.md", "report.md", "/home/u/report.md")
+                    .snippet("quarterly budget"),
+            ],
+        )
+        .done(),
+        &mut Tx::default(),
+    );
+    rt.frame(1.0 / 60.0);
+    let row = find(&rt, &option_key("p", "report.md"));
+    assert!(row.visible[3] > 0.0, "the snippet row builds");
+}

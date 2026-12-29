@@ -1009,6 +1009,137 @@ fn rejects_invalid_v3_sidebar_and_unix_http_manifests() {
 }
 
 #[test]
+fn parses_valid_v4_search_manifest_with_unix_http() {
+    let manifest = PluginManifest::from_toml_str(
+        r#"
+        id = "acme.search"
+        name = "Search"
+        version = "1.0.0"
+        api_version = 4
+        kinds = ["Search"]
+        capabilities = ["unix_http"]
+
+        [search]
+        label = "Acme Search"
+
+        [unix_http]
+        allowed_sockets = ["/run/demo/daemon.sock"]
+        allowed_paths = ["/v0/search"]
+        "#,
+    )
+    .expect("valid v4 search manifest");
+
+    assert_eq!(manifest.api_version, 4);
+    assert!(manifest.has_kind(PluginKind::Search));
+    assert!(manifest.has_capability(Capability::UnixHttp));
+    assert_eq!(
+        manifest.search.as_ref().expect("search manifest").label,
+        "Acme Search"
+    );
+}
+
+#[test]
+fn rejects_invalid_v4_search_manifests() {
+    let too_long_label = "a".repeat(crate::MAX_SEARCH_LABEL_BYTES + 1);
+    let cases = [
+        (
+            "search kind without [search] table",
+            r#"
+            id = "a.search"
+            name = "Search"
+            version = "1.0.0"
+            api_version = 4
+            kinds = ["search"]
+            "#
+            .to_owned(),
+        ),
+        (
+            "[search] table without search kind",
+            r#"
+            id = "a.search"
+            name = "Search"
+            version = "1.0.0"
+            api_version = 3
+            kinds = ["annotations"]
+            [search]
+            label = "Acme Search"
+            "#
+            .to_owned(),
+        ),
+        (
+            "search empty label",
+            r#"
+            id = "a.search"
+            name = "Search"
+            version = "1.0.0"
+            api_version = 4
+            kinds = ["search"]
+            [search]
+            label = "   "
+            "#
+            .to_owned(),
+        ),
+        (
+            "search label too long",
+            format!(
+                r#"
+                id = "a.search"
+                name = "Search"
+                version = "1.0.0"
+                api_version = 4
+                kinds = ["search"]
+                [search]
+                label = "{too_long_label}"
+                "#
+            ),
+        ),
+        (
+            "search label control char",
+            r#"
+            id = "a.search"
+            name = "Search"
+            version = "1.0.0"
+            api_version = 4
+            kinds = ["search"]
+            [search]
+            label = "Line1\nLine2"
+            "#
+            .to_owned(),
+        ),
+    ];
+
+    for (label, src) in cases {
+        let err = PluginManifest::from_toml_str(&src)
+            .expect_err(&format!("case '{label}' must be rejected"));
+        assert!(
+            matches!(err, ManifestError::Validation { .. }),
+            "expected validation error for '{label}', got: {err}"
+        );
+    }
+
+    let err = PluginManifest::from_toml_str(
+        r#"
+        id = "a.search"
+        name = "Search"
+        version = "1.0.0"
+        api_version = 3
+        kinds = ["search"]
+        [search]
+        label = "Acme Search"
+        "#,
+    )
+    .expect_err("api_version 3 search kind must be rejected");
+    assert!(
+        matches!(
+            err,
+            ManifestError::Validation { ref message, .. }
+                if message.contains("search plugins require api_version >= 4")
+        ),
+        "unexpected error for v3 search manifest: {err}"
+    );
+}
+
+#[test]
 fn misspelt_keys_are_errors_not_silent_defaults() {
     let cases = [
         (

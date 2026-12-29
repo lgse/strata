@@ -694,6 +694,31 @@ export type SidebarPlugin = {
 }
 
 --------------------------------------------------------------------------------
+-- Search Provider Plugin Types (`api_version = 4`)
+--------------------------------------------------------------------------------
+
+export type SearchResult = {
+	--- Absolute path to the matching file or folder.
+	path: string,
+	--- Optional in-file location, such as a page or line (up to 256 bytes).
+	location: string?,
+	--- Optional matched text preview (up to 512 bytes).
+	snippet: string?,
+	--- Marks the result as a folder; defaults to false.
+	is_directory: boolean?,
+}
+
+export type SearchResults = {
+	--- Up to 100 results; returning more fails the query.
+	results: { SearchResult }?,
+}
+
+export type SearchPlugin = {
+	--- Called only while the user searches with this provider selected.
+	search: (query: string) -> SearchResults?,
+}
+
+--------------------------------------------------------------------------------
 -- Host `strata.*` API Types
 --------------------------------------------------------------------------------
 
@@ -747,7 +772,7 @@ export type UnixHttpResponse = {
 }
 
 export type StrataModule = {
-	--- Host plugin API version supported by this Strata runtime (currently `3`).
+	--- Host plugin API version supported by this Strata runtime (currently `4`).
 	api_version: number,
 	log: {
 		debug: (msg: string) -> (),

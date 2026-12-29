@@ -25,11 +25,12 @@ use super::PluginService;
 use super::annotations::{ActiveJobCancel, AnnotatorCmd, AnnotatorInit, spawn_annotator};
 use super::bridge::{StrataHostBridge, TimerRegistry};
 use super::descriptors::DescriptorStore;
+use super::search::{SearchCancel, SearchCmd, SearchInit, spawn_search_worker};
 use super::sidebar::{SidebarCancel, SidebarCmd, SidebarInit, spawn_sidebar_worker};
 use super::worker::{WorkerCmd, WorkerInit, spawn_worker};
 use super::{
-    dispatch_annotator_event, dispatch_clipboard_copy, dispatch_sidebar_event,
-    dispatch_worker_event,
+    dispatch_annotator_event, dispatch_clipboard_copy, dispatch_search_event,
+    dispatch_sidebar_event, dispatch_worker_event,
 };
 
 #[cfg(test)]
@@ -88,12 +89,15 @@ pub(super) struct ServiceWorkers {
     pub(super) descriptors: Arc<DescriptorStore>,
     pub(super) active_cancel: Arc<ActiveJobCancel>,
     pub(super) sidebar_cancel: Arc<SidebarCancel>,
+    pub(super) search_cancel: Arc<SearchCancel>,
     pub(super) worker_tx: Sender<WorkerCmd>,
     pub(super) worker_handle: Option<JoinHandle<()>>,
     pub(super) annotator_tx: Sender<AnnotatorCmd>,
     pub(super) annotator_handle: Option<JoinHandle<()>>,
     pub(super) sidebar_tx: Sender<SidebarCmd>,
     pub(super) sidebar_handle: Option<JoinHandle<()>>,
+    pub(super) search_tx: Sender<SearchCmd>,
+    pub(super) search_handle: Option<JoinHandle<()>>,
 }
 
 pub(super) fn spawn(start: &Start<'_>) -> ServiceWorkers {
@@ -103,6 +107,8 @@ pub(super) fn spawn(start: &Start<'_>) -> ServiceWorkers {
     let (annotator_tx, annotator_handle) = spawn_annotations(start, &descriptors, &active_cancel);
     let sidebar_cancel = Arc::new(SidebarCancel::new(start.globally_enabled));
     let (sidebar_tx, sidebar_handle) = spawn_sidebar(start, &descriptors, &sidebar_cancel);
+    let search_cancel = Arc::new(SearchCancel::new(start.globally_enabled));
+    let (search_tx, search_handle) = spawn_search(start, &descriptors, &search_cancel);
     // A worker that could not start never publishes, and the list would wait for it for good.
     if worker_handle.is_none() {
         descriptors.update_preview(Vec::new());
@@ -113,16 +119,22 @@ pub(super) fn spawn(start: &Start<'_>) -> ServiceWorkers {
     if sidebar_handle.is_none() {
         descriptors.update_sidebar(Vec::new());
     }
+    if search_handle.is_none() {
+        descriptors.update_search(Vec::new());
+    }
     ServiceWorkers {
         descriptors,
         active_cancel,
         sidebar_cancel,
+        search_cancel,
         worker_tx,
         worker_handle,
         annotator_tx,
         annotator_handle,
         sidebar_tx,
         sidebar_handle,
+        search_tx,
+        search_handle,
     }
 }
 
@@ -209,6 +221,27 @@ fn spawn_sidebar(
         deliver: Arc::new(|target_id, event| {
             glib::MainContext::default().invoke(move || {
                 dispatch_sidebar_event(target_id, event);
+            });
+        }),
+    })
+}
+
+fn spawn_search(
+    start: &Start<'_>,
+    descriptors: &Arc<DescriptorStore>,
+    cancel: &Arc<SearchCancel>,
+) -> (Sender<SearchCmd>, Option<JoinHandle<()>>) {
+    spawn_search_worker(SearchInit {
+        service_id: start.service_id,
+        bridge: background_bridge(start),
+        descriptors: Arc::clone(descriptors),
+        cancel: Arc::clone(cancel),
+        roots: start.paths.roots(),
+        config: start.config.clone(),
+        globally_enabled: start.globally_enabled,
+        deliver: Arc::new(|target_id, event| {
+            glib::MainContext::default().invoke(move || {
+                dispatch_search_event(target_id, event);
             });
         }),
     })
@@ -301,7 +334,10 @@ impl PluginService {
             self.annotator_tx
                 .send(AnnotatorCmd::Barrier(reply.clone()))
                 .is_ok(),
-            self.sidebar_tx.send(SidebarCmd::Barrier(reply)).is_ok(),
+            self.sidebar_tx
+                .send(SidebarCmd::Barrier(reply.clone()))
+                .is_ok(),
+            self.search_tx.send(SearchCmd::Barrier(reply)).is_ok(),
         ];
         for _ in asked.into_iter().filter(|sent| *sent) {
             done.recv_timeout(crate::test_support::PATIENCE)

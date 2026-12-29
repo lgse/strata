@@ -8,6 +8,7 @@ use crate::annotations::{
     MAX_COLUMN_TITLE_BYTES, MAX_COLUMN_WIDTH, MAX_COLUMNS_PER_PLUGIN, MAX_WATCH_ROOT_PATHS,
     MIN_COLUMN_WIDTH,
 };
+use crate::search::MAX_SEARCH_LABEL_BYTES;
 use crate::sidebar::{
     MAX_ALLOWED_UNIX_HTTP_PATHS, MAX_ALLOWED_UNIX_SOCKETS, MAX_SIDEBAR_REFRESH_INTERVAL_MS,
     MAX_SIDEBAR_SECTION_ID_BYTES, MAX_SIDEBAR_SECTION_TITLE_BYTES, MAX_SIDEBAR_SECTIONS_PER_PLUGIN,
@@ -17,8 +18,8 @@ use crate::sidebar::{
 
 use super::{
     AnnotationMatcher, Capability, ColumnDeclaration, ManifestError, PluginKind, PluginManifest,
-    ProcessPolicy, ProcessScope, SettingFieldKind, SettingFieldSchema, SidebarManifest,
-    SidebarSectionDeclaration, UnixHttpPolicy, validation_err,
+    ProcessPolicy, ProcessScope, SearchManifest, SettingFieldKind, SettingFieldSchema,
+    SidebarManifest, SidebarSectionDeclaration, UnixHttpPolicy, validation_err,
 };
 
 pub(super) fn validate_annotations_and_process(
@@ -443,6 +444,43 @@ fn is_valid_sidebar_section_id(id: &str) -> bool {
         && id
             .bytes()
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'_' | b'-'))
+}
+
+pub(super) fn validate_search_manifest(manifest: &PluginManifest) -> Result<(), ManifestError> {
+    let has_kind = manifest.has_kind(PluginKind::Search);
+    if has_kind && manifest.api_version < 4 {
+        return Err(validation_err(
+            &manifest.id,
+            "search plugins require api_version >= 4",
+        ));
+    }
+    match (has_kind, manifest.search.as_ref()) {
+        (false, None) => Ok(()),
+        (false, Some(_)) => Err(validation_err(
+            &manifest.id,
+            "[search] section requires 'search' in kinds",
+        )),
+        (true, None) => Err(validation_err(
+            &manifest.id,
+            "search plugins must define a [search] table with a label",
+        )),
+        (true, Some(search)) => validate_search_table(&manifest.id, search),
+    }
+}
+
+fn validate_search_table(plugin_id: &str, search: &SearchManifest) -> Result<(), ManifestError> {
+    if search.label.trim().is_empty()
+        || search.label.len() > MAX_SEARCH_LABEL_BYTES
+        || search.label.chars().any(char::is_control)
+    {
+        return Err(validation_err(
+            plugin_id,
+            format!(
+                "[search].label must be non-empty, <= {MAX_SEARCH_LABEL_BYTES} bytes, with no control characters"
+            ),
+        ));
+    }
+    Ok(())
 }
 
 fn validate_unix_http_policy(manifest: &PluginManifest) -> Result<(), ManifestError> {

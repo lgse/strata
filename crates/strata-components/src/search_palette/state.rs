@@ -172,6 +172,47 @@ impl PaletteState {
         out
     }
 
+    /// Switches to `mode`, clearing the results and asking the current query again.
+    pub fn set_mode(&mut self, mode: PaletteMode) -> Polled {
+        if !self.is_open() {
+            return Polled::default();
+        }
+        let text = self.edit.text.clone();
+        self.mode = Some(mode);
+        self.model.clear();
+        let mode = self.mode.as_ref().expect("mode was just set");
+        let query = self.model.request(&text, mode);
+        let mut out = Polled::changed();
+        out.push(PaletteIntent::Query(query));
+        out
+    }
+
+    /// Whether the active mode offers more than one search source.
+    pub(crate) fn has_provider_choices(&self) -> bool {
+        self.mode
+            .as_ref()
+            .is_some_and(PaletteMode::has_provider_choices)
+    }
+
+    /// Advances the active search source and asks the host for it.
+    pub(crate) fn cycle_provider(&mut self) -> Polled {
+        let Some(mode) = &self.mode else {
+            return Polled::default();
+        };
+        if !mode.has_provider_choices() {
+            return Polled::default();
+        }
+        let next = (mode.active_provider + 1) % mode.providers.len();
+        let Some(provider) = mode.providers.get(next) else {
+            return Polled::default();
+        };
+        let mut out = Polled::changed();
+        out.push(PaletteIntent::Provider {
+            id: provider.id.clone(),
+        });
+        out
+    }
+
     pub fn set_query(&mut self, text: &str) -> Polled {
         if !self.is_open() {
             return Polled::default();

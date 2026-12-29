@@ -960,6 +960,7 @@ fn build_plugin_row(locale: &str, desc: &PluginDescriptor, shown_name: &str) -> 
     append_plugin_preview_keywords(&mut plugin_row, desc);
     append_plugin_annotation_keywords(&mut plugin_row, locale, desc);
     append_plugin_sidebar_keywords(&mut plugin_row, locale, desc);
+    append_plugin_search_keywords(&mut plugin_row, locale, desc);
     append_plugin_capability_keywords(&mut plugin_row, locale, desc);
     plugin_row
 }
@@ -978,6 +979,9 @@ fn append_plugin_kind_keywords(row: &mut IndexRow, locale: &str, desc: &PluginDe
     }
     if desc.manifest.has_kind(PluginKind::Sidebar) {
         push_localized_keyword(&mut row.keywords, locale, &PluginText::strata(), "Sidebar");
+    }
+    if desc.manifest.has_kind(PluginKind::Search) {
+        push_localized_keyword(&mut row.keywords, locale, &PluginText::strata(), "Search");
     }
 }
 
@@ -1020,6 +1024,14 @@ fn append_plugin_sidebar_keywords(row: &mut IndexRow, locale: &str, desc: &Plugi
         push_localized_keyword(&mut row.keywords, locale, text, &sec.title);
         push_keyword(&mut row.keywords, &sec.id);
     }
+}
+
+fn append_plugin_search_keywords(row: &mut IndexRow, locale: &str, desc: &PluginDescriptor) {
+    let Some(search) = &desc.manifest.search else {
+        return;
+    };
+    let text = &PluginText::of(desc);
+    push_localized_keyword(&mut row.keywords, locale, text, &search.label);
 }
 
 fn append_plugin_capability_keywords(row: &mut IndexRow, locale: &str, desc: &PluginDescriptor) {
