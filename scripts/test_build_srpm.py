@@ -227,6 +227,29 @@ class GitVendorConfigTests(unittest.TestCase):
         self.assertIn(expected, without_patch)
 
 
+class SpecPrepTests(unittest.TestCase):
+    def test_rust_sources_lose_the_executable_bit_and_the_unrar_license_is_dropped(self):
+        root = pathlib.Path(__file__).resolve().parent.parent
+        spec = (root / "packaging/rpm/strata.spec.in").read_text()
+        prep = spec.split("\n%prep\n", 1)[1].split("\n%build\n", 1)[0]
+        prep = "\n".join(line for line in prep.splitlines() if not line.startswith("%"))
+        with tempfile.TemporaryDirectory() as directory:
+            work = pathlib.Path(directory)
+            sources = [work / "vendor/a/src/lib.rs", work / "vendor-git/0/b/src/lib.rs"]
+            script = work / "vendor/a/configure"
+            licenses = work / "data/licenses"
+            for path in (*sources, script, licenses / "UnRAR.txt", licenses / "Lucide-ISC.txt"):
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text("#![no_std]\n")
+                path.chmod(0o755)
+            subprocess.run(
+                ["bash", "-ec", prep], cwd=work, check=True, capture_output=True, text=True
+            )
+            self.assertEqual({path.stat().st_mode & 0o777 for path in sources}, {0o644})
+            self.assertEqual(script.stat().st_mode & 0o777, 0o755)
+            self.assertEqual([path.name for path in licenses.iterdir()], ["Lucide-ISC.txt"])
+
+
 class SpecInstallTests(unittest.TestCase):
     def test_the_package_installs_and_owns_every_bundled_plugin(self):
         root = pathlib.Path(__file__).resolve().parent.parent
