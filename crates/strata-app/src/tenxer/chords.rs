@@ -15,7 +15,7 @@ use super::{
 };
 use crate::{
     App,
-    archive::{self, Refused},
+    archive::{self, Afterwards, Refused},
     clipboard,
     commands::{self, On, Outcome},
     compress::{self, CompressAttempt},
@@ -271,7 +271,7 @@ fn open_action_compress(app: &mut App, tx: &mut Tx) {
 
 fn run_action_extract(app: &mut App, tx: &mut Tx) {
     match extract_targets(app, false) {
-        Ok(entries) => archive::extract_entries(app, entries, tx),
+        Ok(entries) => archive::extract_entries(app, entries, Afterwards::Keep, tx),
         Err(reason) => app.tenxer.flash.show(tr(reason), tx),
     }
 }

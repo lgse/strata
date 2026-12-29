@@ -12,6 +12,7 @@ use strata_core::{
 };
 use strata_fs::services::TransferReport;
 
+use super::{Afterwards, ExtractJob};
 use crate::{
     App,
     error_dialog::{self, Error},
@@ -28,7 +29,15 @@ struct Failure {
     detail: String,
 }
 
+pub(super) struct Done {
+    /// Where the archive went and the name to select there.
+    pub(super) extracted: Option<(Location, String)>,
+    pub(super) removal: Option<FileEntry>,
+    pub(super) cancelled: bool,
+}
+
 pub(super) struct Batch {
+    afterwards: Afterwards,
     pending: VecDeque<FileEntry>,
     total: usize,
     started: usize,
@@ -38,13 +47,16 @@ pub(super) struct Batch {
     succeeded: usize,
     /// Where each archive went and the name it left to select.
     extracted: Vec<(Location, String)>,
+    /// Extracted archives to remove once the batch ends.
+    removals: Vec<FileEntry>,
     failures: Vec<Failure>,
     report: TransferReport,
 }
 
 impl Batch {
-    fn new(entries: Vec<FileEntry>) -> Self {
+    fn new(entries: Vec<FileEntry>, afterwards: Afterwards) -> Self {
         Self {
+            afterwards,
             total: entries.len(),
             pending: entries.into(),
             started: 0,
@@ -52,6 +64,7 @@ impl Batch {
             extracting: false,
             succeeded: 0,
             extracted: Vec::new(),
+            removals: Vec::new(),
             failures: Vec::new(),
             report: TransferReport::default(),
         }
@@ -77,14 +90,14 @@ impl Batch {
         self.report.extend(report);
     }
 
-    /// The next archive and the folder it extracts into; one without a folder fails on the spot.
-    fn next_archive(&mut self) -> Option<(FileEntry, Location)> {
+    /// The next archive's extraction; an archive without a folder fails on the spot.
+    fn next_archive(&mut self) -> Option<ExtractJob> {
         self.extracting = false;
         while let Some(entry) = self.pending.pop_front() {
             self.started += 1;
             self.current.clone_from(&entry.display_name);
             if let Some(parent) = entry.location.parent() {
-                return Some((entry, parent));
+                return Some(ExtractJob::new(entry, parent, self.afterwards));
             }
             self.fail(tr("This archive has no parent directory."));
         }
@@ -140,8 +153,8 @@ impl Batch {
     }
 }
 
-pub(super) fn start(app: &mut App, entries: Vec<FileEntry>, tx: &mut Tx) {
-    app.archive.batch = Some(Batch::new(entries));
+pub(super) fn start(app: &mut App, entries: Vec<FileEntry>, afterwards: Afterwards, tx: &mut Tx) {
+    app.archive.batch = Some(Batch::new(entries, afterwards));
     start_next(app, shell::tabs::shown_tab(app), tx);
 }
 
@@ -162,27 +175,22 @@ fn start_next(app: &mut App, tab: TabKey, tx: &mut Tx) {
         // The browser says why below, and then no outcome would move the batch on.
         finish(app, tab, tx);
     }
-    super::begin_extract(app, tab, turn, tx);
+    super::run_extract(app, tab, (turn, None), tx);
 }
 
-/// The current archive ended: `extracted` is where it went and the name to select there.
-pub(super) fn on_archive_done(
-    app: &mut App,
-    tab: TabKey,
-    (extracted, cancelled): (Option<(Location, String)>, bool),
-    tx: &mut Tx,
-) -> bool {
+pub(super) fn on_archive_done(app: &mut App, tab: TabKey, done: Done, tx: &mut Tx) -> bool {
     let continues = shell::tabs::with_tab_archive(app, tab, |_, archive| {
         let Some(batch) = &mut archive.batch else {
             return false;
         };
         batch.extracting = false;
-        if cancelled {
+        if done.cancelled {
             // `OperationCancelled` follows and takes what the batch has to report.
             return false;
         }
         batch.succeeded += 1;
-        batch.extracted.extend(extracted);
+        batch.extracted.extend(done.extracted);
+        batch.removals.extend(done.removal);
         true
     })
     .unwrap_or(false);
@@ -208,10 +216,11 @@ pub(super) fn on_archive_failed(app: &mut App, tab: TabKey, detail: &str, tx: &m
     batched
 }
 
-/// Ends the batch where it stands: selects what was extracted and reports what was not.
+/// Ends the batch where it stands: selects what was extracted, removes the archives that are
+/// done with, and reports what was not extracted.
 pub(super) fn finish(app: &mut App, tab: TabKey, tx: &mut Tx) {
     let batch = shell::tabs::with_tab_archive(app, tab, |_, archive| archive.batch.take());
-    let Some(batch) = batch.flatten() else {
+    let Some(mut batch) = batch.flatten() else {
         return;
     };
     if let Some((folder, names)) = batch.results() {
@@ -219,5 +228,7 @@ pub(super) fn finish(app: &mut App, tab: TabKey, tx: &mut Tx) {
             super::show_archive_result(app, Some(folder), names, tx)
         });
     }
+    let removals = std::mem::take(&mut batch.removals);
+    crate::trash::remove_extracted(app, tab, removals, tx);
     batch.present(app, tx);
 }

@@ -10,7 +10,7 @@ use strata_core::{
 };
 use strata_fs::services::{ArchiveMembers, SecretString};
 
-use super::{ExtractJob, run_extract};
+use super::{Afterwards, ExtractJob, run_extract};
 use crate::{App, shell};
 
 /// A drag or chooser can outlive the preview, or finish in another tab.
@@ -59,6 +59,7 @@ pub(crate) fn extract(app: &mut App, picked: Picked, destination: Location, tx: 
         entry: picked.entry,
         destination,
         members: Some(picked.members),
+        afterwards: Afterwards::Keep,
     };
     let password = picked.password.map(|secret| secret.expose().to_owned());
     let tab = shell::tabs::shown_tab(app);

@@ -1,0 +1,29 @@
+{"scenario":"extract-and-delete-trashes-archive","modes":["columns"],"layout":"us","mutation":null,"known_bug":null,"setup":[{"fs":{"path":"good.zip","zip":[["good.txt","kept contents"]]}},{"fs":{"path":"damaged.zip","write":"This is harmless text, not an archive.\n"}}],"quality":{"impact":4,"coverage":3,"criticality":4,"diagnostic":4,"score":38,"note":"Extract here and delete through the submenu: a damaged archive stays, a good one lands in the real Trash and undo brings it back; outcomes are unit-tested against a held provider, the Trash itself is not"}}
+{"wait":{"entry":"good.zip"},"message":"the archives to be listed"}
+{"click":{"entry":"damaged.zip"},"button":3}
+{"wait":{"present":{"menu_item":"Extract to…"}},"message":"the menu item 'Extract to…'"}
+{"settle":{"menu_item":"Extract to…"}}
+{"move":{"menu_item":"Extract to…"}}
+{"wait":{"present":{"menu_item":"Extract here and delete"}},"message":"the menu item 'Extract here and delete'"}
+{"settle":{"menu_item":"Extract here and delete"}}
+{"click":{"menu_item":"Extract here and delete"}}
+{"wait":{"menu_items":null},"message":"the menu to close"}
+{"wait":{"dialog":"Unable to complete operation"},"message":"the damaged archive to be reported"}
+{"click":{"dialog_button":"Close"}}
+{"wait":{"dialog":null},"message":"error dismissal"}
+{"fs":{"path":"damaged.zip","text":"This is harmless text, not an archive.\n"},"timeout_ms":0,"message":"a failed extraction to keep its archive"}
+{"click":{"entry":"good.zip"},"button":3}
+{"wait":{"present":{"menu_item":"Extract to…"}},"message":"the menu item 'Extract to…'"}
+{"settle":{"menu_item":"Extract to…"}}
+{"move":{"menu_item":"Extract to…"}}
+{"wait":{"present":{"menu_item":"Extract here and delete"}},"message":"the menu item 'Extract here and delete'"}
+{"settle":{"menu_item":"Extract here and delete"}}
+{"click":{"menu_item":"Extract here and delete"}}
+{"wait":{"menu_items":null},"message":"the menu to close"}
+{"fs":{"path":"good.txt","text":"kept contents"},"message":"the archive to be extracted"}
+{"fs":{"path":"good.zip","exists":false},"message":"the extracted archive to leave the folder"}
+{"fs":{"path":"$data/Trash/files/good.zip","exists":true},"message":"the archive to land in Trash"}
+{"wait":{"selected":["good.txt"],"dir":"$root"},"message":"the extracted file to stay selected once the archive is gone"}
+{"key":"ctrl+z"}
+{"fs":{"path":"good.zip","exists":true},"message":"undo to bring the archive back"}
+{"fs":{"path":"good.txt","text":"kept contents"},"timeout_ms":0,"message":"the first undo to leave the extracted file"}

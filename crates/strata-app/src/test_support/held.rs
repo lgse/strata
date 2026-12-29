@@ -48,10 +48,11 @@ impl OperationProvider for Held {
     );
 }
 
-/// Holds every extraction until the test ends it; nothing else is asked of it.
+/// Holds every extraction until the test ends it, and notes each delete without running it.
 #[derive(Default)]
 pub(crate) struct HeldExtractions {
     asked: RefCell<Vec<(ExtractRequest, Emit)>>,
+    deletes: RefCell<Vec<DeleteRequest>>,
 }
 
 impl HeldExtractions {
@@ -68,6 +69,11 @@ impl HeldExtractions {
     pub(crate) fn last(&self) -> ExtractRequest {
         self.asked.borrow().last().expect("an extraction").0.clone()
     }
+
+    /// The deletes asked for since the last call.
+    pub(crate) fn take_deletes(&self) -> Vec<DeleteRequest> {
+        self.deletes.take()
+    }
 }
 
 impl OperationProvider for HeldExtractions {
@@ -76,12 +82,20 @@ impl OperationProvider for HeldExtractions {
         LoadHandle::new(|| {})
     }
 
+    fn delete(&self, request: DeleteRequest, emit: Emit) -> LoadHandle {
+        emit(OperationEvent::Deleted {
+            request_id: request.id,
+            locations: Vec::new(),
+        });
+        self.deletes.borrow_mut().push(request);
+        LoadHandle::new(|| {})
+    }
+
     not_asked!(
         rename: RenameRequest,
         place_entry: PlaceEntryRequest,
         create_directory: CreateDirectoryRequest,
         create_file: CreateFileRequest,
-        delete: DeleteRequest,
         paste: PasteRequest,
         undo_move: UndoMoveRequest,
         undo_rename: UndoRenameRequest,

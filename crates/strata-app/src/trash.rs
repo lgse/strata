@@ -442,8 +442,7 @@ fn on_server(location: &Location) -> bool {
     location.native_path().is_none() && !is_trash(location) && !location.is_recent_location()
 }
 
-fn trash_unsupported(app: &App, entries: &[FileEntry]) -> bool {
-    let browser = &app.browser;
+fn trash_unsupported(browser: &strata_fs::app::Browser, entries: &[FileEntry]) -> bool {
     let unsupported = |entry: &FileEntry| {
         if entry.location.is_administrator() {
             return true;
@@ -500,13 +499,26 @@ fn request(app: &mut App, entries: Vec<FileEntry>, permanent: bool, tx: &mut Tx)
             return Outcome::Ran;
         }
         show(app, entries, Kind::Permanent);
-    } else if trash_unsupported(app, &entries) {
+    } else if trash_unsupported(&app.browser, &entries) {
         show(app, entries, Kind::TrashUnavailable);
     } else {
         let origin_tab = shell::tabs::shown_tab(app);
         move_to_trash(app, origin_tab, entries, tx);
     }
     Outcome::Ran
+}
+
+/// Moves archives `tab` has extracted to the Trash, asking before deleting them for good where
+/// there is none.
+pub(crate) fn remove_extracted(app: &mut App, tab: TabKey, archives: Vec<FileEntry>, tx: &mut Tx) {
+    let Some(browser) = shell::tabs::tab_browser(app, tab).filter(|_| !archives.is_empty()) else {
+        return;
+    };
+    if trash_unsupported(browser, &archives) {
+        show_for_tab(app, tab, archives, Kind::TrashUnavailable);
+    } else {
+        move_to_trash(app, tab, archives, tx);
+    }
 }
 
 pub(crate) fn dock_trashing(app: &mut App, tab: TabKey, request_id: OperationRequestId) {
@@ -634,7 +646,7 @@ fn request_confirmed(app: &mut App, entries: Vec<FileEntry>, permanent: bool) {
             return;
         }
         Kind::Permanent
-    } else if trash_unsupported(app, &entries) {
+    } else if trash_unsupported(&app.browser, &entries) {
         Kind::TrashUnavailable
     } else {
         Kind::Trash

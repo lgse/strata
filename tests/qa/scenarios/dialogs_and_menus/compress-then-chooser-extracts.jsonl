@@ -17,10 +17,13 @@
 {"fs":{"path":"bundle.zip","exists":true},"message":"the archive to be created"}
 {"click":{"entry":"bundle.zip"},"button":3}
 {"wait":{"menu_items":{}},"message":"the context menu for 'bundle.zip'"}
-{"expect":{"menu_items":{"in_order":["Open","Open With…","Extract here","Extract to…","Cut","Copy","Duplicate","Rename","Move to…","Copy to…","Compress…","Customize…","Copy path","Copy name","Properties","Move to Trash","Permanently delete"]}},"message":"unexpected action order"}
+{"expect":{"menu_items":{"in_order":["Open","Open With…","Extract to…","Cut","Copy","Duplicate","Rename","Move to…","Copy to…","Compress…","Customize…","Copy path","Copy name","Properties","Move to Trash","Permanently delete"]}},"message":"unexpected action order"}
 {"wait":{"present":{"menu_item":"Extract to…"}},"message":"the menu item 'Extract to…'"}
 {"settle":{"menu_item":"Extract to…"}}
-{"click":{"menu_item":"Extract to…"}}
+{"move":{"menu_item":"Extract to…"}}
+{"wait":{"present":{"menu_item":"Extract to folder…"}},"message":"the menu item 'Extract to folder…'"}
+{"settle":{"menu_item":"Extract to folder…"}}
+{"click":{"menu_item":"Extract to folder…"}}
 {"wait":{"menu_items":null},"message":"the menu to close"}
 {"wait":{"present":{"toplevel":"Extract to"}},"message":"the floating Extract to chooser"}
 {"key":"ctrl+l"}

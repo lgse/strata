@@ -21,6 +21,7 @@ use strata_fs::{
 
 use crate::{
     App,
+    archive::ArchiveEnd,
     clipboard::{self, paths},
     commands::{Action, Call, Keys, On, Outcome, Stage},
     conflict_dialog::ConflictFocus,
@@ -495,7 +496,7 @@ fn queue_archive_event(
             true
         }
         BrowserEvent::ArchiveCompleted { .. } => {
-            let end = dock::ArchiveEnd::of(event);
+            let end = ArchiveEnd::of(event);
             queue_for_tab(later, tab, move |app, tx| {
                 dock::on_archive_completed(app, tab, None, end, tx)
             });
