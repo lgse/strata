@@ -23,3 +23,5 @@ pub mod single_instance;
 #[cfg(feature = "_transfer")]
 #[doc(hidden)]
 pub mod transfer;
+#[cfg(feature = "x11-present")]
+pub mod x11_present;

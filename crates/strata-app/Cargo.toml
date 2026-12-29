@@ -56,7 +56,7 @@ strata-desktop = { workspace = true, features = ["xkb-keys"] }
 strata-fs.workspace = true
 strata-kit.workspace = true
 strata-luau.workspace = true
-strata-platform = { workspace = true, features = ["clipboard", "dnd", "foreign-parent", "glib-loop", "single-instance"] }
+strata-platform = { workspace = true, features = ["clipboard", "dnd", "foreign-parent", "glib-loop", "single-instance", "x11-present"] }
 strata-plugin-ir.workspace = true
 strata-preview.workspace = true
 futures-channel.workspace = true
