@@ -130,12 +130,13 @@ fn prepare_entry_menu(app: &App, depth: usize, id: EntryId, expected: u64) -> bo
                 return false;
             };
             let lookup = EntryLookup {
+                finished,
                 depth,
                 id,
                 locations,
                 files,
             };
-            apply_entry_lookup(app, lookup, resolved, finished, tx);
+            apply_entry_lookup(app, lookup, resolved, tx);
             shell::settle(app, tx);
             true
         });
@@ -144,6 +145,7 @@ fn prepare_entry_menu(app: &App, depth: usize, id: EntryId, expected: u64) -> bo
 }
 
 struct EntryLookup {
+    finished: Finished,
     depth: usize,
     id: EntryId,
     locations: Vec<Location>,
@@ -154,7 +156,6 @@ fn apply_entry_lookup(
     app: &mut App,
     lookup: EntryLookup,
     resolved: Result<Applications, &'static str>,
-    finished: Finished,
     tx: &mut Tx,
 ) {
     let (depth, id) = (lookup.depth, lookup.id);
@@ -177,7 +178,7 @@ fn apply_entry_lookup(
         }
         Err(reason) => (Some(reason), false),
     };
-    match (finished, refusal) {
+    match (lookup.finished, refusal) {
         (Finished::Menu, _) => update_menu_rows(app, refusal.map(tr), shared_default),
         (Finished::Chosen, None) => open_row_menu(app, depth, id, tx),
         (Finished::Chosen, Some(reason)) => {

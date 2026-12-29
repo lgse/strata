@@ -27,6 +27,7 @@ use super::{
     recent::{MAX_PER_TYPE, State, load_from, parse_state, prune_unknown, record_in, save_to},
 };
 use crate::{
+    App,
     commands::{self, On, Outcome},
     error_dialog,
     host::offscreen::Offscreen,
@@ -626,18 +627,15 @@ fn finder_alias_navigates_into_its_folder_or_reports_a_missing_target() {
     );
 }
 
-#[test]
-fn menu_rows_hold_still_and_an_early_choice_waits_for_the_lookup() {
+fn in_alpha_viewer_window(test: &str, run: impl FnOnce(&Path, Offscreen)) {
     let data_dirs = tempfile::tempdir().unwrap();
     link_mime(data_dirs.path());
     in_own_process(
-        &format!("{MODULE}::menu_rows_hold_still_and_an_early_choice_waits_for_the_lookup"),
+        &format!("{MODULE}::{test}"),
         &[("XDG_DATA_DIRS", data_dirs.path().as_os_str())],
         || {
-            let (apps, config) = (
-                glib::user_data_dir().join("applications"),
-                glib::user_config_dir(),
-            );
+            let apps = glib::user_data_dir().join("applications");
+            let config = glib::user_config_dir();
             std::fs::create_dir_all(&apps).unwrap();
             std::fs::create_dir_all(&config).unwrap();
             std::fs::write(
@@ -652,78 +650,85 @@ fn menu_rows_hold_still_and_an_early_choice_waits_for_the_lookup() {
             .unwrap();
             let folder = fixture();
             std::fs::write(folder.path().join("data.bin"), [0_u8, 1, 2, 3]).unwrap();
-            std::os::unix::fs::symlink(
-                folder.path().join("missing"),
-                folder.path().join("broken-link"),
-            )
-            .unwrap();
+            std::os::unix::fs::symlink("missing", folder.path().join("broken-link")).unwrap();
             let mut host = Offscreen::new(UiThread::claim().unwrap(), startup::load_settings());
             open_fixture(&mut host, folder.path());
-            let id = |h: &Offscreen, name: &str| {
-                shell::id_of(h.app(), &Location::local(folder.path().join(name)))
-            };
-            let open_menu = |h: &mut Offscreen, entry: Option<EntryId>| {
-                let mut opened = None;
-                h.runtime().update_if(|app, tx| {
-                    let anchor = Rect::new(12.0, 12.0, 0.0, 0.0);
-                    menus::open(
-                        app,
-                        menus::Request {
-                            depth: 0,
-                            entry,
-                            anchor,
-                        },
-                        tx,
-                    );
-                    opened = app.menu.state.model().cloned();
-                    true
-                });
-                opened.unwrap()
-            };
-            let looked_up = |h: &mut Offscreen| {
-                assert!(h.run_until(PATIENCE, |h| h.app().open_with.menu_lookup.is_none()));
-                h.app().menu.state.model().unwrap().clone()
-            };
-            let open_enabled = |model: &mut MenuModel, on: bool| {
-                let open = model
+            run(folder.path(), host);
+        },
+    );
+}
+
+fn open_menu(app: &mut App, entry: Option<EntryId>, tx: &mut rune::Tx) {
+    let anchor = Rect::new(12.0, 12.0, 0.0, 0.0);
+    let request = menus::Request {
+        depth: 0,
+        entry,
+        anchor,
+    };
+    menus::open(app, request, tx);
+}
+
+/// The menu as it opens, and as it stands once its lookup has finished.
+fn menu_before_and_after_lookup(
+    h: &mut Offscreen,
+    entry: Option<EntryId>,
+) -> (MenuModel, MenuModel) {
+    let mut opened = None;
+    h.runtime().update_if(|app, tx| {
+        open_menu(app, entry, tx);
+        opened = app.menu.state.model().cloned();
+        true
+    });
+    assert!(h.run_until(PATIENCE, |h| h.app().open_with.menu_lookup.is_none()));
+    (opened.unwrap(), h.app().menu.state.model().unwrap().clone())
+}
+
+#[test]
+fn menu_rows_hold_still_when_the_lookup_finishes() {
+    in_alpha_viewer_window(
+        "menu_rows_hold_still_when_the_lookup_finishes",
+        |folder, mut host| {
+            let todo = shell::id_of(host.app(), &Location::local(folder.join("todo.txt")));
+            for entry in [Some(todo), None] {
+                let (opened, settled) = menu_before_and_after_lookup(&mut host, entry);
+                assert_eq!(opened, settled, "{entry:?}");
+            }
+            for (other, shares_default) in [("readme.md", true), ("data.bin", false)] {
+                let names = [other.into(), "todo.txt".into()];
+                assert!(host.app().browser().select_entries_by_name_at(0, &names));
+                while host.turn() {}
+                let (mut opened, settled) = menu_before_and_after_lookup(&mut host, Some(todo));
+                let open = opened
                     .sections
                     .iter_mut()
                     .flat_map(|section| &mut section.items)
                     .find(|item| &*item.action == "open")
                     .unwrap();
-                std::mem::replace(&mut open.enabled, on)
+                assert!(!std::mem::replace(&mut open.enabled, shares_default));
+                assert_eq!(opened, settled, "{other}");
+            }
+        },
+    );
+}
+
+#[test]
+fn open_with_chosen_before_the_lookup_finishes_runs_then() {
+    in_alpha_viewer_window(
+        "open_with_chosen_before_the_lookup_finishes_runs_then",
+        |folder, mut host| {
+            let id = |h: &Offscreen, name: &str| {
+                shell::id_of(h.app(), &Location::local(folder.join(name)))
             };
-
-            let todo = id(&host, "todo.txt");
-            for entry in [Some(todo), None] {
-                let opened = open_menu(&mut host, entry);
-                assert_eq!(looked_up(&mut host), opened, "{entry:?}");
-            }
-
-            for (other, shared) in [("readme.md", true), ("data.bin", false)] {
-                assert!(
-                    host.app()
-                        .browser()
-                        .select_entries_by_name_at(0, &[other.into(), "todo.txt".into()])
-                );
-                while host.turn() {}
-                let mut opened = open_menu(&mut host, Some(todo));
-                assert!(!open_enabled(&mut opened, shared), "{other}");
-                assert_eq!(looked_up(&mut host), opened, "{other}");
-            }
-            host.runtime().update(|app, _| {
-                app.menu.state.close();
-            });
-
             let choose_at_once = |h: &mut Offscreen, entry: Option<EntryId>| {
-                open_menu(h, entry);
                 h.runtime().update(move |app, tx| {
+                    open_menu(app, entry, tx);
                     assert!(app.open_with.menu_lookup.is_some());
                     app.menu.state.close();
                     let on = entry.map_or(On::Column(0), |id| On::Row((0, id)));
                     assert_eq!(commands::run(app, "open-with", on, tx), Outcome::Ran);
                 });
             };
+            let todo = id(&host, "todo.txt");
             for entry in [Some(todo), None] {
                 choose_at_once(&mut host, entry);
                 assert!(
