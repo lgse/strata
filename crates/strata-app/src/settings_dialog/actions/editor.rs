@@ -478,9 +478,7 @@ impl EditorSession {
                 .filter(|icon| is_known_action_icon(icon)),
             enabled: self.enabled,
             menu: self.placement,
-            submenu: Some(self.submenu.text.trim())
-                .filter(|s| !s.is_empty())
-                .map(str::to_owned),
+            submenu: self.read_submenu(),
             when: ActionConditions {
                 kinds,
                 extensions: self.read_extensions(),
@@ -495,6 +493,11 @@ impl EditorSession {
             .map_err(|error| self.validation_error(&error))?;
         let script = self.read_script(&definition);
         Ok((definition, script))
+    }
+
+    fn read_submenu(&self) -> Option<String> {
+        let label = self.submenu.text.trim();
+        (self.placement == MenuPlacement::Submenu && !label.is_empty()).then(|| label.to_owned())
     }
 
     fn read_name(&self) -> Result<String, ValidationError> {

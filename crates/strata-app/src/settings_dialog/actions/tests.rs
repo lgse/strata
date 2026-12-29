@@ -20,8 +20,8 @@ use strata_fs::services::{ActionAvailability, ActionHandle};
 
 use super::{
     editor::{
-        BEHAVIOR_TAB, EDITOR_ARGUMENTS_KEY, EDITOR_NAME_KEY, EditorDraft, EditorMode,
-        EditorSession, GENERAL_TAB, SCRIPT_TAB, draft_definition,
+        BEHAVIOR_TAB, EDITOR_ARGUMENTS_KEY, EDITOR_NAME_KEY, EDITOR_SUBMENU_KEY, EditorDraft,
+        EditorMode, EditorSession, GENERAL_TAB, SCRIPT_TAB, draft_definition,
     },
     examples, icon_chooser,
     view::{IMPORT_ACTION_KEY, NEW_ACTION_KEY},
@@ -288,6 +288,12 @@ fn run_import_validation_and_aliases(mut host: Offscreen) {
     form.max_items.replace_text("lots");
     assert_eq!(form.read().unwrap_err().tab, BEHAVIOR_TAB);
     form.max_items.replace_text("");
+    form.submenu.replace_text("x".repeat(200));
+    assert_eq!(form.read().unwrap_err().field_key, EDITOR_SUBMENU_KEY);
+    form.placement = MenuPlacement::Top;
+    assert_eq!(form.read().unwrap().0.submenu, None, "its field is hidden");
+    form.placement = MenuPlacement::Submenu;
+    form.submenu.replace_text("");
     form.entrypoint.replace_text("../escape.py");
     assert_eq!(form.read().unwrap_err().tab, SCRIPT_TAB);
     form.entrypoint.replace_text("main.py");
