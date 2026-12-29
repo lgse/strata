@@ -124,6 +124,10 @@ impl SinglePane for Icons {
         &mut app.icons.single
     }
 
+    fn feed(app: &App) -> &strata_components::scroll::ScrollFeed {
+        app.icons.grid.feed()
+    }
+
     fn autoscroll(app: &App) -> &Autoscroll {
         app.icons.autoscroll()
     }

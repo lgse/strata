@@ -341,7 +341,7 @@ pub enum Hover {
     Rejecting,
 }
 
-/// The answer to a drop whose action is ask. Dropping it unanswered refuses the drop.
+/// The answer to an ask or deferred drop. Dropping it unanswered refuses the drop.
 pub struct AskReply(pub(crate) Option<Box<dyn FnOnce(Option<DragAction>)>>);
 
 impl AskReply {
@@ -434,7 +434,6 @@ impl<S: 'static> DragSource<S> {
     }
 }
 
-pub(crate) type DropFn<S> = Rc<dyn Fn(&mut S, DropData, &mut Tx)>;
 pub(crate) type HoverFn<S> = Rc<dyn Fn(&mut S, Hover, &DropOffer, &mut Tx)>;
 pub(crate) type MoveFn<S> = Rc<dyn Fn(&mut S, DropPoint, &mut Tx)>;
 pub(crate) type RejectFn<S> = Rc<dyn Fn(&mut S, &DropOffer, &mut Tx)>;
@@ -450,7 +449,8 @@ pub struct DropTarget<S> {
     pub(crate) next: Option<NextReadFn>,
     pub(crate) peek: Vec<String>,
     pub(crate) local: Option<std::any::TypeId>,
-    pub(crate) on_drop: DropFn<S>,
+    pub(crate) on_drop: AskFn<S>,
+    pub(crate) fallback_mods: Option<fn(&S) -> Mods>,
     pub(crate) on_hover: Option<HoverFn<S>>,
     pub(crate) on_move: Option<MoveFn<S>>,
     pub(crate) on_reject: Option<RejectFn<S>>,
@@ -468,6 +468,7 @@ impl<S> Clone for DropTarget<S> {
             peek: self.peek.clone(),
             local: self.local,
             on_drop: self.on_drop.clone(),
+            fallback_mods: self.fallback_mods,
             on_hover: self.on_hover.clone(),
             on_move: self.on_move.clone(),
             on_reject: self.on_reject.clone(),
@@ -481,7 +482,20 @@ impl<S> Clone for DropTarget<S> {
 impl<S: 'static> DropTarget<S> {
     /// A target reading `text/uri-list`, calling `on_drop` with each drop it takes.
     pub fn new(on_drop: impl Fn(&mut S, DropData, &mut Tx) + 'static) -> Self {
+        Self::deferred(move |s, data, reply, tx| {
+            let action = data.action;
+            let failed = data.local.is_none() && data.items.is_empty() && !data.failed.is_empty();
+            on_drop(s, data, tx);
+            if !failed {
+                reply.choose(action);
+            }
+        })
+    }
+
+    /// Finish only when the recipient confirms the action. Dropping the reply refuses it.
+    pub fn deferred(on_drop: impl Fn(&mut S, DropData, AskReply, &mut Tx) + 'static) -> Self {
         DropTarget {
+            fallback_mods: None,
             mimes: vec![mime::URI_LIST.to_owned()],
             read_all: false,
             next: None,
@@ -495,6 +509,12 @@ impl<S: 'static> DropTarget<S> {
             action_at: None,
             on_ask: None,
         }
+    }
+
+    /// Snapshot missing modifiers at release, before any asynchronous reads.
+    pub fn fallback_modifiers(mut self, held: fn(&S) -> Mods) -> Self {
+        self.fallback_mods = Some(held);
+        self
     }
 
     pub fn mime_types<M: AsRef<str>>(mut self, preference: &[M]) -> Self {
@@ -588,7 +608,7 @@ impl<S: 'static> DropTarget<S> {
     #[cfg(any(test, feature = "test-support"))]
     #[doc(hidden)]
     pub fn deliver_for_test(&self, state: &mut S, data: DropData, tx: &mut Tx) {
-        (self.on_drop)(state, data, tx);
+        (self.on_drop)(state, data, AskReply(None), tx);
     }
 
     /// Whether the target takes a drag offering `offer` (its `action` may still refuse).

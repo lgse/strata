@@ -431,8 +431,9 @@ fn failed_attach_live_modifiers_peek_repick_overlays_and_read_next() {
     let one = DropTarget::<S>::new(|_, _, _| {}).mime_types(&[o]);
     assert_eq!(one.reads(&offer), [want[0]]);
 
-    for fail_first in [false, true] {
+    for (fail_first, timeout) in [(false, false), (true, false), (true, true)] {
         let port = MockPort::with(false, move |m| match m {
+            m if m == LISTED[1] && timeout => Err(ReadError::TimedOut),
             m if m == LISTED[0] && fail_first => Err(ReadError::TooLarge),
             m if m == LISTED[0] => Ok(b"first".to_vec()),
             m if m == LISTED[1] => Ok(b"second".to_vec()),
@@ -464,8 +465,13 @@ fn failed_attach_live_modifiers_peek_repick_overlays_and_read_next() {
         let want: Vec<_> = fail_first
             .then_some(ReadError::TooLarge)
             .into_iter()
+            .chain(timeout.then_some(ReadError::TimedOut))
             .collect();
-        assert_eq!((got, d.items.len()), (want, 1));
+        assert_eq!((got, d.items.len()), (want, usize::from(!timeout)));
+        assert_eq!(
+            *port.finished.borrow(),
+            [(!timeout).then_some(DragAction::Copy)]
+        );
     }
 }
 

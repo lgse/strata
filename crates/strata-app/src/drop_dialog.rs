@@ -32,12 +32,14 @@ pub(crate) fn cross_volume_drop_description(volume: VolumeRelation) -> &'static 
 }
 
 struct Queued {
+    reply: Option<strata_platform::dnd::AskReply>,
     destination: Location,
     sources: Vec<Location>,
     volume: VolumeRelation,
 }
 
 struct Shown {
+    reply: Option<strata_platform::dnd::AskReply>,
     destination: Location,
     sources: Vec<Location>,
     volume: VolumeRelation,
@@ -78,6 +80,7 @@ fn open_prompt(dialog: &mut DropDialog, item: Queued) {
     dialog.opened += 1;
     let generation = dialog.opened;
     dialog.shown = Some(Shown {
+        reply: item.reply,
         destination: item.destination,
         sources: item.sources,
         volume: item.volume,
@@ -111,6 +114,7 @@ pub(crate) fn prompt(
     }
     let dialog = &mut app.drop_dialog;
     let item = Queued {
+        reply: app.dnd.reply.take(),
         destination,
         sources,
         volume,
@@ -154,6 +158,7 @@ fn dismiss(app: &mut App) {
     app.drop_dialog.open = false;
     if let Some(shown) = app.drop_dialog.shown.as_mut() {
         shown.pending = false;
+        shown.reply.take();
     }
     let later = app.drop_dialog.later.clone();
     later.then(|app, tx| {
@@ -175,8 +180,10 @@ fn choose(app: &mut App, move_sources: bool) {
     shown.pending = false;
     let destination = shown.destination.clone();
     let sources = shown.sources.clone();
+    let reply = shown.reply.take();
     let later = app.drop_dialog.later.clone();
     later.then(move |app, tx| {
+        app.dnd.reply = reply;
         transfer::start_drop_transfer(app, destination, sources, move_sources);
         let _ = open_next(app);
         if !shell::modal_open(app) {

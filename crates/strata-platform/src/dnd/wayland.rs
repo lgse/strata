@@ -409,11 +409,16 @@ impl InPort for WlIn {
             self.offer.abandon();
             return;
         };
-        // An ask drop is settled by answering it with one action.
-        if self.offer.settled_action().is_none()
-            && let Err(e) = self.offer.set_actions(&[a], Some(a))
-        {
+        // A settled Move cannot be changed to Copy: confirming it could delete originals.
+        if let Some(settled) = self.offer.settled_action() {
+            if settled != a {
+                self.offer.abandon();
+                return;
+            }
+        } else if let Err(e) = self.offer.set_actions(&[a], Some(a)) {
             hub::diagnostic(&format!("answering an ask drop: {e}"));
+            self.offer.abandon();
+            return;
         }
         let r = self
             .offer

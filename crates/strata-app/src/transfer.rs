@@ -65,8 +65,38 @@ struct PreparingKey {
     send_to: Option<SendToTransferContext>,
 }
 
+struct DropReceipt {
+    reply: Cell<Option<strata_platform::dnd::AskReply>>,
+    expected: usize,
+    action: strata_platform::dnd::DragAction,
+}
+
+impl DropReceipt {
+    fn new(reply: strata_platform::dnd::AskReply, expected: usize, moving: bool) -> Rc<Self> {
+        use strata_platform::dnd::DragAction;
+        Rc::new(Self {
+            reply: Cell::new(Some(reply)),
+            expected,
+            action: if moving {
+                DragAction::Move
+            } else {
+                DragAction::Copy
+            },
+        })
+    }
+
+    fn finish(&self, completed: Option<usize>) {
+        if let Some(reply) = self.reply.take()
+            && completed == Some(self.expected)
+        {
+            reply.choose(self.action);
+        }
+    }
+}
+
 #[derive(Clone)]
 struct PreparingTask {
+    receipt: Option<Rc<DropReceipt>>,
     key: PreparingKey,
     send_to_root: Option<send_to::SendToRoot>,
     op_id: OpId,
@@ -75,6 +105,7 @@ struct PreparingTask {
 
 pub(crate) struct Transfer {
     later: Later<App>,
+    drops: std::collections::HashMap<OperationRequestId, Rc<DropReceipt>>,
     preparing: Vec<PreparingTask>,
     preparing_count: Rc<Cell<usize>>,
     pending_reveal: Option<reveal::PendingReveal>,
@@ -87,6 +118,15 @@ pub(crate) struct ProgressDock {
 }
 
 impl Transfer {
+    pub(crate) fn track_trash_drop(
+        &mut self,
+        id: OperationRequestId,
+        reply: strata_platform::dnd::AskReply,
+        count: usize,
+    ) {
+        self.drops.insert(id, DropReceipt::new(reply, count, true));
+    }
+
     pub(crate) fn has_preparing(&self) -> bool {
         !self.preparing.is_empty()
     }
@@ -193,6 +233,7 @@ impl Part for Transfer {
             preparing_count: Rc::new(Cell::new(0)),
             pending_reveal: None,
             pending_navigate: None,
+            drops: Default::default(),
         }
     }
 
@@ -315,6 +356,21 @@ fn queue_transfer_event(
     later: &Later<App>,
 ) -> bool {
     match event {
+        BrowserEvent::FilesSettled {
+            request_id,
+            completed,
+        } => {
+            let (id, completed) = (*request_id, *completed);
+            later.then(move |app, _| {
+                shell::tabs::with_tab_transfer(app, tab, |_, transfer| {
+                    if let Some(receipt) = transfer.drops.remove(&id) {
+                        receipt.finish(completed);
+                    }
+                });
+                false
+            });
+            true
+        }
         BrowserEvent::ItemRemoved { location, .. }
         | BrowserEvent::ExternalItemRemoved { location } => {
             crate::shelf::broadcast_forget_locations(std::slice::from_ref(location));
@@ -857,6 +913,7 @@ pub(crate) fn later(app: &App) -> Later<App> {
 }
 
 struct TransferRequest {
+    receipt: Option<Rc<DropReceipt>>,
     destination: Location,
     sources: Vec<Location>,
     move_sources: bool,
@@ -876,6 +933,7 @@ impl TransferRequest {
             destination,
             sources,
             move_sources,
+            receipt: None,
             link_sources: false,
             reveal: true,
             replace_cursor: false,
@@ -891,6 +949,7 @@ impl TransferRequest {
             destination,
             sources,
             move_sources: false,
+            receipt: None,
             link_sources: true,
             reveal: true,
             replace_cursor: false,
@@ -950,7 +1009,13 @@ pub(crate) fn start_drop_transfer(
     move_sources: bool,
 ) {
     let reveal = shell::preferences(app).open_folder_after_drop;
-    let request = TransferRequest::new(destination, sources, move_sources);
+    let receipt = app
+        .dnd
+        .reply
+        .take()
+        .map(|reply| DropReceipt::new(reply, sources.len(), move_sources));
+    let mut request = TransferRequest::new(destination, sources, move_sources);
+    request.receipt = receipt;
     begin_transfer_request(app, request.revealing(reveal));
 }
 
@@ -999,6 +1064,7 @@ fn begin_transfer_request(app: &mut App, req: TransferRequest) {
 
 fn begin_transfer_request_for(app: &mut App, origin_tab: TabKey, req: TransferRequest) {
     let TransferRequest {
+        receipt,
         destination,
         sources,
         move_sources,
@@ -1061,6 +1127,7 @@ fn begin_transfer_request_for(app: &mut App, origin_tab: TabKey, req: TransferRe
         PreparingRow::for_folder(info, &key.destination),
     );
     let task = PreparingTask {
+        receipt,
         key,
         send_to_root,
         op_id,
@@ -1291,6 +1358,7 @@ fn finish_preparing(app: &mut App, task: &PreparingTask, prepared: PreparedTrans
         .unzip();
     let (accepted, collisions) = collisions::sort_transfer_targets(sources, facts);
     let plan = collisions::TransferPlan {
+        receipt: task.receipt.clone(),
         origin_tab,
         destination,
         move_sources: key.move_sources,
