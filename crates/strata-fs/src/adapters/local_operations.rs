@@ -142,6 +142,7 @@ mod paste_plan;
 pub(crate) use paste_plan::*;
 mod gio_names;
 use gio_names::*;
+mod copied_sources;
 mod copying;
 use copying::*;
 mod moving;

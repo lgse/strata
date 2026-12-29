@@ -48,7 +48,7 @@ async fn merge_copy_into(
             Ok(MergeCopied {
                 sources: copied.manifest,
                 nested: copied.nested,
-                left: Vec::new(),
+                read: CopiedSources::default(),
             })
         }
         (source_path, _) => {
@@ -101,7 +101,11 @@ impl GioMergeCopy {
             }
             None => None,
         };
-        let left = LeftOut::default();
+        let left = if self.moving && sources.is_none() {
+            LeftOut::of_move()
+        } else {
+            LeftOut::default()
+        };
         let copy = GioCopy {
             into: CopyInto::Existing,
             cancellable: self.cancellable,
@@ -113,20 +117,20 @@ impl GioMergeCopy {
             replacing: sets_aside_remotely(&target).then(gio_rename),
         };
         copy_tree(source, target, copy).await?;
-        let left = match (&sources, self.source_path) {
+        let read = match (&sources, self.source_path) {
             (Some(sources), Some(path)) => {
                 left.keep_in(sources, &path);
-                Vec::new()
+                CopiedSources::default()
             }
-            _ if self.moving => left.sources(),
+            _ if self.moving => left.copied_sources(),
             _ => {
                 left.report(self.progress.as_deref());
-                Vec::new()
+                CopiedSources::default()
             }
         };
         Ok(MergeCopied {
             sources,
-            left,
+            read,
             ..MergeCopied::default()
         })
     }

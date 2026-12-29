@@ -8,13 +8,13 @@ mod queue;
 mod run;
 mod workers;
 
+pub(super) use gio_delete::permanently_delete;
 #[cfg(test)]
 pub(super) use gio_delete::permanently_delete_counted;
-pub(super) use gio_delete::{permanently_delete, permanently_delete_keeping};
 pub(super) use parallel::{
     local_file_identity, parallel_delete_local, parallel_delete_local_blocking_with_workers,
     parallel_delete_local_with, parallel_delete_local_with_worker_count,
-    permanently_delete_maybe_local, permanently_delete_maybe_local_if_unchanged,
+    permanently_delete_maybe_local_if_unchanged,
 };
 #[cfg(test)]
 pub(super) use parallel::{

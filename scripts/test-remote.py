@@ -28,6 +28,7 @@ MODULE = "adapters::local_operations::tests::live_remote"
 CASES = (
     "transfers",
     "onto_itself",
+    "changed_midway",
     "cancelled",
     "lost_upload",
     "lost_download",

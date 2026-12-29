@@ -3,6 +3,7 @@
 //! `scripts/test-remote.py` starts the servers and sets the environment.
 
 use super::*;
+use crate::services::KeptCause;
 
 const BIG: u64 = 1 << 30;
 const PATIENCE: Duration = Duration::from_secs(120);
@@ -316,6 +317,93 @@ fn onto_itself() -> Result<(), Box<dyn Error>> {
         );
     }
     Ok(())
+}
+
+/// Files a server's other users add or change while a move copies the folder they are in.
+const MIDWAY: [(&str, &str); 4] = [
+    ("item/a", "changed since"),
+    ("item/added", "added"),
+    ("item/sub/added", "added"),
+    ("item/new/added", "added"),
+];
+
+/// Large enough to still be copying when the changes are made.
+const LARGE: u64 = 1 << 28;
+
+fn large_file(path: &Path) -> io::Result<()> {
+    fs::File::create(path)?.set_len(LARGE)
+}
+
+#[test]
+#[ignore = "needs a live server; run scripts/test-remote.py"]
+fn changed_midway() -> Result<(), Box<dyn Error>> {
+    let _serial = serial()?;
+    let share = Share::from_environment()?;
+    let from_server = |route: &Route| matches!(route, Route::Download | Route::Between);
+    for route in Route::all(&share)?.into_iter().filter(from_server) {
+        for conflict in [
+            TransferConflict::FailIfExists,
+            TransferConflict::Merge,
+            TransferConflict::ReplaceExisting,
+        ] {
+            let name = format!("{route:?}-{conflict:?}");
+            let [(from, from_path), (to, to_path)] = route.folders(&share, &name)?;
+            write_tree(&from_path, &[("item/a", "a"), ("item/sub/b", "b")])?;
+            large_file(&from_path.join("item/large"))?;
+            if conflict != TransferConflict::FailIfExists {
+                write_tree(&to_path, &[("item/a", "original")])?;
+            }
+            let route = (&child(&from, "item"), &to);
+            let events = transfer(route, true, conflict, |_| {
+                write_tree(&from_path, &MIDWAY).expect("change the source");
+            });
+            let (stayed, moved) = (tree(&from_path)?, tree(&to_path)?);
+            // What the copy had yet to reach is moved as it is now; the rest stays.
+            for file in owned(&MIDWAY) {
+                assert!(
+                    stayed.contains(&file) || moved.contains(&file),
+                    "{name}: {file:?} is lost, {stayed:?} stayed and {moved:?} moved"
+                );
+            }
+            assert!(kept_as_changed(&events) > 0, "{name}: {events:?}");
+            for path in ["item/large", "item/sub/b"] {
+                assert!(!from_path.join(path).exists(), "{name}: {path} stayed");
+                assert!(to_path.join(path).exists(), "{name}: {path} did not move");
+            }
+        }
+
+        let name = format!("{route:?}-file");
+        let [(from, from_path), (to, to_path)] = route.folders(&share, &name)?;
+        let file = from_path.join("item");
+        large_file(&file)?;
+        let route = (&child(&from, "item"), &to);
+        let events = transfer(route, true, TransferConflict::FailIfExists, |_| {
+            let earlier = SystemTime::now() - Duration::from_secs(3600);
+            fs::File::options()
+                .write(true)
+                .open(&file)
+                .and_then(|file| file.set_modified(earlier))
+                .expect("change the source");
+        });
+        assert_eq!(kept_as_changed(&events), 1, "{name}: {events:?}");
+        assert!(file.exists() && to_path.join("item").exists(), "{name}");
+    }
+    Ok(())
+}
+
+fn kept_as_changed(events: &[OperationEvent]) -> usize {
+    let Some(OperationEvent::Pasted { .. }) = terminal_transfer(events) else {
+        panic!("{events:?}");
+    };
+    events
+        .iter()
+        .filter_map(|event| match event {
+            OperationEvent::ItemsReported { report, .. } => Some(&report.kept),
+            _ => None,
+        })
+        .flatten()
+        .filter(|item| item.cause == KeptCause::Changed)
+        .count()
 }
 
 fn whole() -> String {
