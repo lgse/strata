@@ -34,7 +34,7 @@ pub(in crate::adapters::local_operations) fn copy_tree(
     Box::pin(async move {
         let info = await_cancellable(&source, &copy.cancellable, |source, cancellable, result| {
             source.query_info_async(
-                "standard::type,standard::size,unix::device",
+                "standard::type,standard::size,time::modified,unix::device",
                 gio::FileQueryInfoFlags::NOFOLLOW_SYMLINKS,
                 glib::Priority::DEFAULT,
                 Some(cancellable),
@@ -42,6 +42,7 @@ pub(in crate::adapters::local_operations) fn copy_tree(
             );
         })
         .await?;
+        copy.names.left.note_read(&source, &info);
         if info.file_type() == gio::FileType::Directory {
             copy_folder(&source, &target, &info, copy).await
         } else {

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 
+use super::super::super::{LeftOut, owed::Deletion};
 use super::*;
 
 const FIVE: [&str; 5] = ["a", "b", "c", "d", "e"];
@@ -393,10 +394,22 @@ fn sync_dir_batches_flush_every_target_directory_before_deleting_sources()
     Ok(())
 }
 
+fn copied_by_gio(path: &Path) -> Result<Deletion, glib::Error> {
+    let source = gio::File::for_path(path);
+    let info = source.query_info(
+        "standard::type,standard::size,time::modified",
+        gio::FileQueryInfoFlags::NOFOLLOW_SYMLINKS,
+        gio::Cancellable::NONE,
+    )?;
+    let left = LeftOut::of_move();
+    left.note_read(&source, &info);
+    Ok(Deletion::Source(source, left.copied_sources()))
+}
+
 fn run_nested_sync_dir_failure_case(fs_type: &'static str) -> Result<(), Box<dyn Error>> {
     use super::super::super::{
         copy_engine,
-        owed::{Deletion, Done, Owed, Settling, Source},
+        owed::{Done, Owed, Settling, Source},
         progress::TransferProgressTracker,
     };
 
@@ -452,7 +465,7 @@ fn run_nested_sync_dir_failure_case(fs_type: &'static str) -> Result<(), Box<dyn
                     .await
                     .expect("nested barrier"),
             ];
-            owed.owe(Deletion::Source(gio::File::for_path(src_file), vec![]));
+            owed.owe(copied_by_gio(src_file).expect("source"));
             let done = Done {
                 index,
                 moved_to: None,

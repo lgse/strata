@@ -18,6 +18,7 @@ use crate::services::{
     Holder, KeptCause as KC, KeptItem, SpecialKind, TransferConflict as TC, TransferReport,
 };
 
+mod copied_sources;
 mod hardlinks;
 mod local_and_flush;
 mod safety_and_ticks;

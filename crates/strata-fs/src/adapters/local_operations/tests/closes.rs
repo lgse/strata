@@ -12,7 +12,7 @@ fn what_an_operation_lets_go_of_is_closed_on_a_worker() {
     enum Site {
         TransferSize,
         Delete,
-        DeleteKeeping,
+        DeleteCopied,
         Summary,
         NewFile,
     }
@@ -25,7 +25,7 @@ fn what_an_operation_lets_go_of_is_closed_on_a_worker() {
     for site in [
         Site::TransferSize,
         Site::Delete,
-        Site::DeleteKeeping,
+        Site::DeleteCopied,
         Site::Summary,
         Site::NewFile,
     ] {
@@ -47,11 +47,8 @@ fn what_an_operation_lets_go_of_is_closed_on_a_worker() {
                     Site::Delete => {
                         let _ = super::super::deletion::permanently_delete(folder, true, c2).await;
                     }
-                    Site::DeleteKeeping => {
-                        let kept = Rc::new(vec![folder.child("kept")]);
-                        let _ =
-                            super::super::deletion::permanently_delete_keeping(folder, kept, c2)
-                                .await;
+                    Site::DeleteCopied => {
+                        super::super::copied_sources::delete_children_for_test(folder, c2).await;
                     }
                     Site::Summary => {
                         let _ = summarize_directory(&folder).await;

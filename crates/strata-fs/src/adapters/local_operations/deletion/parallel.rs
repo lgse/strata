@@ -247,14 +247,6 @@ pub(in crate::adapters::local_operations) async fn local_file_identity(
     .map(Some)
 }
 
-pub(in crate::adapters::local_operations) fn permanently_delete_maybe_local(
-    file: gio::File,
-    directory: bool,
-    cancellable: gio::Cancellable,
-) -> Pin<Box<dyn Future<Output = Result<(), glib::Error>>>> {
-    permanently_delete_maybe_local_if_unchanged(file, directory, None, cancellable)
-}
-
 pub(super) async fn permanently_delete_maybe_local_with_workers(
     file: gio::File,
     directory: bool,
