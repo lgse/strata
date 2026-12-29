@@ -4,6 +4,7 @@ use crate::look::Look;
 use crate::shape::LookParams;
 use crate::theme::{Rgba8, bundled};
 use crate::tokens::{self, Value};
+use crate::transparency::TransparencyParams;
 
 fn length(look: &Look, name: &str) -> f32 {
     match tokens::get(look, name) {
@@ -115,4 +116,30 @@ fn the_rail_takes_the_full_sidebars_spacing_until_it_has_its_own() {
 
     let narrow = set("sidebar.rail.width", slot::icon_box(&own) + 4.0);
     assert_eq!(slot::rail_row_padding(&narrow), 0.0, "the icon still fits");
+}
+
+#[test]
+fn a_bar_line_keeps_the_frosted_minimum_until_it_has_its_own_colour() {
+    let mut look = Look::fallback(false).with_params(&LookParams {
+        transparency: TransparencyParams {
+            enabled: true,
+            frosted_glass: true,
+            ..TransparencyParams::default()
+        },
+        ..LookParams::default()
+    });
+    let clear = Value::Color(rune::Color::TRANSPARENT);
+    tokens::set(&mut look, "color.border_base", clear).unwrap();
+    for name in [
+        "header.card.border",
+        "footer.card.border",
+        "pane.header.border",
+    ] {
+        let Ok(Value::Color(line)) = tokens::get(&look, name) else {
+            panic!("{name}: a colour");
+        };
+        assert!(line.a > 0.0, "{name}: visible on glass");
+        tokens::set(&mut look, name, clear).unwrap();
+        assert_eq!(tokens::get(&look, name), Ok(clear), "{name}");
+    }
 }

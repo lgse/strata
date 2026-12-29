@@ -11,6 +11,8 @@ use crate::tokens::Token;
 #[non_exhaustive]
 pub struct Pane {
     pub card: Card,
+    pub header_fill: Option<Color>,
+    pub header_border: Option<Color>,
 }
 
 pub fn card_padding(look: &Look) -> f32 {
@@ -21,11 +23,30 @@ pub fn card_fill(look: &Look) -> Color {
     look.slots.pane.card.fill.unwrap_or(look.kit.c.bg_base)
 }
 
-/// The window's background behind the cards, where nothing else draws it: a translucent window
-/// has no fill of its own.
+pub fn card_border(look: &Look) -> Color {
+    look.slots
+        .pane
+        .card
+        .border
+        .unwrap_or(look.kit.c.border_base)
+}
+
+/// The fill of the strip over the files in Icons and List.
+pub fn header_fill(look: &Look) -> Color {
+    look.slots.pane.header_fill.unwrap_or(look.kit.c.bg_deep)
+}
+
+pub fn header_border(look: &Look) -> Color {
+    look.slots
+        .pane
+        .header_border
+        .unwrap_or_else(|| look.transparency.frosted_border(look.kit.c.border_base))
+}
+
+/// The window's background behind the sidebar and the pane, when either floats.
 pub fn backdrop(look: &Look) -> Option<Color> {
-    let floats = look.slots.pane.card.floats() || look.slots.sidebar.card.floats();
-    (floats && look.transparency.enabled).then_some(look.kit.c.bg_base)
+    let (pane, sidebar) = (&look.slots.pane.card, &look.slots.sidebar.card);
+    pane.backdrop(look).or_else(|| sidebar.backdrop(look))
 }
 
 /// Whether the pane's container paints its background, rather than each view.
@@ -57,11 +78,21 @@ pub fn paint(look: &Look, el: El, empty: bool) -> El {
         None if is_backed(look) || empty || !look.transparency.enabled => look.kit.c.bg_base,
         None => Color::TRANSPARENT,
     };
-    card.paint(look, el, fill).padding(card_padding(look))
+    card.paint(el, fill, card_border(look))
+        .padding(card_padding(look))
 }
 
 pub fn place(look: &Look, el: El) -> El {
     look.slots.pane.card.place(look, el).grow(1.0)
 }
 
-pub const TOKENS: &[Token] = card_tokens!(pane, "pane", card_padding, card_fill);
+pub const TOKENS: &[Token] = &[
+    Token::color("pane.header.fill", header_fill, |l, v| {
+        l.slots.pane.header_fill = Some(v)
+    }),
+    Token::color("pane.header.border", header_border, |l, v| {
+        l.slots.pane.header_border = Some(v)
+    }),
+];
+
+pub const CARD_TOKENS: &[Token] = card_tokens!(pane, "pane", card_padding, card_fill, card_border);

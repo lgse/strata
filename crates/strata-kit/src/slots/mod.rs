@@ -8,6 +8,8 @@ use crate::look::Look;
 pub mod card;
 pub mod collection;
 pub mod columns;
+pub mod footer;
+pub mod header;
 pub mod icons;
 pub mod list;
 pub mod media;
@@ -25,6 +27,8 @@ mod tests;
 pub struct Slots {
     pub collection: collection::Collection,
     pub columns: columns::Columns,
+    pub footer: footer::Footer,
+    pub header: header::Header,
     pub icons: icons::Icons,
     pub list: list::List,
     pub media: media::Media,
@@ -37,10 +41,13 @@ pub struct Slots {
 pub const TOKENS: &[(&str, &[Token])] = &[
     ("collection", collection::TOKENS),
     ("columns", columns::TOKENS),
+    ("footer", footer::TOKENS),
+    ("header", header::TOKENS),
     ("icons", icons::TOKENS),
     ("list", list::TOKENS),
     ("media", media::TOKENS),
     ("pane", pane::TOKENS),
+    ("pane", pane::CARD_TOKENS),
     ("scroll", scroll::TOKENS),
     ("sidebar", sidebar::TOKENS),
     ("sidebar", sidebar::CARD_TOKENS),

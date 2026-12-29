@@ -578,6 +578,35 @@ fn run_chooser_hosted() {
 }
 
 #[test]
+fn a_floating_footer_card_replaces_the_line_over_the_chooser_footer() {
+    let name = "a_floating_footer_card_replaces_the_line_over_the_chooser_footer";
+    let save = |dir: &Path| {
+        let kind = ChooserKind::SaveFile {
+            current_name: Some("report.md".into()),
+        };
+        (chooser_request(dir.to_path_buf(), kind, vec![]), None)
+    };
+    run_chooser(name, "", save, |mut h, _, _folder| {
+        let line = |h: &Offscreen, key: &str| {
+            let mut elements = h.runtime_ref().elements().into_iter();
+            let section = elements.find(|e| !e.exiting && e.key.as_deref() == Some(key));
+            section.expect("a footer section").border_color
+        };
+        assert!(line(&h, "chooser-details").is_some());
+        upd(&mut h, |app, tx| {
+            app.look.slots.footer.card.margin = Some([0.0, 10.0, 10.0, 10.0]);
+            tx.instant();
+        });
+        idle(&mut h);
+        assert_eq!(line(&h, "chooser-details"), None);
+        assert!(
+            line(&h, "chooser-actions").is_some(),
+            "between the sections"
+        );
+    });
+}
+
+#[test]
 fn save_name_keeps_focus_when_a_folder_loads() {
     let path = format!("{MODULE}::save_name_keeps_focus_when_a_folder_loads");
     in_own_process(&path, &[], || {

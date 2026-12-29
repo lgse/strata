@@ -41,7 +41,7 @@ A theme can turn the sidebar and the main pane into [cards](themes.md#cards) wit
 | Sidebar rows and headings | `row_radius`, `row_padding`, `selected_text` and `selected_weight` from `slots::sidebar`, and `rail_row_radius` and `rail_row_padding` when it is collapsed |
 | The width the sidebar takes from the window | Its own width plus `slots::sidebar::margin_x` |
 
-To make another container a card, add a `Card` to its slot, list its tokens with `card_tokens!` and register them in [`slots::TOKENS`](../crates/strata-kit/src/slots/mod.rs). Draw the container with `Card::paint`, then position it with `Card::place`. Keep the two apart: `paint` clips to the rounded corners, which would also cut off a shadow on the same element.
+To make another container a card, add a `Card` to its slot, list its tokens with `card_tokens!` and register them in [`slots::TOKENS`](../crates/strata-kit/src/slots/mod.rs). Draw the container with `Card::paint`, then position it with `Card::place` in a row or `Card::stack` in a column. Keep the two apart: `paint` clips to the rounded corners, which would also cut off a shadow on the same element.
 
 Token names have exactly three parts, starting with the slot's name, as in `sidebar.card.radius`. Without an override, a token must leave the current look unchanged. Document new ones in [Themes](themes.md#cards).
 

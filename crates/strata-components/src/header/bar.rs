@@ -8,6 +8,7 @@ use rune::{Color, Cursor, El, Icon, Tx, el, icon, row, text};
 use rune_kit::{ControlSize, IconButton, IconButtonMetrics, IconButtonVariant};
 use strata_kit::icons::IconName;
 use strata_kit::look::Look;
+use strata_kit::slots::header as slot;
 
 use super::chrome::{HeaderLabels, Shown, WindowAction, WindowButtons, WindowChrome};
 
@@ -138,25 +139,19 @@ impl WindowControls<'_> {
 impl Header<'_> {
     pub fn build(self) -> El {
         let look = self.look;
-        let k = &look.kit;
+        let pad = slot::card_padding(look);
         let middle = match self.center {
             Some(center) => row().grow(1.0).min_w(0.0).items_center().child(center),
             None => row().grow(1.0).min_w(0.0),
         };
-        row()
+        let mut bar = row()
             .key(self.key)
             .w_full()
-            .h(look.frame.bar + 2.0 * look.frame.inset)
-            .pl(LEAD)
-            .pr(trailing_inset(look))
+            .h(look.frame.bar + 2.0 * (look.frame.inset + pad))
+            .pl(LEAD + pad)
+            .pr(trailing_inset(look) + pad)
             .gap(look.space.xs)
             .items_center()
-            .fill(k.c.bg_deep)
-            .border_sides(
-                [0.0, 0.0, 1.0, 0.0],
-                look.transparency.frosted_border(k.c.border_base),
-            )
-            .window_drag()
             // GTK's headerbar put the breadcrumbs straight after the leading buttons.
             .child(
                 row()
@@ -172,7 +167,11 @@ impl Header<'_> {
                     .items_center()
                     .children(self.actions)
                     .children(self.window),
-            )
+            );
+        if let Some(line) = slot::line(look) {
+            bar = bar.border_sides([0.0, 0.0, 1.0, 0.0], line);
+        }
+        slot::frame(look, bar).window_drag()
     }
 }
 
