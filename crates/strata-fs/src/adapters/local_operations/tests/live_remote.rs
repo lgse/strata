@@ -38,6 +38,19 @@ impl Share {
         Ok((Location::local(path.clone()), path))
     }
 
+    /// The share through another name of its server, which GVfs mounts apart like another server.
+    fn elsewhere(&self) -> io::Result<Option<String>> {
+        if !self.uri.starts_with("sftp:") {
+            return Ok(None);
+        }
+        let uri = self.uri.replace("127.0.0.1", "localhost");
+        // Fails where an earlier call has mounted it.
+        std::process::Command::new("gio")
+            .args(["mount", &uri])
+            .output()?;
+        Ok(Some(uri))
+    }
+
     fn drop_server(&self) {
         fs::write(self.control.join("drop"), "").expect("ask for the drop");
         let start = Instant::now();
@@ -156,22 +169,34 @@ enum Route {
     Upload,
     Download,
     Within,
+    Between,
 }
 
-const ROUTES: [Route; 3] = [Route::Upload, Route::Download, Route::Within];
-
 impl Route {
+    fn all(share: &Share) -> io::Result<Vec<Self>> {
+        let between = share.elsewhere()?.map(|_| Self::Between);
+        let routes = [Self::Upload, Self::Download, Self::Within];
+        Ok(routes.into_iter().chain(between).collect())
+    }
+
     fn folders(self, share: &Share, name: &str) -> io::Result<[(Location, PathBuf); 2]> {
         let (from, to) = (format!("{name}-from"), format!("{name}-to"));
         Ok(match self {
             Self::Upload => [share.local_folder(&from)?, share.folder(&to)?],
             Self::Download => [share.folder(&from)?, share.local_folder(&to)?],
             Self::Within => [share.folder(&from)?, share.folder(&to)?],
+            Self::Between => {
+                let elsewhere = share.elsewhere()?.expect("a second address");
+                let to_path = share.folder(&to)?.1;
+                [
+                    share.folder(&from)?,
+                    (Location::uri(format!("{elsewhere}/{to}")), to_path),
+                ]
+            }
         })
     }
 }
 
-/// What a transfer of `item` onto an existing one leaves behind.
 struct Collision {
     conflict: TransferConflict,
     source: &'static [(&'static str, &'static str)],
@@ -228,7 +253,7 @@ fn transfers() -> Result<(), Box<dyn Error>> {
     let _serial = serial()?;
     let share = Share::from_environment()?;
     for (index, collision) in COLLISIONS.iter().enumerate() {
-        for route in ROUTES {
+        for route in Route::all(&share)? {
             for move_sources in [false, true] {
                 let name = format!("{index}-{route:?}-{move_sources}");
                 let [(from, from_path), (to, to_path)] = route.folders(&share, &name)?;
@@ -244,6 +269,41 @@ fn transfers() -> Result<(), Box<dyn Error>> {
                 assert_eq!(tree(&from_path)?, owned(left), "{name}: source");
                 assert_eq!(from_path.join("item").exists(), !move_sources, "{name}");
             }
+        }
+    }
+    Ok(())
+}
+
+fn other_addresses(share: &Share, name: &str, path: &Path) -> io::Result<Vec<Location>> {
+    let link = format!("{name}-link");
+    std::os::unix::fs::symlink(path, share.served.join(&link))?;
+    let mut addresses = vec![
+        Location::uri(format!("{}/{link}", share.uri)),
+        Location::local(path.to_path_buf()),
+    ];
+    let elsewhere = share.elsewhere()?;
+    addresses.extend(elsewhere.map(|uri| Location::uri(format!("{uri}/{name}"))));
+    Ok(addresses)
+}
+
+#[test]
+#[ignore = "needs a live server; run scripts/test-remote.py"]
+fn onto_itself() -> Result<(), Box<dyn Error>> {
+    let _serial = serial()?;
+    let share = Share::from_environment()?;
+    let files = [("item/a", "a"), ("item/sub/b", "b")];
+    for conflict in [TransferConflict::Merge, TransferConflict::ReplaceExisting] {
+        let name = format!("{conflict:?}");
+        let (folder, path) = share.folder(&name)?;
+        write_tree(&path, &files)?;
+        for address in other_addresses(&share, &name, &path)? {
+            let events = transfer((&child(&folder, "item"), &address), true, conflict, |_| {});
+            let failed = matches!(
+                terminal_transfer(&events),
+                Some(OperationEvent::TransferFailed { .. })
+            );
+            assert!(failed, "{conflict:?} {address:?}: {events:?}");
+            assert_eq!(tree(&path)?, owned(&files), "{conflict:?} {address:?}");
         }
     }
     Ok(())
@@ -272,7 +332,9 @@ fn big_file(path: &Path) -> io::Result<()> {
 fn cancelled() -> Result<(), Box<dyn Error>> {
     let _serial = serial()?;
     let share = Share::from_environment()?;
-    for route in [Route::Upload, Route::Download] {
+    // Within one server a move is a rename, too quick to cancel halfway.
+    let slow = |route: &Route| !matches!(route, Route::Within);
+    for route in Route::all(&share)?.into_iter().filter(slow) {
         for conflict in [
             TransferConflict::FailIfExists,
             TransferConflict::ReplaceExisting,

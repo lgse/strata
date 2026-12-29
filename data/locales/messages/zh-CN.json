@@ -205,6 +205,7 @@
   "Can’t open a terminal here": "无法在此处打开终端",
   "Can’t pin “%{name}”": "无法固定“%{name}”",
   "Can’t put a folder inside itself": "无法将文件夹放入其自身",
+  "Can’t move an item onto itself": "无法将项目移动到其自身",
   "Can’t rename items here": "无法在此处重命名项目",
   "Cell shortened for responsive preview; copying the table keeps the complete text.": "为保证预览流畅，已截短单元格内容；复制表格时会保留完整文本。",
   "Checking for updates…": "正在检查更新…",

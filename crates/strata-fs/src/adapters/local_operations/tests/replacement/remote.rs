@@ -4,7 +4,7 @@
 use super::super::super::{
     CopyInto, CopyRecord, GioCopy, GioNames, NamePolicy, RemoteFileStageCommit, copy_tree,
     gio_names::LeftOut,
-    replacement::{RemoteReplace, Replacing, replace_with_download},
+    replacement::{RemoteReplace, Replacing, refuse_merge_into_itself, replace_with_download},
 };
 use super::*;
 use crate::services::NameMode;
@@ -176,6 +176,31 @@ fn a_source_renamed_beside_the_target_returns_when_the_move_fails() -> Result<()
     assert!(error.matches(gio::IOErrorEnum::Cancelled), "{error}");
     assert_eq!(listing(root.path())?, ["source", "target"]);
     assert_eq!(read_item(&tgt, true)?, b"old");
+    Ok(())
+}
+
+#[test]
+fn a_folder_is_not_merged_into_itself_through_a_link() -> Result<(), Box<dyn Error>> {
+    let _serial = serial()?;
+    let root = tempfile::tempdir()?;
+    let (src, tgt) = setup_pair(root.path(), true)?;
+    let link = root.path().join("link");
+    std::os::unix::fs::symlink(&src, &link)?;
+    let refuse = |target: &Path| {
+        let (source, target) = (gio::File::for_path(&src), gio::File::for_path(target));
+        let cancellable = gio::Cancellable::new();
+        glib::MainContext::default().block_on(refuse_merge_into_itself(
+            &source,
+            &target,
+            &cancellable,
+        ))
+    };
+    assert!(refuse(&link).is_err());
+    refuse(&tgt)?;
+    assert_eq!(
+        (listing(&src)?, listing(&tgt)?),
+        (vec!["item".into()], vec!["item".into()])
+    );
     Ok(())
 }
 

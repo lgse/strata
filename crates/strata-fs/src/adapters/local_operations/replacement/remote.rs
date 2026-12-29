@@ -139,11 +139,44 @@ async fn fetch(
     let moving = Moving {
         // GIO's own fallback deletes the source before the original is safely replaced.
         attempt_move: Rc::new(|_, _, _, _| Box::pin(async { Ok(Moved::Copy) })),
-        ..Moving::new(Taken::Fail, cancellable, copying)
+        ..Moving::new(Taken::Fail, cancellable.clone(), copying)
     };
-    move_owing(source, stage, moving)
-        .await
-        .map(|moved| moved.owed)
+    let moved = move_owing(source.clone(), stage.clone(), moving).await?;
+    let folders = source.parent().zip(stage.parent());
+    if let Some((from, _)) = folders.filter(|(from, to)| !source.is_native() && !from.equal(to)) {
+        refuse_shared_folder(&from, &stage, &cancellable).await?;
+    }
+    Ok(moved.owed)
+}
+
+/// Refuses to move the contents of `source` into the same folder under another address.
+pub(in crate::adapters::local_operations) async fn refuse_merge_into_itself(
+    source: &gio::File,
+    target: &gio::File,
+    cancellable: &gio::Cancellable,
+) -> Result<(), glib::Error> {
+    let probe = target.child(HiddenName::Probe.fresh());
+    let checked = match make_copy_folder(&probe, cancellable, &None).await {
+        Ok(()) => refuse_shared_folder(source, &probe, cancellable).await,
+        Err(error) => Err(error),
+    };
+    let removed = discard_incomplete_copy(probe, false).await;
+    checked.and(removed)
+}
+
+/// Fails where `folder` shows `made`, which was made under another address. A link or a second
+/// name of the server leads to one folder then, and a move would end by deleting its own result.
+async fn refuse_shared_folder(
+    folder: &gio::File,
+    made: &gio::File,
+    cancellable: &gio::Cancellable,
+) -> Result<(), glib::Error> {
+    let name = made.basename().unwrap_or_default();
+    match file_type(&folder.child(name), cancellable).await {
+        Ok(_) => Err(translated_io_error("Can\u{2019}t move an item onto itself")),
+        Err(error) if error.matches(gio::IOErrorEnum::NotFound) => Ok(()),
+        Err(error) => Err(error),
+    }
 }
 
 /// Replaces a local item with one only GIO can read, downloaded beside it first.

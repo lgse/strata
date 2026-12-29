@@ -25,7 +25,15 @@ SCRIPTS = REPOSITORY / "scripts"
 from headless.environment import TestEnvironment, process_environment  # noqa: E402
 
 MODULE = "adapters::local_operations::tests::live_remote"
-CASES = ("transfers", "cancelled", "lost_upload", "lost_download", "lost_new_download", "write_access")
+CASES = (
+    "transfers",
+    "onto_itself",
+    "cancelled",
+    "lost_upload",
+    "lost_download",
+    "lost_new_download",
+    "write_access",
+)
 PROTOCOLS = ("smb", "sftp", "ftp", "ftps", "dav", "davs")
 PORTS_PER_SESSION = 4
 START_SECONDS = 60
@@ -76,7 +84,6 @@ class Server:
         return text
 
     def recent_log(self) -> str:
-        """The end of what the server logged, for a failure report."""
         names = ("smbd.log", "sshd.log", f"{self.protocol}.log")
         logs = [path for name in names for path in self.scratch.glob(f"strata-*/{name}")]
         return "".join(f"\n{path.name}:\n{path.read_text(errors='replace')[-6000:]}" for path in logs)

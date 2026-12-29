@@ -205,6 +205,7 @@
   "Can’t open a terminal here": "Hier kan geen terminal worden geopend",
   "Can’t pin “%{name}”": "Kan ‘%{name}’ niet vastzetten",
   "Can’t put a folder inside itself": "Een map kan niet in zichzelf worden geplaatst",
+  "Can’t move an item onto itself": "Een item kan niet naar zichzelf worden verplaatst",
   "Can’t rename items here": "Hier kunnen geen items worden hernoemd",
   "Cell shortened for responsive preview; copying the table keeps the complete text.": "Cel ingekort om het voorbeeld vlot te houden; als je de tabel kopieert, blijft de volledige tekst behouden.",
   "Checking for updates…": "Controleren op updates…",

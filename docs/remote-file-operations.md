@@ -50,13 +50,15 @@ the original gets its name back; if that fails too, the error names where the or
 - Where the server says an item cannot be renamed, only **Keep Both** and **Skip** are offered. A
   server that refuses the rename without having said so leaves the original where it was.
 - A file never replaces a folder, or a folder a file.
+- One folder can have several addresses, through a link on the server or another name for the server.
+  A move that would replace or merge an item with itself is refused, as it would end by deleting it.
 
 ## Testing against real servers
 
 `scripts/test-remote.py` runs the ignored `live_remote` tests of `strata-fs` against disposable
-servers on `127.0.0.1`: copies and moves in every direction with each answer to a collision,
-cancelled transfers, connections lost halfway and read-only folders. Results are checked in the
-served directory itself, not through GVfs.
+servers on `127.0.0.1`: copies and moves in every direction with each answer to a collision, moves
+of an item onto itself through another address, cancelled transfers, connections lost halfway and
+read-only folders. Results are checked in the served directory itself, not through GVfs.
 
 ```console
 $ ./scripts/test-remote.py                          # every protocol
