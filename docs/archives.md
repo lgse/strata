@@ -159,7 +159,7 @@ stays where it is when the extraction fails or is cancelled, when its password
 prompt is closed, and when something had to be left out, such as a symbolic link
 the destination cannot hold. The two rows are hidden where the archive cannot be
 deleted. Undo takes two steps: the first brings the archive back, the second
-removes what was extracted.
+moves what was extracted to the Trash.
 
 ### Several archives at once
 

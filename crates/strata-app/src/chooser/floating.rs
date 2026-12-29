@@ -187,7 +187,6 @@ pub(crate) fn move_to(app: &mut App, call: &Call<'_>, _: &mut Tx) -> Outcome {
     transfer_to(app, call, true)
 }
 
-/// The "Extract to folder" rows on an archive's entry menu.
 pub(crate) fn extract_to(app: &mut App, call: &Call<'_>, afterwards: Afterwards) -> Outcome {
     let On::Row((depth, id)) = call.on else {
         return Outcome::Declined;

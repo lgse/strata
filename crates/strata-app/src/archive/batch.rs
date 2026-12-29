@@ -29,7 +29,6 @@ struct Failure {
     detail: String,
 }
 
-/// How one archive's turn ended.
 pub(super) struct Done {
     /// Where the archive went and the name to select there.
     pub(super) extracted: Option<(Location, String)>,
