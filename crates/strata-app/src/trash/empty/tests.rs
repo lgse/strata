@@ -14,8 +14,7 @@ use strata_core::model::Location;
 use strata_fs::app::BrowserEvent;
 
 use super::{
-    confirmed, dialog_open, is_running, observed_progress, progress_status, set_test_empty_delay,
-    set_test_measure_delay, shown, use_test_root,
+    confirmed, is_running, set_test_empty_delay, set_test_measure_delay, shown, use_test_root,
 };
 use crate::{
     App,
@@ -29,8 +28,7 @@ use crate::{
     },
     startup::{self, UiThread},
     test_support::{PATIENCE, hosted_after, in_own_process, send_key},
-    transfer,
-    trash::tests::{click_role_named, dialog_info, file_entry, wait_dialog_title, wait_no_dialog},
+    trash::tests::{click_role_named, file_entry, wait_dialog_title, wait_no_dialog},
 };
 
 const MODULE: &str = "trash::empty::tests";
@@ -82,6 +80,26 @@ fn trigger(host: &mut Offscreen) {
     host.turn();
 }
 
+fn shows_card(host: &Offscreen, title: &str) -> bool {
+    fn holds(node: &serde_json::Value, title: &str) -> bool {
+        let children = node["children"].as_array();
+        (node["role"] == "group" && node["name"] == title)
+            || children.is_some_and(|nodes| nodes.iter().any(|node| holds(node, title)))
+    }
+    holds(&host.tree(), title)
+}
+
+fn wait_card(host: &mut Offscreen, title: &str) {
+    assert!(
+        host.run_until(PATIENCE, |h| shows_card(h, title)),
+        "{title}"
+    );
+}
+
+fn cancel_card(host: &mut Offscreen) {
+    click_role_named(host, &["button"], "Cancel emptying Trash");
+}
+
 fn click_backdrop(host: &mut Offscreen) {
     let backdrop = host
         .runtime()
@@ -129,24 +147,17 @@ fn run_progress_and_errors(mut host: Offscreen) {
     host.run_until(Duration::from_millis(120), |_| false);
     assert_eq!(remaining(&trash), 150);
 
+    set_test_empty_delay(Some(Duration::from_millis(700)));
     trigger(&mut host);
     wait_dialog_title(&mut host, "Empty Trash?");
     send_key(&mut host, KeyEvent::from(Key::Enter));
-    let saw_progress = Cell::new(false);
-    assert!(host.run_until(PATIENCE, |h| {
-        if dialog_info(h).is_some_and(|d| d.title == "Emptying Trash") {
-            saw_progress.set(true);
-        }
-        remaining(&trash) == 0 && !is_running(h.app())
-    }));
-    assert!(saw_progress.get() && trash.exists());
-    assert_eq!(
-        observed_progress(host.app()),
-        ["64 items deleted", "128 items deleted", "150 items deleted"]
-    );
-    wait_no_dialog(&mut host);
+    wait_card(&mut host, "Emptying Trash");
+    assert!(!shell::modal_open(host.app()) && remaining(&trash) == 150);
+    wait_card(&mut host, "Deletion complete");
+    set_test_empty_delay(None);
+    assert!(remaining(&trash) == 0 && trash.exists());
     assert!(
-        !dialog_open(host.app())
+        !is_running(host.app())
             && !tabs::is_busy(host.app(), tab)
             && close_guard::refusal(host.app(), true).is_none()
     );
@@ -210,11 +221,11 @@ fn run_progress_and_errors(mut host: Offscreen) {
     trigger(&mut host);
     wait_dialog_title(&mut host, "Empty Trash?");
     press(&mut host, Key::Enter);
-    wait_dialog_title(&mut host, "Emptying Trash");
+    wait_card(&mut host, "Emptying Trash");
     started.set(0);
     finished.set(0);
     fs::remove_file(trash.join("item-0.txt")).expect("rm");
-    press(&mut host, Key::Escape);
+    cancel_card(&mut host);
     assert!(host.run_until(PATIENCE, |h| {
         !is_running(h.app())
             && started.get() > 0
@@ -295,69 +306,63 @@ fn run_guards_and_modals(mut host: Offscreen) {
     wait_no_dialog(&mut host);
     assert_eq!(remaining(&trash), 3);
 
-    // 3. Running Empty Trash guards close, blocks stacking, cancels via Escape (releasing queued delete).
+    // 3. Running Empty Trash guards close and leaves the window usable; only what would touch the same items is refused.
     let _hold = DelayGuard::hold(set_test_empty_delay);
     let local_file = home().join("keep-local.txt");
     fs::write(&local_file, "local").expect("local");
     trigger(&mut host);
     wait_dialog_title(&mut host, "Empty Trash?");
     press(&mut host, Key::Enter);
-    let d = wait_dialog_title(&mut host, "Emptying Trash");
-    assert_eq!(d.focused.as_deref(), Some("Cancel"));
-    assert_eq!(
-        progress_status(host.app()).as_deref(),
-        Some("0 items deleted")
-    );
-    assert!(
-        is_running(host.app())
-            && dialog_open(host.app())
-            && transfer::dialog_open(host.app())
-            && tabs::is_busy(host.app(), tab)
-    );
-    assert_eq!(
-        close_guard::refusal(host.app(), false),
-        Some(Refusal::Operations)
-    );
-    assert_eq!(
-        close_guard::refusal(host.app(), true),
-        Some(Refusal::Operations)
-    );
+    wait_card(&mut host, "Emptying Trash");
+    wait_no_dialog(&mut host);
+    assert!(is_running(host.app()) && tabs::is_busy(host.app(), tab));
+    for last in [false, true] {
+        assert_eq!(
+            close_guard::refusal(host.app(), last),
+            Some(Refusal::Operations)
+        );
+    }
 
-    let trash_item = file_entry("item-0.txt", Location::uri("trash:///item-0.txt"), None);
-    let local_entry = file_entry("keep-local.txt", Location::local(&local_file), None);
+    let elsewhere = Location::local(home());
     host.runtime().update(move |app: &mut App, tx| {
-        assert_eq!(run(app, "empty-trash", On::Focus, tx), Outcome::Ran);
+        tabs::open(app, Some(elsewhere), 1, tx);
+    });
+    while host.turn() {}
+    assert_ne!(tabs::shown_tab(host.app()), tab);
+    let trash_item = file_entry("item-0.txt", Location::uri("trash:///item-0.txt"), None);
+    trigger(&mut host);
+    wait_dialog_title(&mut host, "Another operation is active");
+    assert_eq!(shown(host.app()), None);
+    press(&mut host, Key::Escape);
+    wait_no_dialog(&mut host);
+    host.runtime().update(move |app: &mut App, _| {
         crate::trash::request_restore(app, vec![trash_item]);
+    });
+    wait_dialog_title(&mut host, "Another operation is active");
+    assert_eq!(crate::trash::restore::shown(host.app()), None);
+    press(&mut host, Key::Escape);
+    wait_no_dialog(&mut host);
+
+    let local_entry = file_entry("keep-local.txt", Location::local(&local_file), None);
+    host.runtime().update(move |app: &mut App, _| {
         crate::trash::show(
             app,
             vec![local_entry],
             crate::trash::dialog::Kind::Permanent,
         );
     });
-    host.turn();
-    let d = dialog_info(&host).expect("progress");
-    assert_eq!(
-        (
-            d.title.as_str(),
-            d.count,
-            shown(host.app()),
-            crate::trash::restore::shown(host.app())
-        ),
-        ("Emptying Trash", 1, None, None)
-    );
-
+    wait_dialog_title(&mut host, "Permanently delete 1 item?");
     press(&mut host, Key::Escape);
-    assert!(host.run_until(PATIENCE, |h| !is_running(h.app())));
+    wait_no_dialog(&mut host);
+
+    cancel_card(&mut host);
     assert!(
-        !dialog_open(host.app())
+        !shows_card(&host, "Emptying Trash")
             && !tabs::is_busy(host.app(), tab)
             && close_guard::refusal(host.app(), false).is_none()
             && error_dialog::shown_details(host.app()).is_none()
             && remaining(&trash) == 3
     );
-    wait_dialog_title(&mut host, "Permanently delete 1 item?");
-    press(&mut host, Key::Escape);
-    wait_no_dialog(&mut host);
 }
 
 #[test]
@@ -381,12 +386,11 @@ fn run_sibling_restart_guard() {
     trigger(&mut second);
     wait_dialog_title(&mut second, "Empty Trash?");
     press(&mut second, Key::Enter);
-    wait_dialog_title(&mut second, "Emptying Trash");
+    wait_card(&mut second, "Emptying Trash");
     assert_eq!(
         close_guard::application_refusal(first.app()),
         Some(Refusal::Operations)
     );
-    press(&mut second, Key::Escape);
-    wait_no_dialog(&mut second);
+    cancel_card(&mut second);
     assert_eq!(close_guard::application_refusal(first.app()), None);
 }

@@ -462,6 +462,11 @@ impl Browser {
             return;
         };
         self.restoration_operation.set(true);
+        let targets: Vec<_> = items
+            .iter()
+            .map(|item| Location::local(&item.destination))
+            .collect();
+        self.describe_return(&targets);
         self.emit(BrowserEvent::RestorationStarted { total });
         let load = provider.restore(
             RestoreRequest {
@@ -492,6 +497,7 @@ impl Browser {
             locations.iter().filter_map(Location::parent).collect();
         refresh_locations.insert(Location::uri("trash:///"));
         self.restoration_operation.set(true);
+        self.describe_return(&locations);
         self.emit(BrowserEvent::RestorationStarted { total });
         let load = provider.restore(
             RestoreRequest {
@@ -586,8 +592,13 @@ impl Browser {
             return;
         };
         self.archive_operation.set(true);
+        let request = request(request_id);
+        self.describe_operation(
+            &request.entry.location,
+            OperationDestination::Folder(&request.destination),
+        );
         let load = provider.extract(
-            request(request_id),
+            request,
             self.operation_callback(request_id, false, HashSet::new()),
         );
         self.install_operation_load(request_id, load);

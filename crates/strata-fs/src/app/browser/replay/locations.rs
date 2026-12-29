@@ -18,7 +18,7 @@ use super::super::undo::{
     retain_replay_locations, retain_replay_merge_items, retain_replay_move_items,
     undo_move_parents,
 };
-use super::super::{Browser, BrowserEvent};
+use super::super::{Browser, BrowserEvent, operation_start::OperationDestination};
 use super::Replay;
 
 impl Browser {
@@ -75,6 +75,7 @@ impl Browser {
             generation,
             UndoEntry::Move(items.iter().map(|item| item.record.clone()).collect()),
         )));
+        self.describe_return(&replay_targets(redo, &items));
         self.emit(BrowserEvent::TransferStarted {
             total,
             moving: true,
@@ -172,6 +173,9 @@ impl Browser {
             .collect();
         let request_id = self.begin_operation();
         self.deletion_operation.set(true);
+        if let Some(first) = locations.first() {
+            self.describe_operation(first, OperationDestination::Trash);
+        }
         self.replay_claim(replay.redo)
             .replace(Some((replay.generation, entry)));
         self.emit(BrowserEvent::DeletionStarted { total });
@@ -222,6 +226,12 @@ impl Browser {
             .collect();
         let request_id = self.begin_operation();
         self.restoration_operation.set(true);
+        let returned = if overwritten.is_empty() {
+            &created
+        } else {
+            &overwritten
+        };
+        self.describe_return(returned);
         self.undo_claim.replace(Some((
             generation,
             UndoEntry::Merge {
@@ -259,6 +269,7 @@ impl Browser {
         let total = locations.len();
         let request_id = self.begin_operation();
         self.restoration_operation.set(true);
+        self.describe_return(&locations);
         self.replay_claim(replay.redo)
             .replace(Some((replay.generation, entry)));
         self.emit(BrowserEvent::RestorationStarted { total });
@@ -275,6 +286,14 @@ impl Browser {
         self.install_operation_load(request_id, load);
         true
     }
+}
+
+pub(super) fn replay_targets(redo: bool, items: &[UndoMoveItem]) -> Vec<Location> {
+    let target = |item: &UndoMoveItem| match redo {
+        true => item.record.current.clone(),
+        false => item.record.original.clone(),
+    };
+    items.iter().map(target).collect()
 }
 
 fn replayed_locations(entry: &UndoEntry) -> Vec<Location> {

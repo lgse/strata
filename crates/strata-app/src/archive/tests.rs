@@ -226,7 +226,9 @@ fn run_extract_and_password(mut host: Offscreen) {
     );
     press(&mut host, Key::Enter, Mods::default());
     let out = folder.path().join("protected.txt");
-    assert!(host.run_until(PATIENCE, |_| out.exists()));
+    assert!(host.run_until(PATIENCE, |h| {
+        out.exists() && !h.app().browser().has_foreground_operation()
+    }));
     assert_eq!(
         std::fs::read_to_string(&out).expect("out"),
         "password retry works\n"
@@ -325,7 +327,7 @@ fn run_batch_extraction(mut host: Offscreen) {
             request_id,
             total: 0,
         });
-        h.run_until(PATIENCE, |h| has_a11y(&h.tree(), "dialog", title))
+        h.run_until(PATIENCE, |h| has_a11y(&h.tree(), "group", title))
     };
     select(&mut host, &["a.zip", "b.zip", "c.zip"]);
     run_row(&mut host, "extract", &batch_dir.path().join("a.zip"));
@@ -340,8 +342,33 @@ fn run_batch_extraction(mut host: Offscreen) {
         host.run_until(PATIENCE, |_| held.asked() == 2)
             && shows(&mut host, "Extracting archive 2 of 3")
     );
+    assert!(!shell::modal_open(host.app()));
 
-    host.app().browser().cancel_file_operation();
+    run_row(&mut host, "extract", &batch_dir.path().join("c.zip"));
+    assert!(held.asked() == 2 && has_a11y(&host.tree(), "dialog", "Another operation is active"));
+    press(&mut host, Key::Escape, Mods::default());
+
+    let origin = shell::tabs::shown_tab(host.app());
+    let elsewhere = Location::local(folder.path());
+    let there = elsewhere.clone();
+    host.runtime().update(move |app: &mut App, tx| {
+        shell::tabs::open(app, Some(there), 1, tx);
+    });
+    idle(&mut host);
+    let other = shell::tabs::shown_tab(host.app());
+    held.report(|request_id| OperationEvent::Extracted {
+        request_id,
+        first_name: None,
+        created: Vec::new(),
+    });
+    assert!(
+        host.run_until(PATIENCE, |_| held.asked() == 3)
+            && shows(&mut host, "Extracting archive 3 of 3")
+    );
+    assert_eq!(shell::tabs::shown_tab(host.app()), other);
+
+    let browser = shell::tabs::tab_browser(host.app(), origin).cloned();
+    browser.expect("the batch's tab").cancel_file_operation();
     let res = CancelledOperation {
         completed: Vec::new(),
         failed: Vec::new(),
@@ -357,6 +384,25 @@ fn run_batch_extraction(mut host: Offscreen) {
         "dialog",
         "Operation cancelled"
     )));
+    press(&mut host, Key::Escape, Mods::default());
+    host.runtime().update(move |app: &mut App, tx| {
+        shell::tabs::show(app, origin, tx);
+    });
     idle(&mut host);
-    assert!(held.asked() == 2 && host.app().archive.batch.is_none());
+    assert!(held.asked() == 3 && host.app().archive.batch.is_none());
+
+    let archive = dummy_archive(&batch_dir.path().join("a.zip"), "a.zip");
+    let chosen = Location::local(folder.path().join("documents"));
+    host.runtime()
+        .update(move |app, tx| extract_to_chosen(app, archive, chosen, tx));
+    assert_eq!(held.asked(), 4);
+    host.app().browser().navigate(elsewhere.clone());
+    idle(&mut host);
+    held.report(|request_id| OperationEvent::Extracted {
+        request_id,
+        first_name: Some("todo.txt".into()),
+        created: Vec::new(),
+    });
+    idle(&mut host);
+    assert_eq!(host.app().browser().active_location(), Some(elsewhere));
 }

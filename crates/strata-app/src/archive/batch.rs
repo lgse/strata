@@ -15,6 +15,8 @@ use strata_fs::services::TransferReport;
 use crate::{
     App,
     error_dialog::{self, Error},
+    shell,
+    slots::TabKey,
     transfer,
 };
 
@@ -75,6 +77,20 @@ impl Batch {
         self.report.extend(report);
     }
 
+    /// The next archive and the folder it extracts into; one without a folder fails on the spot.
+    fn next_archive(&mut self) -> Option<(FileEntry, Location)> {
+        self.extracting = false;
+        while let Some(entry) = self.pending.pop_front() {
+            self.started += 1;
+            self.current.clone_from(&entry.display_name);
+            if let Some(parent) = entry.location.parent() {
+                return Some((entry, parent));
+            }
+            self.fail(tr("This archive has no parent directory."));
+        }
+        None
+    }
+
     fn fail(&mut self, detail: String) {
         self.failures.push(Failure {
             archive: self.current.clone(),
@@ -126,73 +142,82 @@ impl Batch {
 
 pub(super) fn start(app: &mut App, entries: Vec<FileEntry>, tx: &mut Tx) {
     app.archive.batch = Some(Batch::new(entries));
-    start_next(app, tx);
+    start_next(app, shell::tabs::shown_tab(app), tx);
 }
 
-fn start_next(app: &mut App, tx: &mut Tx) {
-    loop {
-        let Some(batch) = &mut app.archive.batch else {
-            return;
-        };
-        batch.extracting = false;
-        let Some(entry) = batch.pending.pop_front() else {
-            return finish(app, tx);
-        };
-        batch.started += 1;
-        batch.current.clone_from(&entry.display_name);
-        let Some(parent) = entry.location.parent() else {
-            batch.fail(tr("This archive has no parent directory."));
-            continue;
-        };
-        if app.browser.can_start_operation() {
-            batch.extracting = true;
-        } else {
-            // The browser says why below, and then no outcome would move the batch on.
-            finish(app, tx);
+fn start_next(app: &mut App, tab: TabKey, tx: &mut Tx) {
+    let next = shell::tabs::with_tab_archive(app, tab, |browser, archive| {
+        let turn = archive.batch.as_mut()?.next_archive()?;
+        let can_start = browser.can_start_operation();
+        if let Some(batch) = &mut archive.batch {
+            batch.extracting = can_start;
         }
-        super::begin_extract(app, entry, parent, tx);
-        return;
+        Some((turn, can_start))
+    })
+    .flatten();
+    let Some((turn, can_start)) = next else {
+        return finish(app, tab, tx);
+    };
+    if !can_start {
+        // The browser says why below, and then no outcome would move the batch on.
+        finish(app, tab, tx);
     }
+    super::begin_extract(app, tab, turn, tx);
 }
 
 /// The current archive ended: `extracted` is where it went and the name to select there.
 pub(super) fn on_archive_done(
     app: &mut App,
-    extracted: Option<(Location, String)>,
-    cancelled: bool,
+    tab: TabKey,
+    (extracted, cancelled): (Option<(Location, String)>, bool),
     tx: &mut Tx,
 ) -> bool {
-    let Some(batch) = &mut app.archive.batch else {
-        return false;
-    };
-    batch.extracting = false;
-    if cancelled {
-        // `OperationCancelled` follows and takes what the batch has to report.
-        return false;
+    let continues = shell::tabs::with_tab_archive(app, tab, |_, archive| {
+        let Some(batch) = &mut archive.batch else {
+            return false;
+        };
+        batch.extracting = false;
+        if cancelled {
+            // `OperationCancelled` follows and takes what the batch has to report.
+            return false;
+        }
+        batch.succeeded += 1;
+        batch.extracted.extend(extracted);
+        true
+    })
+    .unwrap_or(false);
+    if continues {
+        start_next(app, tab, tx);
     }
-    batch.succeeded += 1;
-    batch.extracted.extend(extracted);
-    start_next(app, tx);
-    true
+    continues
 }
 
 /// Records the current archive's failure and moves on; `false` outside a batch.
-pub(super) fn on_archive_failed(app: &mut App, detail: &str, tx: &mut Tx) -> bool {
-    let Some(batch) = &mut app.archive.batch else {
-        return false;
-    };
-    batch.fail(detail.to_owned());
-    start_next(app, tx);
-    true
+pub(super) fn on_archive_failed(app: &mut App, tab: TabKey, detail: &str, tx: &mut Tx) -> bool {
+    let batched = shell::tabs::with_tab_archive(app, tab, |_, archive| match &mut archive.batch {
+        Some(batch) => {
+            batch.fail(detail.to_owned());
+            true
+        }
+        None => false,
+    })
+    .unwrap_or(false);
+    if batched {
+        start_next(app, tab, tx);
+    }
+    batched
 }
 
 /// Ends the batch where it stands: selects what was extracted and reports what was not.
-pub(super) fn finish(app: &mut App, tx: &mut Tx) {
-    let Some(batch) = app.archive.batch.take() else {
+pub(super) fn finish(app: &mut App, tab: TabKey, tx: &mut Tx) {
+    let batch = shell::tabs::with_tab_archive(app, tab, |_, archive| archive.batch.take());
+    let Some(batch) = batch.flatten() else {
         return;
     };
     if let Some((folder, names)) = batch.results() {
-        super::show_archive_result(app, Some(folder), names, tx);
+        super::when_shown(app, tab, tx, move |app, tx| {
+            super::show_archive_result(app, Some(folder), names, tx)
+        });
     }
     batch.present(app, tx);
 }

@@ -34,16 +34,6 @@ pub fn reveal_after(total_items: Option<usize>) -> f64 {
     }
 }
 
-/// Where an operation shows. Strata's rule (which operations dock) stays with Strata.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Placement {
-    /// A card in the dock; the window stays usable.
-    #[default]
-    Dock,
-    /// The blocking progress dialog ([`ProgressDialog`](super::ProgressDialog)).
-    Dialog,
-}
-
 /// How far an operation has got, as the host knows it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Progress {
@@ -110,8 +100,6 @@ pub struct OpSpec {
     pub icon: IconName,
     /// "Copying items".
     pub title: String,
-    /// The dialog's subtitle: "Cancelling will not undo completed changes".
-    pub subtitle: Option<String>,
     /// The first item's name, or an archive's: the card's info line until a file is current.
     pub info: String,
     /// "→ Pictures", "→ Trash", "Permanent deletion".
@@ -124,7 +112,6 @@ pub struct OpSpec {
     pub cancellable: bool,
     /// A copy or a move: Cancel warns that the device may still be writing, and stalls.
     pub transfer: bool,
-    pub placement: Placement,
     /// Seconds before it shows ([`reveal_after`]); it never shows if it ends first.
     pub reveal_after: f64,
     /// Optional footer action button label for a notice card (e.g. "Review").
@@ -139,12 +126,10 @@ impl OpSpec {
             cancel_label: "Cancel operation".into(),
             cancellable: true,
             title,
-            subtitle: None,
             info: info.into(),
             destination: None,
             destination_description: None,
             transfer: false,
-            placement: Placement::Dock,
             reveal_after: 0.0,
             action: None,
         }
@@ -182,16 +167,7 @@ pub struct Shown {
     pub value: Option<String>,
     /// What it reads after: the speed or status words.
     pub description: String,
-    /// The dialog's item line: "3 of 10 files · photo.jpg".
-    pub items_line: Option<String>,
-    /// A transfer's dialog shows bytes and speed.
-    pub transfer: bool,
-    /// A transfer's bytes as committed: "20 MB / 120 MB", which the dialog's bar describes.
-    pub bytes: Option<String>,
-    pub subtitle: Option<String>,
     pub cancel_enabled: bool,
-    /// The dialog's Cancel words.
-    pub cancel_words: String,
     /// A finished card: its kind, pin and countdown words.
     pub ended: Option<EndShown>,
 }
@@ -215,16 +191,12 @@ pub struct EndShown {
 pub struct CardLive {
     /// The bar's fill, `[x, y, w, h]` in the track's points.
     pub fill: Live<[f32; 4]>,
-    /// The card's right label and the dialog's big one: "42%", "…".
+    /// The card's right label: "42%", "…".
     pub percent: LiveText,
-    /// The dialog's status beside the percentage: "Preparing…".
-    pub status: LiveText,
     /// The card's left label: speed and time left, or the status.
     pub meta: LiveText,
     /// The card's count: "3/10".
     pub count: LiveText,
-    /// The dialog's bytes: "12 MB / 40 MB".
-    pub bytes: LiveText,
 }
 
 impl Default for CardLive {
@@ -232,10 +204,8 @@ impl Default for CardLive {
         CardLive {
             fill: Live::new([0.0; 4]),
             percent: LiveText::new(""),
-            status: LiveText::new(""),
             meta: LiveText::new(""),
             count: LiveText::new(""),
-            bytes: LiveText::new(""),
         }
     }
 }
@@ -246,7 +216,7 @@ impl std::fmt::Debug for CardLive {
     }
 }
 
-/// An operation the dock or the dialog shows.
+/// An operation the dock shows.
 pub struct Op {
     pub id: OpId,
     pub(crate) order: u64,
@@ -373,8 +343,6 @@ pub struct Dock {
     words: Words,
     /// The animations setting is off (so the default, false, has them on).
     still: bool,
-    beacon: Option<u64>,
-    beacons: u64,
     /// When the views last read what the ops show.
     last_flush: Option<f64>,
     /// Something changed since that the views haven't read.
@@ -389,7 +357,7 @@ impl Dock {
         Dock::default()
     }
 
-    /// The words cards and the dialog write.
+    /// The words the cards write.
     pub fn set_words(&mut self, words: Words) {
         self.words = words;
     }
@@ -409,28 +377,12 @@ impl Dock {
 
     /// True with nothing to show.
     pub fn is_empty(&self) -> bool {
-        !self
-            .ops
-            .iter()
-            .any(|o| o.revealed && o.spec.placement == Placement::Dock)
-            && self.notices.is_empty()
+        !self.ops.iter().any(|o| o.revealed) && self.notices.is_empty()
     }
 
     /// The operation `id`, revealed or not.
     pub fn op(&self, id: OpId) -> Option<&Op> {
         self.ops.iter().find(|o| o.id == id)
-    }
-
-    /// Moves an existing operation between `Placement::Dialog` and `Placement::Dock`.
-    pub fn set_placement(&mut self, id: OpId, placement: Placement) -> bool {
-        let Some(op) = self.op_mut(id) else {
-            return false;
-        };
-        if op.spec.placement == placement {
-            return false;
-        }
-        op.spec.placement = placement;
-        true
     }
 
     fn op_mut(&mut self, id: OpId) -> Option<&mut Op> {
@@ -495,7 +447,6 @@ impl Dock {
         let next = op.derive(&words);
         let reshaped = next.fraction.is_some() != op.shown.fraction.is_some()
             || next.count.is_some() != op.shown.count.is_some()
-            || next.items_line.is_some() != op.shown.items_line.is_some()
             || next.title != op.shown.title;
         if !op.revealed {
             // Nothing shows yet: the view reads it when it does.
@@ -570,7 +521,7 @@ impl Dock {
         let Some(op) = self.op_mut(id) else {
             return false;
         };
-        if !op.revealed || op.spec.placement == Placement::Dialog {
+        if !op.revealed {
             self.remove(id);
             return false;
         }
@@ -683,19 +634,6 @@ impl Dock {
         true
     }
 
-    pub fn cancel_untimed(&mut self, id: OpId) -> bool {
-        let started = self.cancel(id, &mut Tx::default());
-        if started {
-            self.beacons += 1;
-            self.beacon = Some(self.beacons);
-        }
-        started
-    }
-
-    pub fn wants_wake(&self) -> Option<u64> {
-        self.beacon
-    }
-
     /// The user dismissed finished card `id`. True when it was finished (and is now gone).
     pub fn dismiss(&mut self, id: OpId) -> bool {
         let ended = self
@@ -779,7 +717,7 @@ impl Dock {
     pub fn tick(&mut self, now: f64, tx: &mut Tx) -> bool {
         let words = self.words.clone();
         let animations = !self.still;
-        let mut changed = self.beacon.take().is_some();
+        let mut changed = false;
         let mut wake: Option<f64> = None;
         let mut want = |w: f64| wake = Some(wake.map_or(w, |v: f64| v.min(w)));
         let mut gone = Vec::new();
@@ -977,10 +915,8 @@ impl Op {
         self.publish_fill();
         let d = self.labels(words);
         self.live.percent.set(d.right);
-        self.live.status.set(d.status);
         self.live.meta.set(d.meta);
         self.live.count.set(d.count.unwrap_or_default());
-        self.live.bytes.set(d.bytes);
     }
 
     fn publish_fill(&self) {
@@ -996,15 +932,9 @@ impl Op {
         let sample = self.sample.as_ref();
         match sample.map(|s| s.progress) {
             Some(Progress::Transfer(t)) => {
-                let (status, fraction) = transfer_status(&t, words);
-                out.status = status.clone();
-                out.right = match fraction {
-                    Some(_) => status,
+                out.right = match transfer_fraction(&t) {
+                    Some(f) => percent_of(f, t.bytes > 0 && t.total_bytes != Some(0)),
                     None => words.busy_mark.clone(),
-                };
-                out.bytes = match t.total_bytes {
-                    Some(total) => (words.bytes_of)(&(words.size)(t.bytes), &(words.size)(total)),
-                    None => (words.size)(t.bytes),
                 };
                 let count = transfer_count(&t);
                 out.count = count.map(|(done, total, _)| {
@@ -1026,18 +956,13 @@ impl Op {
                     0.0
                 };
                 out.right = percent_of(f, false);
-                out.status = out.right.clone();
                 out.meta = sample.and_then(|s| s.status.clone()).unwrap_or_default();
             }
             Some(Progress::Count(_)) | Some(Progress::Unknown) => {
                 out.right = words.busy_mark.clone();
-                out.status = sample.and_then(|s| s.status.clone()).unwrap_or_default();
-                out.meta = out.status.clone();
+                out.meta = sample.and_then(|s| s.status.clone()).unwrap_or_default();
             }
-            None => {
-                out.right = words.busy_mark.clone();
-                out.status = words.preparing.clone();
-            }
+            None => out.right = words.busy_mark.clone(),
         }
         self.override_labels(&mut out, words);
         out
@@ -1047,25 +972,14 @@ impl Op {
     fn override_labels(&self, out: &mut Labels, words: &Words) {
         let sample = self.sample.as_ref();
         let ended = matches!(self.phase, Phase::Ended { .. });
-        // A transfer dialog shows these in its speed line, and "…" or the last percentage in
-        // its big status, as GTK did.
-        let transfer = matches!(sample.map(|s| s.progress), Some(Progress::Transfer(_)));
         if let Some(busy) = sample.and_then(|s| s.busy.clone()) {
             out.right = words.busy_mark.clone();
-            out.meta = busy.clone();
-            out.status = if transfer {
-                words.busy_mark.clone()
-            } else {
-                busy
-            };
+            out.meta = busy;
         }
         if self.cancelling() {
             out.right = words.busy_mark.clone();
             if self.spec.transfer {
                 out.meta = words.waiting_for_device.clone();
-                if !transfer {
-                    out.status = words.waiting_for_device.clone();
-                }
             }
         }
         if ended {
@@ -1077,13 +991,9 @@ impl Op {
         }
     }
 
-    /// What the views read: Strata's `sync_compact` and the dialog's labels.
+    /// What the views read: Strata's `sync_compact`.
     pub(crate) fn derive(&self, words: &Words) -> Shown {
         let labels = self.labels(words);
-        let transfer = matches!(
-            self.sample.as_ref().map(|s| s.progress),
-            Some(Progress::Transfer(_))
-        );
         let current = self
             .sample
             .as_ref()
@@ -1093,19 +1003,6 @@ impl Op {
             words.still_writing.clone()
         } else {
             current.clone().unwrap_or_else(|| self.spec.info.clone())
-        };
-        let items_line = match self.sample.as_ref().map(|s| s.progress) {
-            Some(Progress::Transfer(t)) => {
-                let items = match transfer_count(&t) {
-                    Some((done, total, files)) => (words.of_total)(done, total, files),
-                    None => words.preparing_items.clone(),
-                };
-                Some(match &current {
-                    Some(name) => (words.with_current)(&items, name),
-                    None => items,
-                })
-            }
-            _ => None,
         };
         let fraction = self.fraction();
         let ended = match &self.phase {
@@ -1125,11 +1022,6 @@ impl Op {
             }),
             _ => None,
         };
-        let subtitle = match &self.phase {
-            Phase::Cancelling { stalled: true, .. } => Some(words.not_responding_detail.clone()),
-            Phase::Cancelling { .. } if self.spec.transfer => Some(words.waiting_for_write.clone()),
-            _ => self.spec.subtitle.clone(),
-        };
         Shown {
             icon: Some(self.spec.icon),
             title: self.title.clone(),
@@ -1147,16 +1039,7 @@ impl Op {
             } else {
                 labels.meta.clone()
             },
-            items_line,
-            transfer,
-            bytes: transfer.then(|| labels.bytes.clone()),
-            subtitle,
             cancel_enabled: self.running() && self.spec.cancellable,
-            cancel_words: if self.running() {
-                words.cancel.clone()
-            } else {
-                words.cancel_requested.clone()
-            },
             ended,
         }
     }
@@ -1166,11 +1049,8 @@ impl Op {
 struct Labels {
     /// The card's right label: a percentage or "…".
     right: String,
-    /// The dialog's status: the percentage, or "Preparing…" while the bar pulses.
-    status: String,
     meta: String,
     count: Option<String>,
-    bytes: String,
 }
 
 fn transfer_count(t: &Transfer) -> Option<(usize, usize, bool)> {
@@ -1188,18 +1068,6 @@ fn transfer_fraction(t: &Transfer) -> Option<f64> {
         Some(0) | None => None,
         Some(total) => Some((t.bytes as f64 / total as f64).clamp(0.0, 1.0)),
     }
-}
-
-/// The dialog's status words and the fraction behind them.
-fn transfer_status(t: &Transfer, words: &Words) -> (String, Option<f64>) {
-    let fraction = transfer_fraction(t);
-    let status = match (fraction, t.total_bytes) {
-        (Some(f), Some(0)) => (words.percent)(format::whole_percent(f, false)),
-        (Some(f), _) => (words.percent)(format::whole_percent(f, t.bytes > 0)),
-        (None, _) if t.bytes == 0 && t.completed_items == 0 => words.preparing.clone(),
-        (None, _) => words.transferring.clone(),
-    };
-    (status, fraction)
 }
 
 fn rate_status(rate: Option<f64>, bytes: u64, total: Option<u64>, words: &Words) -> String {

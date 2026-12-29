@@ -118,13 +118,16 @@ pub(super) fn request(app: &mut App, entries: Vec<FileEntry>) {
     if entries.is_empty()
         || app.trash.open
         || app.trash.empty.open
-        || app.trash.empty.is_running()
         || app.trash.restore.open
         || app.trash.restore.confirmed.is_some()
         || !entries
             .iter()
             .all(|entry| paths::is_trash_item(&entry.location))
     {
+        return;
+    }
+    if super::empty::runs_in_window(app) {
+        error_dialog::show_operation_active(app);
         return;
     }
     let restore = &mut app.trash.restore;

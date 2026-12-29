@@ -65,13 +65,27 @@ fn stale_filtering_cancel_gating_observer_reentrancy_and_weak_drop() {
     cb(op_tfail(id, Vec::new(), "f"));
     assert!(!browser.transfer_cancel_pending.get() && browser.can_start_operation());
 
-    let moving = browser.begin_operation();
-    browser.transfer_operation.set(Some(true));
-    assert!(!browser.can_start_operation() && browser.try_begin_operation().is_none());
-    assert!(browser.is_current_operation(moving));
-    assert!(has_ev!(events, BrowserEvent::MoveInProgress));
-    browser.operation_callback(moving, false, HashSet::new())(op_failed(moving, "move"));
-    assert!(browser.can_start_operation());
+    type Occupy = fn(&Browser);
+    let occupies: [(&str, Occupy); 4] = [
+        ("move", |browser| browser.transfer_operation.set(Some(true))),
+        ("restore", |browser| browser.restoration_operation.set(true)),
+        ("extract", |browser| browser.archive_operation.set(true)),
+        ("trash again", |browser| {
+            browser.deletion_operation.set(true)
+        }),
+    ];
+    for (name, occupy) in occupies {
+        events.borrow_mut().clear();
+        let running = browser.begin_operation();
+        occupy(&browser);
+        assert!(!browser.can_start_operation(), "{name}");
+        assert_eq!(browser.is_restoring_from_trash(), name == "restore");
+        assert!(browser.try_begin_operation().is_none(), "{name}");
+        assert!(browser.is_current_operation(running), "{name}");
+        assert!(has_ev!(events, BrowserEvent::OperationInProgress), "{name}");
+        browser.operation_callback(running, false, HashSet::new())(op_failed(running, name));
+        assert!(browser.can_start_operation(), "{name}");
+    }
 
     // 3. Progress observer can supersede op; finish observer navigation suppresses reveal; held callback doesn't retain Browser.
     let (browser, events, _) = scripted_browser(ScriptedSource::manual(vec![], vec![]));

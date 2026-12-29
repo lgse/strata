@@ -914,7 +914,7 @@ fn build(app: &App, frame: &mut Frame<'_, App>) -> Option<El> {
                 notice::build_dialog(app, &mut stacked_frame);
                 updates::dialog::build(app, &mut stacked_frame);
             });
-    let stacked = crate::transfer::dialog_open(app) || crate::conflict_dialog::is_open(app);
+    let stacked = crate::conflict_dialog::is_open(app);
     let mut shell = DialogShell::new("settings", tr("Settings"), close_settings)
         .on_dismiss_tx(dismiss_settings_or_notice)
         .open(true)
