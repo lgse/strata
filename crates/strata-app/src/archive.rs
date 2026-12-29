@@ -41,6 +41,12 @@ struct ChosenFolder {
     started_in: Option<Location>,
 }
 
+impl ChosenFolder {
+    fn applies_in(&self, folder: Option<&Location>) -> bool {
+        folder == self.started_in.as_ref() || folder == Some(&self.destination)
+    }
+}
+
 struct PasswordTarget {
     job: ExtractJob,
     navigate_after_extract: Option<ChosenFolder>,
@@ -543,9 +549,8 @@ fn show_completed(
         app.archive.pending_select.clear();
     }
     let here = app.browser.active_location();
-    if let Some(chosen) = app.archive.pending_navigate.take()
-        && (chosen.started_in == here || Some(&chosen.destination) == here.as_ref())
-    {
+    let chosen = app.archive.pending_navigate.take();
+    if let Some(chosen) = chosen.filter(|chosen| chosen.applies_in(here.as_ref())) {
         return navigate_to_result(app, chosen.destination, select_name, tx);
     }
     let pending_destination = (!select_name.is_empty())
