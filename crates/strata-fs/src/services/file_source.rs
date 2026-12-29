@@ -585,6 +585,11 @@ pub enum DirectoryEvent {
         request_id: RequestId,
         entries: Vec<FileEntry>,
     },
+    /// Whether the server lets the user change a remote folder; `None` when it does not say.
+    Writable {
+        request_id: RequestId,
+        can_write: Option<bool>,
+    },
     ListingDigest {
         request_id: RequestId,
         names_digest: u64,

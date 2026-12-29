@@ -790,6 +790,10 @@ impl Browser {
         self.state.borrow().can_delete_at(depth)
     }
 
+    pub fn can_write_to(&self, folder: &Location) -> Option<bool> {
+        self.state.borrow().can_write_to(folder)
+    }
+
     pub fn allows_entry(&self, entry: &FileEntry) -> bool {
         self.source.allows_entry(entry)
     }

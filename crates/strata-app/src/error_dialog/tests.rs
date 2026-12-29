@@ -44,6 +44,19 @@ fn click(host: &mut Offscreen, key: &str) {
     host.runtime().pointer_up(cx, cy);
 }
 
+/// Whether the icon box and the main button are drawn in the danger colours.
+fn in_danger(host: &mut Offscreen) -> [bool; 2] {
+    while host.turn() {
+        host.runtime().settle_all();
+    }
+    let danger = host.app().look.kit.c.danger;
+    let shown = host.runtime_ref().elements();
+    [
+        shown.iter().any(|e| !e.exiting && e.fill == danger.bg),
+        el(host, "error-primary").border_color == Some(danger.fg),
+    ]
+}
+
 fn focused_key(host: &mut Offscreen) -> Option<String> {
     let mut out = None;
     host.runtime()
@@ -106,6 +119,7 @@ fn test_dialogs(mut host: Offscreen) {
             == Some("Third"))
     );
     assert_eq!(COUNTS.get()[1], 1);
+    assert_eq!(in_danger(&mut host), [true, false]);
     press(&mut host, Key::Escape, plain);
     closed(&mut host);
     assert_eq!(shown_details(host.app()), None);
@@ -114,7 +128,7 @@ fn test_dialogs(mut host: Offscreen) {
     let full = "Show “short_full_untruncated_accessible_name.txt” in Folder";
     let open_del = |h: &mut Offscreen| {
         h.runtime().update(move |app, _| {
-            let r1 = Some(ErrorAction::new("Delete Permanently", move |_, _| bump(2)));
+            let r1 = Some(ErrorAction::new("Delete Permanently", move |_, _| bump(2)).dangerous());
             let r2 = Some(
                 ErrorAction::new("Show “short…name.txt” in Folder", move |_, _| bump(3))
                     .accessible_label(full),
@@ -131,6 +145,7 @@ fn test_dialogs(mut host: Offscreen) {
     };
 
     open_del(&mut host);
+    assert_eq!(in_danger(&mut host), [true, true]);
     let rev = el(&host, "error-reveal");
     let xs = [
         rev.rect[0],

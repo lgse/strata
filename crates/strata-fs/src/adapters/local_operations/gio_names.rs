@@ -119,6 +119,21 @@ impl LeftOut {
         self.links.borrow_mut().push((source, target));
     }
 
+    /// As it reads once what was copied to `from` is at `to`.
+    pub(super) fn moved(&self, from: &gio::File, to: &gio::File) -> Self {
+        let links = self.links.borrow();
+        let moved = links.iter().map(|(source, target)| {
+            let moved = from
+                .relative_path(target)
+                .map_or_else(|| target.clone(), |below| to.resolve_relative_path(below));
+            (source.clone(), moved)
+        });
+        Self {
+            refused: self.refused.clone(),
+            links: Rc::new(RefCell::new(moved.collect())),
+        }
+    }
+
     pub(super) fn sources(&self) -> Vec<gio::File> {
         self.links
             .borrow()

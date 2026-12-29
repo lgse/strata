@@ -99,9 +99,11 @@ fn can_create_in_pane(app: &App, depth: usize, id: EntryId) -> bool {
     if crate::filter::targets::at(app, depth, id).is_some() {
         return false;
     }
-    app.browser
-        .location_at(depth)
-        .is_some_and(|location| !paths::is_trash(&location) && !location.is_recent_location())
+    app.browser.location_at(depth).is_some_and(|location| {
+        !paths::is_trash(&location)
+            && !location.is_recent_location()
+            && !crate::write_access::read_only(app, &location)
+    })
 }
 
 /// What a chooser entry's menu is built from.
@@ -174,7 +176,7 @@ fn chooser_folder_menu(app: &App, depth: usize) -> Option<Opening> {
     let location = app.browser.location_at(depth)?;
     let item = NEW_FOLDER
         .item(Hints::of(shell::preferences(app)))
-        .enabled(app.chooser.allows_create());
+        .enabled(app.chooser.allows_create() && !crate::write_access::read_only(app, &location));
     Some(Opening {
         name: location.display_name(),
         target: MenuTarget::Background,
@@ -212,6 +214,7 @@ fn entry_menu(app: &App, depth: usize, id: EntryId) -> Option<Opening> {
         filtering: crate::filter::is_active_at(app, depth),
         can_stage: crate::shelf::can_add(app, &entries),
         can_create,
+        read_only: crate::write_access::holds(app, &entries),
         can_trash: app.browser.can_trash_at(depth),
         can_delete: app.browser.can_delete_at(depth),
         restorable_leftover,
@@ -263,6 +266,7 @@ fn folder_menu(app: &App, depth: usize) -> Option<Opening> {
     let model = folder(&FolderTarget {
         location: &location,
         has_entries: counts.is_some_and(|counts| counts.total > 0),
+        can_create: !crate::write_access::read_only(app, &location),
         can_paste,
         can_paste_symlink: can_paste
             && crate::clipboard::has_files(app)
@@ -971,6 +975,8 @@ pub(crate) struct EntryTarget<'a> {
     pub(crate) filtering: bool,
     /// Whether plain creation and grouping apply in the pane (`can_create_in_pane`).
     pub(crate) can_create: bool,
+    /// Whether a folder that takes no changes holds any of the entries.
+    pub(crate) read_only: bool,
     /// Whether the pane's folder can be trashed from and deleted from, where GIO says.
     pub(crate) can_trash: Option<bool>,
     pub(crate) can_delete: Option<bool>,
@@ -1004,9 +1010,11 @@ impl EntryTarget<'_> {
     }
 
     fn removable(&self) -> bool {
-        self.selected()
-            .iter()
-            .all(|entry| paths::can_remove(&entry.location))
+        !self.read_only
+            && self
+                .selected()
+                .iter()
+                .all(|entry| paths::can_remove(&entry.location))
     }
 
     fn any_administrator(&self) -> bool {
@@ -1114,7 +1122,7 @@ fn delete_items(spec: &DeleteSpec<'_>) -> Vec<Item> {
         }
         return rows;
     }
-    if removable && !any_admin && spec.can_trash.unwrap_or(true) {
+    if removable && !any_admin && crate::trash::offers_trash(spec.can_trash, spec.entries) {
         rows.push(TRASH.item(spec.typing));
     }
     if spec.can_delete.unwrap_or(true) {
@@ -1128,6 +1136,9 @@ fn delete_items(spec: &DeleteSpec<'_>) -> Vec<Item> {
 }
 
 fn delete_rows(target: &EntryTarget<'_>) -> Section {
+    if target.read_only {
+        return Section::default();
+    }
     Section::new(delete_items(&DeleteSpec {
         in_trash: target.in_trash(),
         entries: target.selected(),
@@ -1228,8 +1239,11 @@ fn single(target: &EntryTarget<'_>) -> MenuModel {
             &[
                 (CUT, removable),
                 (COPY, true),
-                (DUPLICATE, true),
-                (RENAME, !in_trash && !paths::is_trash(&entry.location)),
+                (DUPLICATE, !target.read_only),
+                (
+                    RENAME,
+                    !in_trash && !paths::is_trash(&entry.location) && !target.read_only,
+                ),
             ],
             typing,
         ))
@@ -1268,7 +1282,11 @@ fn several(target: &EntryTarget<'_>) -> MenuModel {
         .section(open)
         .section(Section::default())
         .section(section(
-            &[(CUT, removable), (COPY, true), (DUPLICATE, true)],
+            &[
+                (CUT, removable),
+                (COPY, true),
+                (DUPLICATE, !target.read_only),
+            ],
             typing,
         ))
         .section(transfer_rows(target, removable))
@@ -1343,6 +1361,7 @@ pub(crate) struct FolderTarget<'a> {
     pub(crate) location: &'a Location,
     /// The folder lists something: Select All has entries to select.
     pub(crate) has_entries: bool,
+    pub(crate) can_create: bool,
     pub(crate) can_paste: bool,
     pub(crate) can_paste_symlink: bool,
     pub(crate) can_open_terminal: bool,
@@ -1361,14 +1380,20 @@ pub(crate) fn folder(target: &FolderTarget<'_>) -> MenuModel {
         SHOW_HIDDEN
     };
     let create = if directory_actions {
-        Section::new([
-            NEW_FOLDER.item(typing),
-            NEW_FILE.item(typing),
+        let mut create = section(
+            &[
+                (NEW_FOLDER, target.can_create),
+                (NEW_FILE, target.can_create),
+            ],
+            typing,
+        );
+        create.items.extend([
             PASTE.item(typing).enabled(target.can_paste),
             PASTE_AS_SYMLINK
                 .item(typing)
                 .enabled(target.can_paste_symlink && location.native_path().is_some()),
-        ])
+        ]);
+        create
     } else {
         Section::default()
     };

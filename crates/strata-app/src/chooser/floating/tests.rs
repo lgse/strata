@@ -11,20 +11,26 @@ use std::{
 use rune::{Key, KeyEvent, Mods, Tx};
 use strata_components::contract::Rect;
 use strata_core::model::Location;
+use strata_fs::services::FileSource;
 use strata_test_support::PrivateContext;
 
 use super::{
-    FloatingRequest, existing_file, existing_folder, pick_file, send_to_with_resolver, take,
-    transferable,
+    FloatingRequest, choose_transfer, existing_file, existing_folder, pick_file,
+    send_to_with_resolver, take, transferable,
 };
 use crate::{
     App,
-    chooser::source::OUTSIDE_ROOT,
+    chooser::source::{ChooserFileSource, OUTSIDE_ROOT},
     commands::{self, On, Outcome},
     host::offscreen::Offscreen,
     portal::{ChooserKind, PortalError, SelectedResult, local_uri},
     shell,
-    test_support::{PATIENCE, hosted, send_key, view::idle},
+    test_support::{
+        PATIENCE, hosted, hosted_with_source,
+        remote::{RemoteFileSource, remote_directory_entry, remote_file_entry},
+        send_key,
+        view::idle,
+    },
 };
 
 const MODULE: &str = "chooser::floating::tests";
@@ -96,7 +102,8 @@ fn existing_folder_and_transferable_validate_destinations_and_sources() {
         (temp.path().join("missing"), err.clone()),
         (file.clone(), err),
     ] {
-        assert_eq!(run_async(existing_folder(&p)), want);
+        let want = want.map(Location::local);
+        assert_eq!(run_async(existing_folder(&Location::local(p))), want);
     }
     let not_file = Err("This path is not a file.".to_owned());
     for (p, want) in [
@@ -104,7 +111,8 @@ fn existing_folder_and_transferable_validate_destinations_and_sources() {
         (temp.path().to_path_buf(), not_file.clone()),
         (temp.path().join("missing"), not_file),
     ] {
-        assert_eq!(run_async(existing_file(&p)), want);
+        let want = want.map(Location::local);
+        assert_eq!(run_async(existing_file(&Location::local(p))), want);
     }
     let (loc, trash) = (
         Location::local("/tmp/a"),
@@ -208,29 +216,29 @@ fn floating_destination_and_confined_send_to_choosers_lifecycle() {
             assert!(req.destination.confined && !req.destination.allow_create);
             for bad in [&outside, &escape_link] {
                 assert_eq!(
-                    run_async((req.destination.validate)(bad)),
+                    run_async((req.destination.validate)(&Location::local(bad))),
                     Err(OUTSIDE_ROOT.into())
                 );
             }
             cur_root.replace(None);
             assert_eq!(
-                run_async((req.destination.validate)(&cphotos)),
+                run_async((req.destination.validate)(&Location::local(&cphotos))),
                 Err("The removable device is no longer available.".into())
             );
             cur_root.replace(Some(drive.clone()));
             assert_eq!(
-                run_async((req.destination.validate)(&cphotos)),
-                Ok(cphotos.clone())
+                run_async((req.destination.validate)(&Location::local(&cphotos))),
+                Ok(Location::local(&cphotos))
             );
 
             let ui = crate::startup::UiThread::claim().unwrap();
             let FloatingRequest {
                 request,
+                initial,
                 source,
                 destination,
                 completion,
             } = req;
-            let initial = Location::local(request.initial_directory.clone());
             let app = App::new_chooser(
                 &ui,
                 crate::startup::load_settings(),
@@ -310,8 +318,8 @@ fn floating_destination_and_confined_send_to_choosers_lifecycle() {
             ] {
                 let r = ask_send(&mut h);
                 assert_eq!(
-                    run_async((r.destination.validate)(target)),
-                    Ok(target.clone())
+                    run_async((r.destination.validate)(&Location::local(target))),
+                    Ok(Location::local(target))
                 );
                 answer(&mut h, r, Some(target));
                 assert!(h.run_until(PATIENCE, |_| expected_file.exists()));
@@ -413,4 +421,97 @@ fn file_picker_asks_for_one_file_and_delivers_it() {
             }
         },
     );
+}
+
+#[test]
+fn a_transfer_opens_on_the_remote_folder_and_chooses_one_there() {
+    let source = RemoteFileSource::new();
+    let (docs, sub) = ("sftp://pick.test/docs", "sftp://pick.test/docs/sub");
+    source.mark_mounted(docs);
+    source.mark_mounted(sub);
+    source.set_listing(
+        docs,
+        vec![
+            remote_directory_entry(sub, "sub"),
+            remote_file_entry(Location::uri(format!("{docs}/a.txt")), "a.txt"),
+        ],
+    );
+    let browsed = source.clone();
+    hosted_with_source(
+        MODULE,
+        "a_transfer_opens_on_the_remote_folder_and_chooses_one_there",
+        move || Rc::new(browsed),
+        move |mut h| {
+            let docs = Location::uri(docs);
+            h.app().open(docs.clone());
+            assert!(h.run_until(PATIENCE, |h| {
+                h.app()
+                    .browser()
+                    .column_entry_counts(0)
+                    .is_some_and(|c| c.total == 2)
+            }));
+            let sources = vec![Location::local("/tmp/a.txt")];
+            h.runtime()
+                .update(move |a, _| choose_transfer(a, sources, false));
+            idle(&mut h);
+            let mut asked = None;
+            h.runtime().update(|a, _| asked = take(a));
+            let mut asked = asked.expect("a chooser");
+            assert_eq!(asked.initial, docs);
+            asked.source =
+                ChooserFileSource::over(Rc::new(source), None, asked.source.takes_remote);
+            asked.destination.validate = Rc::new(|folder| {
+                let folder = folder.clone();
+                Box::pin(async move { Ok(folder) })
+            });
+            let chosen = Rc::new(RefCell::new(None));
+            let answer = chosen.clone();
+            let ui = crate::startup::UiThread::claim().unwrap();
+            let app = App::new_chooser(
+                &ui,
+                crate::startup::load_settings(),
+                (
+                    asked.request,
+                    asked.source,
+                    Some(asked.destination),
+                    Box::new(move |result| *answer.borrow_mut() = Some(result)),
+                ),
+            );
+            app.open(asked.initial);
+            let mut chooser = Offscreen::from_app(ui, app, (800.0, 560.0));
+            assert!(chooser.run_until(PATIENCE, |h| {
+                h.app()
+                    .browser()
+                    .column_entry_counts(0)
+                    .is_some_and(|c| c.total == 1)
+            }));
+            chooser.runtime().update(|a, _| {
+                a.browser.commit_selection();
+                a.browser.set_selection(0, &[0], Some(0));
+            });
+            idle(&mut chooser);
+            chooser.runtime().update(crate::chooser::accept::accept);
+            assert!(chooser.run_until(PATIENCE, |_| chosen.borrow().is_some()));
+            let answered = chosen.borrow_mut().take().unwrap().expect("a folder");
+            assert_eq!(answered.uris, [sub]);
+        },
+    );
+}
+
+#[test]
+fn only_a_transfer_chooser_reaches_remote_folders() {
+    for (uri, reached) in [
+        ("sftp://pick.test/docs", true),
+        ("trash:///", false),
+        ("network:///", false),
+        ("admin:///etc", false),
+    ] {
+        let folder = Location::uri(uri);
+        for (takes_remote, allowed) in [(true, reached), (false, false)] {
+            let remote = RemoteFileSource::new();
+            remote.mark_mounted(uri);
+            let source = ChooserFileSource::over(Rc::new(remote), None, takes_remote);
+            assert_eq!(source.validate_location(&folder).is_ok(), allowed, "{uri}");
+        }
+    }
 }

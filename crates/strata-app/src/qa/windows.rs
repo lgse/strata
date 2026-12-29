@@ -191,6 +191,7 @@ impl Windows {
         let parts = ChooserParts {
             settings: self.main.app(shell::share_settings),
             request: request.request,
+            initial: request.initial,
             source: request.source,
             destination: Some(request.destination),
             completion: request.completion,

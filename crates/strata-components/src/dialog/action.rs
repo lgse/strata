@@ -21,15 +21,12 @@ use crate::contract::{Entry, EntryId, EntryKind, OwnedGlyph};
 use crate::scroll::{Bar, BarLook, BarMode, anchor};
 use crate::thumbnails::entry_glyph;
 
-/// The dialog's emphasis: its icon box, its primary button and its focus ring.
+/// The emphasis of a dialog's icon box or of its primary button.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Tone {
     #[default]
     Accent,
-    /// A risk that destroys nothing, such as an unverified server: a danger icon box over an
-    /// accent confirm.
-    Warning,
-    /// A destructive confirmation, such as a permanent delete.
+    /// An error or a risk on the icon box, a destructive action on the button.
     Danger,
 }
 
@@ -408,6 +405,7 @@ pub struct StrataDialog<S> {
     title_elide_middle: bool,
     subtitle: Option<String>,
     icon: Option<HeaderIcon>,
+    icon_tone: Option<Tone>,
     tone: Tone,
     body: Vec<Body>,
     actions: Vec<Action<S>>,
@@ -452,6 +450,7 @@ impl<S: 'static> StrataDialog<S> {
             title_elide_middle: false,
             subtitle: None,
             icon: None,
+            icon_tone: None,
             tone: Tone::Accent,
             body: Vec::new(),
             actions: Vec::new(),
@@ -523,8 +522,14 @@ impl<S: 'static> StrataDialog<S> {
         self
     }
 
+    /// The primary button's tone, and the icon box's unless [`Self::icon_tone`] sets its own.
     pub fn tone(mut self, tone: Tone) -> Self {
         self.tone = tone;
+        self
+    }
+
+    pub fn icon_tone(mut self, tone: Tone) -> Self {
+        self.icon_tone = Some(tone);
         self
     }
 
@@ -858,7 +863,8 @@ impl<S: 'static> StrataDialog<S> {
         };
         let buttons = self.build_footer(look, &footer, setup);
 
-        let (header, close_top) = self.build_header(look, self.tone != Tone::Accent);
+        let icon_tone = self.icon_tone.unwrap_or(self.tone);
+        let (header, close_top) = self.build_header(look, icon_tone == Tone::Danger);
 
         let mode = BodyMode {
             flex: self.flex_body,

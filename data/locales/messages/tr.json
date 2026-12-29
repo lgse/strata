@@ -205,6 +205,7 @@
   "Can’t open a terminal here": "Burada uçbirim açılamıyor",
   "Can’t pin “%{name}”": "“%{name}” sabitlenemiyor",
   "Can’t put a folder inside itself": "Bir klasör kendi içine konamaz",
+  "Can’t move an item onto itself": "Bir öğe kendi üzerine taşınamaz",
   "Can’t rename items here": "Burada öğeler yeniden adlandırılamıyor",
   "Cell shortened for responsive preview; copying the table keeps the complete text.": "Önizlemenin akıcı kalması için hücre kısaltıldı; tabloyu kopyalamak tam metni korur.",
   "Checking for updates…": "Güncellemeler denetleniyor…",

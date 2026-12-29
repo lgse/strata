@@ -399,6 +399,7 @@ fn transfer_noops_prompt_targets_and_invalid_shown_name_rejection() -> Result<()
             mergeable: m,
             replaceable: r,
             short_alias: false,
+            fixed: false,
         })
     };
     let (file, folder, f_on_d) = (col(false, true), col(true, true), col(false, false));
@@ -774,7 +775,16 @@ fn a_vfat_short_name_alias_collides_but_never_offers_replace() -> Result<(), Box
     let own_name = Occupant {
         folder: false,
         short_alias: false,
+        fixed: false,
     };
     assert_eq!(remote, [Some(own_name), None]);
+    let unmovable = Occupant {
+        fixed: true,
+        ..own_name
+    };
+    for (incoming_folder, fixed) in [(false, true), (true, false)] {
+        let met = unmovable.collision(incoming_folder);
+        assert!(!met.allows(TransferConflict::ReplaceExisting) && met.fixed == fixed);
+    }
     Ok(())
 }

@@ -303,6 +303,12 @@ directories:
 `test-headless.py` also sets `STRATA_REQUIRE_DEVICE_TESTS=1` and supports
 `STRATA_TEST_TMPDIR`.
 
+### File operations against real servers
+
+`scripts/test-remote.py` runs the `live_remote` tests through GVfs against disposable SMB, SFTP, FTP
+and WebDAV servers. Run it after changing how `strata-fs` copies, moves or replaces what only GIO can
+reach; see [File operations on network locations](remote-file-operations.md#testing-against-real-servers).
+
 ### Private main contexts in Rust tests
 
 A Rust test that drives async code on its own GLib main context creates it with

@@ -92,7 +92,7 @@ pub(super) fn pin_hover(app: &mut App, hover: PinHover, tx: &mut Tx) {
         app.sidebar.state.pin_check.foreign = Some((serial, PinVerdict::Checking));
         return;
     };
-    let local_only = app.browser.is_chooser_mode();
+    let local_only = crate::chooser::local_only(app);
     let Some(locations) = valid_pin_locations(&uris, local_only) else {
         app.sidebar.foreign_pins = ForeignPinCache::Ready(serial, None);
         app.sidebar.state.pin_check.foreign = Some((serial, PinVerdict::Refused));
@@ -151,7 +151,7 @@ pub(super) fn pin_drop(app: &mut App, gap: Gap, dropped: Dropped, _tx: &mut Tx) 
 }
 
 fn known_pin_folders(app: &App, dropped: &Dropped) -> Option<Option<Vec<(Location, String)>>> {
-    let local_only = app.browser.is_chooser_mode();
+    let local_only = crate::chooser::local_only(app);
     if dropped.offer.local {
         let folders = dnd::local_pin_folders(app)
             .filter(|folders| pinnable_folders(folders, local_only))
@@ -166,7 +166,7 @@ fn known_pin_folders(app: &App, dropped: &Dropped) -> Option<Option<Vec<(Locatio
 /// Checks a foreign drop's folders, then pins them at `spot`.
 fn validate_and_pin(app: &App, dropped: &Dropped, spot: PinSpot) {
     let uris = dropped.data.uris();
-    let Some(locations) = valid_pin_locations(&uris, app.browser.is_chooser_mode()) else {
+    let Some(locations) = valid_pin_locations(&uris, crate::chooser::local_only(app)) else {
         return;
     };
     let later = app.sidebar.later.clone();

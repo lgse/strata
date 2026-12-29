@@ -47,6 +47,7 @@ impl Offer {
 pub(crate) struct ErrorAction {
     label: String,
     accessible_label: Option<String>,
+    tone: Tone,
     run: RunTx,
 }
 
@@ -55,8 +56,14 @@ impl ErrorAction {
         Self {
             label: label.into(),
             accessible_label: None,
+            tone: Tone::Accent,
             run: Rc::new(run),
         }
+    }
+
+    pub(crate) fn dangerous(mut self) -> Self {
+        self.tone = Tone::Danger;
+        self
     }
 
     pub(crate) fn accessible_label(mut self, label: impl Into<String>) -> Self {
@@ -83,7 +90,7 @@ pub(crate) struct Error {
     summary: Option<String>,
     message: String,
     icon: IconName,
-    tone: Tone,
+    icon_tone: Tone,
     buttons: Buttons,
     /// Where the keyboard goes when the dialog closes, when not where it was as it opened.
     returns_to: Option<&'static str>,
@@ -98,7 +105,7 @@ impl Error {
             summary: None,
             message: message.into(),
             icon: IconName::Close,
-            tone: Tone::Danger,
+            icon_tone: Tone::Danger,
             buttons: Buttons::Close,
             returns_to: None,
             origin_tab: None,
@@ -111,7 +118,7 @@ impl Error {
             summary: Some(tr("Some items could not be processed")),
             message: message.into(),
             icon: IconName::Close,
-            tone: Tone::Danger,
+            icon_tone: Tone::Danger,
             buttons: Buttons::Close,
             returns_to: None,
             origin_tab: None,
@@ -163,7 +170,7 @@ impl Error {
             summary: Some(summary.into()),
             message: message.into(),
             icon: IconName::Info,
-            tone: Tone::Accent,
+            icon_tone: Tone::Accent,
             buttons: Buttons::Close,
             returns_to: None,
             origin_tab: None,
@@ -333,7 +340,7 @@ fn apply_buttons(built: StrataDialog<App>, error: &Error, labels: &Labels) -> St
     match &error.buttons {
         Buttons::Close => built
             .icon(error.icon)
-            .tone(error.tone)
+            .icon_tone(error.icon_tone)
             .primary(labels.close.clone(), close),
         Buttons::Offer(offer) => built
             .icon(offer.icon)
@@ -345,7 +352,7 @@ fn apply_buttons(built: StrataDialog<App>, error: &Error, labels: &Labels) -> St
             reveal,
             admin,
         } => {
-            let built = built.icon(error.icon).tone(error.tone);
+            let built = built.icon(error.icon).icon_tone(error.icon_tone);
             let built = match admin {
                 Some(admin) => {
                     let built = built.action_tx("admin", admin.label.clone(), act_delete_admin);
@@ -372,6 +379,7 @@ fn apply_delete_failure_buttons(
             let built = built
                 .action_tx("reveal", reveal.label.clone(), act_delete_reveal)
                 .secondary(labels.done.clone(), close)
+                .tone(retry.tone)
                 .primary_tx(retry.label.clone(), act_delete_retry);
             match &reveal.accessible_label {
                 Some(a11y) => built.action_accessible_label("reveal", a11y.clone()),
@@ -380,6 +388,7 @@ fn apply_delete_failure_buttons(
         }
         (Some(retry), None) => built
             .secondary(labels.done.clone(), close)
+            .tone(retry.tone)
             .primary_tx(retry.label.clone(), act_delete_retry),
         (None, Some(reveal)) => {
             let built = built
@@ -437,7 +446,7 @@ pub(crate) fn shown_details(app: &App) -> Option<(IconName, Tone, &str, Option<&
     let error = dialog.shown.as_ref()?;
     Some((
         error.icon,
-        error.tone,
+        error.icon_tone,
         error.title.as_str(),
         error.summary.as_deref(),
         error.message.as_str(),

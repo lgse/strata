@@ -511,6 +511,7 @@ pub(crate) fn may_paste(app: &App, location: &Location) -> bool {
     !paths::is_trash(location)
         && !location.is_recent_location()
         && !crate::remote_status::is_location_disconnected(app, location)
+        && !crate::write_access::read_only(app, location)
         && (has_files(app) || (has_image(app) && location.native_path().is_some()))
 }
 
@@ -718,6 +719,7 @@ fn cut_entries(app: &mut App, entries: &[FileEntry]) -> bool {
     if entries.is_empty()
         || crate::remote_status::out_of_reach(app, None, entries)
         || entries.iter().any(|e| !paths::can_remove(&e.location))
+        || crate::write_access::refuse_changing(app, entries.iter().map(|e| &e.location))
     {
         return false;
     }
@@ -743,7 +745,8 @@ fn copied(app: &mut App, call: &Call<'_>, _: &mut Tx) -> Outcome {
 
 fn cut(app: &mut App, call: &Call<'_>, _: &mut Tx) -> Outcome {
     let entries = target_entries(app, &call.on);
-    if !cut_entries(app, &entries) && matches!(call.on, On::Focus) {
+    let explained = crate::write_access::holds(app, &entries);
+    if !cut_entries(app, &entries) && !explained && matches!(call.on, On::Focus) {
         return Outcome::Declined;
     }
     Outcome::Ran

@@ -38,6 +38,10 @@ impl Browser {
                 self.watch_answered_folder(request_id, Some(&stamp));
                 self.record_stamp(request_id, *stamp);
             }
+            DirectoryEvent::Writable {
+                request_id,
+                can_write,
+            } => self.state.borrow_mut().set_can_write(request_id, can_write),
             DirectoryEvent::ListingDigest {
                 request_id,
                 names_digest,

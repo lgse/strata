@@ -183,6 +183,7 @@ fn delete_retry_action(origin_tab: TabKey, entries: Vec<FileEntry>) -> ErrorActi
         }
         super::show_for_tab(app, origin_tab, entries.clone(), Kind::TrashUnavailable);
     })
+    .dangerous()
 }
 
 /// Retries the failed top-level folder through `admin://`. GVfs mounts that per client and asks

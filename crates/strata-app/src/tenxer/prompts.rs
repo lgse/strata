@@ -240,6 +240,9 @@ pub(crate) fn open_transfer(app: &mut App, moving: bool, tx: &mut Tx) {
             .show(tr("Can\u{2019}t move these items"), tx);
         return;
     }
+    if moving && crate::write_access::refuse_changing(app, entries.iter().map(|e| &e.location)) {
+        return;
+    }
     app.tenxer.prompt_state.destination_targets = entries;
     app.tenxer.prompt_state.destination_from_shelf = false;
     let kind = if moving {

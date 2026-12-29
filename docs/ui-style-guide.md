@@ -120,7 +120,7 @@ Keep the information that distinguishes choices visible in the collection. Put a
 | --- | --- |
 | ![Open With places a filter above the application choices](assets/ui-style-guide/open-with.webp) | ![The deletion dialog identifies the affected files and separates Cancel from the destructive action](assets/ui-style-guide/delete-confirmation.webp) |
 
-**Make consequences explicit.** Separate opening a file once from changing its default application. When Trash is unavailable, explain why, identify the affected items and focus Cancel. Use the [dialog footer controls](../crates/strata-components/src/dialog/footer_button.rs) to keep actions reachable while long content scrolls.
+**Make consequences explicit.** Separate opening a file once from changing its default application. When Trash is unavailable, explain why, identify the affected items and focus Cancel. Use the [dialog footer controls](../crates/strata-components/src/dialog/footer_button.rs) to keep actions reachable while long content scrolls. Color the main button by what it does: `Tone::Danger` is for destructive actions, so an error that only offers **Close** uses `icon_tone` to mark the icon alone.
 
 **Return focus predictably.** Dismiss the innermost menu or editor first. Keep background commands inactive while a modal is open. Follow the [focus return rules](keyboard-navigation.md#closing-dialogs-and-overlays) for the invoking control, file cursor and active filter.
 

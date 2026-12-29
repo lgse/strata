@@ -30,6 +30,7 @@ pub(crate) struct RemoteFileSource {
     mountables: Rc<RefCell<HashSet<String>>>,
     validation_errors: Rc<RefCell<HashMap<String, LocationValidationError>>>,
     listings: Rc<RefCell<HashMap<String, Vec<FileEntry>>>>,
+    writable: Rc<RefCell<HashMap<String, bool>>>,
     stalled: Rc<Cell<bool>>,
     held: Rc<RefCell<Option<HeldListings>>>,
 }
@@ -60,6 +61,10 @@ impl RemoteFileSource {
 
     pub(crate) fn set_listing(&self, uri: &str, entries: Vec<FileEntry>) {
         self.listings.borrow_mut().insert(normalize(uri), entries);
+    }
+
+    pub(crate) fn set_writable(&self, uri: &str, writable: bool) {
+        self.writable.borrow_mut().insert(normalize(uri), writable);
     }
 
     /// A stalled remote stops answering: reads fail, and not as a dropped mount.
@@ -108,7 +113,15 @@ impl RemoteFileSource {
             can_trash: Some(false),
             can_delete: Some(false),
         };
-        batch.into_iter().chain([finished]).collect()
+        let writable = DirectoryEvent::Writable {
+            request_id: request.id,
+            can_write: self.writable.borrow().get(&key).copied(),
+        };
+        [writable]
+            .into_iter()
+            .chain(batch)
+            .chain([finished])
+            .collect()
     }
 }
 

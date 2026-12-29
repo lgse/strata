@@ -205,6 +205,7 @@
   "Can’t open a terminal here": "Tady nelze otevřít terminál",
   "Can’t pin “%{name}”": "Položku „%{name}“ nelze připnout",
   "Can’t put a folder inside itself": "Složku nelze vložit do ní samé",
+  "Can’t move an item onto itself": "Položku nelze přesunout na sebe samu",
   "Can’t rename items here": "Tady nelze položky přejmenovávat",
   "Cell shortened for responsive preview; copying the table keeps the complete text.": "Buňka je v náhledu kvůli plynulosti zkrácená; při kopírování tabulky se zachová celý text.",
   "Checking for updates…": "Zjišťují se aktualizace…",

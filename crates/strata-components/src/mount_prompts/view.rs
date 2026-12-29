@@ -370,7 +370,7 @@ impl<S: 'static, T: 'static> MountPrompts<S, T> {
             StrataDialog::new(dk.clone(), title.clone(), self.abort())
                 .subtitle(subtitle.clone())
                 .icon(icon)
-                .tone(Tone::Warning)
+                .icon_tone(Tone::Danger)
                 .message(q.message.clone())
                 .message(warning.clone())
         };
