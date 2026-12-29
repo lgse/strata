@@ -202,6 +202,7 @@
   "Can’t open a terminal here": "無法在此開啟終端機",
   "Can’t pin “%{name}”": "無法釘選“%{name}”",
   "Can’t put a folder inside itself": "無法將資料夾放入自身",
+  "Can’t move an item onto itself": "無法將項目移動到其自身",
   "Can’t rename items here": "無法在此重新命名項目",
   "Cell shortened for responsive preview; copying the table keeps the complete text.": "回應式預覽縮短了儲存格；複製表格會保留完整文字。",
   "Checking for updates…": "正在檢查更新…",

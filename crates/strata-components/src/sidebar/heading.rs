@@ -2,6 +2,7 @@
 
 use rune::{El, KeyEvent, PointerPress, Side, TextStyle, Tx, el, icon, row, text};
 use strata_kit::icons::IconName;
+use strata_kit::look::Look;
 use strata_kit::slots::sidebar as slot;
 
 use super::intent::{Section, SidebarIntent};
@@ -105,7 +106,11 @@ pub(crate) fn heading<S: 'static>(ctx: &Ctx<'_, S>, spec: Heading<'_>) -> El {
         .expanded(!collapsed)
         .w_full()
         .h(slot::heading_height(look))
-        .radius(look.kit.radius.md)
+        .radius(if ctx.rail {
+            slot::rail_row_radius(look)
+        } else {
+            slot::row_radius(look)
+        })
         .center_y()
         .focusable(true)
         .keeps_text_selection()
@@ -145,6 +150,19 @@ pub(crate) fn heading<S: 'static>(ctx: &Ctx<'_, S>, spec: Heading<'_>) -> El {
     h
 }
 
+fn chevron(look: &Look, size: f32, collapsed: bool) -> El {
+    let name = if collapsed {
+        IconName::ChevronRight
+    } else {
+        IconName::ChevronDown
+    };
+    icon(look.icon(name), size)
+        .key("chevron")
+        .color(look.kit.c.icon_accent)
+        .opacity(0.65)
+        .a11y_hidden()
+}
+
 fn heading_body<S>(ctx: &Ctx<'_, S>, h: El, spec: &Heading<'_>) -> El {
     let look = ctx.look;
     let c = &look.kit.c;
@@ -155,18 +173,9 @@ fn heading_body<S>(ctx: &Ctx<'_, S>, h: El, spec: &Heading<'_>) -> El {
         collapsed,
         ..
     } = *spec;
-    let chevron_name = if collapsed {
-        IconName::ChevronRight
-    } else {
-        IconName::ChevronDown
-    };
     let chevron_slot_size = action_slot_for(look, slot::heading_height(look));
     let chevron_size = action_icon_size_for(look, chevron_slot_size);
-    let chevron = icon(look.icon(chevron_name), chevron_size)
-        .key("chevron")
-        .color(c.icon_accent)
-        .opacity(0.65)
-        .a11y_hidden();
+    let chevron = chevron(look, chevron_size, collapsed);
     if ctx.rail {
         return h.center().child(chevron).help(name).help_side(Side::Right);
     }
@@ -180,12 +189,13 @@ fn heading_body<S>(ctx: &Ctx<'_, S>, h: El, spec: &Heading<'_>) -> El {
         .key("chevron-slot")
         .w(chevron_size)
         .h(chevron_slot_size)
-        .mr(2.0)
+        .mr(2.0 + slot::row_padding(look))
         .center()
         .child(chevron)
         .a11y_hidden();
     let mut h = h
-        .pl(((slot::icon_box(look) - slot::icon_glyph(look)) / 2.0).floor())
+        .pl(slot::row_padding(look)
+            + ((slot::icon_box(look) - slot::icon_glyph(look)) / 2.0).floor())
         .child(
             text(title)
                 .key("title")

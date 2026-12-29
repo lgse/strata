@@ -200,6 +200,7 @@ fn duplicate_items_meeting_originals_from_two_or_three_folders() -> Result<(), B
         mergeable: false,
         replaceable: true,
         short_alias: false,
+        fixed: false,
     });
     let c1: &[(&str, &str)] = &[
         ("notes (1).txt", "one"),

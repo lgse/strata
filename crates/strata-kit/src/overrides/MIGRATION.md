@@ -37,6 +37,8 @@ color.bg_base = "#101018"
 - Overrides apply last: after the theme, Omarchy following, corner roundness, density and
   text size. Corner roundness doesn't scale an overridden radius, as it didn't scale one in
   the stylesheet. An override of `glow.on` wins over the Element glow setting.
+- The sidebar and the main pane can be drawn as cards, with a margin, rounded corners, a fill, a
+  border and a shadow: see [Cards](../../../../docs/themes.md#cards).
 - Component tokens (such as `sidebar.row.height`) are part of Strata's interface: renaming
   one is a breaking change, listed in the changelog.
 

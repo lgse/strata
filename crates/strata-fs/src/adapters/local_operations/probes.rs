@@ -493,6 +493,14 @@ async fn children_named(dir: &Path, prefix: &str, wanted: Wanted, scanned: usize
     .map_or_else(|_| Vec::new(), Arc::unwrap_or_clone)
 }
 
+/// Checks that `location` is a folder its server can reach; answers whether it takes changes,
+/// where the server says.
+pub async fn remote_destination_folder(
+    location: &Location,
+) -> Result<Option<bool>, LocationValidationError> {
+    crate::adapters::local_files::remote_folder_access(location).await
+}
+
 pub async fn destination_folder(path: &Path) -> Result<PathBuf, LocationValidationError> {
     let folder = path.to_owned();
     mount_lanes::run_joined(path, "destination folder".to_owned(), move |progress, _| {

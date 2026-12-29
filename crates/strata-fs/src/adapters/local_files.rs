@@ -72,6 +72,8 @@ const METADATA_ATTRIBUTES: &str = "standard::type,standard::size,time::created,t
 const STAMP_ATTRIBUTES: &str =
     "standard::type,time::modified,time::modified-usec,time::changed,time::changed-usec";
 
+const FOLDER_ATTRIBUTES: &str = "standard::type,time::modified,time::modified-usec,time::changed,time::changed-usec,access::can-write,unix::uid";
+
 #[derive(Default)]
 pub struct LocalFileSource;
 
@@ -101,6 +103,22 @@ fn uri_validation_result(
         gio::FileType::Mountable => Err(LocationValidationError::Mountable(location.clone())),
         _ => Err(LocationValidationError::NotDirectory),
     }
+}
+
+pub(super) async fn remote_folder_access(
+    location: &Location,
+) -> Result<Option<bool>, LocationValidationError> {
+    let uri = location.uri_value().unwrap_or_default();
+    let query = gio::File::for_uri(uri).query_info_future(
+        FOLDER_ATTRIBUTES,
+        gio::FileQueryInfoFlags::NONE,
+        glib::Priority::DEFAULT,
+    );
+    let answer = mount_lanes::run_remote(mount_lanes::authority(uri), Class::Interactive, query)
+        .await
+        .map_err(super::local_operations::probes::unavailable)?;
+    let can_write = answer.as_ref().ok().and_then(info_can_write);
+    uri_validation_result(location, answer).map(|()| can_write)
 }
 
 async fn query_remote_stamp(uri: String, class: Class) -> StampAnswer {
@@ -162,6 +180,17 @@ fn info_can_trash(info: &gio::FileInfo) -> Option<bool> {
 fn info_can_delete(info: &gio::FileInfo) -> Option<bool> {
     info.has_attribute(gio::FILE_ATTRIBUTE_ACCESS_CAN_DELETE)
         .then(|| info.boolean(gio::FILE_ATTRIBUTE_ACCESS_CAN_DELETE))
+}
+
+/// GVfs refuses by the owner's mode bits, and only for the signed-in owner. Those bits do not bind
+/// root, whose home folder is `0550` on Fedora.
+fn info_can_write(info: &gio::FileInfo) -> Option<bool> {
+    let can_write = info
+        .has_attribute(gio::FILE_ATTRIBUTE_ACCESS_CAN_WRITE)
+        .then(|| info.boolean(gio::FILE_ATTRIBUTE_ACCESS_CAN_WRITE));
+    let roots = info.has_attribute(gio::FILE_ATTRIBUTE_UNIX_UID)
+        && info.attribute_uint32(gio::FILE_ATTRIBUTE_UNIX_UID) == 0;
+    can_write.filter(|can_write| *can_write || !roots)
 }
 
 fn info_mode(info: &gio::FileInfo) -> MetadataValue<u32> {

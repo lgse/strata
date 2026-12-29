@@ -786,6 +786,8 @@ SFTP accepts password and SSH-key authentication. Encrypted keys can be unlocked
 
 Plain `ftp://` and `dav://` connections send passwords and files unencrypted, so Strata asks before the first connection to each server in a session. `ftps://` and `davs://` keep full certificate checks, and Strata never accepts an unverified certificate for you. See [docs/remote-ftp-webdav.md](docs/remote-ftp-webdav.md), which also documents `scripts/ftp-webdav-fixture.py`, disposable servers for testing all four.
 
+Copies to and from a server never leave part of a file under its real name, and Replace keeps the original until the new file is in place. See [docs/remote-file-operations.md](docs/remote-file-operations.md) for what is offered on each kind of server, and for `scripts/smb-fixture.sh` and `scripts/test-remote.py`, which test all of them.
+
 ## Custom actions and script authoring
 
 Use **Settings → Actions → New action…** to create an action, or ask a coding

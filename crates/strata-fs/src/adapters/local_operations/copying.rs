@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: MIT
 
-use super::*;
+use super::{replacement::beside, *};
 
+mod download;
 mod tree;
 
+use download::copy_whole_file;
+pub(super) use download::download_file;
 pub(super) use tree::*;
 
 pub(super) struct CreatedCopyRoot {
@@ -61,23 +64,28 @@ pub(super) type RemoteFileStageCommit = Rc<
     ) -> Pin<Box<dyn Future<Output = Result<(), glib::Error>>>>,
 >;
 
-pub(super) async fn discard_incomplete_copy(stage: gio::File) -> Result<(), glib::Error> {
-    match permanently_delete(stage, false, gio::Cancellable::new()).await {
-        Err(error) if error.matches(gio::IOErrorEnum::NotFound) => Ok(()),
-        result => result,
+/// FTP answers a missing file with a plain failure, so what is left decides.
+pub(super) async fn discard_incomplete_copy(
+    stage: gio::File,
+    directory: bool,
+) -> Result<(), glib::Error> {
+    let uncancelled = gio::Cancellable::new;
+    match permanently_delete(stage.clone(), directory, uncancelled()).await {
+        Err(error)
+            if !error.matches(gio::IOErrorEnum::NotFound)
+                && query_exists(&stage, &uncancelled()).await =>
+        {
+            Err(error)
+        }
+        _ => Ok(()),
     }
 }
 
-/// Reserves an unpredictable sibling so a partial remote file is never exposed at the final path.
-pub(super) async fn create_remote_file_stage(
-    target: &gio::File,
+async fn reserve_private(
+    stage: &gio::File,
     cancellable: &gio::Cancellable,
-) -> Result<gio::File, glib::Error> {
-    let parent = target
-        .parent()
-        .ok_or_else(|| translated_io_error("The destination has no parent directory"))?;
-    let stage = parent.child(HiddenName::Copy.fresh());
-    let stream = match await_cancellable(&stage, cancellable, |stage, cancellable, result| {
+) -> Result<(), glib::Error> {
+    let stream = await_cancellable(stage, cancellable, |stage, cancellable, result| {
         stage.create_async(
             gio::FileCreateFlags::PRIVATE,
             glib::Priority::DEFAULT,
@@ -85,26 +93,32 @@ pub(super) async fn create_remote_file_stage(
             move |output| result.resolve(output),
         );
     })
-    .await
-    {
-        Ok(stream) => stream,
-        Err(error) if was_cancelled(&error) => {
-            let cleanup = discard_incomplete_copy(stage).await;
-            return Err(copy_failure_after_cleanup(error, cleanup));
-        }
-        Err(error) => return Err(error),
-    };
-    if let Err(error) = await_cancellable(&stream, cancellable, |stream, cancellable, result| {
+    .await?;
+    await_cancellable(&stream, cancellable, |stream, cancellable, result| {
         stream.close_async(glib::Priority::DEFAULT, Some(cancellable), move |output| {
             result.resolve(output)
         });
     })
     .await
-    {
-        let cleanup = discard_incomplete_copy(stage).await;
-        return Err(copy_failure_after_cleanup(error, cleanup));
-    }
-    Ok(stage)
+}
+
+/// Whether a copy of `source` has to stay unreadable to others while it is written.
+async fn is_private(
+    source: &gio::File,
+    cancellable: &gio::Cancellable,
+) -> Result<bool, glib::Error> {
+    let info = await_cancellable(source, cancellable, |source, cancellable, result| {
+        source.query_info_async(
+            gio::FILE_ATTRIBUTE_UNIX_MODE,
+            gio::FileQueryInfoFlags::NOFOLLOW_SYMLINKS,
+            glib::Priority::DEFAULT,
+            Some(cancellable),
+            move |output| result.resolve(output),
+        );
+    })
+    .await?;
+    Ok(info.has_attribute(gio::FILE_ATTRIBUTE_UNIX_MODE)
+        && info.attribute_uint32(gio::FILE_ATTRIBUTE_UNIX_MODE) & 0o004 == 0)
 }
 
 pub(super) fn copy_failure_after_cleanup(
@@ -129,13 +143,13 @@ pub(super) async fn copy_new_remote_file_with(
     copy_to_stage: RemoteFileStageCopy,
     commit_stage: RemoteFileStageCommit,
 ) -> Result<gio::File, glib::Error> {
-    let stage = create_remote_file_stage(&target, &cancellable).await?;
+    let stage = beside(&target, HiddenName::Copy)?;
     if let Err(error) = copy_to_stage(source, stage.clone(), cancellable.clone()).await {
-        let cleanup = discard_incomplete_copy(stage).await;
+        let cleanup = discard_incomplete_copy(stage, false).await;
         return Err(copy_failure_after_cleanup(error, cleanup));
     }
     if let Err(error) = cancellable.set_error_if_cancelled() {
-        let cleanup = discard_incomplete_copy(stage).await;
+        let cleanup = discard_incomplete_copy(stage, false).await;
         return Err(copy_failure_after_cleanup(error, cleanup));
     }
     let committed = first_free_target(&target, (taken, false), &cancellable, |target| {
@@ -145,7 +159,7 @@ pub(super) async fn copy_new_remote_file_with(
     match committed {
         Ok((target, ())) => Ok(target),
         Err(error) => {
-            let cleanup = discard_incomplete_copy(stage).await;
+            let cleanup = discard_incomplete_copy(stage, false).await;
             Err(copy_failure_after_cleanup(error, cleanup))
         }
     }
@@ -174,6 +188,7 @@ pub(super) fn copy_recursively_with_progress(
         placing: None,
         progress,
         names,
+        replacing: None,
     };
     copy_tree(source, target, copy)
 }
@@ -295,7 +310,7 @@ async fn copy_native(
     ))
 }
 
-async fn file_type(
+pub(super) async fn file_type(
     source: &gio::File,
     cancellable: &gio::Cancellable,
 ) -> Result<gio::FileType, glib::Error> {
@@ -330,33 +345,48 @@ async fn copy_remote_file(
         taken,
         cancellable,
         Rc::new(move |source, stage, cancellable| {
-            let copy = GioCopy {
-                into: CopyInto::Existing,
+            let mut copy = GioCopy {
+                into: CopyInto::New,
                 cancellable,
                 record: CopyRecord::Nothing,
                 placing: None,
                 progress: progress.clone(),
                 names: GioNames::new(names.clone(), LeftOut::default()),
+                replacing: None,
             };
-            Box::pin(async move { copy_tree(source, stage, copy).await })
-        }),
-        Rc::new(|stage, target, cancellable| {
             Box::pin(async move {
-                await_cancellable(&stage, &cancellable, move |stage, cancellable, result| {
-                    stage.move_async(
-                        &target,
-                        gio::FileCopyFlags::NO_FALLBACK_FOR_MOVE,
-                        glib::Priority::DEFAULT,
-                        Some(cancellable),
-                        None,
-                        move |output| result.resolve(output),
-                    );
-                })
-                .await
+                // Only where it matters: a cancelled SFTP upload over an existing file leaves
+                // GVfs's own `.giosave` file behind.
+                if is_private(&source, &copy.cancellable).await? {
+                    reserve_private(&stage, &copy.cancellable).await?;
+                    copy.into = CopyInto::Existing;
+                }
+                copy_tree(source, stage, copy).await
             })
         }),
+        gio_rename(),
     )
     .await
+}
+
+/// Renames on one server, never copying and never onto an existing item.
+pub(super) fn gio_rename() -> RemoteFileStageCommit {
+    Rc::new(|from, to, cancellable| {
+        Box::pin(async move {
+            await_cancellable(&from, &cancellable, move |from, cancellable, result| {
+                from.move_async(
+                    &to,
+                    gio::FileCopyFlags::NO_FALLBACK_FOR_MOVE
+                        | gio::FileCopyFlags::NOFOLLOW_SYMLINKS,
+                    glib::Priority::DEFAULT,
+                    Some(cancellable),
+                    None,
+                    move |output| result.resolve(output),
+                );
+            })
+            .await
+        })
+    })
 }
 
 async fn copy_new_tree(
@@ -379,6 +409,7 @@ async fn copy_new_tree(
                 placing: None,
                 progress: copy.progress.clone(),
                 names: GioNames::new(copy.names.clone(), left_out.clone()),
+                replacing: None,
             };
             copy_new_root(source.clone(), target, tree, numbers)
         },

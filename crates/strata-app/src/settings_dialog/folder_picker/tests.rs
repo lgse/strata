@@ -62,11 +62,11 @@ fn assert_chooser(req: &FloatingRequest, title: &str, dir: &Path) {
 fn mount_chooser(req: FloatingRequest) -> Offscreen {
     let FloatingRequest {
         request,
+        initial,
         source,
         destination,
         completion,
     } = req;
-    let initial = Location::local(request.initial_directory.clone());
     let ui = crate::startup::UiThread::claim().unwrap();
     let app = App::new_chooser(
         &ui,

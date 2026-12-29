@@ -205,6 +205,7 @@
   "Can’t open a terminal here": "Nie można tu otworzyć terminala",
   "Can’t pin “%{name}”": "Nie można przypiąć „%{name}”",
   "Can’t put a folder inside itself": "Nie można umieścić folderu w sobie",
+  "Can’t move an item onto itself": "Nie można przenieść elementu na niego samego",
   "Can’t rename items here": "Nie można tutaj zmienić nazwy elementów",
   "Cell shortened for responsive preview; copying the table keeps the complete text.": "Treść komórki skrócono, aby podgląd działał płynnie; skopiowanie tabeli zachowa pełny tekst.",
   "Checking for updates…": "Sprawdzanie dostępności aktualizacji…",

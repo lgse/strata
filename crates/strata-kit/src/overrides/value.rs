@@ -73,23 +73,44 @@ pub(super) fn read(token: &'static Token, value: &DeValue<'_>) -> Result<Setting
             DeValue::String(s) => color(name, s),
             _ => Err(wrong()),
         },
-        Kind::Length | Kind::Number => {
-            let x = number(value).ok_or_else(wrong)?;
-            let (min, max) = token.range().unwrap_or((f32::NEG_INFINITY, f32::INFINITY));
-            if !(x.is_finite() && min <= x && x <= max) {
-                return Err(Problem::Range { name, min, max });
-            }
-            Ok(Setting::Value(if token.kind() == Kind::Length {
-                Value::Length(x)
-            } else {
-                Value::Number(x)
-            }))
-        }
+        Kind::Length => Ok(Setting::Value(Value::Length(ranged(token, value)?))),
+        Kind::Number => Ok(Setting::Value(Value::Number(ranged(token, value)?))),
+        Kind::Insets => Ok(Setting::Value(Value::Insets(insets(token, value)?))),
         Kind::Flag => match value {
             DeValue::Boolean(b) => Ok(Setting::Value(Value::Flag(*b))),
             _ => Err(wrong()),
         },
     }
+}
+
+fn ranged(token: &'static Token, value: &DeValue<'_>) -> Result<f32, Problem> {
+    let name = token.name();
+    let x = number(value).ok_or_else(|| Problem::Kind {
+        name,
+        expected: token.kind(),
+        found: value.type_str(),
+    })?;
+    let (min, max) = token.range().unwrap_or((f32::NEG_INFINITY, f32::INFINITY));
+    if x.is_finite() && min <= x && x <= max {
+        Ok(x)
+    } else {
+        Err(Problem::Range { name, min, max })
+    }
+}
+
+fn insets(token: &'static Token, value: &DeValue<'_>) -> Result<[f32; 4], Problem> {
+    let DeValue::Array(sides) = value else {
+        return Ok([ranged(token, value)?; 4]);
+    };
+    let wrong = Problem::Sides { name: token.name() };
+    if sides.len() != 4 || sides.iter().any(|side| number(side.get_ref()).is_none()) {
+        return Err(wrong);
+    }
+    let mut out = [0.0; 4];
+    for (x, side) in out.iter_mut().zip(sides.iter()) {
+        *x = ranged(token, side.get_ref())?;
+    }
+    Ok(out)
 }
 
 /// A colour string: a literal, `@<colour token>`, or `alpha(<either>, <factor>)`.

@@ -9,6 +9,7 @@ use std::{
 
 use serde_json::Value;
 use strata_components::contract::EntryId;
+use strata_core::model::Location;
 use strata_qa::{Chord, EnvUpdate, Keymap, Modifier};
 
 use super::{
@@ -167,6 +168,7 @@ impl PortalStaged {
         };
         let parts = ChooserParts {
             settings,
+            initial: Location::local(request.initial_directory.clone()),
             request,
             source: ChooserFileSource::new(None),
             destination: None,

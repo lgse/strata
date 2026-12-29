@@ -18,7 +18,9 @@ pub(crate) fn refuses_pin(app: &mut App, tx: &mut Tx) -> bool {
 }
 
 pub(crate) fn refuses_place(app: &mut App, location: &Location, tx: &mut Tx) -> bool {
-    let opens_here = location.native_path().is_some() || location.is_recent_root();
+    let opens_here = location.native_path().is_some()
+        || location.is_recent_root()
+        || (app.chooser.takes_remote() && super::source::is_remote_folder(location));
     if !app.chooser.is_active() || opens_here {
         return false;
     }

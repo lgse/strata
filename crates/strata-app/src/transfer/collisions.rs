@@ -123,6 +123,12 @@ pub(super) fn conflict_explanation(
             folder = folder
         )
         .into_owned()
+    } else if collision.kinds.fixed {
+        rust_i18n::t!(
+            "“%{name}” can’t be replaced safely at this location. Delete or rename it first, then try again.",
+            name = name
+        )
+        .into_owned()
     } else if !collision.kinds.replaceable {
         unreplaceable_explanation(&name, &folder)
     } else {
@@ -147,11 +153,9 @@ pub(super) fn conflict_explanation(
 }
 
 fn replaces_without_trash(destination: &Location) -> bool {
-    destination.is_administrator()
-        || destination
-            .native_path()
-            .and_then(trash_support::unsupported_reason_for)
-            .is_some()
+    destination
+        .native_path()
+        .is_none_or(|path| trash_support::unsupported_reason_for(path).is_some())
 }
 
 pub(super) fn transfer_conflict_text(

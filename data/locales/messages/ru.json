@@ -205,6 +205,7 @@
   "Can’t open a terminal here": "Здесь нельзя открыть терминал",
   "Can’t pin “%{name}”": "Не удалось закрепить «%{name}»",
   "Can’t put a folder inside itself": "Нельзя поместить папку в саму себя",
+  "Can’t move an item onto itself": "Нельзя переместить объект на самого себя",
   "Can’t rename items here": "Здесь нельзя переименовывать элементы",
   "Cell shortened for responsive preview; copying the table keeps the complete text.": "Ячейка сокращена в адаптивном предпросмотре; при копировании таблицы текст сохранится полностью.",
   "Checking for updates…": "Проверка обновлений…",

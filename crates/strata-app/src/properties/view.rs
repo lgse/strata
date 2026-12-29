@@ -190,7 +190,7 @@ fn build_notice(look: &Look, notice: &Notice, open: bool, frame: &mut Frame<'_, 
     .open(open)
     .stacked(true)
     .icon(IconName::Close)
-    .tone(Tone::Danger)
+    .icon_tone(Tone::Danger)
     .subtitle(tr("The operation could not be completed"))
     .message(notice.message.clone())
     .primary(tr("Close"), close_notice)

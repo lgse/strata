@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-use super::*;
+use super::{replacement::needs_copy, *};
 
 mod errors;
 mod native;
@@ -312,8 +312,7 @@ pub(super) fn attempt_move(progress: Option<Rc<TransferProgressTracker>>) -> Mov
         {
             return move_local_path(source_path, target_path, taken, cancellable);
         }
-        // GIO would delete a native source itself, without checking what it copied.
-        if source.is_native() {
+        if never_renames(&source, &target) {
             return Box::pin(async { Ok(Moved::Copy) });
         }
         let move_progress = progress.as_ref().map(|progress| {
@@ -339,7 +338,7 @@ pub(super) fn attempt_move(progress: Option<Rc<TransferProgressTracker>>) -> Mov
                 .await?
                 .file_type()
                     == gio::FileType::Directory;
-            let flags = gio::FileCopyFlags::ALL_METADATA | gio::FileCopyFlags::NOFOLLOW_SYMLINKS;
+            let flags = move_flags(&target);
             let moved = first_free_target(&target, (taken, is_directory), &cancellable, |target| {
                 let reporter = move_progress
                     .as_ref()
@@ -360,7 +359,7 @@ pub(super) fn attempt_move(progress: Option<Rc<TransferProgressTracker>>) -> Mov
                     }
                     Ok(Moved::Done(target))
                 }
-                Err(error) if error.matches(gio::IOErrorEnum::WouldRecurse) => {
+                Err(error) if needs_copy(&error) => {
                     let (guard_source, guard_target) = (source.clone(), target.clone());
                     let within = run_local_fs_step(move || {
                         Ok(target_is_within_source(&guard_source, &guard_target))
@@ -375,6 +374,21 @@ pub(super) fn attempt_move(progress: Option<Rc<TransferProgressTracker>>) -> Mov
             }
         })
     })
+}
+
+/// GIO would copy and delete such a source itself, without checking what it copied. Only Trash
+/// gives its items back by a rename.
+fn never_renames(source: &gio::File, target: &gio::File) -> bool {
+    source.is_native() || (target.is_native() && !source.has_uri_scheme("trash"))
+}
+
+fn move_flags(target: &gio::File) -> gio::FileCopyFlags {
+    let flags = gio::FileCopyFlags::ALL_METADATA | gio::FileCopyFlags::NOFOLLOW_SYMLINKS;
+    if target.is_native() {
+        flags
+    } else {
+        flags | gio::FileCopyFlags::NO_FALLBACK_FOR_MOVE
+    }
 }
 
 pub(super) fn remote_copy(copying: Copying) -> RemoteCopy {

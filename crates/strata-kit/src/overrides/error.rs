@@ -34,6 +34,8 @@ pub enum Problem {
         expected: Kind,
         found: &'static str,
     },
+    /// The array isn't four lengths.
+    Sides { name: &'static str },
     /// The number is outside the token's range, or not finite.
     Range {
         name: &'static str,
@@ -92,10 +94,18 @@ impl fmt::Display for Problem {
                     "a"
                 };
                 write!(f, "`{name}` takes {expected}, not {article} {found}")?;
-                if matches!(expected, Kind::Length | Kind::Number) && *found == "string" {
+                if matches!(expected, Kind::Length | Kind::Insets | Kind::Number)
+                    && *found == "string"
+                {
                     f.write_str(": write the number without quotes or units")?;
                 }
                 Ok(())
+            }
+            Problem::Sides { name } => {
+                write!(
+                    f,
+                    "`{name}` takes four lengths: `[top, right, bottom, left]`"
+                )
             }
             Problem::Range { name, min, max } => {
                 if max.is_infinite() {

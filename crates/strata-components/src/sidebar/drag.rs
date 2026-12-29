@@ -4,6 +4,7 @@ use std::rc::Rc;
 
 use rune::{Anim, Drag, El, Phase, Tx};
 use strata_kit::look::Look;
+use strata_kit::slots::sidebar as slot;
 
 use super::Emit;
 use super::across::PinSpans;
@@ -300,7 +301,7 @@ pub(crate) fn attach<S: 'static>(el: El, spec: AttachSpec<'_, S>) -> El {
         let lifted = el
             .raise()
             .offset_motion(Anim::INSTANT)
-            .fill(super::rows::over(c.pressed, c.bg_deep));
+            .fill(super::rows::over(c.pressed, slot::card_fill(look)));
         el = look.kit.elevate(lifted, &look.kit.elevation.raised);
     }
     el.on_drag(move |s: &mut S, d: &mut Drag, tx: &mut Tx| {

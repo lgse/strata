@@ -5,11 +5,13 @@ use crate::tokens::Token;
 #[cfg(doc)]
 use crate::look::Look;
 
+pub mod card;
 pub mod collection;
 pub mod columns;
 pub mod icons;
 pub mod list;
 pub mod media;
+pub mod pane;
 pub mod scroll;
 pub mod sidebar;
 pub mod tabs;
@@ -26,6 +28,7 @@ pub struct Slots {
     pub icons: icons::Icons,
     pub list: list::List,
     pub media: media::Media,
+    pub pane: pane::Pane,
     pub scroll: scroll::Scroll,
     pub sidebar: sidebar::Sidebar,
     pub tabs: tabs::Tabs,
@@ -37,7 +40,9 @@ pub const TOKENS: &[(&str, &[Token])] = &[
     ("icons", icons::TOKENS),
     ("list", list::TOKENS),
     ("media", media::TOKENS),
+    ("pane", pane::TOKENS),
     ("scroll", scroll::TOKENS),
     ("sidebar", sidebar::TOKENS),
+    ("sidebar", sidebar::CARD_TOKENS),
     ("tabs", tabs::TOKENS),
 ];
