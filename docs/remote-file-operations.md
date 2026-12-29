@@ -35,7 +35,8 @@ destination. Applications that ask Strata for a file still get local folders onl
 - It deletes only what it copied. Items added to the source folder during the move, and files whose
   size or modification time changed after Strata began to copy them, stay where they are, and Strata
   names them. Servers give the time in seconds, and FTP often in minutes, so an edit that keeps the
-  size and falls within the same second or minute is not noticed.
+  size and falls within the same second or minute is not noticed. Nor is an edit on an FTP server
+  once Strata has begun to delete the files of that folder.
 - When a connection is lost during an upload, the hidden partial file stays on the server, as
   nothing can remove it.
 - Cancelling an SFTP upload of a file that others may not read can leave a hidden `.giosave…` file

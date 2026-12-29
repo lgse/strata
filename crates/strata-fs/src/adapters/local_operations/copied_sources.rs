@@ -95,6 +95,11 @@ impl CopiedSources {
     }
 }
 
+fn is_ftp(file: &gio::File) -> bool {
+    file.uri_scheme()
+        .is_some_and(|scheme| scheme.starts_with("ftp"))
+}
+
 struct CopiedDeletion<'a> {
     copied: &'a CopiedSources,
     cancellable: &'a gio::Cancellable,
@@ -126,10 +131,11 @@ impl CopiedDeletion<'_> {
     /// GVfs answers for an FTP file from its last listing of the folder, which may be from before
     /// the copy.
     async fn listed_anew(&self, source: &gio::File) -> Result<Option<gio::FileInfo>, glib::Error> {
-        let ftp = source
-            .uri_scheme()
-            .is_some_and(|scheme| scheme.starts_with("ftp"));
-        let Some((folder, name)) = source.parent().zip(source.basename()).filter(|_| ftp) else {
+        let Some((folder, name)) = source
+            .parent()
+            .zip(source.basename())
+            .filter(|_| is_ftp(source))
+        else {
             return Ok(None);
         };
         let enumerator = self.list(&folder).await?;
@@ -193,9 +199,26 @@ impl CopiedDeletion<'_> {
                 return Ok(all_gone);
             }
             for child in children {
-                all_gone &= self.delete(folder.child(child.name()), child).await?;
+                let file = folder.child(child.name());
+                let info = self.latest(&file, child).await?;
+                all_gone &= self.delete(file, info).await?;
             }
         }
+    }
+
+    /// A file may change while those listed before it are deleted. Over FTP only another listing
+    /// of the whole folder would show it.
+    async fn latest(
+        &self,
+        file: &gio::File,
+        listed: gio::FileInfo,
+    ) -> Result<gio::FileInfo, glib::Error> {
+        let stays_or_is_listed_next = self.copied.keeps(file, &listed).is_some()
+            || listed.file_type() == gio::FileType::Directory;
+        if stays_or_is_listed_next || is_ftp(file) {
+            return Ok(listed);
+        }
+        self.queried(file).await
     }
 
     fn keep(&mut self, file: &gio::File, cause: KeptCause) {
