@@ -848,7 +848,18 @@ pub(crate) const RESTORE_ITEMS: Row =
     row("restore", "Restore items", IconName::Undo).tenxer_hint(key::RESTORE.shown());
 pub(crate) const REMOVE_FROM_RECENT: Row =
     row("remove-from-recent", "Remove from Recent", IconName::Recent);
+pub(crate) const EXTRACT_MENU: Row = row("extract-menu", "Extract to…", IconName::FolderArchive);
 pub(crate) const EXTRACT: Row = row("extract", "Extract here", IconName::Extract);
+pub(crate) const EXTRACT_DELETE: Row =
+    row("extract-delete", "Extract here and delete", IconName::Trash);
+pub(crate) const EXTRACT_TO_FOLDER: Row =
+    row("extract-to", "Extract to folder…", IconName::FolderInput);
+pub(crate) const EXTRACT_TO_FOLDER_DELETE: Row = row(
+    "extract-to-delete",
+    "Extract to folder and delete…",
+    IconName::Trash,
+);
+/// The preview's menu for picked members, which never touches the archive itself.
 pub(crate) const EXTRACT_TO: Row = row("extract-to", "Extract to…", IconName::FolderArchive);
 pub(crate) const CUT: Row = row("cut", "Cut", IconName::Cut)
     .hint(key::CUT.shown())
@@ -933,7 +944,11 @@ const ROWS: &[Row] = &[
     RESTORE,
     RESTORE_ITEMS,
     REMOVE_FROM_RECENT,
+    EXTRACT_MENU,
     EXTRACT,
+    EXTRACT_DELETE,
+    EXTRACT_TO_FOLDER,
+    EXTRACT_TO_FOLDER_DELETE,
     EXTRACT_TO,
     CUT,
     COPY,
@@ -1098,6 +1113,21 @@ fn open_in(typing: Hints) -> Item {
     Item::submenu(OPEN_IN.id, tr(OPEN_IN.label), [children]).icon(OPEN_IN.icon)
 }
 
+/// A chosen folder takes one archive at a time.
+fn extract_menu(target: &EntryTarget<'_>) -> Item {
+    let one = target.selected().len() == 1;
+    let deletable = target.removable() && !target.in_trash() && target.can_delete != Some(false);
+    let rows = [
+        [(EXTRACT, true), (EXTRACT_TO_FOLDER, one)],
+        [
+            (EXTRACT_DELETE, deletable),
+            (EXTRACT_TO_FOLDER_DELETE, deletable && one),
+        ],
+    ];
+    let sections = rows.map(|rows| section(&rows, target.typing));
+    Item::submenu(EXTRACT_MENU.id, tr(EXTRACT_MENU.label), sections).icon(EXTRACT_MENU.icon)
+}
+
 struct DeleteSpec<'a> {
     in_trash: bool,
     entries: &'a [FileEntry],
@@ -1202,7 +1232,6 @@ fn single(target: &EntryTarget<'_>) -> MenuModel {
     let in_trash = target.in_trash();
     let removable = target.removable();
     let folder = entry.is_directory();
-    let archive = ArchiveFormat::for_entry(entry).is_some();
     let mut open = section(
         &[
             (OPEN, true),
@@ -1226,8 +1255,9 @@ fn single(target: &EntryTarget<'_>) -> MenuModel {
     if target.recent_removable() {
         open.items.push(REMOVE_FROM_RECENT.item(typing));
     }
-    open.items
-        .extend(section(&[(EXTRACT, archive), (EXTRACT_TO, archive)], typing).items);
+    if ArchiveFormat::for_entry(entry).is_some() {
+        open.items.push(extract_menu(target));
+    }
     MenuModel::new()
         .header_line(entry.display_name.clone())
         .header_line(compact_path(&entry.location))
@@ -1271,9 +1301,9 @@ fn several(target: &EntryTarget<'_>) -> MenuModel {
     if target.recent_removable() {
         open.items.push(REMOVE_FROM_RECENT.item(typing));
     }
-    let archives = crate::archive::extractable(target.entries).is_ok();
-    open.items
-        .extend(section(&[(EXTRACT, archives)], typing).items);
+    if crate::archive::extractable(target.entries).is_ok() {
+        open.items.push(extract_menu(target));
+    }
     MenuModel::new()
         .header_line(heading)
         .header_line(summary(target.entries))

@@ -25,7 +25,8 @@ use super::{
     words,
 };
 use crate::{
-    App, archive,
+    App,
+    archive::{self, ArchiveEnd},
     error_dialog::{self, Error},
     shell,
     slots::{Frame, TabKey},
@@ -1106,30 +1107,6 @@ pub(super) fn on_removal_finished(
     true
 }
 
-/// How an archive operation ended: `cancelled` when `OperationCancelled` follows.
-#[derive(Default)]
-pub(super) struct ArchiveEnd {
-    select_name: String,
-    cancelled: bool,
-}
-
-impl ArchiveEnd {
-    /// What an `ArchiveCompleted` says; no other event ends an archive operation.
-    pub(super) fn of(event: &BrowserEvent) -> Self {
-        let BrowserEvent::ArchiveCompleted {
-            select_name,
-            cancelled,
-        } = event
-        else {
-            return Self::default();
-        };
-        Self {
-            select_name: select_name.clone(),
-            cancelled: *cancelled,
-        }
-    }
-}
-
 fn clear_tab_transfer_follow_ups(app: &mut App, tab: TabKey) {
     shell::tabs::with_tab_transfer(app, tab, |_, transfer| {
         transfer.pending_reveal = None;
@@ -1156,16 +1133,13 @@ pub(super) fn on_archive_completed(
     end: ArchiveEnd,
     tx: &mut Tx,
 ) -> bool {
-    let ArchiveEnd {
-        select_name,
-        cancelled,
-    } = end;
     let tracked = app.progress_dock.ops.take_tracked(tab, bg);
     let from_background = bg.is_some() || tracked.as_ref().is_some_and(|op| op.docked);
     if from_background {
         let Some(tracked) = tracked else {
             return false;
         };
+        let select_name = end.select_name;
         let completed =
             app.progress_dock
                 .ops
@@ -1185,7 +1159,7 @@ pub(super) fn on_archive_completed(
         };
         return completed || revealed;
     }
-    archive::on_completed(app, tab, (select_name, cancelled), tx);
+    archive::on_completed(app, tab, end, tx);
     release_foreground(app, tab, tracked);
     true
 }

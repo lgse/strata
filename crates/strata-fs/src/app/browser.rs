@@ -417,6 +417,8 @@ pub enum BrowserEvent {
     },
     ArchiveCompleted {
         select_name: String,
+        /// Nothing in the archive was left out; when something was, `ItemsReported` follows.
+        complete: bool,
         /// The archive operation ended by cancellation; `OperationCancelled` follows.
         cancelled: bool,
     },

@@ -4,6 +4,9 @@
 {"fs":{"path":"valid.zip","zip":[["extracted.txt","harmless contents"]]},"variants":["fake.zip"]}
 {"key":"ctrl+r","variants":["fake.zip"]}
 {"click":{"entry":"fake.zip"},"button":3,"variants":["fake.zip"]}
+{"wait":{"present":{"menu_item":"Extract to…"}},"message":"the menu item 'Extract to…'","variants":["fake.zip"]}
+{"settle":{"menu_item":"Extract to…"},"variants":["fake.zip"]}
+{"move":{"menu_item":"Extract to…"},"variants":["fake.zip"]}
 {"wait":{"present":{"menu_item":"Extract here"}},"message":"the menu item 'Extract here'","variants":["fake.zip"]}
 {"settle":{"menu_item":"Extract here"},"variants":["fake.zip"]}
 {"click":{"menu_item":"Extract here"},"variants":["fake.zip"]}
@@ -17,6 +20,9 @@
 {"click":{"dialog_button":"Close"},"variants":["fake.zip"]}
 {"wait":{"dialog":null},"message":"error dismissal","variants":["fake.zip"]}
 {"click":{"entry":"valid.zip"},"button":3,"variants":["fake.zip"]}
+{"wait":{"present":{"menu_item":"Extract to…"}},"message":"the menu item 'Extract to…'","variants":["fake.zip"]}
+{"settle":{"menu_item":"Extract to…"},"variants":["fake.zip"]}
+{"move":{"menu_item":"Extract to…"},"variants":["fake.zip"]}
 {"wait":{"present":{"menu_item":"Extract here"}},"message":"the menu item 'Extract here'","variants":["fake.zip"]}
 {"settle":{"menu_item":"Extract here"},"variants":["fake.zip"]}
 {"click":{"menu_item":"Extract here"},"variants":["fake.zip"]}
@@ -29,6 +35,9 @@
 {"fs":{"path":"valid.zip","zip":[["extracted.txt","harmless contents"]]},"variants":["fake.7z"]}
 {"key":"ctrl+r","variants":["fake.7z"]}
 {"click":{"entry":"fake.7z"},"button":3,"variants":["fake.7z"]}
+{"wait":{"present":{"menu_item":"Extract to…"}},"message":"the menu item 'Extract to…'","variants":["fake.7z"]}
+{"settle":{"menu_item":"Extract to…"},"variants":["fake.7z"]}
+{"move":{"menu_item":"Extract to…"},"variants":["fake.7z"]}
 {"wait":{"present":{"menu_item":"Extract here"}},"message":"the menu item 'Extract here'","variants":["fake.7z"]}
 {"settle":{"menu_item":"Extract here"},"variants":["fake.7z"]}
 {"click":{"menu_item":"Extract here"},"variants":["fake.7z"]}
@@ -42,6 +51,9 @@
 {"click":{"dialog_button":"Close"},"variants":["fake.7z"]}
 {"wait":{"dialog":null},"message":"error dismissal","variants":["fake.7z"]}
 {"click":{"entry":"valid.zip"},"button":3,"variants":["fake.7z"]}
+{"wait":{"present":{"menu_item":"Extract to…"}},"message":"the menu item 'Extract to…'","variants":["fake.7z"]}
+{"settle":{"menu_item":"Extract to…"},"variants":["fake.7z"]}
+{"move":{"menu_item":"Extract to…"},"variants":["fake.7z"]}
 {"wait":{"present":{"menu_item":"Extract here"}},"message":"the menu item 'Extract here'","variants":["fake.7z"]}
 {"settle":{"menu_item":"Extract here"},"variants":["fake.7z"]}
 {"click":{"menu_item":"Extract here"},"variants":["fake.7z"]}
@@ -54,6 +66,9 @@
 {"fs":{"path":"valid.zip","zip":[["extracted.txt","harmless contents"]]},"variants":["fake.tar"]}
 {"key":"ctrl+r","variants":["fake.tar"]}
 {"click":{"entry":"fake.tar"},"button":3,"variants":["fake.tar"]}
+{"wait":{"present":{"menu_item":"Extract to…"}},"message":"the menu item 'Extract to…'","variants":["fake.tar"]}
+{"settle":{"menu_item":"Extract to…"},"variants":["fake.tar"]}
+{"move":{"menu_item":"Extract to…"},"variants":["fake.tar"]}
 {"wait":{"present":{"menu_item":"Extract here"}},"message":"the menu item 'Extract here'","variants":["fake.tar"]}
 {"settle":{"menu_item":"Extract here"},"variants":["fake.tar"]}
 {"click":{"menu_item":"Extract here"},"variants":["fake.tar"]}
@@ -67,6 +82,9 @@
 {"click":{"dialog_button":"Close"},"variants":["fake.tar"]}
 {"wait":{"dialog":null},"message":"error dismissal","variants":["fake.tar"]}
 {"click":{"entry":"valid.zip"},"button":3,"variants":["fake.tar"]}
+{"wait":{"present":{"menu_item":"Extract to…"}},"message":"the menu item 'Extract to…'","variants":["fake.tar"]}
+{"settle":{"menu_item":"Extract to…"},"variants":["fake.tar"]}
+{"move":{"menu_item":"Extract to…"},"variants":["fake.tar"]}
 {"wait":{"present":{"menu_item":"Extract here"}},"message":"the menu item 'Extract here'","variants":["fake.tar"]}
 {"settle":{"menu_item":"Extract here"},"variants":["fake.tar"]}
 {"click":{"menu_item":"Extract here"},"variants":["fake.tar"]}
@@ -79,6 +97,9 @@
 {"fs":{"path":"valid.zip","zip":[["extracted.txt","harmless contents"]]},"variants":["fake.tar.gz"]}
 {"key":"ctrl+r","variants":["fake.tar.gz"]}
 {"click":{"entry":"fake.tar.gz"},"button":3,"variants":["fake.tar.gz"]}
+{"wait":{"present":{"menu_item":"Extract to…"}},"message":"the menu item 'Extract to…'","variants":["fake.tar.gz"]}
+{"settle":{"menu_item":"Extract to…"},"variants":["fake.tar.gz"]}
+{"move":{"menu_item":"Extract to…"},"variants":["fake.tar.gz"]}
 {"wait":{"present":{"menu_item":"Extract here"}},"message":"the menu item 'Extract here'","variants":["fake.tar.gz"]}
 {"settle":{"menu_item":"Extract here"},"variants":["fake.tar.gz"]}
 {"click":{"menu_item":"Extract here"},"variants":["fake.tar.gz"]}
@@ -92,6 +113,9 @@
 {"click":{"dialog_button":"Close"},"variants":["fake.tar.gz"]}
 {"wait":{"dialog":null},"message":"error dismissal","variants":["fake.tar.gz"]}
 {"click":{"entry":"valid.zip"},"button":3,"variants":["fake.tar.gz"]}
+{"wait":{"present":{"menu_item":"Extract to…"}},"message":"the menu item 'Extract to…'","variants":["fake.tar.gz"]}
+{"settle":{"menu_item":"Extract to…"},"variants":["fake.tar.gz"]}
+{"move":{"menu_item":"Extract to…"},"variants":["fake.tar.gz"]}
 {"wait":{"present":{"menu_item":"Extract here"}},"message":"the menu item 'Extract here'","variants":["fake.tar.gz"]}
 {"settle":{"menu_item":"Extract here"},"variants":["fake.tar.gz"]}
 {"click":{"menu_item":"Extract here"},"variants":["fake.tar.gz"]}
@@ -104,6 +128,9 @@
 {"fs":{"path":"valid.zip","zip":[["extracted.txt","harmless contents"]]},"variants":["fake.rar"]}
 {"key":"ctrl+r","variants":["fake.rar"]}
 {"click":{"entry":"fake.rar"},"button":3,"variants":["fake.rar"]}
+{"wait":{"present":{"menu_item":"Extract to…"}},"message":"the menu item 'Extract to…'","variants":["fake.rar"]}
+{"settle":{"menu_item":"Extract to…"},"variants":["fake.rar"]}
+{"move":{"menu_item":"Extract to…"},"variants":["fake.rar"]}
 {"wait":{"present":{"menu_item":"Extract here"}},"message":"the menu item 'Extract here'","variants":["fake.rar"]}
 {"settle":{"menu_item":"Extract here"},"variants":["fake.rar"]}
 {"click":{"menu_item":"Extract here"},"variants":["fake.rar"]}
@@ -117,6 +144,9 @@
 {"click":{"dialog_button":"Close"},"variants":["fake.rar"]}
 {"wait":{"dialog":null},"message":"error dismissal","variants":["fake.rar"]}
 {"click":{"entry":"valid.zip"},"button":3,"variants":["fake.rar"]}
+{"wait":{"present":{"menu_item":"Extract to…"}},"message":"the menu item 'Extract to…'","variants":["fake.rar"]}
+{"settle":{"menu_item":"Extract to…"},"variants":["fake.rar"]}
+{"move":{"menu_item":"Extract to…"},"variants":["fake.rar"]}
 {"wait":{"present":{"menu_item":"Extract here"}},"message":"the menu item 'Extract here'","variants":["fake.rar"]}
 {"settle":{"menu_item":"Extract here"},"variants":["fake.rar"]}
 {"click":{"menu_item":"Extract here"},"variants":["fake.rar"]}
@@ -129,6 +159,9 @@
 {"fs":{"path":"valid.zip","zip":[["extracted.txt","harmless contents"]]},"variants":["truncated.rar"]}
 {"key":"ctrl+r","variants":["truncated.rar"]}
 {"click":{"entry":"truncated.rar"},"button":3,"variants":["truncated.rar"]}
+{"wait":{"present":{"menu_item":"Extract to…"}},"message":"the menu item 'Extract to…'","variants":["truncated.rar"]}
+{"settle":{"menu_item":"Extract to…"},"variants":["truncated.rar"]}
+{"move":{"menu_item":"Extract to…"},"variants":["truncated.rar"]}
 {"wait":{"present":{"menu_item":"Extract here"}},"message":"the menu item 'Extract here'","variants":["truncated.rar"]}
 {"settle":{"menu_item":"Extract here"},"variants":["truncated.rar"]}
 {"click":{"menu_item":"Extract here"},"variants":["truncated.rar"]}
@@ -142,6 +175,9 @@
 {"click":{"dialog_button":"Close"},"variants":["truncated.rar"]}
 {"wait":{"dialog":null},"message":"error dismissal","variants":["truncated.rar"]}
 {"click":{"entry":"valid.zip"},"button":3,"variants":["truncated.rar"]}
+{"wait":{"present":{"menu_item":"Extract to…"}},"message":"the menu item 'Extract to…'","variants":["truncated.rar"]}
+{"settle":{"menu_item":"Extract to…"},"variants":["truncated.rar"]}
+{"move":{"menu_item":"Extract to…"},"variants":["truncated.rar"]}
 {"wait":{"present":{"menu_item":"Extract here"}},"message":"the menu item 'Extract here'","variants":["truncated.rar"]}
 {"settle":{"menu_item":"Extract here"},"variants":["truncated.rar"]}
 {"click":{"menu_item":"Extract here"},"variants":["truncated.rar"]}
@@ -154,6 +190,9 @@
 {"fs":{"path":"valid.zip","zip":[["extracted.txt","harmless contents"]]},"variants":["scatter.zip"]}
 {"key":"ctrl+r","variants":["scatter.zip"]}
 {"click":{"entry":"scatter.zip"},"button":3,"variants":["scatter.zip"]}
+{"wait":{"present":{"menu_item":"Extract to…"}},"message":"the menu item 'Extract to…'","variants":["scatter.zip"]}
+{"settle":{"menu_item":"Extract to…"},"variants":["scatter.zip"]}
+{"move":{"menu_item":"Extract to…"},"variants":["scatter.zip"]}
 {"wait":{"present":{"menu_item":"Extract here"}},"message":"the menu item 'Extract here'","variants":["scatter.zip"]}
 {"settle":{"menu_item":"Extract here"},"variants":["scatter.zip"]}
 {"click":{"menu_item":"Extract here"},"variants":["scatter.zip"]}
@@ -171,6 +210,9 @@
 {"click":{"dialog_button":"Close"},"variants":["scatter.zip"]}
 {"wait":{"dialog":null},"message":"error dismissal","variants":["scatter.zip"]}
 {"click":{"entry":"valid.zip"},"button":3,"variants":["scatter.zip"]}
+{"wait":{"present":{"menu_item":"Extract to…"}},"message":"the menu item 'Extract to…'","variants":["scatter.zip"]}
+{"settle":{"menu_item":"Extract to…"},"variants":["scatter.zip"]}
+{"move":{"menu_item":"Extract to…"},"variants":["scatter.zip"]}
 {"wait":{"present":{"menu_item":"Extract here"}},"message":"the menu item 'Extract here'","variants":["scatter.zip"]}
 {"settle":{"menu_item":"Extract here"},"variants":["scatter.zip"]}
 {"click":{"menu_item":"Extract here"},"variants":["scatter.zip"]}
@@ -183,6 +225,9 @@
 {"fs":{"path":"valid.zip","zip":[["extracted.txt","harmless contents"]]},"variants":["trailer.tar.gz"]}
 {"key":"ctrl+r","variants":["trailer.tar.gz"]}
 {"click":{"entry":"trailer.tar.gz"},"button":3,"variants":["trailer.tar.gz"]}
+{"wait":{"present":{"menu_item":"Extract to…"}},"message":"the menu item 'Extract to…'","variants":["trailer.tar.gz"]}
+{"settle":{"menu_item":"Extract to…"},"variants":["trailer.tar.gz"]}
+{"move":{"menu_item":"Extract to…"},"variants":["trailer.tar.gz"]}
 {"wait":{"present":{"menu_item":"Extract here"}},"message":"the menu item 'Extract here'","variants":["trailer.tar.gz"]}
 {"settle":{"menu_item":"Extract here"},"variants":["trailer.tar.gz"]}
 {"click":{"menu_item":"Extract here"},"variants":["trailer.tar.gz"]}
@@ -198,6 +243,9 @@
 {"click":{"dialog_button":"Close"},"variants":["trailer.tar.gz"]}
 {"wait":{"dialog":null},"message":"error dismissal","variants":["trailer.tar.gz"]}
 {"click":{"entry":"valid.zip"},"button":3,"variants":["trailer.tar.gz"]}
+{"wait":{"present":{"menu_item":"Extract to…"}},"message":"the menu item 'Extract to…'","variants":["trailer.tar.gz"]}
+{"settle":{"menu_item":"Extract to…"},"variants":["trailer.tar.gz"]}
+{"move":{"menu_item":"Extract to…"},"variants":["trailer.tar.gz"]}
 {"wait":{"present":{"menu_item":"Extract here"}},"message":"the menu item 'Extract here'","variants":["trailer.tar.gz"]}
 {"settle":{"menu_item":"Extract here"},"variants":["trailer.tar.gz"]}
 {"click":{"menu_item":"Extract here"},"variants":["trailer.tar.gz"]}

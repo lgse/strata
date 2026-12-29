@@ -158,6 +158,12 @@ fn floating_destination_and_confined_send_to_choosers_lifecycle() {
                 ("copy-to", "copied.txt", "Copy to", "Copy here"),
                 ("move-to", "moved.txt", "Move to", "Move here"),
                 ("extract-to", "bundle.zip", "Extract to", "Extract here"),
+                (
+                    "extract-to-delete",
+                    "bundle.zip",
+                    "Extract to",
+                    "Extract here and delete",
+                ),
             ] {
                 open_listing(&mut h, temp.path(), name);
                 let src = temp.path().join(name);
@@ -165,7 +171,7 @@ fn floating_destination_and_confined_send_to_choosers_lifecycle() {
                 check_req(&h, &req, title, accept, temp.path());
                 assert!(ask(&mut h, cmd, 0, &src).is_none());
                 assert!(super::take_raise(h.app_mut()));
-                let chosen = (cmd != "extract-to").then_some(dest.as_path());
+                let chosen = (!cmd.starts_with("extract-to")).then_some(dest.as_path());
                 answer(&mut h, req, chosen);
                 if chosen.is_some() {
                     assert!(h.run_until(PATIENCE, |h| dest.join(name).exists()

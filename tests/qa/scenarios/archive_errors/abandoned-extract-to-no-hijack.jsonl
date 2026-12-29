@@ -6,7 +6,10 @@
 {"wait":{"menu_items":{}},"message":"the context menu for 'content-encrypted.7z'","variants":["cancelled-password"]}
 {"wait":{"present":{"menu_item":"Extract to…"}},"message":"the menu item 'Extract to…'","variants":["cancelled-password"]}
 {"settle":{"menu_item":"Extract to…"},"variants":["cancelled-password"]}
-{"click":{"menu_item":"Extract to…"},"variants":["cancelled-password"]}
+{"move":{"menu_item":"Extract to…"},"variants":["cancelled-password"]}
+{"wait":{"present":{"menu_item":"Extract to folder…"}},"message":"the menu item 'Extract to folder…'","variants":["cancelled-password"]}
+{"settle":{"menu_item":"Extract to folder…"},"variants":["cancelled-password"]}
+{"click":{"menu_item":"Extract to folder…"},"variants":["cancelled-password"]}
 {"wait":{"menu_items":null},"message":"the menu to close","variants":["cancelled-password"]}
 {"wait":{"present":{"toplevel":"Extract to"}},"message":"the floating Extract to chooser","variants":["cancelled-password"]}
 {"key":"ctrl+l","variants":["cancelled-password"]}
@@ -27,6 +30,9 @@
 {"fs":{"path":"documents/later.txt","exists":false},"timeout_ms":0,"variants":["cancelled-password"]}
 {"click":{"entry":"later.zip"},"button":3,"variants":["cancelled-password"]}
 {"wait":{"menu_items":{}},"message":"the context menu for 'later.zip'","variants":["cancelled-password"]}
+{"wait":{"present":{"menu_item":"Extract to…"}},"message":"the menu item 'Extract to…'","variants":["cancelled-password"]}
+{"settle":{"menu_item":"Extract to…"},"variants":["cancelled-password"]}
+{"move":{"menu_item":"Extract to…"},"variants":["cancelled-password"]}
 {"wait":{"present":{"menu_item":"Extract here"}},"message":"the menu item 'Extract here'","variants":["cancelled-password"]}
 {"settle":{"menu_item":"Extract here"},"variants":["cancelled-password"]}
 {"click":{"menu_item":"Extract here"},"variants":["cancelled-password"]}
@@ -48,7 +54,10 @@
 {"wait":{"menu_items":{}},"message":"the context menu for 'first.zip'","variants":["read-only-destination"]}
 {"wait":{"present":{"menu_item":"Extract to…"}},"message":"the menu item 'Extract to…'","variants":["read-only-destination"]}
 {"settle":{"menu_item":"Extract to…"},"variants":["read-only-destination"]}
-{"click":{"menu_item":"Extract to…"},"variants":["read-only-destination"]}
+{"move":{"menu_item":"Extract to…"},"variants":["read-only-destination"]}
+{"wait":{"present":{"menu_item":"Extract to folder…"}},"message":"the menu item 'Extract to folder…'","variants":["read-only-destination"]}
+{"settle":{"menu_item":"Extract to folder…"},"variants":["read-only-destination"]}
+{"click":{"menu_item":"Extract to folder…"},"variants":["read-only-destination"]}
 {"wait":{"menu_items":null},"message":"the menu to close","variants":["read-only-destination"]}
 {"wait":{"present":{"toplevel":"Extract to"}},"message":"the floating Extract to chooser","variants":["read-only-destination"]}
 {"key":"ctrl+l","variants":["read-only-destination"]}
@@ -69,6 +78,9 @@
 {"fs":{"path":"locked/later.txt","exists":false},"timeout_ms":0,"variants":["read-only-destination"]}
 {"click":{"entry":"later.zip"},"button":3,"variants":["read-only-destination"]}
 {"wait":{"menu_items":{}},"message":"the context menu for 'later.zip'","variants":["read-only-destination"]}
+{"wait":{"present":{"menu_item":"Extract to…"}},"message":"the menu item 'Extract to…'","variants":["read-only-destination"]}
+{"settle":{"menu_item":"Extract to…"},"variants":["read-only-destination"]}
+{"move":{"menu_item":"Extract to…"},"variants":["read-only-destination"]}
 {"wait":{"present":{"menu_item":"Extract here"}},"message":"the menu item 'Extract here'","variants":["read-only-destination"]}
 {"settle":{"menu_item":"Extract here"},"variants":["read-only-destination"]}
 {"click":{"menu_item":"Extract here"},"variants":["read-only-destination"]}

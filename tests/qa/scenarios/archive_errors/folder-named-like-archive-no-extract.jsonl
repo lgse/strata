@@ -3,7 +3,7 @@
 {"key":"ctrl+r"}
 {"click":{"entry":"photos.zip"},"button":3}
 {"wait":{"menu_items":{}},"message":"the context menu for 'photos.zip'"}
-{"expect":{"menu_items":{"excludes":["Extract here","Extract to…"]}}}
+{"expect":{"menu_items":{"excludes":["Extract to…"]}}}
 {"expect":{"any":[{"menu_items":{"contains":["Open in Terminal"]}},{"menu_items":{"contains":["Pin to sidebar"]}}]}}
 {"key":"Escape"}
 {"wait":{"menu_items":null},"message":"the menu to close"}

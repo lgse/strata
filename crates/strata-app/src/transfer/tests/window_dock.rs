@@ -466,8 +466,10 @@ fn run_parked_tab_routing(mut host: Offscreen) {
         e
     };
     let (e1, c_dst) = (mk_tar(&tar1), chosen_l);
-    host.runtime()
-        .update(move |app, tx| archive::extract_to_chosen(app, e1, c_dst, tx));
+    host.runtime().update(move |app, tx| {
+        let job = archive::ExtractJob::new(e1, c_dst, archive::Afterwards::Keep);
+        archive::extract_to_chosen(app, job, tx)
+    });
     let ex1 = host.app().browser().last_started_operation().expect("ex1");
     show_tab(&mut host, tab2);
     held1.emit(
@@ -486,7 +488,7 @@ fn run_parked_tab_routing(mut host: Offscreen) {
     wait_listed(&mut host, &root_l);
     let e2 = mk_tar(&tar2);
     host.runtime()
-        .update(move |app, tx| archive::extract_entry(app, e2, tx));
+        .update(move |app, tx| archive::extract_entry(app, e2, archive::Afterwards::Keep, tx));
     let ex2 = host.app().browser().last_started_operation().expect("ex2");
     let out = root.join("extracted.txt");
     std::fs::write(&out, b"ok").expect("out");

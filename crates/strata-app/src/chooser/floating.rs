@@ -26,6 +26,7 @@ use super::{
 };
 use crate::{
     App,
+    archive::{Afterwards, ExtractJob},
     clipboard::paths,
     commands::{Call, On, Outcome},
     error_dialog::{self, Error},
@@ -74,7 +75,7 @@ enum Destined {
         sources: Vec<Location>,
         move_sources: bool,
     },
-    Extract(Box<FileEntry>),
+    Extract(Box<FileEntry>, Afterwards),
     SendTo {
         device_id: String,
         opened_root: PathBuf,
@@ -100,8 +101,9 @@ impl Destined {
                     crate::transfer::transfer_to_chosen(app, folder, sources, move_sources);
                 }
             }
-            (Self::Extract(entry), Some(folder)) => {
-                crate::archive::extract_to_chosen(app, *entry, Location::local(folder), tx)
+            (Self::Extract(entry, afterwards), Some(folder)) => {
+                let job = ExtractJob::new(*entry, Location::local(folder), afterwards);
+                crate::archive::extract_to_chosen(app, job, tx)
             }
             (
                 Self::SendTo {
@@ -119,7 +121,7 @@ impl Destined {
                 &opened_root,
                 &validated_root,
             ),
-            (Self::Extract(_) | Self::SendTo { .. }, None) => {}
+            (Self::Extract(..) | Self::SendTo { .. }, None) => {}
         }
     }
 }
@@ -185,8 +187,8 @@ pub(crate) fn move_to(app: &mut App, call: &Call<'_>, _: &mut Tx) -> Outcome {
     transfer_to(app, call, true)
 }
 
-/// "Extract to…" on an archive's entry menu.
-pub(crate) fn extract_to(app: &mut App, call: &Call<'_>, _: &mut Tx) -> Outcome {
+/// The "Extract to folder" rows on an archive's entry menu.
+pub(crate) fn extract_to(app: &mut App, call: &Call<'_>, afterwards: Afterwards) -> Outcome {
     let On::Row((depth, id)) = call.on else {
         return Outcome::Declined;
     };
@@ -207,8 +209,13 @@ pub(crate) fn extract_to(app: &mut App, call: &Call<'_>, _: &mut Tx) -> Outcome 
         .parent()
         .and_then(|parent| parent.native_path().map(Path::to_path_buf))
         .map_or_else(home, Location::local);
-    let labels = (tr("Extract to"), tr("Extract here"));
-    open(app, labels, base, Destined::Extract(Box::new(entry)));
+    let accept = match afterwards {
+        Afterwards::Keep => tr("Extract here"),
+        Afterwards::Remove => tr("Extract here and delete"),
+    };
+    let labels = (tr("Extract to"), accept);
+    let destined = Destined::Extract(Box::new(entry), afterwards);
+    open(app, labels, base, destined);
     Outcome::Ran
 }
 
