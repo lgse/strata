@@ -161,9 +161,12 @@ part of the selection. **Extract to…** and `; E` take one archive.
 
 The archives are extracted one after another, in listing order, each beside
 itself and each as its own operation: the output and renaming rules above, the
-password prompt, and Undo apply per archive. One progress dialog stays up for
-the whole selection, titled with the archive it is on, such as "Extracting
-archive 2 of 5".
+password prompt, and Undo apply per archive. One card stays in the progress
+dock for the whole selection, titled with the archive it is on, such as
+"Extracting archive 2 of 5". The window stays usable meanwhile, and the batch
+goes on while another tab is shown. A copy or move started in the same tab
+waits for the archive being extracted; other file operations there are refused
+until it ends.
 
 - An archive that fails does not stop the ones after it. What was extracted
   stays, the results are selected, and one dialog at the end names each failed
@@ -171,8 +174,9 @@ archive 2 of 5".
 - Cancel stops the archive being extracted as it would on its own, and no later
   archive starts. The cancellation summary adds any archive that had already
   failed.
-- A password-protected archive prompts when its turn comes. Closing the prompt
-  leaves that archive, and the archives after it, unextracted.
+- A password-protected archive prompts when its turn comes, or once its tab is
+  shown again. Closing the prompt leaves that archive, and the archives after
+  it, unextracted.
 
 ### Selected members of an archive
 

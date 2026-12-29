@@ -138,6 +138,11 @@ impl Browser {
                 records: items.iter().map(|item| item.record.clone()).collect(),
             },
         )));
+        let targets: Vec<_> = items
+            .iter()
+            .map(|item| item.record.original.clone())
+            .collect();
+        self.describe_return(&targets);
         self.emit(BrowserEvent::TransferStarted {
             total,
             moving: true,

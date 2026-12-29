@@ -212,6 +212,16 @@ pub(crate) struct ErrorDialog {
 }
 
 /// Shows `error` over the window, queueing behind any error already open.
+pub(crate) fn show_operation_active(app: &mut App) {
+    show(
+        app,
+        Error::new(
+            tr("Another operation is active"),
+            tr("Wait for the running operation to finish, then try again."),
+        ),
+    );
+}
+
 pub(crate) fn show(app: &mut App, error: Error) {
     let dialog = &mut app.error_dialog;
     if dialog.open || !dialog.queued.is_empty() {
@@ -411,7 +421,7 @@ fn dialog(app: &App, frame: &mut Frame<'_, App>) -> Option<rune::El> {
         .summary
         .clone()
         .unwrap_or_else(|| labels.summary.clone());
-    let stacked = crate::transfer::dialog_open(app)
+    let stacked = crate::trash::empty::dialog_open(app)
         || conflict_dialog::is_open(app)
         || app.settings_dialog.dialog_open()
         || drop_dialog::is_open(app)

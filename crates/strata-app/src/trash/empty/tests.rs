@@ -29,7 +29,6 @@ use crate::{
     },
     startup::{self, UiThread},
     test_support::{PATIENCE, hosted_after, in_own_process, send_key},
-    transfer,
     trash::tests::{click_role_named, dialog_info, file_entry, wait_dialog_title, wait_no_dialog},
 };
 
@@ -308,12 +307,7 @@ fn run_guards_and_modals(mut host: Offscreen) {
         progress_status(host.app()).as_deref(),
         Some("0 items deleted")
     );
-    assert!(
-        is_running(host.app())
-            && dialog_open(host.app())
-            && transfer::dialog_open(host.app())
-            && tabs::is_busy(host.app(), tab)
-    );
+    assert!(is_running(host.app()) && dialog_open(host.app()) && tabs::is_busy(host.app(), tab));
     assert_eq!(
         close_guard::refusal(host.app(), false),
         Some(Refusal::Operations)

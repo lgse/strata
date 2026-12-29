@@ -548,13 +548,7 @@ fn move_to_trash(app: &mut App, origin_tab: TabKey, entries: Vec<FileEntry>, tx:
     };
     crate::transfer::dock_foreground_if_backgroundable(app, origin_tab);
     if browser.has_foreground_operation() {
-        error_dialog::show(
-            app,
-            Error::new(
-                tr("Another operation is active"),
-                tr("Wait for the running operation to finish, then try again."),
-            ),
-        );
+        error_dialog::show_operation_active(app);
         return;
     }
     leave_folder_being_deleted(&browser, &entries);

@@ -33,14 +33,22 @@ struct ExtractJob {
     members: Option<ArchiveMembers>,
 }
 
+/// The folder picked in the chooser, shown when the extraction ends unless the tab has
+/// left the folder it was started from.
+#[derive(Clone)]
+struct ChosenFolder {
+    destination: Location,
+    started_in: Option<Location>,
+}
+
 struct PasswordTarget {
     job: ExtractJob,
-    navigate_after_extract: Option<Location>,
+    navigate_after_extract: Option<ChosenFolder>,
 }
 
 struct PasswordForm {
     job: ExtractJob,
-    navigate_after_extract: Option<Location>,
+    navigate_after_extract: Option<ChosenFolder>,
     password: TextEdit,
     revealed: bool,
     error: Option<&'static str>,
@@ -77,7 +85,7 @@ pub(crate) struct Archive {
     pending_select: Vec<String>,
     extract_destination: Option<Location>,
     pending_extract_retry: Option<ExtractJob>,
-    pending_navigate: Option<Location>,
+    pending_navigate: Option<ChosenFolder>,
     batch: Option<batch::Batch>,
 }
 
@@ -175,6 +183,9 @@ pub(crate) fn extractable(entries: &[FileEntry]) -> Result<(), Refused> {
 /// Extracts each archive beside itself, one after another.
 pub(crate) fn extract_entries(app: &mut App, mut entries: Vec<FileEntry>, tx: &mut Tx) {
     if entries.len() > 1 {
+        if refuse_while_busy(app) {
+            return;
+        }
         batch::start(app, entries, tx);
     } else if let Some(entry) = entries.pop() {
         extract_entry(app, entry, tx);
@@ -204,34 +215,59 @@ pub(crate) fn extract_entry_to(
     destination: Location,
     tx: &mut Tx,
 ) {
+    if refuse_while_busy(app) {
+        return;
+    }
     app.archive.batch = None;
-    begin_extract(app, entry, destination, tx);
+    let tab = shell::tabs::shown_tab(app);
+    begin_extract(app, tab, (entry, destination), tx);
 }
 
-fn begin_extract(app: &mut App, entry: FileEntry, destination: Location, tx: &mut Tx) {
+/// Refuses an extraction before it takes over the follow-ups of the one running.
+fn refuse_while_busy(app: &mut App) -> bool {
+    let busy = !app.browser.can_start_operation();
+    if busy {
+        error_dialog::show_operation_active(app);
+    }
+    busy
+}
+
+fn begin_extract(
+    app: &mut App,
+    tab: TabKey,
+    (entry, destination): (FileEntry, Location),
+    tx: &mut Tx,
+) {
     let job = ExtractJob {
         entry,
         destination,
         members: None,
     };
-    run_extract(app, job, None, tx);
+    run_extract(app, tab, (job, None), tx);
 }
 
-fn run_extract(app: &mut App, job: ExtractJob, password: Option<String>, tx: &mut Tx) {
-    app.archive.extract_destination = Some(job.destination.clone());
-    record_password_retry(&mut app.archive, &job);
-    shell::publish(app);
-    let ExtractJob {
-        entry,
-        destination,
-        members,
-    } = job;
-    match members {
-        Some(members) => app
-            .browser
-            .extract_members(entry, destination, members, password),
-        None => app.browser.extract(entry, destination, false, password),
+fn run_extract(
+    app: &mut App,
+    tab: TabKey,
+    (job, password): (ExtractJob, Option<String>),
+    tx: &mut Tx,
+) {
+    if tab == shell::tabs::shown_tab(app) {
+        shell::publish(app);
     }
+    shell::tabs::with_tab_archive(app, tab, |browser, archive| {
+        archive.extract_destination = Some(job.destination.clone());
+        record_password_retry(archive, &job);
+        let ExtractJob {
+            entry,
+            destination,
+            members,
+        } = job;
+        match members {
+            Some(members) => browser.extract_members(entry, destination, members, password),
+            None => browser.extract(entry, destination, false, password),
+        }
+    });
     shell::settle(app, tx);
 }
 
@@ -241,12 +277,18 @@ pub(crate) fn extract_to_chosen(
     destination: Location,
     tx: &mut Tx,
 ) {
-    app.archive.pending_navigate = Some(destination.clone());
+    if refuse_while_busy(app) {
+        return;
+    }
+    navigate_when_extracted(app, destination.clone());
     extract_entry_to(app, entry, destination, tx);
 }
 
-pub(crate) fn clear_extract_destination(app: &mut App) {
-    app.archive.extract_destination = None;
+fn navigate_when_extracted(app: &mut App, destination: Location) {
+    app.archive.pending_navigate = Some(ChosenFolder {
+        destination,
+        started_in: app.browser.active_location(),
+    });
 }
 
 pub(crate) fn prepare_compression(app: &mut App, destination: Location) {
@@ -291,12 +333,6 @@ pub(crate) fn batch_extracting(app: &App, tab: TabKey) -> bool {
         .is_some_and(batch::Batch::extracting)
 }
 
-/// Whether `tab` has a password retry or batch extraction follow-up for a foreground failure.
-pub(crate) fn has_foreground_follow_up(app: &App, tab: TabKey) -> bool {
-    shell::tabs::tab_archive(app, tab)
-        .is_some_and(|archive| archive.pending_extract_retry.is_some() || archive.batch.is_some())
-}
-
 /// Keeps a batch archive's report for the batch's end; `false` outside a batch.
 pub(crate) fn defer_report(app: &mut App, tab: TabKey, report: &TransferReport) -> bool {
     shell::tabs::with_tab_archive(app, tab, |_, archive| match &mut archive.batch {
@@ -312,33 +348,49 @@ pub(crate) fn defer_report(app: &mut App, tab: TabKey, report: &TransferReport) 
 /// What a failed foreground operation still needs: `detail` is shown when this returns `false`.
 pub(crate) fn on_operation_failed(
     app: &mut App,
-    password_failure: Option<PasswordFailure>,
-    detail: &str,
+    tab: TabKey,
+    (password_failure, detail): (Option<PasswordFailure>, &str),
     tx: &mut Tx,
 ) -> bool {
-    let archive = &mut app.archive;
-    archive.pending_destination = None;
-    archive.pending_select.clear();
-    archive.extract_destination = None;
-    let retry = archive.pending_extract_retry.take();
-    let navigate_after_extract = archive.pending_navigate.take();
-    let prompt = retry.zip(extract_password_retry(password_failure));
-    let Some((job, invalid_password)) = prompt else {
-        return batch::on_archive_failed(app, detail, tx);
-    };
-    if let Some(batch) = &mut app.archive.batch {
-        batch.pause();
-    }
-    open_password_dialog(
-        app,
-        PasswordTarget {
+    let prompt = shell::tabs::with_tab_archive(app, tab, |_, archive| {
+        archive.pending_destination = None;
+        archive.pending_select.clear();
+        archive.extract_destination = None;
+        let retry = archive.pending_extract_retry.take();
+        let navigate_after_extract = archive.pending_navigate.take();
+        let (job, invalid_password) = retry.zip(extract_password_retry(password_failure))?;
+        if let Some(batch) = &mut archive.batch {
+            batch.pause();
+        }
+        let target = PasswordTarget {
             job,
             navigate_after_extract,
-        },
-        invalid_password,
-        tx,
-    );
+        };
+        Some((target, invalid_password))
+    })
+    .flatten();
+    let Some((target, invalid_password)) = prompt else {
+        return batch::on_archive_failed(app, tab, detail, tx);
+    };
+    when_shown(app, tab, tx, move |app, tx| {
+        open_password_dialog(app, target, invalid_password, tx);
+        true
+    });
     true
+}
+
+/// Runs what needs `tab` on screen: now, or once it is shown again.
+fn when_shown(
+    app: &mut App,
+    tab: TabKey,
+    tx: &mut Tx,
+    update: impl FnOnce(&mut App, &mut Tx) -> bool + 'static,
+) -> bool {
+    if tab == shell::tabs::shown_tab(app) {
+        return update(app, tx);
+    }
+    shell::tabs::later_for(app, tab).then(update);
+    false
 }
 
 fn open_password_dialog(
@@ -364,7 +416,8 @@ fn cancel(app: &mut App, tx: &mut Tx) {
     if let Some(form) = &mut app.archive.form {
         form.wipe_secret();
     }
-    batch::finish(app, tx);
+    let tab = shell::tabs::shown_tab(app);
+    batch::finish(app, tab, tx);
 }
 
 fn clear_error(app: &mut App) {
@@ -393,6 +446,13 @@ fn submit(app: &mut App, tx: &mut Tx) {
         tx.focus(view::password_key(form.generation), false);
         return;
     }
+    // A transfer that waited for this archive may have started behind the prompt.
+    if refuse_while_busy(app) {
+        return;
+    }
+    let Some(form) = app.archive.form.as_mut() else {
+        return;
+    };
     let job = form.job.clone();
     let navigate = form.navigate_after_extract.clone();
     let password = form.password.text.clone();
@@ -402,7 +462,8 @@ fn submit(app: &mut App, tx: &mut Tx) {
     if let Some(batch) = &mut app.archive.batch {
         batch.resume();
     }
-    run_extract(app, job, Some(password), tx);
+    let tab = shell::tabs::shown_tab(app);
+    run_extract(app, tab, (job, Some(password)), tx);
 }
 
 fn queue_event(event: &BrowserEvent, heard: &mut Heard<'_, App>) {
@@ -445,24 +506,47 @@ fn queue_event(event: &BrowserEvent, heard: &mut Heard<'_, App>) {
 
 pub(crate) fn on_completed(
     app: &mut App,
-    select_name: String,
-    cancelled: bool,
+    tab: TabKey,
+    (select_name, cancelled): (String, bool),
     tx: &mut Tx,
 ) -> bool {
-    app.archive.pending_extract_retry = None;
-    let extract_destination = app.archive.extract_destination.take();
-    if app.archive.batch.is_some() {
-        app.archive.pending_destination = None;
-        app.archive.pending_select.clear();
+    let taken = shell::tabs::with_tab_archive(app, tab, |_, archive| {
+        archive.pending_extract_retry = None;
+        let batched = archive.batch.is_some();
+        if batched {
+            archive.pending_destination = None;
+            archive.pending_select.clear();
+        }
+        (archive.extract_destination.take(), batched)
+    });
+    let Some((extract_destination, batched)) = taken else {
+        return false;
+    };
+    if batched {
         let extracted = extract_destination.filter(|_| !select_name.is_empty());
-        return batch::on_archive_done(app, extracted.zip(Some(select_name)), cancelled, tx);
+        let extracted = extracted.zip(Some(select_name));
+        return batch::on_archive_done(app, tab, (extracted, cancelled), tx);
     }
+    when_shown(app, tab, tx, move |app, tx| {
+        show_completed(app, extract_destination, select_name, tx)
+    })
+}
+
+fn show_completed(
+    app: &mut App,
+    extract_destination: Option<Location>,
+    select_name: String,
+    tx: &mut Tx,
+) -> bool {
     if select_name.is_empty() {
         app.archive.pending_destination = None;
         app.archive.pending_select.clear();
     }
-    if let Some(destination) = app.archive.pending_navigate.take() {
-        return navigate_to_result(app, destination, select_name, tx);
+    let here = app.browser.active_location();
+    if let Some(chosen) = app.archive.pending_navigate.take()
+        && (chosen.started_in == here || Some(&chosen.destination) == here.as_ref())
+    {
+        return navigate_to_result(app, chosen.destination, select_name, tx);
     }
     let pending_destination = (!select_name.is_empty())
         .then(|| app.archive.pending_destination.clone())

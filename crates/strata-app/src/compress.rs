@@ -24,8 +24,7 @@ use crate::{
     conflict_dialog::{
         self, ConflictActions, ConflictChoice, ConflictFocus, ConflictPrompt, compact_display_path,
     },
-    error_dialog::{self, Error},
-    launch, menus, shell,
+    error_dialog, launch, menus, shell,
     slots::{Later, Part, Place, Setup},
     tenxer, transfer,
 };
@@ -370,7 +369,6 @@ fn start_compression(
     destination: Location,
     (archive_name, format, password): (String, ArchiveFormat, Option<String>),
 ) {
-    archive::clear_extract_destination(app);
     let pending = PendingCompression {
         entries,
         destination,
@@ -399,13 +397,7 @@ fn run_compression(app: &mut App, pending: PendingCompression, conflict: Transfe
     let tab = shell::tabs::shown_tab(app);
     transfer::dock_foreground_if_backgroundable(app, tab);
     if app.browser.has_foreground_operation() {
-        error_dialog::show(
-            app,
-            Error::new(
-                tr("Another operation is active"),
-                tr("Wait for the running operation to finish, then try again."),
-            ),
-        );
+        error_dialog::show_operation_active(app);
         return;
     }
     archive::prepare_compression(app, pending.destination.clone());

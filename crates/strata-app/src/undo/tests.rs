@@ -31,7 +31,6 @@ use crate::{
     shell,
     startup::{self, UiThread},
     test_support::{PATIENCE, fixture, hosted, in_own_process, send_key},
-    transfer,
 };
 
 const MODULE: &str = "undo::tests";
@@ -264,12 +263,21 @@ impl Drop for SlowProbe {
     }
 }
 
+fn preparing_shown(host: &Offscreen) -> bool {
+    host.tree().to_string().contains("Preparing items…")
+}
+
 fn click_cancel(host: &mut Offscreen) {
     let [x, y, w, h] = host
         .runtime()
         .elements()
         .into_iter()
-        .find(|e| !e.exiting && e.text.as_deref() == Some("Cancel"))
+        .find(|e| {
+            !e.exiting
+                && e.key
+                    .as_deref()
+                    .is_some_and(|key| key.starts_with("dock-card-") && key.ends_with("-cancel"))
+        })
         .expect("Cancel")
         .visible;
     let (cx, cy) = (x + w / 2.0, y + h / 2.0);
@@ -488,8 +496,8 @@ fn slow_undo_redo_preparing_cancel_conflict_tab_close_and_replaced_trash() {
 }
 
 fn run_slow_and_replaced(mut host: Offscreen) {
-    // 1. Slow undo (Escape) & redo (Cancel button): 350ms reveal, dedup, cancel + focus restore, retry.
-    for (redo, use_escape) in [(false, true), (true, false)] {
+    // 1. Slow undo & redo dock: 350ms reveal, dedup, cancel, retry; the window stays usable.
+    for redo in [false, true] {
         let (folder, watched) = setup_slow_move(&mut host, redo);
         let mut probe = SlowProbe::on(&watched, "todo.txt");
         let tab = shell::tabs::shown_tab(host.app());
@@ -498,29 +506,21 @@ fn run_slow_and_replaced(mut host: Offscreen) {
         host.step_virtual(0.0);
         assert_eq!(host.app().undo.checking.len(), 1);
         let cancel = host.app().undo.checking[0].cancellable.clone();
-        assert!(shell::tabs::is_busy(host.app(), tab) && !transfer::dialog_open(host.app()));
+        assert!(shell::tabs::is_busy(host.app(), tab) && !preparing_shown(&host));
         host.step_virtual(0.2);
-        assert!(!transfer::dialog_open(host.app()));
+        assert!(!preparing_shown(&host));
         host.step_virtual(0.2);
-        assert!(
-            transfer::dialog_open(host.app())
-                && host.tree().to_string().contains("Preparing items…")
-        );
+        assert!(preparing_shown(&host) && !shell::modal_open(host.app()));
 
         send_chord(&mut host, 'z', redo);
         host.step_virtual(0.0);
         assert_eq!(host.app().undo.checking.len(), 1);
 
-        if use_escape {
-            send_key(&mut host, KeyEvent::from(Key::Escape));
-            host.step_virtual(0.0);
-        } else {
-            click_cancel(&mut host);
-        }
+        click_cancel(&mut host);
         assert!(
             cancel.is_cancelled()
                 && host.app().undo.checking.is_empty()
-                && !transfer::dialog_open(host.app())
+                && !preparing_shown(&host)
                 && !shell::tabs::is_busy(host.app(), tab)
         );
         let view = shell::view_focus(host.app()).expect("view");
@@ -548,22 +548,46 @@ fn run_slow_and_replaced(mut host: Offscreen) {
         );
         assert!(
             host.run_until(PATIENCE, |h| !shell::tabs::is_busy(h.app(), tab)
-                && !transfer::dialog_open(h.app()))
+                && !preparing_shown(h))
         );
     }
 
-    // 2. Slow undo dismisses preparing before conflict; closing tab cancels probe.
+    // 2. A slow undo finishes in its own tab while another is shown.
+    let (folder, watched) = setup_slow_move(&mut host, false);
+    let origin = shell::tabs::shown_tab(host.app());
+    let elsewhere = tempfile::tempdir().expect("elsewhere");
+    let mut probe = SlowProbe::on(&watched, "todo.txt");
+    send_chord(&mut host, 'z', false);
+    host.step_virtual(0.0);
+    let location = Location::local(elsewhere.path());
+    host.runtime().update(move |app, tx| {
+        shell::tabs::open(app, Some(location), 1, tx);
+    });
+    host.step_virtual(0.0);
+    let other = shell::tabs::shown_tab(host.app());
+    assert_ne!(other, origin);
+    probe.release();
+    wait_disk(&mut host, folder.path(), "todo.txt", true);
+    assert_eq!(shell::tabs::shown_tab(host.app()), other);
+    assert!(host.run_until(PATIENCE, |h| !shell::tabs::is_busy(h.app(), origin)));
+    host.runtime().update(move |app, tx| {
+        shell::tabs::show(app, origin, tx);
+        assert!(shell::tabs::close(app, other, tx));
+    });
+    host.step_virtual(0.0);
+
+    // 3. Slow undo dismisses preparing before conflict; closing tab cancels probe.
     let (folder, watched) = setup_slow_move(&mut host, false);
     std::fs::write(folder.path().join("todo.txt"), "blocker").expect("blocker");
     let mut probe = SlowProbe::on(&watched, "todo.txt");
     send_chord(&mut host, 'z', false);
     host.step_virtual(0.0);
     host.step_virtual(0.4);
-    assert!(transfer::dialog_open(host.app()));
+    assert!(preparing_shown(&host));
     probe.release();
     assert!(host.run_until(PATIENCE, |h| conflict_dialog::is_open(h.app())));
     while host.turn() {}
-    assert!(!transfer::dialog_open(host.app()) && host.app().undo.checking.is_empty());
+    assert!(!preparing_shown(&host) && host.app().undo.checking.is_empty());
     press(&mut host, Key::Escape);
 
     let (folder, watched) = setup_slow_move(&mut host, false);
@@ -584,9 +608,7 @@ fn run_slow_and_replaced(mut host: Offscreen) {
         .update(move |app, tx| assert!(shell::tabs::close(app, tab1, tx)));
     host.step_virtual(0.0);
     assert!(
-        cancel.is_cancelled()
-            && !transfer::dialog_open(host.app())
-            && host.app().undo.checking.is_empty()
+        cancel.is_cancelled() && !preparing_shown(&host) && host.app().undo.checking.is_empty()
     );
     probe.release();
     probe.wait_answered(&mut host);
@@ -594,7 +616,7 @@ fn run_slow_and_replaced(mut host: Offscreen) {
         folder.path().join("archive/todo.txt").exists() && !folder.path().join("todo.txt").exists()
     );
 
-    // 3. Undoing a replacing move with gone item restores original from Trash, Escape unblocks, emptied Trash discards quietly.
+    // 4. Undoing a replacing move with gone item restores original from Trash, Escape unblocks, emptied Trash discards quietly.
     let folder = listed(&mut host);
     act(&mut host, |app| {
         let t = entry(app, "todo.txt");
@@ -713,7 +735,7 @@ fn run_drop_cancels_probe() {
     host.step_virtual(0.0);
     let cancel = host.app().undo.checking[0].cancellable.clone();
     host.step_virtual(0.4);
-    assert!(transfer::dialog_open(host.app()));
+    assert!(preparing_shown(&host));
     drop(host);
     assert!(cancel.is_cancelled());
     probe.release();

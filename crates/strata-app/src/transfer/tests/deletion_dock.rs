@@ -218,7 +218,7 @@ fn run_deletion_dock(mut host: Offscreen) {
     send_key(&mut host, KeyEvent::from(Key::Escape));
     host.step_virtual(0.0);
 
-    // 4. Trash restore uses Placement::Dialog and removes on finish.
+    // 4. Trash restore docks, names where its items return, and leaves no card.
     let items: Vec<RestoreTrashItem> = file_entries(temp.path(), IMMEDIATE_ITEMS)
         .into_iter()
         .enumerate()
@@ -227,6 +227,7 @@ fn run_deletion_dock(mut host: Offscreen) {
             destination: temp.path().join(format!("r-{i:02}")),
         })
         .collect();
+    let returns_to = format!("→ {}", temp.path().display());
     let locs: Vec<Location> = items.iter().map(|i| i.entry.location.clone()).collect();
     host.app().browser().restore(items);
     let r_req = host
@@ -244,7 +245,7 @@ fn run_deletion_dock(mut host: Offscreen) {
     let op = dock_op(&host, r_op).expect("op");
     assert_eq!(
         (op.spec.placement, op.spec.destination.as_deref()),
-        (Placement::Dialog, None)
+        (Placement::Dock, Some(returns_to.as_str()))
     );
     held.emit(
         r_req,
