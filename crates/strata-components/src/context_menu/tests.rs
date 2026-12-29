@@ -466,6 +466,39 @@ fn model_keyboard_submenus_and_live_refresh() {
 }
 
 #[test]
+fn a_concealed_menu_takes_keys_and_fits_rows_added_before_it_shows() {
+    let drawn = |rt: &Runtime<Host>| live(rt, "m-menu").unwrap().layer_opacity > 0.0;
+    let mut rt = rt_scaled(W, H, 1.0);
+    key(&mut rt, Key::Tab);
+    rt.update(|s, _| {
+        let at = Point::new(120.0, 60.0);
+        s.menu
+            .open(MenuTarget::Background, at, mm([Item::new("copy", "Copy")]));
+        s.menu.conceal();
+    });
+    step(&mut rt);
+    assert!(!drawn(&rt) && focused(&rt).as_deref() == Some("m-item-copy"));
+
+    let wide = mm([
+        Item::new("copy", "Copy"),
+        Item::new("late", "A row whose label is wider than the menu was"),
+    ]);
+    let look = Look::fallback(false);
+    let width = wide.width(&look);
+    rt.update(move |s, _| {
+        s.menu.update_model(wide);
+        assert!(s.menu.reveal() && !s.menu.reveal());
+    });
+    step(&mut rt);
+    assert!(drawn(&rt) && (live(&rt, "m-menu").unwrap().rect[2] - width).abs() < 1.0);
+
+    rt.update(|s, _| s.menu.conceal());
+    step(&mut rt);
+    key(&mut rt, Key::Escape);
+    assert!(!rt.state.menu.is_open() && rt.state.o.dismissed == 1);
+}
+
+#[test]
 fn field_menu_clamping_hover_submenus_handoff_and_repost() {
     // Field menu: Shift+F10, Select All, Cut/Paste/on_paste, Undo/Redo, secure, read_only, gone.
     let mut rt = rt_scaled(W, H, 1.0);

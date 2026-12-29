@@ -106,6 +106,8 @@ pub(super) struct Render<'a, S> {
     pub sections: &'a [Section],
     /// The open submenus: item indices at each level.
     pub open: &'a [usize],
+    /// Lays the menu out without drawing it.
+    pub concealed: bool,
     /// The top-level menu's width, in window points.
     pub top_width: f32,
     /// Optional height cap for the top-level menu, in window points.
@@ -464,7 +466,9 @@ impl<S: 'static> Render<'_, S> {
             surface = surface.child(header);
         }
         surface = surface.child(body);
-        if look.transparency.frosted_glass {
+        if self.concealed {
+            surface = surface.layer_opacity(0.0);
+        } else if look.transparency.frosted_glass {
             surface = surface.backdrop_blur(look.transparency.backdrop_blur);
         }
         if look.glow.on {
