@@ -20,8 +20,8 @@ use strata_fs::services::{ActionAvailability, ActionHandle};
 
 use super::{
     editor::{
-        BEHAVIOR_TAB, EDITOR_ARGUMENTS_KEY, EDITOR_NAME_KEY, EditorDraft, EditorMode,
-        EditorSession, GENERAL_TAB, SCRIPT_TAB, draft_definition,
+        BEHAVIOR_TAB, EDITOR_ARGUMENTS_KEY, EDITOR_NAME_KEY, EDITOR_SUBMENU_KEY, EditorDraft,
+        EditorMode, EditorSession, GENERAL_TAB, SCRIPT_TAB, draft_definition,
     },
     examples, icon_chooser,
     view::{IMPORT_ACTION_KEY, NEW_ACTION_KEY},
@@ -212,6 +212,7 @@ fn run_observer_and_crud(mut host: Offscreen) {
     ed_mut(&mut host, |e| {
         e.name.replace_text("Convert Images");
         e.description.replace_text("Converts images");
+        e.submenu.replace_text(" Image tools ");
     });
     click(&mut host, icon_chooser::MORE_ICONS_BTN_KEY);
     click(&mut host, "settings-action-icon-printer");
@@ -243,6 +244,7 @@ fn run_observer_and_crud(mut host: Offscreen) {
     let saved = fs::read_to_string(dir.join("convert-images/action.toml")).expect("saved action");
     let action = ActionDefinition::parse(&saved).expect("valid action manifest");
     assert_eq!(action.description.as_deref(), Some("Updated desc"));
+    assert_eq!(action.submenu.as_deref(), Some("Image tools"));
     assert_eq!(action.run.jobs_panel, JobsPanel::Never);
 
     confirm_delete(&mut host, "convert-images");
@@ -286,6 +288,12 @@ fn run_import_validation_and_aliases(mut host: Offscreen) {
     form.max_items.replace_text("lots");
     assert_eq!(form.read().unwrap_err().tab, BEHAVIOR_TAB);
     form.max_items.replace_text("");
+    form.submenu.replace_text("x".repeat(200));
+    assert_eq!(form.read().unwrap_err().field_key, EDITOR_SUBMENU_KEY);
+    form.placement = MenuPlacement::Top;
+    assert_eq!(form.read().unwrap().0.submenu, None, "its field is hidden");
+    form.placement = MenuPlacement::Submenu;
+    form.submenu.replace_text("");
     form.entrypoint.replace_text("../escape.py");
     assert_eq!(form.read().unwrap_err().tab, SCRIPT_TAB);
     form.entrypoint.replace_text("main.py");

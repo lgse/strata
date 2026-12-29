@@ -186,7 +186,8 @@ confirm = false
 | `description` | Optional accessible description. |
 | `icon` | Bundled Lucide icon slug, for example `play`, `terminal`, `image`. |
 | `enabled` | `false` keeps the action in Settings but out of menus. |
-| `menu` | `submenu` (default) groups the action under **Actions**; `top` puts it in the menu body. |
+| `menu` | `submenu` (default) groups the action under a submenu; `top` puts it in the menu body and ignores `submenu`. |
+| `submenu` | Optional submenu name. Omit it for the localized **Actions** submenu. |
 | `[when].kinds` | `file`, `folder`, or both. Empty means either. |
 | `[when].extensions` | Lowercase extensions without dots. Empty means any. |
 | `[when].mime_types` | Guessed content types such as `image/*` or `image/png`. |
@@ -216,7 +217,10 @@ folder from the keyboard. Actions are only offered for native paths: Trash, GVfs
 and other non-native locations are excluded in this release.
 
 Custom actions occupy a separate section between the opening commands
-and Cut/Copy. Hover over **Actions** to open its submenu, then move onto an
+and Cut/Copy. To group presets, set **Placement → Submenu** and enter the same
+**Submenu name** for each preset, or add `submenu = "Video to GIF"` above
+`[when]` in each manifest. Names are case-sensitive and displayed as written.
+Only one level is supported. Hover over a submenu to open it, then move onto an
 action to highlight it. Hovering another menu item closes the submenu. Clicking
 or keyboard activation
 also opens it; outside-click or Escape dismisses the menu. Long filenames and

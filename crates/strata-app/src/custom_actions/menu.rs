@@ -128,19 +128,33 @@ fn background_context(app: &App, depth: usize) -> Option<MenuContext> {
 
 fn build_section(matched: &[MatchedAction]) -> Section {
     let mut top = Vec::new();
-    let mut submenu = Vec::new();
+    let mut groups = std::collections::BTreeMap::<_, Vec<Item>>::new();
+    let default_label = tr("Actions");
     for (index, entry) in matched.iter().enumerate() {
         let item = action_item(index, entry);
         if entry.placement == MenuPlacement::Top {
             top.push(item);
         } else {
-            submenu.push(item);
+            let label = entry
+                .action
+                .definition
+                .submenu
+                .as_deref()
+                .unwrap_or(&default_label);
+            groups
+                .entry((label.to_lowercase(), label))
+                .or_default()
+                .push(item);
         }
     }
-    if !submenu.is_empty() {
+    for (index, ((_, label), items)) in groups.into_iter().enumerate() {
         top.push(
-            Item::submenu(SUBMENU_ACTION, tr("Actions"), [Section::new(submenu)])
-                .icon(IconName::Play),
+            Item::submenu(
+                format!("{SUBMENU_ACTION}:{index}"),
+                label.to_owned(),
+                [Section::new(items)],
+            )
+            .icon(IconName::Play),
         );
     }
     Section::new(top)
