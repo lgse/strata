@@ -305,6 +305,15 @@ fn onto_itself() -> Result<(), Box<dyn Error>> {
             assert!(failed, "{conflict:?} {address:?}: {events:?}");
             assert_eq!(tree(&path)?, owned(&files), "{conflict:?} {address:?}");
         }
+
+        // From a local path the move goes ahead, but spares what is no longer the file it copied.
+        let source = Location::local(path.join("item"));
+        finishes((&source, &folder), true, conflict);
+        assert_eq!(
+            tree(&path)?,
+            owned(&files),
+            "{conflict:?} from a local path"
+        );
     }
     Ok(())
 }
