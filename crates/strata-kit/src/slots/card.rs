@@ -34,10 +34,6 @@ impl Card {
         self.radius.unwrap_or(0.0)
     }
 
-    pub fn border_color(&self, look: &Look) -> Color {
-        self.border.unwrap_or(look.kit.c.border_base)
-    }
-
     pub fn border_width(&self) -> f32 {
         self.border_width.unwrap_or(1.0)
     }
@@ -61,14 +57,24 @@ impl Card {
         self.floats() || self.drawn_border().is_some()
     }
 
-    pub fn paint(&self, look: &Look, el: El, fill: Color) -> El {
+    /// The window's background behind a floating card, where nothing else draws it: a translucent
+    /// window has no fill of its own.
+    pub fn backdrop(&self, look: &Look) -> Option<Color> {
+        (self.floats() && look.transparency.enabled).then_some(look.kit.c.bg_base)
+    }
+
+    pub fn casts_shadow(&self) -> bool {
+        self.elevation() >= 0.5
+    }
+
+    pub fn paint(&self, el: El, fill: Color, border: Color) -> El {
         let mut el = el.fill(fill);
         if self.has_edge() {
             // The clip keeps the border over the contents, and them inside the corners.
             el = el.radius(self.radius()).clip_rounded(self.radius());
         }
         if let Some(width) = self.drawn_border() {
-            el = el.border(width, self.border_color(look));
+            el = el.border(width, border);
         }
         el
     }
@@ -88,10 +94,26 @@ impl Card {
         self.lift(look, el).h_full()
     }
 
+    /// Stands the painted `el` in a column, as wide as the column, with its margin, its shadow and
+    /// the window's background around it.
+    pub fn stack(&self, look: &Look, el: El) -> El {
+        let [top, right, bottom, left] = self.margin();
+        col()
+            .w_full()
+            .pt(top)
+            .pr(right)
+            .pb(bottom)
+            .pl(left)
+            .fill(self.backdrop(look).unwrap_or(Color::TRANSPARENT))
+            .child(self.lift(look, el))
+    }
+
     fn lift(&self, look: &Look, el: El) -> El {
+        if !self.casts_shadow() {
+            return el;
+        }
         let levels = &look.kit.elevation;
         let layers = match self.elevation() {
-            x if x < 0.5 => return el,
             x if x < 1.5 => &levels.raised,
             x if x < 2.5 => &levels.floating,
             _ => &levels.overlay,
@@ -108,10 +130,10 @@ impl Card {
     }
 }
 
-/// The `card` tokens of the slot at `Look::slots.$slot`, whose own `padding` and `fill` getters
-/// give the defaults.
+/// The `card` tokens of the slot at `Look::slots.$slot`, whose own `padding`, `fill` and
+/// `border` getters give the defaults.
 macro_rules! card_tokens {
-    ($slot:ident, $id:literal, $padding:path, $fill:path) => {
+    ($slot:ident, $id:literal, $padding:path, $fill:path, $border:path) => {
         &[
             Token::insets(
                 concat!($id, ".card.margin"),
@@ -129,11 +151,9 @@ macro_rules! card_tokens {
             Token::color(concat!($id, ".card.fill"), $fill, |l, v| {
                 l.slots.$slot.card.fill = Some(v)
             }),
-            Token::color(
-                concat!($id, ".card.border"),
-                |l| l.slots.$slot.card.border_color(l),
-                |l, v| l.slots.$slot.card.border = Some(v),
-            ),
+            Token::color(concat!($id, ".card.border"), $border, |l, v| {
+                l.slots.$slot.card.border = Some(v)
+            }),
             Token::length(
                 concat!($id, ".card.border_width"),
                 |l| l.slots.$slot.card.border_width(),

@@ -47,9 +47,17 @@ pub fn card_fill(look: &Look) -> Color {
     look.slots.sidebar.card.fill.unwrap_or(look.kit.c.bg_deep)
 }
 
+pub fn card_border(look: &Look) -> Color {
+    look.slots
+        .sidebar
+        .card
+        .border
+        .unwrap_or(look.kit.c.border_base)
+}
+
 pub fn paint(look: &Look, el: El) -> El {
     let card = &look.slots.sidebar.card;
-    let el = card.paint(look, el, card_fill(look));
+    let el = card.paint(el, card_fill(look), card_border(look));
     if card.has_edge() {
         return el;
     }
@@ -254,4 +262,5 @@ pub const TOKENS: &[Token] = &[
     }),
 ];
 
-pub const CARD_TOKENS: &[Token] = card_tokens!(sidebar, "sidebar", card_padding, card_fill);
+pub const CARD_TOKENS: &[Token] =
+    card_tokens!(sidebar, "sidebar", card_padding, card_fill, card_border);

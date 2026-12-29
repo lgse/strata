@@ -523,14 +523,16 @@ impl<S: 'static> ListTable<S> {
 
     /// The heading strip's band shows only while the collection drew the strip.
     fn backdrop(&self, look: &Look, headed: bool) -> El {
-        let kit = &look.kit;
         let heading_h = strata_kit::slots::list::heading_height(look);
         let band = headed.then(|| {
             el().key(format!("{}-header-backdrop", self.shared.key))
                 .w_full()
                 .h(heading_h)
-                .fill(kit.c.bg_deep)
-                .border_sides([0.0, 0.0, 1.0, 0.0], kit.c.border_base)
+                .fill(strata_kit::slots::list::heading_fill(look))
+                .border_sides(
+                    [0.0, 0.0, 1.0, 0.0],
+                    strata_kit::slots::list::heading_border(look),
+                )
                 .a11y_hidden()
                 .inert()
         });

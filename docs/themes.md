@@ -47,20 +47,21 @@ color.bg_base = "#101018"
 
 ### Cards
 
-The sidebar and the main pane (the files, with the preview beside them) can each be drawn as a card. The same tokens exist under `[sidebar.card]` and `[pane.card]`. Without them, both are drawn edge to edge as usual. When changing Strata's code, see [Draw inside the sidebar and main pane](ui-style-guide.md#draw-inside-the-sidebar-and-main-pane).
+The sidebar, the main pane (the files, with the preview beside them), the top bar and the bottom bar can each be drawn as a card. The same tokens exist under `[sidebar.card]`, `[pane.card]`, `[header.card]` and `[footer.card]`. Without them, all four are drawn edge to edge as usual. The file chooser's name field and buttons are its bottom bar. When changing Strata's code, see [Draw inside the sidebar and main pane](ui-style-guide.md#draw-inside-the-sidebar-and-main-pane).
 
 | Token | Value | Default |
 | --- | --- | --- |
 | `margin` | A length for every side, or `[top, right, bottom, left]` | `0` |
-| `padding` | Length between the card's edge and its contents | `5` around the sidebar's rows, `0` in the pane |
+| `padding` | Length between the card's edge and its contents | `5` around the sidebar's rows, `0` in the pane. In the bars, `0` added to their usual spacing |
 | `radius` | Length | `0` |
-| `fill` | Color | `color.bg_deep` for the sidebar, `color.bg_base` for the pane |
+| `fill` | Color | `color.bg_base` for the pane, `color.bg_deep` for the others |
 | `border` | Color | `color.border_base` |
 | `border_width` | Length | `1` |
 | `elevation` | Shadow from `0` (none) to `3` (deepest) | `0` |
 
-- Setting `border` or `border_width` draws the border on every side. A sidebar with a margin or a radius loses the line between it and the files.
-- The window's background (`color.bg_base`) shows between and behind the cards, with **Settings → Appearance → Transparency** applied. A translucent `fill` is drawn over it. Without a margin or a radius on either card there is no background behind them, so with transparency on, a translucent `fill` shows the desktop directly.
+- Setting `border` or `border_width` draws the border on every side. A sidebar or a bar with a margin or a radius loses the line between it and the files.
+- With frosted glass on, the lines of the bars are kept visible even when `color.border_base` is transparent. A `border` set here is drawn as written, so `alpha(@color.border_base, 0.0)` removes the line.
+- The window's background (`color.bg_base`) shows between and behind the cards, with **Settings → Appearance → Transparency** applied. A translucent `fill` is drawn over it. The sidebar and the pane share one background, and each bar has its own. Without a margin or a radius on a bar, or on either the sidebar or the pane, there is no background behind them, so with transparency on, a translucent `fill` shows the desktop directly.
 - `@color.bg_base` and the other surface tokens include the transparency settings. For a solid card in a translucent window, write the color out, as in `fill = "#101820"`.
 - `sidebar.pane.width` and `sidebar.rail.width` are the card's own width. Margins add to them.
 
@@ -74,6 +75,15 @@ The sidebar's rows have tokens to match:
 | `sidebar.selected.weight` | Font weight of that label, `1` to `1000` | the other labels' weight |
 | `sidebar.rail.padding` | Length around the collapsed sidebar's rows | `sidebar.card.padding` |
 | `sidebar.rail.row_radius` | Length, for the collapsed sidebar's rows | `sidebar.row.radius` |
+
+Two strips inside the pane have a fill and a line of their own. By default they paint `color.bg_deep` over the pane's card, which darkens its top when that color is translucent:
+
+| Token | Value | Default |
+| --- | --- | --- |
+| `pane.header.fill` | Color of the bar above the files in Icons and List | `color.bg_deep` |
+| `pane.header.border` | Color of the line under it | `color.border_base`, kept visible on frosted glass |
+| `list.heading.fill` | Color behind List's column headings | `color.bg_deep` |
+| `list.heading.border` | Color of the line under them | `color.border_base` |
 
 For example, two floating cards:
 
@@ -95,6 +105,29 @@ radius = 26
 fill = "alpha(@color.surface_base, 0.70)"
 border = "alpha(@color.border_base, 0.30)"
 elevation = 2
+```
+
+Add these for four, with no strips across the pane's card:
+
+```toml
+[header.card]
+margin = [10, 10, 0, 10]
+radius = 18
+fill = "alpha(@color.surface_base, 0.70)"
+elevation = 2
+
+[footer.card]
+margin = [0, 10, 10, 10]
+radius = 14
+fill = "alpha(@color.surface_base, 0.70)"
+
+[pane.header]
+fill = "alpha(@color.bg_base, 0.0)"
+border = "alpha(@color.bg_base, 0.0)"
+
+[list.heading]
+fill = "alpha(@color.bg_base, 0.0)"
+border = "alpha(@color.bg_base, 0.0)"
 ```
 
 ## Custom theme files

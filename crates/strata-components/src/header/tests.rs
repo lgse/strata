@@ -281,3 +281,32 @@ fn header_pill_press_consumes_window_drag_activates_on_return_and_only_tips_when
         Some(long_branch.as_str())
     );
 }
+
+#[test]
+fn a_floating_header_moves_the_window_by_its_margin_too() {
+    let mut look = Look::fallback(false);
+    look.slots.header.card.margin = Some([20.0, 20.0, 0.0, 20.0]);
+    let mut rt = Runtime::new(
+        look,
+        |look: &Look, _: &mut Cx<Look>| Header::new("hdr", look).build(),
+        (500.0, 120.0),
+        Env::new(false, 1.0),
+    );
+    rt.frame(0.0);
+    let mut elements = rt.elements().into_iter();
+    let bar = elements.find(|e| e.key.as_deref() == Some("hdr"));
+    let [x, y, w, h] = bar.expect("header").rect;
+    assert_eq!((x, y, w), (20.0, 20.0, 460.0));
+    for (place, x, y) in [
+        ("bar", x + 50.0, y + h / 2.0),
+        ("margin", x + 50.0, y - 6.0),
+    ] {
+        rt.pointer_move(x, y);
+        rt.pointer_down(x, y);
+        rt.pointer_move(x + 16.0, y);
+        let action = rt.take_titlebar_action();
+        assert_eq!(action, Some(rune::TitlebarAction::Drag), "{place}");
+        rt.pointer_up(x + 16.0, y);
+        rt.frame(2.0);
+    }
+}
