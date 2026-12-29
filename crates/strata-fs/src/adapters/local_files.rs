@@ -72,7 +72,7 @@ const METADATA_ATTRIBUTES: &str = "standard::type,standard::size,time::created,t
 const STAMP_ATTRIBUTES: &str =
     "standard::type,time::modified,time::modified-usec,time::changed,time::changed-usec";
 
-const FOLDER_ATTRIBUTES: &str = "standard::type,time::modified,time::modified-usec,time::changed,time::changed-usec,access::can-write";
+const FOLDER_ATTRIBUTES: &str = "standard::type,time::modified,time::modified-usec,time::changed,time::changed-usec,access::can-write,unix::uid";
 
 #[derive(Default)]
 pub struct LocalFileSource;
@@ -182,9 +182,15 @@ fn info_can_delete(info: &gio::FileInfo) -> Option<bool> {
         .then(|| info.boolean(gio::FILE_ATTRIBUTE_ACCESS_CAN_DELETE))
 }
 
+/// GVfs refuses by the owner's mode bits, and only for the signed-in owner. Those bits do not bind
+/// root, whose home folder is `0550` on Fedora.
 fn info_can_write(info: &gio::FileInfo) -> Option<bool> {
-    info.has_attribute(gio::FILE_ATTRIBUTE_ACCESS_CAN_WRITE)
-        .then(|| info.boolean(gio::FILE_ATTRIBUTE_ACCESS_CAN_WRITE))
+    let can_write = info
+        .has_attribute(gio::FILE_ATTRIBUTE_ACCESS_CAN_WRITE)
+        .then(|| info.boolean(gio::FILE_ATTRIBUTE_ACCESS_CAN_WRITE));
+    let roots = info.has_attribute(gio::FILE_ATTRIBUTE_UNIX_UID)
+        && info.attribute_uint32(gio::FILE_ATTRIBUTE_UNIX_UID) == 0;
+    can_write.filter(|can_write| *can_write || !roots)
 }
 
 fn info_mode(info: &gio::FileInfo) -> MetadataValue<u32> {

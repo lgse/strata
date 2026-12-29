@@ -15,8 +15,9 @@ Strata asks the server about a folder when it lists it, and offers only what the
 | It keeps a Trash | Offers **Move to Trash** |
 | It keeps no Trash, or nothing about one | Offers only **Delete without Trash**, which always asks first |
 
-Few servers answer for folders. SFTP does for folders the signed-in account owns; SMB, FTP and
-WebDAV do not. A drop on a folder that is not open is not checked beforehand either.
+Few servers answer for folders. SFTP does for folders the signed-in account owns, unless that
+account is root, which mode bits do not stop; SMB, FTP and WebDAV do not. A drop on a folder that is
+not open is not checked beforehand either.
 
 **Copy to…** and **Move to…** open on the current network folder and accept one as the
 destination. Applications that ask Strata for a file still get local folders only.
