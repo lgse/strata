@@ -53,9 +53,6 @@ glib-bridge = ["dep:futures-channel", "dep:gio", "dep:glib"]
 # V5 GLib loop on the interface thread: src/glib_loop/
 glib-loop = ["dep:glib"]
 
-# X11 presentation without DRI3: src/x11_present/
-x11-present = ["dep:x11rb"]
-
 # Internal, not public API: P0's transfer substrate (src/transfer/), enabled by dnd, clipboard
 # and foreign-parent.
 _transfer = ["dep:libc", "dep:wayland-backend", "dep:wayland-client", "dep:wayland-protocols", "dep:wayland-protocols-wlr", "dep:x11rb", "x11rb/xfixes"]
@@ -68,8 +65,6 @@ rune.workspace = true
 # Shared by two or more shims: optional, enabled with `dep:` from each feature that uses it.
 # glib: glib-bridge (P9) and glib-loop (V5).
 glib = { workspace = true, optional = true }
-# x11rb: _transfer (P0) and x11-present.
-x11rb = { workspace = true, optional = true }
 
 # dnd (P1)
 
@@ -95,6 +90,7 @@ wayland-backend = { workspace = true, optional = true, features = ["client_syste
 wayland-client = { workspace = true, optional = true }
 wayland-protocols = { workspace = true, optional = true, features = ["client", "staging"] }
 wayland-protocols-wlr = { workspace = true, optional = true, features = ["client"] }
+x11rb = { workspace = true, optional = true }
 
 # Tests only. tests/session/ is one binary: each work package's compositor and D-Bus tests run
 # in private sessions from tests/support/ (docs/testing.md). Same layout as [dependencies]: a

@@ -27,7 +27,7 @@ fn on_rest(app: &mut App, _: &mut Tx) -> bool {
 /// floating destination choosers opened inside the browser process match compositor chooser rules
 /// independently of the browser's main application ID.
 pub(crate) fn chooser_app(window: ChooserWindow) -> rune::App<App> {
-    let app = rune::App::new(AppSpec {
+    rune::App::new(AppSpec {
         poll: Some(window.poll),
         on_key: Some(commands::on_key),
         fonts: FONTS,
@@ -36,13 +36,13 @@ pub(crate) fn chooser_app(window: ChooserWindow) -> rune::App<App> {
     })
     .app_id(CHOOSER_APPLICATION_ID)
     .float_on_open()
+    .window_options(super::window_options().visible(window.visible))
     .centered()
     .on_field_menu(menus::open_field_menu)
     .on_modifiers(shell::modifiers)
     .on_rest(on_rest)
     .on_close(window.on_close)
-    .on_quit(window.on_close);
-    super::on_display(app, super::window_options().visible(window.visible))
+    .on_quit(window.on_close)
 }
 
 /// Binds the native window handle for a chooser window so backdrop support changes can sync live.
