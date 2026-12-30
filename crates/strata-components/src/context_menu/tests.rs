@@ -532,7 +532,7 @@ fn field_menu_clamping_hover_submenus_handoff_and_repost() {
     clip.set_text("two\nlines\t!");
     sec(&mut rt, "field");
     tap(&mut rt, "f-item-paste");
-    assert_eq!(rt.state.edit.text, "twolines\t!");
+    assert_eq!(rt.state.edit.text, "two lines\t!");
     rt.update(|s, _| s.o.own_paste = Some(Vec::new()));
     step(&mut rt);
     sec(&mut rt, "field");

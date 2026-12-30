@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 
-use std::{sync::OnceLock, time::Duration};
+use std::time::Duration;
 
-use rune::{CpuFirst, WindowOptions};
+use rune::WindowOptions;
 
 // The tests run on it, and the `--qa` mode.
 pub(crate) mod chooser_window;
@@ -26,17 +26,4 @@ pub(crate) fn window_options() -> WindowOptions {
         .borderless(true)
         .transparent(true)
         .text_drag_and_drop(false)
-}
-
-/// `app` with `options`, on a renderer its display can show.
-///
-/// The CPU renderer needs an opaque window: `CpuFirst::Only` has no effect on a transparent one.
-pub(crate) fn on_display<S: 'static>(app: rune::App<S>, options: WindowOptions) -> rune::App<S> {
-    static NEEDS_CPU_RENDERER: OnceLock<bool> = OnceLock::new();
-    if *NEEDS_CPU_RENDERER.get_or_init(strata_platform::x11_present::needs_cpu_renderer) {
-        app.window_options(options.transparent(false))
-            .cpu_first(CpuFirst::Only)
-    } else {
-        app.window_options(options)
-    }
 }
