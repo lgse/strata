@@ -202,7 +202,7 @@ rpmlint target/rpm/strata-*.src.rpm ~/rpmbuild/RPMS/*/strata-*.rpm
 
 ### Publishing
 
-`.github/workflows/publish-copr.yml` builds the source RPM for a published release, uploads it as a workflow artifact, submits it to the projects that release belongs to, and waits for every COPR build. The Release workflow calls it after publishing every non-nightly release. Run it manually to retry a failed submission, rebuild with a higher `release` number, or backfill an older release. It always uses the packaging tools from the workflow's own revision and only the source archive from the release tag, so tags older than the spec can be packaged too, back to `v1.2.0-rc.1`. `build_srpm.py` refuses earlier tags: their `build.rs` ignores `STRATA_UPDATER`, so the package would keep the in-app updater.
+`.github/workflows/publish-copr.yml` builds the source RPM for a published release, uploads it as a workflow artifact, submits it to the projects that release belongs to, and waits for every COPR build. Each build may take up to 10 hours instead of COPR's default 5, because the final link can take longer than that on `aarch64`. The Release workflow calls it after publishing every non-nightly release. Run it manually to retry a failed submission, rebuild with a higher `release` number, or backfill an older release. It always uses the packaging tools from the workflow's own revision and only the source archive from the release tag, so tags older than the spec can be packaged too, back to `v1.2.0-rc.1`. `build_srpm.py` refuses earlier tags: their `build.rs` ignores `STRATA_UPDATER`, so the package would keep the in-app updater.
 
 It stays disabled unless the repository variable `COPR_PUBLISH_ENABLED` is exactly `true`. To set it up:
 
