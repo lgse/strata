@@ -171,11 +171,20 @@ impl Browser {
             return false;
         }
         // No delta events: the UI model is still empty until staged publication.
-        for (watched, change) in sorting.deltas {
-            if !matches!(change, DirectoryChange::Rescan) {
-                let _applied = state.apply_directory_change(task.depth, &watched, change);
-            }
-        }
+        let column_location = state
+            .columns
+            .get(task.depth)
+            .map(|column| column.location.clone());
+        let changes = sorting
+            .deltas
+            .into_iter()
+            .filter_map(|(watched, change)| {
+                (!matches!(change, DirectoryChange::Rescan)
+                    && column_location.as_ref() == Some(&watched))
+                .then_some(change)
+            })
+            .collect();
+        let _applied = state.apply_changes_batch(task.depth, changes);
         drop(state);
         self.apply_resolved_location_reveal(task.depth, task.request_id);
         true

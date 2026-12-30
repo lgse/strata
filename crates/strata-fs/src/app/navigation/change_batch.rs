@@ -26,6 +26,9 @@ impl NavigationState {
         depth: usize,
         changes: Vec<DirectoryChange>,
     ) -> EntrySpliceApplication {
+        if changes.is_empty() {
+            return None;
+        }
         let preserve_fill = self.preserve_fill_on_removal;
         let column = self.columns.get_mut(depth)?;
         let mut batch = ChangeBatch::new(column, &changes);
