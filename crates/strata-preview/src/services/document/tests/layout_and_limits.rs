@@ -167,9 +167,12 @@ fn copy_range_restores_each_math_span_in_a_unit() {
     let doc = lay_out(blocks(DocumentKind::Markdown, "$a$ and $b$"));
     assert_eq!(doc.units[0].copy_range(0..7), "$a$ and $b$");
     assert_eq!(doc.units[0].copy_range(6..7), "$b$");
-    assert_eq!(doc.units[0].copy_range(3..6), "nd ");
+    assert_eq!(doc.units[0].copy_range(2..6), "and ");
     assert_eq!(doc.units[0].copy_range(3..3), "");
     assert_eq!(doc.units[0].copy_range(6..99), "$b$");
+
+    let adjacent = lay_out(blocks(DocumentKind::Markdown, "$a$**$b$**"));
+    assert_eq!(adjacent.units[0].copy_range(0..2), "$a$$b$");
 }
 
 #[test]
