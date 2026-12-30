@@ -854,6 +854,8 @@ impl Parser {
             b"table" if self.paragraph.is_none() => {
                 self.tables += 1;
                 self.frame.filled = true;
+                // Slides do not mark header rows, so the first row supplies the titles.
+                self.header |= self.slides && self.tables == 1;
                 Open::Table(self.tables == 1 && self.body.open("<table>", 1))
             }
             b"table-header-rows" if self.tables == 1 => {
@@ -934,6 +936,7 @@ impl Parser {
             }
             Open::HeaderRows => self.header = false,
             Open::Row => {
+                self.header &= !self.slides;
                 if let Some(row) = self.row.take()
                     && row.cells > 0
                 {

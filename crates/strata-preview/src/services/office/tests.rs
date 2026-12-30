@@ -91,7 +91,7 @@ fn word_and_powerpoint_files_keep_their_structure() {
                 "<h1>Quarterly Report</h1><h2>Regional summary</h2>",
                 "<b>bold</b> <i>italic</i> <u>underlined</u> <s>struck</s> and A &amp; B &lt; C.",
                 "<ul><li>First bullet</li><ul><li>Nested bullet</li></ul>",
-                "<tr><td>North</td><td>42</td></tr>",
+                "<tr><th>Region</th><th>Total</th></tr><tr><td>North</td><td>42</td></tr>",
                 "Line one<br>line two",
             ],
             &["<ol>"],
@@ -191,7 +191,7 @@ fn merged_cells_leave_empty_cells_so_columns_stay_aligned() {
             row(vec![cell("c", 1, 1)]),
             row(vec![cell("d", 1, 1), cell("e", 1, 1), cell("f", 1, 1)]),
         ])]),
-        "<table><tr><td>a</td><td></td><td>b</td></tr><tr><td></td><td></td><td>c</td></tr><tr><td>d</td><td>e</td><td>f</td></tr></table>"
+        "<table><tr><th>a</th><th></th><th>b</th></tr><tr><td></td><td></td><td>c</td></tr><tr><td>d</td><td>e</td><td>f</td></tr></table>"
     );
 
     let wide = [section(vec![table(vec![row(vec![cell(

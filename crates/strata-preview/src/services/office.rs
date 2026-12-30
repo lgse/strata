@@ -235,8 +235,10 @@ impl<'a> Body<'a> {
             return;
         }
         let mut merged = Vec::new();
-        for row in &table.rows {
-            let (markup, clipped) = row_markup(row, &mut merged);
+        for (index, row) in table.rows.iter().enumerate() {
+            // Like DOCX: without titles of its own, the sorted table would mix the first row in.
+            let tag = if index == 0 { "th" } else { "td" };
+            let (markup, clipped) = row_markup(row, tag, &mut merged);
             if !self.push(&markup) {
                 break;
             }
@@ -280,8 +282,7 @@ fn is_slide_furniture(role: Option<&str>) -> bool {
 
 /// The reader leaves out the cells a merge covers; `merged` counts, for each column, the rows
 /// still under one, so that later cells keep their column. Returns whether columns were dropped.
-fn row_markup(row: &TableRow, merged: &mut Vec<u32>) -> (String, bool) {
-    let tag = if row.is_header { "th" } else { "td" };
+fn row_markup(row: &TableRow, tag: &str, merged: &mut Vec<u32>) -> (String, bool) {
     let mut markup = String::from("<tr>");
     let mut column = 0;
     for cell in &row.cells {

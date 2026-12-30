@@ -165,6 +165,7 @@ fn odp_slides_keep_their_text_and_leave_out_notes_and_repeated_furniture() {
         "<h2>Highlights</h2><ul><li><p>Revenue <b>grew</b> by 12%</p><ul>",
         "<a href=\"https://example.com/report\">the full report</a>",
         "<p>Best quarter yet</p>",
+        "<tr><th>Region</th><th>Quarter</th><th>Total</th></tr><tr><td>North</td>",
         "<tr><td></td><td>Q2</td><td>47</td></tr><tr><td>All regions</td><td></td><td>89</td></tr>",
     ] {
         assert!(html.contains(kept), "missing {kept}");
