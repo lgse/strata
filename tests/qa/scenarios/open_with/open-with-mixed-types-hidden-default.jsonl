@@ -4,7 +4,7 @@
 {"wait":{"selected":["readme.md","todo.txt"]},"message":"the selection to become ['readme.md', 'todo.txt']"}
 {"click":{"entry":"todo.txt"},"button":3}
 {"wait":{"menu_items":{}},"message":"the context menu for 'todo.txt'"}
-{"wait":{"menu_items":{"contains":["Open"]}},"message":"shared default lookup"}
+{"wait":{"state":{"target":{"menu_item":"Open"},"sensitive":true}},"message":"shared default lookup"}
 {"wait":{"present":{"menu_item":"$item"}},"message":"the menu item '$item'"}
 {"settle":{"menu_item":"$item"}}
 {"click":{"menu_item":"$item"}}

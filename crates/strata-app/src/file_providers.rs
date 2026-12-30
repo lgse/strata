@@ -6,7 +6,7 @@ use std::{
     path::{Path, PathBuf},
     rc::{Rc, Weak},
     sync::atomic::{AtomicU64, Ordering},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use rune::{Pixels, Tx};
@@ -38,6 +38,10 @@ use menus::OpenMenu;
 const MAX_VISIBLE_SLOTS: usize = 1024;
 const NOTICE_SECONDS: f64 = 4.0;
 const TICK_INTERVAL: Duration = Duration::from_millis(100);
+/// The longest a menu stays undrawn for its providers' answers, so their rows do not push the
+/// others about. A provider that misses it adds its rows to the menu on screen.
+const MENU_WAIT: Duration = Duration::from_millis(80);
+const MENU_POLL: Duration = Duration::from_millis(4);
 
 thread_local! {
     /// Process-wide file-provider hub shared by every open window on the UI thread.
@@ -172,6 +176,7 @@ pub(crate) struct FileProviders {
     slot_id: u64,
     shared: Rc<RefCell<SharedHub>>,
     open_menu: OpenMenu,
+    menu_wait: Duration,
     presented: HashMap<EntryId, Presented>,
     next_version: u64,
 }
@@ -462,6 +467,53 @@ pub(crate) fn begin_menu(
         .begin_with_send_to(key, send_to_available, built)
 }
 
+/// Leaves the menu just opened undrawn until its providers answer, or for `MENU_WAIT` at most.
+/// Does nothing when no provider was asked, or when each has an earlier answer to show.
+pub(crate) fn conceal_until_answered(app: &mut App) {
+    let Some(key) = app.file_providers.open_menu.key().cloned() else {
+        return;
+    };
+    if !app.file_providers.shared.borrow().hub.awaits_menu(&key) {
+        return;
+    }
+    app.menu.state.conceal();
+    let waiting = app.file_providers.open_menu.begin_wait();
+    let deadline = Instant::now() + app.file_providers.menu_wait;
+    let shared = Rc::downgrade(&app.file_providers.shared);
+    let later = shell::window_later(app).downgrade();
+    glib::timeout_add_local(MENU_POLL, move || {
+        let (true, Some(shared), Some(later)) = (waiting.get(), shared.upgrade(), later.upgrade())
+        else {
+            return glib::ControlFlow::Break;
+        };
+        if Instant::now() < deadline && !menu_answered(&shared, &key) {
+            return glib::ControlFlow::Continue;
+        }
+        let waiting = waiting.clone();
+        later.then(move |app: &mut App, _| {
+            if !waiting.replace(false) {
+                return false;
+            }
+            refresh_open_menu(app);
+            app.menu.state.reveal()
+        });
+        crate::host::queues::wake_pending();
+        glib::ControlFlow::Break
+    });
+}
+
+/// Takes in what the providers sent since the last look, which `TICK_INTERVAL` is too slow for.
+fn menu_answered(shared: &Rc<RefCell<SharedHub>>, key: &menus::MenuKey) -> bool {
+    let (answered, effects, windows) = {
+        let mut state = shared.borrow_mut();
+        let mut effects = Vec::new();
+        state.hub.drain(&mut effects);
+        (!state.hub.awaits_menu(key), effects, state.live_windows())
+    };
+    dispatch_effects(effects, &windows);
+    answered
+}
+
 /// Stops watching the active context menu when it closes or is replaced by a non-provider menu.
 pub(crate) fn clear_menu(app: &mut App) {
     app.file_providers.open_menu.clear();
@@ -604,6 +656,7 @@ impl Part for FileProviders {
             slot_id,
             shared,
             open_menu: OpenMenu::default(),
+            menu_wait: MENU_WAIT,
             presented: HashMap::new(),
             next_version: 0,
         }

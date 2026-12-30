@@ -315,6 +315,7 @@ impl<S: 'static, F: Copy + PartialEq + 'static> FieldMenu<S, F> {
             header: &[],
             sections: &sections,
             open: &[],
+            concealed: false,
             top_width: width(look, &[], &sections),
             max_height: None,
             keeps_text_selection: false,

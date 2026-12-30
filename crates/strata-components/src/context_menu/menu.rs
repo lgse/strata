@@ -137,6 +137,7 @@ impl<S: 'static> ContextMenu<S> {
             header: &model.header,
             sections: &model.sections,
             open,
+            concealed: st.is_concealed(),
             top_width,
             max_height: self.max_height,
             keeps_text_selection: self.keeps_text_selection,

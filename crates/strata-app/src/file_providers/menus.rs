@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: MIT
 
 use std::{
+    cell::Cell,
     collections::{BTreeMap, HashMap},
     path::PathBuf,
+    rc::Rc,
 };
 
 use strata_components::context_menu::{ContextMenuState, Item, MenuIcon, MenuModel, Section};
@@ -24,10 +26,13 @@ pub(super) struct OpenMenu {
     sections: Vec<Section>,
     send_to: Vec<Item>,
     leaves: Leaves,
+    /// Set while the menu is concealed for the providers' answers.
+    waiting: Rc<Cell<bool>>,
 }
 
 impl OpenMenu {
     pub(super) fn clear(&mut self) {
+        self.waiting.set(false);
         self.key = None;
         self.send_to_available = false;
         self.sections.clear();
@@ -37,6 +42,12 @@ impl OpenMenu {
 
     pub(super) fn key(&self) -> Option<&MenuKey> {
         self.key.as_ref()
+    }
+
+    /// A flag that stays set until the wait ends or the menu goes away.
+    pub(super) fn begin_wait(&mut self) -> Rc<Cell<bool>> {
+        self.waiting = Rc::new(Cell::new(true));
+        self.waiting.clone()
     }
 
     pub(super) fn send_to_available(&self) -> bool {

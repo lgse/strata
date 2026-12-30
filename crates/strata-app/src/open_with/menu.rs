@@ -65,39 +65,58 @@ fn supports_folder_open_with(location: &Location) -> bool {
     .any(|excluded| excluded)
 }
 
-/// Starts the asynchronous Open With lookup for a newly opened context menu.
+/// The lookup running for the open menu, or for the menu Open With was just chosen from.
+pub(super) struct MenuLookup {
+    generation: u64,
+    depth: usize,
+    entry: Option<EntryId>,
+    /// Open With was chosen before the lookup finished, so it runs then.
+    chosen: bool,
+}
+
+/// What a finished lookup is for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Finished {
+    /// The menu, still open.
+    Menu,
+    /// Open With, already chosen from it.
+    Chosen,
+}
+
+/// Starts the asynchronous Open With lookup for a newly opened context menu. The menu shows
+/// its rows as they are: only a finding that changes one, such as a broken link, updates it.
 pub(crate) fn prepare_menu(app: &mut App, depth: usize, entry: Option<EntryId>) {
     if !commands::has(app, "open-with") || crate::remote_status::out_of_reach(app, Some(depth), &[])
     {
         return;
     }
+    app.open_with.menu_lookup = None;
     app.open_with.menu_selection = None;
     app.open_with.folder_selection = None;
-    let expected = app.open_with.bump_menu_generation();
-    match entry {
-        Some(id) => prepare_entry_menu(app, depth, id, expected),
-        None => prepare_folder_menu(app, depth, expected),
-    }
+    let generation = app.open_with.bump_menu_generation();
+    let started = match entry {
+        Some(id) => prepare_entry_menu(app, depth, id, generation),
+        None => prepare_folder_menu(app, depth, generation),
+    };
+    app.open_with.menu_lookup = started.then_some(MenuLookup {
+        generation,
+        depth,
+        entry,
+        chosen: false,
+    });
 }
 
-fn prepare_entry_menu(app: &mut App, depth: usize, id: EntryId, expected: u64) {
+fn prepare_entry_menu(app: &App, depth: usize, id: EntryId, expected: u64) -> bool {
     let Some((_, entries)) = menus::context_entries(app, depth, id) else {
-        return;
+        return false;
     };
     if entries.is_empty()
         || entries
             .iter()
             .any(|entry| entry.location.is_administrator())
     {
-        return;
+        return false;
     }
-    update_menu_open_with(
-        app,
-        false,
-        Some(tr("Looking for compatible applications…")),
-        false,
-    );
-    let multiple = entries.len() > 1;
     let locations: Vec<Location> = entries.iter().map(|entry| entry.location.clone()).collect();
     let files: Vec<gio::File> = locations.iter().map(gio_file_for_location).collect();
     let generation = app.open_with.menu_generation.clone();
@@ -107,29 +126,28 @@ fn prepare_entry_menu(app: &mut App, depth: usize, id: EntryId, expected: u64) {
             return;
         };
         later.then(move |app, tx| {
-            apply_entry_lookup(
-                app,
-                EntryLookup {
-                    depth,
-                    id,
-                    expected,
-                    multiple,
-                    locations,
-                    files,
-                },
-                resolved,
-            );
+            let Some(finished) = finish_lookup(app, expected) else {
+                return false;
+            };
+            let lookup = EntryLookup {
+                finished,
+                depth,
+                id,
+                locations,
+                files,
+            };
+            apply_entry_lookup(app, lookup, resolved, tx);
             shell::settle(app, tx);
             true
         });
     });
+    true
 }
 
 struct EntryLookup {
+    finished: Finished,
     depth: usize,
     id: EntryId,
-    expected: u64,
-    multiple: bool,
     locations: Vec<Location>,
     files: Vec<gio::File>,
 }
@@ -138,50 +156,45 @@ fn apply_entry_lookup(
     app: &mut App,
     lookup: EntryLookup,
     resolved: Result<Applications, &'static str>,
+    tx: &mut Tx,
 ) {
-    if !menu_still_targets(
-        app,
-        lookup.expected,
-        lookup.depth,
-        MenuTarget::Entry(lookup.id),
-    ) {
-        return;
-    }
-    let applications = match resolved {
-        Ok(applications) => applications,
-        Err(reason) => {
-            update_menu_open_with(app, false, Some(tr(reason)), false);
-            return;
+    let (depth, id) = (lookup.depth, lookup.id);
+    let (refusal, shared_default) = match resolved {
+        Ok(applications) => {
+            let found = (
+                applications.unavailable_reason(),
+                applications.default.is_some() || uses_portal(),
+            );
+            app.open_with.menu_selection = Some(MenuSelection {
+                depth,
+                id,
+                locations: lookup.locations,
+                files: lookup.files,
+                content_types: applications.content_types,
+                choices: applications.choices,
+                default: applications.default,
+            });
+            found
         }
+        Err(reason) => (Some(reason), false),
     };
-    let explanation = applications.unavailable_reason().map(tr);
-    let add_open = lookup.multiple && (applications.default.is_some() || uses_portal());
-    app.open_with.menu_selection = Some(MenuSelection {
-        depth: lookup.depth,
-        id: lookup.id,
-        locations: lookup.locations,
-        files: lookup.files,
-        content_types: applications.content_types,
-        choices: applications.choices,
-        default: applications.default,
-    });
-    update_menu_open_with(app, explanation.is_none(), explanation, add_open);
+    match (lookup.finished, refusal) {
+        (Finished::Menu, _) => update_menu_rows(app, refusal.map(tr), shared_default),
+        (Finished::Chosen, None) => open_row_menu(app, depth, id, tx),
+        (Finished::Chosen, Some(reason)) => {
+            error_dialog::show(app, Error::new(tr("Unable to open item"), tr(reason)));
+        }
+    }
 }
 
-fn prepare_folder_menu(app: &mut App, depth: usize, expected: u64) {
+fn prepare_folder_menu(app: &App, depth: usize, expected: u64) -> bool {
     let Some(location) = app
         .browser
         .location_at(depth)
         .filter(supports_folder_open_with)
     else {
-        return;
+        return false;
     };
-    update_menu_open_with(
-        app,
-        false,
-        Some(tr("Looking for compatible applications…")),
-        false,
-    );
     let generation = app.open_with.menu_generation.clone();
     let later = app.open_with.later.clone();
     glib::MainContext::default().spawn_local(async move {
@@ -190,58 +203,75 @@ fn prepare_folder_menu(app: &mut App, depth: usize, expected: u64) {
             return;
         }
         later.then(move |app, tx| {
-            if !menu_still_targets(app, expected, depth, MenuTarget::Background) {
+            let Some(finished) = finish_lookup(app, expected) else {
                 return false;
-            }
+            };
             app.open_with.folder_selection = Some(FolderSelection {
                 depth,
                 location,
                 history,
             });
-            update_menu_open_with(app, true, None, false);
+            if finished == Finished::Menu {
+                return false;
+            }
+            open_folder_menu(app, depth);
             shell::settle(app, tx);
             true
         });
     });
+    true
 }
 
-fn menu_still_targets(app: &App, expected: u64, depth: usize, target: MenuTarget) -> bool {
-    [
-        app.open_with.menu_generation.get() == expected,
-        app.menu.state.is_open(),
-        app.menu.depth() == depth,
-        app.menu.state.target() == Some(&target),
-    ]
-    .into_iter()
-    .all(|holds| holds)
+/// Ends the lookup `expected` started. `None` when its menu was dismissed or replaced, or when a
+/// dialog has come up since Open With was chosen.
+fn finish_lookup(app: &mut App, expected: u64) -> Option<Finished> {
+    let lookup = app
+        .open_with
+        .menu_lookup
+        .take_if(|lookup| lookup.generation == expected)?;
+    if lookup.chosen {
+        return (!shell::modal_open(app)).then_some(Finished::Chosen);
+    }
+    let target = lookup
+        .entry
+        .map_or(MenuTarget::Background, MenuTarget::Entry);
+    let showing = app.menu.depth() == lookup.depth && app.menu.state.target() == Some(&target);
+    showing.then_some(Finished::Menu)
 }
 
-fn update_menu_open_with(
-    app: &mut App,
-    enabled: bool,
-    description: Option<String>,
-    add_open: bool,
-) {
+/// Has Open With run when the lookup still going for this menu finishes. Returns whether one is.
+fn choose_when_found(app: &mut App, depth: usize, entry: Option<EntryId>) -> bool {
+    let lookup = app
+        .open_with
+        .menu_lookup
+        .as_mut()
+        .filter(|lookup| lookup.depth == depth && lookup.entry == entry);
+    let Some(lookup) = lookup else {
+        return false;
+    };
+    lookup.chosen = true;
+    true
+}
+
+/// Disables Open With when it cannot run, saying why, and enables a selection's Open when its
+/// entries share a default application.
+fn update_menu_rows(app: &mut App, refusal: Option<String>, shared_default: bool) {
     let Some(mut model) = app.menu.state.model().cloned() else {
         return;
     };
-    let open_item = add_open.then(|| crate::menus::Menu::open_item(app));
-    for section in &mut model.sections {
-        let Some(pos) = section
-            .items
-            .iter()
-            .position(|item| &*item.action == "open-with")
-        else {
-            continue;
-        };
-        section.items[pos].enabled = enabled;
-        section.items[pos].description = description;
-        if let Some(open) = open_item
-            && !section.items.iter().any(|item| &*item.action == "open")
-        {
-            section.items.insert(pos, open);
+    for item in model
+        .sections
+        .iter_mut()
+        .flat_map(|section| &mut section.items)
+    {
+        match &*item.action {
+            "open-with" => {
+                item.enabled = refusal.is_none();
+                item.description.clone_from(&refusal);
+            }
+            "open" => item.enabled |= shared_default,
+            _ => {}
         }
-        break;
     }
     app.menu.state.update_model(model);
 }
@@ -344,7 +374,9 @@ fn open_row_menu(app: &mut App, depth: usize, id: EntryId, tx: &mut Tx) {
         );
         return;
     }
-    resolve_and_open(app, entries, None, tx, None);
+    if !choose_when_found(app, depth, Some(id)) {
+        resolve_and_open(app, entries, None, tx, None);
+    }
 }
 
 fn open_folder_menu(app: &mut App, depth: usize) {
@@ -361,6 +393,7 @@ fn open_folder_menu(app: &mut App, depth: usize) {
     let Some(selection) = app.open_with.folder_selection.take().filter(|sel| {
         sel.depth == depth && clipboard::paths::locations_equal(&sel.location, &location)
     }) else {
+        choose_when_found(app, depth, None);
         return;
     };
     let file = gio_file_for_location(&location);

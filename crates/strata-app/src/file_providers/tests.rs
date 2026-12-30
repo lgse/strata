@@ -59,6 +59,7 @@ fn test_window(inbox: &crate::slots::Inbox<crate::App>) -> FileProviders {
         slot_id,
         shared,
         open_menu: OpenMenu::default(),
+        menu_wait: super::MENU_WAIT,
         presented: HashMap::new(),
         next_version: 0,
     }
@@ -526,6 +527,96 @@ fn provider_discovery_reload_routing_a11y_icons_and_french_i18n() {
                             provider = "c"
                         )
             );
+        },
+    );
+}
+
+#[test]
+fn a_menu_waits_undrawn_only_for_a_provider_yet_to_answer() {
+    in_own_process(
+        "file_providers::tests::a_menu_waits_undrawn_only_for_a_provider_yet_to_answer",
+        &[],
+        || {
+            let folder = fixture();
+            let root = protocol::config_root().unwrap();
+            let actions = r#"[{"id":"keep","label":"Keep"}]"#;
+            let answering = serde_json::json!([
+                "/usr/bin/python3",
+                "-u",
+                "-c",
+                PY_MENU,
+                "a",
+                actions,
+                "/dev/null"
+            ]);
+            let silent = serde_json::json!(["/bin/sleep", "600"]);
+
+            let ui = crate::startup::UiThread::claim().unwrap();
+            let app = crate::App::new(&ui, crate::startup::load_settings());
+            let mut host = Offscreen::from_app(ui, app, (900.0, 650.0));
+            host.app()
+                .open(strata_core::model::Location::local(folder.path()));
+            assert!(host.run_until(PATIENCE, |h| {
+                h.app().columns.listing(0).is_some_and(|c| !c.is_empty())
+            }));
+            while host.turn() {}
+            let todo = crate::shell::known_id(
+                host.app(),
+                &strata_core::model::Location::local(folder.path().join("todo.txt")),
+            );
+            let concealed_at_open = |h: &mut Offscreen, wait: std::time::Duration| {
+                let mut concealed = false;
+                h.runtime().update_if(|app, tx| {
+                    app.file_providers.menu_wait = wait;
+                    let anchor = Rect::new(10.0, 10.0, 0.0, 0.0);
+                    let request = crate::menus::Request {
+                        depth: 0,
+                        entry: todo,
+                        anchor,
+                    };
+                    crate::menus::open(app, request, tx);
+                    concealed = app.menu.state.is_concealed();
+                    true
+                });
+                concealed
+            };
+            let provider = |h: &mut Offscreen, command: serde_json::Value| {
+                write_manifest(&root, "only", "Only", command, &[], None);
+                super::reload(h.app_mut());
+                assert!(h.run_until(PATIENCE, |h| {
+                    let shared = h.app().file_providers.shared.borrow();
+                    !shared.hub.providers.is_empty()
+                }));
+            };
+
+            assert!(!concealed_at_open(&mut host, PATIENCE), "no providers");
+
+            // A wait past the test's patience ends in time only through the answer.
+            provider(&mut host, answering);
+            assert!(concealed_at_open(&mut host, PATIENCE * 10));
+            assert!(host.run_until(PATIENCE, |h| !h.app().menu.state.is_concealed()));
+            assert_eq!(prov_actions(host.app()), ["provider:0:keep"]);
+            assert!(!concealed_at_open(&mut host, PATIENCE), "answered before");
+
+            provider(&mut host, silent);
+            assert!(concealed_at_open(&mut host, super::MENU_WAIT));
+            assert!(host.run_until(PATIENCE, |h| !h.app().menu.state.is_concealed()));
+            assert!(host.app().menu.state.is_open() && prov_actions(host.app()).is_empty());
+
+            assert!(concealed_at_open(&mut host, PATIENCE * 10));
+            let first = crate::shell::tabs::shown_tab(host.app());
+            let place = strata_core::model::Location::local(folder.path());
+            host.runtime().update(move |app, tx| {
+                crate::shell::tabs::open(app, Some(place), 1, tx);
+                crate::shell::tabs::show(app, first, tx);
+            });
+            let menu = &host.app().menu.state;
+            assert!(menu.is_open() && !menu.is_concealed(), "back in its tab");
+
+            assert!(concealed_at_open(&mut host, PATIENCE * 10));
+            host.runtime().key(KeyEvent::from(Key::Escape));
+            while host.turn() {}
+            assert!(!host.app().menu.state.is_open(), "Escape while undrawn");
         },
     );
 }

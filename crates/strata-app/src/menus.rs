@@ -348,6 +348,7 @@ pub(crate) fn open(app: &mut App, request: Request, tx: &mut Tx) {
         app.menu.templates.splice(&mut opening.model, &templates);
         app.menu
             .show(depth, opening, Point::new(anchor.x, anchor.y));
+        crate::file_providers::conceal_until_answered(app);
         crate::open_with::prepare_menu(app, depth, entry);
     }
 }
@@ -622,6 +623,11 @@ impl Part for Menu {
             closing_at: None,
         }
     }
+
+    fn tab_hidden(app: &mut App, _: &mut Tx) {
+        // The wait that would reveal it belongs to the window, which has moved to another tab.
+        app.menu.state.reveal();
+    }
 }
 
 fn refresh_send_to_devices(app: &mut App) -> bool {
@@ -673,11 +679,6 @@ impl Menu {
         &mut self,
     ) -> (&mut ContextMenuState, &mut send_to::OpenSendTo) {
         (&mut self.state, &mut self.send_to)
-    }
-
-    /// The Open row, with the hint `app`'s keymap shows.
-    pub(crate) fn open_item(app: &App) -> Item {
-        OPEN.item(Hints::of(shell::preferences(app)))
     }
 
     fn name(&self) -> &str {
@@ -1291,7 +1292,11 @@ fn several(target: &EntryTarget<'_>) -> MenuModel {
         "%{items} selected",
         items = count("items", target.entries.len())
     );
-    let mut open = section(&[(OPEN_WITH, !target.any_administrator())], typing);
+    let mut open = Section::default();
+    if !target.any_administrator() {
+        // Open With's lookup enables Open when one default application, or the portal, takes them all.
+        open.items = vec![OPEN.item(typing).enabled(false), OPEN_WITH.item(typing)];
+    }
     if target.entries.iter().any(FileEntry::is_directory) {
         open.items.push(open_in(typing));
     }
