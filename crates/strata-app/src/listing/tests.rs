@@ -500,7 +500,7 @@ fn plugin_sort_name_tie_break_is_natural_and_case_insensitive() {
         assert_eq!(shown(&c), expected, "{comparison:?}");
     }
 
-    let mut c = col(&ids, &["İstanbul-2.txt", "istanbul-10.txt"]);
+    let mut c = col(&ids, &["Éclair-10.txt", "éclair-2.txt"]);
     assert!(c.set_plugin_sort(Some(PluginSortPlan {
         column_id: col_id.to_owned(),
         direction: SortDirection::Ascending,
@@ -509,7 +509,7 @@ fn plugin_sort_name_tie_break_is_natural_and_case_insensitive() {
         name_comparison: NameComparison::default(),
         annotation: Some(ranked_annotation(col_id, &[])),
     })));
-    assert_eq!(shown(&c), vec!["istanbul-10.txt", "İstanbul-2.txt"]);
+    assert_eq!(shown(&c), vec!["éclair-2.txt", "Éclair-10.txt"]);
 }
 
 #[test]
