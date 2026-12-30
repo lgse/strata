@@ -880,6 +880,8 @@
   "Type a full path here": "Írja be ide a teljes útvonalat",
   "Type a path": "Írja be az útvonalat",
   "Type to search Home and mounted drives\nFuzzy matching · try a name or path fragment": "Kezdjen el gépelni a saját mappában és a csatolt meghajtókon való kereséshez\nIntelligens egyezés · próbálkozzon névvel vagy útvonaltöredékkel",
+  "Type to search with %{provider}": "Kezdjen el gépelni a keresésnél ezzel: %{provider}",
+  "Results come from the %{provider} plugin": "A találatokat a(z) %{provider} bővítmény adja",
   "Unable to check folder": "Nem sikerült ellenőrizni a mappát",
   "Unable to determine the selected file type": "Nem sikerült meghatározni a kijelölt fájltípust",
   "Unable to determine the trash volume because the mount table is unavailable": "Nem sikerült meghatározni a kuka kötetét, mert a csatolási tábla nem érhető el",

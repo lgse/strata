@@ -1736,7 +1736,7 @@
   "plugin_capability.process": "processo (sandbox)",
   "settings_keywords.plugins-enabled": "plugin estensioni luau anteprime abilita disabilita",
   "settings_keywords.plugins-folder": "plugin cartella directory ricarica luau manifest",
-  "Run custom Luau plugins for file previews and folder annotations.": "Esegui plugin Luau personalizzati per anteprime di file e annotazioni di cartelle.",
+  "Run custom Luau plugins for file previews, folder annotations, sidebar sections, and search sources.": "Esegui plugin Luau personalizzati per anteprime di file, annotazioni di cartelle, sezioni della barra laterale e origini di ricerca.",
   "Annotations": "Annotazioni",
   "Git Status": "Stato Git",
   "Shows Git branch, status badges, ignored dimming, and a sortable Git status column.": "Mostra il ramo Git, i badge di stato, l’attenuazione degli elementi ignorati e una colonna ordinabile dello stato Git.",

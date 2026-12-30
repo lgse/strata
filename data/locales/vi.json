@@ -1736,7 +1736,7 @@
   "plugin_capability.process": "tiến trình (hộp cát)",
   "settings_keywords.plugins-enabled": "tiện ích mở rộng plugins luau xem trước bật tắt",
   "settings_keywords.plugins-folder": "tiện ích thư mục tải lại luau manifest",
-  "Run custom Luau plugins for file previews and folder annotations.": "Chạy tiện ích Luau tùy chỉnh cho xem trước tệp và chú thích thư mục.",
+  "Run custom Luau plugins for file previews, folder annotations, sidebar sections, and search sources.": "Chạy tiện ích Luau tùy chỉnh cho xem trước tệp, chú thích thư mục, mục thanh bên và nguồn tìm kiếm.",
   "Annotations": "Chú thích",
   "Git Status": "Trạng thái Git",
   "Shows Git branch, status badges, ignored dimming, and a sortable Git status column.": "Hiển thị nhánh Git, huy hiệu trạng thái, làm mờ mục bị bỏ qua và cột trạng thái Git có thể sắp xếp.",

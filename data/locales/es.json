@@ -1736,7 +1736,7 @@
   "plugin_capability.process": "proceso (aislado)",
   "settings_keywords.plugins-enabled": "complementos plugins extensiones luau vistas previas activar desactivar",
   "settings_keywords.plugins-folder": "complementos carpeta directorio recargar luau manifiesto",
-  "Run custom Luau plugins for file previews and folder annotations.": "Ejecutar complementos personalizados en Luau para vistas previas de archivos y anotaciones de carpetas.",
+  "Run custom Luau plugins for file previews, folder annotations, sidebar sections, and search sources.": "Ejecutar complementos personalizados en Luau para vistas previas de archivos, anotaciones de carpetas, secciones de la barra lateral y fuentes de búsqueda.",
   "Annotations": "Anotaciones",
   "Git Status": "Estado de Git",
   "Shows Git branch, status badges, ignored dimming, and a sortable Git status column.": "Muestra la rama de Git, insignias de estado, atenuación de elementos ignorados y una columna ordenable de estado de Git.",

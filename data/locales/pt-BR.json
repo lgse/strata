@@ -1736,7 +1736,7 @@
   "plugin_capability.process": "processo (sandbox)",
   "settings_keywords.plugins-enabled": "plugins extensões luau pré-visualizações ativar desativar",
   "settings_keywords.plugins-folder": "plugins pasta diretório recarregar luau manifesto",
-  "Run custom Luau plugins for file previews and folder annotations.": "Executar plugins personalizados em Luau para pré-visualizações de arquivos e anotações de pastas.",
+  "Run custom Luau plugins for file previews, folder annotations, sidebar sections, and search sources.": "Executar plugins personalizados em Luau para pré-visualizações de arquivos, anotações de pastas, seções da barra lateral e fontes de busca.",
   "Annotations": "Anotações",
   "Git Status": "Status do Git",
   "Shows Git branch, status badges, ignored dimming, and a sortable Git status column.": "Mostra a branch do Git, selos de status, atenuação de itens ignorados e uma coluna ordenável de status do Git.",

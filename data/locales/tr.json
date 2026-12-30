@@ -1736,7 +1736,7 @@
   "plugin_capability.process": "işlem (korumalı alanda)",
   "settings_keywords.plugins-enabled": "eklentiler uzantılar luau önizlemeler etkinleştir devre dışı bırak",
   "settings_keywords.plugins-folder": "eklentiler klasör dizin yeniden yükle luau bildirim",
-  "Run custom Luau plugins for file previews and folder annotations.": "Dosya önizlemeleri ve klasör açıklamaları için özel Luau eklentileri çalıştır.",
+  "Run custom Luau plugins for file previews, folder annotations, sidebar sections, and search sources.": "Dosya önizlemeleri, klasör açıklamaları, kenar çubuğu bölümleri ve arama kaynakları için özel Luau eklentileri çalıştır.",
   "Annotations": "Açıklamalar",
   "Git Status": "Git Durumu",
   "Shows Git branch, status badges, ignored dimming, and a sortable Git status column.": "Git dalını, durum rozetlerini ve sıralanabilir Git durumu sütununu gösterir, yok sayılan öğeleri soluklaştırır.",

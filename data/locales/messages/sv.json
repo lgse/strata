@@ -880,6 +880,8 @@
   "Type a full path here": "Skriv en fullständig sökväg här",
   "Type a path": "Skriv en sökväg",
   "Type to search Home and mounted drives\nFuzzy matching · try a name or path fragment": "Skriv för att söka i Hem och på monterade enheter\nUngefärlig matchning · prova ett namn eller en del av en sökväg",
+  "Type to search with %{provider}": "Skriv för att söka med %{provider}",
+  "Results come from the %{provider} plugin": "Resultaten kommer från tillägget %{provider}",
   "Unable to check folder": "Kunde inte kontrollera mappen",
   "Unable to determine the selected file type": "Kunde inte avgöra typen på den valda filen",
   "Unable to determine the trash volume because the mount table is unavailable": "Kunde inte avgöra papperskorgens volym eftersom monteringstabellen inte är tillgänglig",

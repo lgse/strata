@@ -65,7 +65,10 @@ pub(super) fn mode(snapshot: &Snapshot, chooser: bool, active: &str) -> PaletteM
         placeholder: prompt,
         description: Some(scope_description(remote.as_ref(), &locations)),
         list_label: tr("Search results"),
-        idle: Some(idle_text(remote.is_some())),
+        idle: Some(match active_provider {
+            0 => idle_text(remote.is_some()),
+            index => provider_idle_text(&providers[index].label),
+        }),
         searching: tr("Searching…"),
         no_results: no_results.clone(),
         no_results_empty: no_results,
@@ -132,6 +135,19 @@ fn idle_text(remote: bool) -> IdleText {
         cleared: tr(
             "Type to search Home and mounted drives\nFuzzy matching · try a name or path fragment",
         ),
+    }
+}
+
+/// A provider searches its own sources: say which one answers.
+fn provider_idle_text(provider: &str) -> IdleText {
+    let first = rust_i18n::t!("Type to search with %{provider}", provider = provider).into_owned();
+    let from = rust_i18n::t!(
+        "Results come from the %{provider} plugin",
+        provider = provider
+    );
+    IdleText {
+        cleared: format!("{first}\n{from}"),
+        first,
     }
 }
 

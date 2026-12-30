@@ -1736,7 +1736,7 @@
   "plugin_capability.process": "Prozess (Sandbox)",
   "settings_keywords.plugins-enabled": "plugins erweiterungen luau vorschau aktivieren deaktivieren",
   "settings_keywords.plugins-folder": "plugins ordner verzeichnis neu laden luau manifest",
-  "Run custom Luau plugins for file previews and folder annotations.": "Benutzerdefinierte Luau-Plugins für Dateivorschauen und Ordner-Anmerkungen ausführen.",
+  "Run custom Luau plugins for file previews, folder annotations, sidebar sections, and search sources.": "Benutzerdefinierte Luau-Plugins für Dateivorschauen, Ordner-Anmerkungen, Seitenleistenbereiche und Suchquellen ausführen.",
   "Annotations": "Anmerkungen",
   "Git Status": "Git-Status",
   "Shows Git branch, status badges, ignored dimming, and a sortable Git status column.": "Zeigt Git-Branch, Statusabzeichen, gedimmte ignorierte Einträge und eine sortierbare Git-Status-Spalte.",

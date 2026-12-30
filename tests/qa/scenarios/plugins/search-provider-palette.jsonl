@@ -20,7 +20,7 @@
 {"key":"ctrl+a"}
 {"key":"BackSpace"}
 {"wait":{"field":{"of":"field","text":""}},"message":"the query to be cleared"}
-{"wait":{"all":[{"present":{"role":"status bar","name_matches":"^Type to search"}},{"absent":{"role":"list item","name":"$home/demo-docs/field-notes.txt  ·  page 1"}}]},"message":"an empty query in provider mode shows the idle text and no rows"}
+{"wait":{"all":[{"present":{"role":"status bar","name_matches":"^Type to search with Demo Docs\\nResults come from the Demo Docs plugin$"}},{"absent":{"role":"list item","name":"$home/demo-docs/field-notes.txt  ·  page 1"}}]},"message":"an empty query in provider mode shows the Demo Docs idle text and no rows"}
 {"wait":{"absent":{"role":"progress bar"}},"message":"an empty query in provider mode leaves no spinner running"}
 {"type":"ridge"}
 {"wait":{"field":{"of":"field","text":"ridge"}},"message":"the new query to be typed"}

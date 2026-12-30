@@ -880,6 +880,8 @@
   "Type a full path here": "여기에 전체 경로를 입력하세요",
   "Type a path": "경로 입력",
   "Type to search Home and mounted drives\nFuzzy matching · try a name or path fragment": "입력하여 홈 및 마운트된 드라이브 검색\n유사 일치 · 이름 또는 경로 일부를 입력하세요",
+  "Type to search with %{provider}": "입력하여 %{provider}(으)로 검색",
+  "Results come from the %{provider} plugin": "결과는 %{provider} 플러그인에서 제공됩니다",
   "Unable to check folder": "폴더를 확인할 수 없습니다",
   "Unable to determine the selected file type": "선택한 파일의 형식을 확인할 수 없습니다",
   "Unable to determine the trash volume because the mount table is unavailable": "마운트 테이블을 사용할 수 없어 휴지통 볼륨을 확인할 수 없습니다",

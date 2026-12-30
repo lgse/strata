@@ -23,8 +23,7 @@ mod tests;
 
 pub(super) const CUSTOM_ACTIONS: &str = "custom-actions";
 pub(super) const KEYBOARD_SHORTCUTS: &str = "keyboard-shortcuts";
-const PLUGINS_ENABLE_DESCRIPTION: &str =
-    "Run custom Luau plugins for file previews and folder annotations.";
+const PLUGINS_ENABLE_DESCRIPTION: &str = "Run custom Luau plugins for file previews, folder annotations, sidebar sections, and search sources.";
 
 struct TargetDef {
     id: &'static str,

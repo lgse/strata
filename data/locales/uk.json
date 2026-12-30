@@ -1736,7 +1736,7 @@
   "plugin_capability.process": "процеси (ізольовані)",
   "settings_keywords.plugins-enabled": "плагіни розширення luau перегляд увімкнути вимкнути",
   "settings_keywords.plugins-folder": "плагіни тека каталог перезавантажити luau маніфест",
-  "Run custom Luau plugins for file previews and folder annotations.": "Запускати власні плагіни Luau для перегляду файлів і позначок у теках.",
+  "Run custom Luau plugins for file previews, folder annotations, sidebar sections, and search sources.": "Запускати власні плагіни Luau для перегляду файлів, позначок у теках, розділів бічної панелі та джерел пошуку.",
   "Annotations": "Позначки",
   "Git Status": "Стан Git",
   "Shows Git branch, status badges, ignored dimming, and a sortable Git status column.": "Показує гілку Git і позначки стану, приглушує ігноровані файли та додає стовпець стану Git, за яким можна впорядковувати.",

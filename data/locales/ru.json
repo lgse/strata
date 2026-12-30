@@ -1736,7 +1736,7 @@
   "plugin_capability.process": "процесс (песочница)",
   "settings_keywords.plugins-enabled": "плагины расширения luau предпросмотр включить отключить",
   "settings_keywords.plugins-folder": "плагины папка каталог перезагрузить luau манифест",
-  "Run custom Luau plugins for file previews and folder annotations.": "Запускать пользовательские плагины на Luau для предпросмотра файлов и аннотаций папок.",
+  "Run custom Luau plugins for file previews, folder annotations, sidebar sections, and search sources.": "Запускать пользовательские плагины на Luau для предпросмотра файлов, аннотаций папок, разделов боковой панели и источников поиска.",
   "Annotations": "Аннотации",
   "Git Status": "Состояние Git",
   "Shows Git branch, status badges, ignored dimming, and a sortable Git status column.": "Показывает ветку Git, значки состояния, приглушение игнорируемых элементов и сортируемый столбец состояния Git.",

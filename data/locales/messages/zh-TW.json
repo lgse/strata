@@ -843,6 +843,8 @@
   "Type a full path here": "請在此輸入完整路徑",
   "Type a path": "輸入路徑",
   "Type to search Home and mounted drives\nFuzzy matching · try a name or path fragment": "輸入以搜尋主目錄與已掛載的磁碟\n模糊比對 · 試試名稱或路徑片段",
+  "Type to search with %{provider}": "輸入以使用 %{provider} 搜尋",
+  "Results come from the %{provider} plugin": "結果來自 %{provider} 外掛",
   "Unable to check folder": "無法檢查資料夾",
   "Unable to determine the selected file type": "無法判斷選定的檔案類型",
   "Unable to determine the trash volume because the mount table is unavailable": "因掛載表無法使用，無法判斷回收桶磁碟區",

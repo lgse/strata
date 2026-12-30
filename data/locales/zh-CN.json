@@ -1736,7 +1736,7 @@
   "plugin_capability.process": "进程（沙盒）",
   "settings_keywords.plugins-enabled": "插件 扩展 luau 预览 启用 禁用",
   "settings_keywords.plugins-folder": "插件 文件夹 目录 重新加载 luau 清单",
-  "Run custom Luau plugins for file previews and folder annotations.": "运行自定义 Luau 插件以提供文件预览和文件夹标注。",
+  "Run custom Luau plugins for file previews, folder annotations, sidebar sections, and search sources.": "运行自定义 Luau 插件以提供文件预览、文件夹标注、侧边栏分区和搜索来源。",
   "Annotations": "标注",
   "Git Status": "Git 状态",
   "Shows Git branch, status badges, ignored dimming, and a sortable Git status column.": "显示 Git 分支、状态徽标、忽略项淡化以及可排序的 Git 状态列。",

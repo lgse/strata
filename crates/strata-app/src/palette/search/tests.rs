@@ -112,7 +112,17 @@ fn provider_answers_keep_rows_until_replaced_and_open_the_hit_they_name() {
         // An empty query asks nothing, and the spinner stops on the idle text.
         let palette = &h.app().palette.state;
         assert!(!palette.busy(), "an empty provider query does not spin");
-        assert!(matches!(palette.phase(), Some(Phase::Idle(_))));
+        let name_search = tr("Type to search Home and mounted drives");
+        let phase = palette.phase();
+        assert!(
+            matches!(&phase, Some(Phase::Idle(text)) if text.contains(DOCS) && !text.contains(&name_search)),
+            "the idle text names the provider, not Name search: {phase:?}"
+        );
+        let cleared = &palette.mode().unwrap().idle.as_ref().unwrap().cleared;
+        assert!(
+            cleared.matches(DOCS).count() == 2 && !cleared.contains(&name_search),
+            "a cleared query says where results come from: {cleared:?}"
+        );
 
         h.runtime().update(move |app: &mut App, tx| {
             let polled = app.palette.state.set_query("budget");

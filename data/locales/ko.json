@@ -1736,7 +1736,7 @@
   "plugin_capability.process": "프로세스 (샌드박스)",
   "settings_keywords.plugins-enabled": "플러그인 확장 luau 미리 보기 사용 비활성화",
   "settings_keywords.plugins-folder": "플러그인 폴더 디렉터리 새로 고침 luau 매니페스트",
-  "Run custom Luau plugins for file previews and folder annotations.": "파일 미리 보기 및 폴더 주석에 사용자 지정 Luau 플러그인을 실행합니다.",
+  "Run custom Luau plugins for file previews, folder annotations, sidebar sections, and search sources.": "파일 미리 보기, 폴더 주석, 사이드바 섹션 및 검색 소스에 사용자 지정 Luau 플러그인을 실행합니다.",
   "Annotations": "주석",
   "Git Status": "Git 상태",
   "Shows Git branch, status badges, ignored dimming, and a sortable Git status column.": "Git 브랜치, 상태 배지, 무시된 항목 흐리게 표시, 정렬 가능한 Git 상태 열을 표시합니다.",

@@ -1736,7 +1736,7 @@
   "plugin_capability.process": "プロセス (サンドボックス)",
   "settings_keywords.plugins-enabled": "プラグイン 拡張機能 luau プレビュー 有効 無効",
   "settings_keywords.plugins-folder": "プラグイン フォルダー ディレクトリ 再読み込み luau マニフェスト",
-  "Run custom Luau plugins for file previews and folder annotations.": "ファイルプレビューやフォルダーの注釈にカスタム Luau プラグインを実行します。",
+  "Run custom Luau plugins for file previews, folder annotations, sidebar sections, and search sources.": "ファイルプレビュー、フォルダーの注釈、サイドバーのセクション、検索ソースにカスタム Luau プラグインを実行します。",
   "Annotations": "注釈",
   "Git Status": "Git ステータス",
   "Shows Git branch, status badges, ignored dimming, and a sortable Git status column.": "Git ブランチ、状態バッジ、無視項目の淡色表示、並べ替え可能な Git ステータス列を表示します。",

@@ -880,6 +880,8 @@
   "Type a full path here": "ここに完全なパスを入力してください",
   "Type a path": "パスを入力",
   "Type to search Home and mounted drives\nFuzzy matching · try a name or path fragment": "入力してホームとマウント済みドライブを検索\nあいまい一致 · 名前またはパスの一部を入力",
+  "Type to search with %{provider}": "入力して %{provider} で検索",
+  "Results come from the %{provider} plugin": "結果は %{provider} プラグインから取得されます",
   "Unable to check folder": "フォルダーを確認できません",
   "Unable to determine the selected file type": "選択したファイルの形式を判別できません",
   "Unable to determine the trash volume because the mount table is unavailable": "マウントテーブルを利用できないため、ゴミ箱のボリュームを特定できません",

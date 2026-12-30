@@ -1736,7 +1736,7 @@
   "plugin_capability.process": "Process (i sandlåda)",
   "settings_keywords.plugins-enabled": "tillägg plugins utökningar luau förhandsgranskningar aktivera inaktivera",
   "settings_keywords.plugins-folder": "tillägg plugins mapp katalog ladda om läs in igen luau manifest",
-  "Run custom Luau plugins for file previews and folder annotations.": "Kör anpassade Luau-tillägg för förhandsgranskning av filer och annoteringar i mappar.",
+  "Run custom Luau plugins for file previews, folder annotations, sidebar sections, and search sources.": "Kör anpassade Luau-tillägg för förhandsgranskning av filer, annoteringar i mappar, sidofältsavsnitt och sökkällor.",
   "Annotations": "Annoteringar",
   "Git Status": "Git-status",
   "Shows Git branch, status badges, ignored dimming, and a sortable Git status column.": "Visar Git-gren, statusmärken, nedtoning av ignorerade objekt och en sorterbar kolumn för Git-status.",

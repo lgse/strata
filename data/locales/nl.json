@@ -1736,7 +1736,7 @@
   "plugin_capability.process": "processen (in sandbox)",
   "settings_keywords.plugins-enabled": "plug-ins extensies luau voorbeelden inschakelen uitschakelen",
   "settings_keywords.plugins-folder": "plug-ins map herladen luau manifest",
-  "Run custom Luau plugins for file previews and folder annotations.": "Voer eigen Luau-plug-ins uit voor bestandsvoorbeelden en mapaantekeningen.",
+  "Run custom Luau plugins for file previews, folder annotations, sidebar sections, and search sources.": "Voer eigen Luau-plug-ins uit voor bestandsvoorbeelden, mapaantekeningen, zijbalksecties en zoekbronnen.",
   "Annotations": "Aantekeningen",
   "Git Status": "Git-status",
   "Shows Git branch, status badges, ignored dimming, and a sortable Git status column.": "Toont de Git-branch, statusbadges, gedimde genegeerde bestanden en een sorteerbare kolom met de Git-status.",

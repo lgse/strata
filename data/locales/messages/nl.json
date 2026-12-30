@@ -880,6 +880,8 @@
   "Type a full path here": "Typ hier een volledig pad",
   "Type a path": "Typ een pad",
   "Type to search Home and mounted drives\nFuzzy matching · try a name or path fragment": "Typ om in je persoonlijke map en gekoppelde schijven te zoeken\nZoekt bij benadering · probeer een naam of deel van een pad",
+  "Type to search with %{provider}": "Typ om te zoeken met %{provider}",
+  "Results come from the %{provider} plugin": "De resultaten komen van de plug-in %{provider}",
   "Unable to check folder": "Kan map niet controleren",
   "Unable to determine the selected file type": "Kan het type van het geselecteerde bestand niet bepalen",
   "Unable to determine the trash volume because the mount table is unavailable": "Kan het volume van de prullenbak niet bepalen omdat de koppeltabel niet beschikbaar is",

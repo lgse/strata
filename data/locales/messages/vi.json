@@ -880,6 +880,8 @@
   "Type a full path here": "Nhập đường dẫn đầy đủ tại đây",
   "Type a path": "Nhập đường dẫn",
   "Type to search Home and mounted drives\nFuzzy matching · try a name or path fragment": "Nhập để tìm kiếm trong Thư mục chính và các ổ đĩa đã gắn kết\nSo khớp gần đúng · hãy thử tên hoặc một phần đường dẫn",
+  "Type to search with %{provider}": "Nhập để tìm kiếm bằng %{provider}",
+  "Results come from the %{provider} plugin": "Kết quả đến từ tiện ích %{provider}",
   "Unable to check folder": "Không thể kiểm tra thư mục",
   "Unable to determine the selected file type": "Không thể xác định loại của tệp đã chọn",
   "Unable to determine the trash volume because the mount table is unavailable": "Không thể xác định ổ đĩa chứa thùng rác vì bảng gắn kết không khả dụng",

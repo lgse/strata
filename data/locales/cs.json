@@ -1736,7 +1736,7 @@
   "plugin_capability.process": "procesy (v sandboxu)",
   "settings_keywords.plugins-enabled": "zásuvné moduly rozšíření luau náhledy zapnout vypnout",
   "settings_keywords.plugins-folder": "zásuvné moduly složka adresář znovu načíst luau manifest",
-  "Run custom Luau plugins for file previews and folder annotations.": "Spouští vlastní zásuvné moduly v Luau pro náhledy souborů a popisky složek.",
+  "Run custom Luau plugins for file previews, folder annotations, sidebar sections, and search sources.": "Spouští vlastní zásuvné moduly v Luau pro náhledy souborů, popisky složek, oddíly postranního panelu a zdroje hledání.",
   "Annotations": "Popisky",
   "Git Status": "Stav Gitu",
   "Shows Git branch, status badges, ignored dimming, and a sortable Git status column.": "Zobrazuje větev Gitu, odznaky stavu, tlumení ignorovaných souborů a řaditelný sloupec se stavem Gitu.",
