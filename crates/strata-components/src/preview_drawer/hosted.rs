@@ -1,5 +1,18 @@
 // SPDX-License-Identifier: MIT
 
+use std::time::Duration;
+
+/// A machine-readable destination inside a previewed file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum PreviewTarget {
+    /// A 1-based PDF page.
+    Page(u32),
+    /// A 1-based source line, with an optional 1-based column.
+    Line { line: u32, column: Option<u32> },
+    /// A media playback position.
+    Time(Duration),
+}
+
 /// Which form of a document the preview shows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum DocumentView {
@@ -54,6 +67,11 @@ pub trait HostedPreview {
     }
     /// The find bar closed: drop the highlights and keep the selected match selected.
     fn find_end(&mut self) {}
+    /// Jumps to `target` when this viewer understands that kind of destination. Returns whether
+    /// the target was accepted (possibly waiting until the viewer is ready).
+    fn jump_to(&mut self, _target: PreviewTarget, _tx: &mut rune::Tx) -> bool {
+        false
+    }
     fn busy(&self) -> Option<&str> {
         None
     }

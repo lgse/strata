@@ -1263,5 +1263,8 @@
   "The server requires a client certificate, which Strata can’t provide.": "De server vereist een clientcertificaat, en dat kan Strata niet leveren.",
   "A secure connection couldn’t be established. Check that the server supports FTPS or HTTPS for WebDAV.": "Er kon geen beveiligde verbinding worden gemaakt. Controleer of de server FTPS ondersteunt, of HTTPS voor WebDAV.",
   "Matches Omarchy's window corners. A change here applies only to %{theme}.": "Komt overeen met de vensterhoeken van Omarchy. Een wijziging hier geldt alleen voor %{theme}.",
-  "Overridden for %{theme}. Reset to match the theme.": "Aangepast voor %{theme}. Herstel om het thema te volgen."
+  "Overridden for %{theme}. Reset to match the theme.": "Aangepast voor %{theme}. Herstel om het thema te volgen.",
+  "page %{page}": "pagina %{page}",
+  "line %{line}": "regel %{line}",
+  "%{time}": "%{time}"
 }

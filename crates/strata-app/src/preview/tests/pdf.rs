@@ -5,7 +5,7 @@ use std::sync::Arc;
 use rune::{Key, Mods};
 use strata_components::{
     pdf_view::PdfState,
-    preview_drawer::{FindStatus, HostedPreview},
+    preview_drawer::{FindStatus, HostedPreview, PreviewTarget},
 };
 use strata_core::model::{FileEntry, Location};
 use strata_fs::services::{MediaPreviewSize, PdfTextIndex, PdfTextLayer, PreviewContent};
@@ -482,5 +482,72 @@ hosted_test!(
             );
             esc(&mut h);
         }
+    }
+);
+
+hosted_test!(
+    pdf_initial_request_uses_target_page_and_already_open_jumps,
+    |h| {
+        let p = Recorded::default();
+        install(&mut h, &p);
+        let dir = listed(&mut h);
+        let location = Location::local(dir.path().join("todo.txt"));
+
+        let (loc, name) = (location.clone(), "todo.txt".to_owned());
+        h.runtime().update(move |app, tx| {
+            super::super::show_search_file_at(app, loc, name, Some(PreviewTarget::Page(4)), tx);
+        });
+        p.wait_for(&mut h, 0);
+        assert_eq!(p.request(0).pdf_page, 3);
+        assert_eq!(
+            crate::preview::pending_target_for_test(h.app()),
+            Some(PreviewTarget::Page(4))
+        );
+
+        let page = p.request(0).pdf_page;
+        p.answer(
+            0,
+            PreviewContent::Pdf {
+                png: page_png(80),
+                page,
+                pages: PAGES,
+                text_layer: None,
+            },
+        );
+        wait_until(&mut h, |h| matches!(h.app().preview.viewer, Viewer::Pdf(_)));
+        assert_eq!(crate::preview::pending_target_for_test(h.app()), None);
+        assert_eq!(pdf_state(&h).current_page(), 3);
+
+        // Reopening the same file while its viewer is already open uses jump_to_page directly.
+        let (loc, name) = (location, "todo.txt".to_owned());
+        h.runtime().update(move |app, tx| {
+            super::super::show_search_file_at(app, loc, name, Some(PreviewTarget::Page(2)), tx);
+        });
+        while h.turn() {}
+        assert_eq!(crate::preview::pending_target_for_test(h.app()), None);
+        assert_eq!(pdf_state(&h).current_page(), 1);
+
+        // Reloading after the one-shot target was consumed starts at the first page again.
+        let entry = h.app().preview.current.clone().unwrap();
+        let before = p.count();
+        h.runtime()
+            .update(move |app, _| super::super::load::reload_keeping_view(app, entry));
+        let reload = (before..p.count())
+            .find(|&i| p.request(i).id.0 < u64::MAX / 2)
+            .expect("reload request");
+        assert_eq!(p.request(reload).pdf_page, 0);
+        p.answer(
+            reload,
+            PreviewContent::Pdf {
+                png: page_png(80),
+                page: 0,
+                pages: PAGES,
+                text_layer: None,
+            },
+        );
+        wait_until(&mut h, |h| {
+            matches!(h.app().preview.viewer, Viewer::Pdf(_)) && pdf_state(h).current_page() == 0
+        });
+        assert_eq!(crate::preview::pending_target_for_test(h.app()), None);
     }
 );

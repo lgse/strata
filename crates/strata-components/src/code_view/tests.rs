@@ -538,3 +538,34 @@ fn appended_text_keeps_the_view_and_find_and_trims_whole_lines() {
     assert!(kept.len() <= 48 && kept.starts_with("line ") && kept.ends_with("line 19x\ntail\n"));
     assert!(!rt.state.code.append_text("", 64));
 }
+
+#[test]
+fn reveal_line_reveals_and_selects_the_right_line() {
+    let mut st = CodeState::new("one\ntwo\nthree\nfour");
+    let mut tx = Tx::default();
+    assert!(!st.reveal_line(0, None, &mut tx));
+    assert!(!st.reveal_line(5, None, &mut tx));
+    assert!(st.pending().is_empty());
+
+    assert!(st.reveal_line(2, Some(2), &mut tx));
+    assert_eq!(
+        (
+            st.pending().first().cloned(),
+            st.pending().get(1).cloned(),
+            st.pending().get(2).cloned()
+        ),
+        (
+            Some(Request::Clear),
+            Some(Request::Reveal("code-l1".into())),
+            Some(Request::Select("code-l1/t".into(), 0..3))
+        )
+    );
+
+    // CRLF lines select their content without the line ending.
+    let mut crlf = CodeState::new("alpha\r\nbeta\r\n");
+    crlf.reveal_line(2, None, &mut tx);
+    assert_eq!(
+        crlf.pending().last(),
+        Some(&Request::Select("code-l1/t".into(), 0..4))
+    );
+}

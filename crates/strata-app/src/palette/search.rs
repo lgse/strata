@@ -8,6 +8,7 @@ use std::{
 use rune::{Chord, Tx};
 use strata_components::{
     contract::ThumbKey,
+    media_player::time as media_time,
     search_palette::{
         Answer, Hint, IdleText, PaletteItem, PaletteMode, PaletteProvider, PaletteQuery,
     },
@@ -26,7 +27,7 @@ use strata_desktop::{
 };
 use strata_fs::services::{SearchItem, SearchLimits, is_uri_path};
 use strata_kit::icons::IconName;
-use strata_plugin_ir::SearchResult;
+use strata_plugin_ir::{SearchResult, SearchTarget};
 
 use crate::{
     App,
@@ -489,9 +490,15 @@ fn provider_item(index: usize, found: &SearchResult, preferences: &Preferences) 
         false => crate::entry_icon::icon_for_name(&name),
     };
     let (color, glyph) = path_customization(preferences, path);
-    let detail = match found.location.as_ref() {
-        Some(location) if !location.is_empty() => format!("{}  ·  {}", found.path, location),
-        _ => found.path.clone(),
+    let location = found
+        .location
+        .as_deref()
+        .filter(|location| !location.is_empty())
+        .map(str::to_owned)
+        .or_else(|| found.target.map(target_text));
+    let detail = match location {
+        Some(location) => format!("{}  ·  {}", found.path, location),
+        None => found.path.clone(),
     };
     let built = PaletteItem::new(provider_id(index, found), name, detail)
         .icon(icon)
@@ -501,6 +508,17 @@ fn provider_item(index: usize, found: &SearchResult, preferences: &Preferences) 
     match found.snippet.as_ref() {
         Some(snippet) => built.snippet(snippet.clone()),
         None => built,
+    }
+}
+
+fn target_text(target: SearchTarget) -> String {
+    match target {
+        SearchTarget::Page { page } => rust_i18n::t!("page %{page}", page = page).into_owned(),
+        SearchTarget::Line { line, .. } => rust_i18n::t!("line %{line}", line = line).into_owned(),
+        SearchTarget::Time { time } => {
+            let time = media_time::clock(Duration::from_secs_f64(time.max(0.0)));
+            rust_i18n::t!("%{time}", time = time).into_owned()
+        }
     }
 }
 

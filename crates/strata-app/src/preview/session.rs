@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use rune::Tx;
-use strata_components::preview_drawer::HeaderInfo;
+use strata_components::preview_drawer::{HeaderInfo, PreviewTarget};
 use strata_core::model::{FileEntry, MetadataValue};
 
 use super::{layout, load, preview_target, viewer::Viewer};
@@ -150,6 +150,16 @@ pub(super) fn evict_current(app: &App) {
 }
 
 pub(super) fn show(app: &mut App, entry: FileEntry, depth: Option<usize>, tx: &mut Tx) {
+    show_with_target(app, entry, depth, None, tx);
+}
+
+pub(super) fn show_with_target(
+    app: &mut App,
+    entry: FileEntry,
+    depth: Option<usize>,
+    target: Option<PreviewTarget>,
+    tx: &mut Tx,
+) {
     let other_file = app
         .preview
         .current
@@ -158,6 +168,7 @@ pub(super) fn show(app: &mut App, entry: FileEntry, depth: Option<usize>, tx: &m
     if other_file {
         evict_current(app);
         app.preview.drawer.reset_find();
+        app.preview.pending_target = None;
         match &app.preview.viewer {
             Viewer::Media(media) if media.is_audio() => {
                 app.preview.outgoing_audio_art = media.state.art().cloned();
@@ -184,6 +195,7 @@ pub(super) fn show(app: &mut App, entry: FileEntry, depth: Option<usize>, tx: &m
         && (app.preview.loader.is_active() || !app.preview.viewer.is_empty());
     app.preview.current_depth = depth;
     app.preview.current = Some(entry.clone());
+    app.preview.pending_target = target;
     app.preview.reserve_columns = true;
     app.preview.dismissed = false;
     app.preview.child_pane = false;
@@ -199,7 +211,18 @@ pub(super) fn show(app: &mut App, entry: FileEntry, depth: Option<usize>, tx: &m
         load::start(app, entry);
     } else {
         refresh_entry_metadata(app, entry);
+        if target.is_some() && viewer_ready(app) {
+            load::apply_pending_target(app, tx);
+        }
     }
+}
+
+fn viewer_ready(app: &App) -> bool {
+    !app.preview.loader.is_active()
+        && !matches!(
+            app.preview.viewer,
+            Viewer::Empty | Viewer::Loading | Viewer::Decoding(_)
+        )
 }
 
 pub(super) fn show_after_focus_change(
@@ -299,6 +322,7 @@ pub(super) fn clear_target(app: &mut App, tx: &mut Tx) {
     app.preview.loader.cancel();
     app.preview.raw.clear();
     app.preview.drawer.reset_find();
+    app.preview.pending_target = None;
     app.preview.current = None;
     app.preview.archive_password = None;
     app.preview.current_depth = None;

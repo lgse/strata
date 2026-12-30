@@ -12,7 +12,7 @@ use std::{
 use rune::Tx;
 use strata_components::{
     code_view::highlight::{CodeBlocks, Highlighter, Theme},
-    preview_drawer::{DocumentView, HeaderInfo, HostedPreview},
+    preview_drawer::{DocumentView, HeaderInfo, HostedPreview, PreviewTarget},
     viewers::archive::PromptState,
 };
 use strata_core::{
@@ -445,7 +445,12 @@ pub(super) fn start_builtin_for_request(
         entry,
         text_byte_limit: TEXT_BYTE_LIMIT,
         render_document,
-        pdf_page: 0,
+        pdf_page: match app.preview.pending_target {
+            Some(PreviewTarget::Page(page)) => {
+                i32::try_from(page.saturating_sub(1)).unwrap_or(i32::MAX)
+            }
+            _ => 0,
+        },
         media_size: MediaPreviewSize::for_viewport(DEFAULT_MEDIA_EDGE, DEFAULT_MEDIA_EDGE, 1),
         image_edge: None,
         model_palette,
@@ -731,10 +736,23 @@ pub(super) fn render_ready(app: &mut App, loaded: Preview, tx: &mut Tx) {
         app.preview.media_checks.stop();
     }
     app.preview.viewer.reset_viewport(tx);
+    let _ = apply_pending_target(app, tx);
     reapply_active_find(app, tx);
     if super::is_relative_header_live(app) && !app.preview.dates.is_armed() {
         tx.wake_after(Duration::ZERO);
     }
+}
+
+/// Applies and clears the search-result target once its viewer is ready or already open.
+pub(super) fn apply_pending_target(app: &mut App, tx: &mut Tx) -> bool {
+    let Some(target) = app.preview.pending_target.take() else {
+        return false;
+    };
+    let changed = app.preview.viewer.jump_to(target, tx);
+    if changed {
+        tx.wake_after(Duration::ZERO);
+    }
+    changed
 }
 
 fn build_ready_viewer(app: &mut App, loaded: Preview, focus_archive: bool, tx: &mut Tx) -> Viewer {

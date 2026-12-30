@@ -1,10 +1,14 @@
 // SPDX-License-Identifier: MIT
 
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 use rune::Tx;
+use strata_components::preview_drawer::PreviewTarget;
 use strata_core::model::Location;
-use strata_plugin_ir::SearchResult;
+use strata_plugin_ir::{SearchResult, SearchTarget};
 
 use crate::{App, filter, preview, shell};
 
@@ -63,11 +67,20 @@ fn result_name(result: &SearchResult) -> String {
         .unwrap_or_else(|| result.path.clone())
 }
 
+fn preview_target(target: SearchTarget) -> PreviewTarget {
+    match target {
+        SearchTarget::Page { page } => PreviewTarget::Page(page),
+        SearchTarget::Line { line, column } => PreviewTarget::Line { line, column },
+        SearchTarget::Time { time } => PreviewTarget::Time(Duration::from_secs_f64(time)),
+    }
+}
+
 fn open_provider(app: &mut App, result: &SearchResult, tx: &mut Tx) {
     if app.browser.is_chooser_mode() {
         return;
     }
     let location = Location::local(PathBuf::from(&result.path));
+    let target = result.target.map(preview_target);
     shell::publish(app);
     if result.is_directory {
         preview::clear_search_target(app, tx);
@@ -75,9 +88,13 @@ fn open_provider(app: &mut App, result: &SearchResult, tx: &mut Tx) {
     } else {
         let name = result_name(result);
         if shell::preferences(app).search_open_files_directly {
-            app.browser.open_location(location.clone());
+            if let Some(PreviewTarget::Time(at)) = target {
+                crate::open_with::open_location_at(app, &location, Some(at));
+            } else {
+                app.browser.open_location(location.clone());
+            }
         } else {
-            preview::show_search_file(app, location.clone(), name, tx);
+            preview::show_search_file_at(app, location.clone(), name, target, tx);
         }
         reveal_location(app, location, tx);
     }
@@ -124,3 +141,6 @@ fn reveal_location(app: &mut App, location: Location, tx: &mut Tx) {
     }
     app.browser.reveal_locations(folder, vec![location]);
 }
+
+#[cfg(test)]
+mod tests;
