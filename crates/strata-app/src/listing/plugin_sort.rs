@@ -2,7 +2,7 @@
 
 //! Custom plugin-column sorting over [`super::Column`]'s permutation layer (`shown` / `back`).
 
-use std::{cmp::Ordering, sync::Arc};
+use std::{borrow::Cow, cmp::Ordering, sync::Arc};
 
 use strata_core::model::{NameComparison, SortDirection};
 use strata_plugin_ir::ColumnCell;
@@ -51,7 +51,16 @@ pub(super) fn sort_shown(
     back: &mut Vec<usize>,
     plan: &PluginSortPlan,
 ) {
-    shown.sort_by(|&a, &b| compare_rows(&rows[a], &rows[b], plan));
+    if shown.len() > 1 {
+        let mut prepared: Vec<Prepared<'_>> = shown
+            .iter()
+            .map(|&position| Prepared::new(&rows[position], position, plan))
+            .collect();
+        prepared.sort_by(|left, right| compare_prepared(left, right, plan));
+        for (slot, item) in shown.iter_mut().zip(&prepared) {
+            *slot = item.position;
+        }
+    }
     back.clear();
     back.resize(rows.len(), usize::MAX);
     for (shown_index, &position) in shown.iter().enumerate() {
@@ -59,23 +68,40 @@ pub(super) fn sort_shown(
     }
 }
 
-pub(super) fn compare_rows(left: &Row, right: &Row, plan: &PluginSortPlan) -> Ordering {
-    let left_cell = cell_for(left, plan);
-    let right_cell = cell_for(right, plan);
-    let left_rank = effective_rank(left_cell, plan.default_sort_rank);
-    let right_rank = effective_rank(right_cell, plan.default_sort_rank);
+struct Prepared<'a> {
+    row: &'a Row,
+    position: usize,
+    rank: Option<f64>,
+    sort_text: Option<(&'a str, Cow<'a, str>)>,
+    is_folder: bool,
+    name_key: Cow<'a, str>,
+}
 
-    compare_ranks(left_rank, right_rank, plan.direction)
-        .then_with(|| {
-            compare_sort_texts(
-                sort_text_for(left_cell, left_rank.is_none()),
-                sort_text_for(right_cell, right_rank.is_none()),
-                plan.direction,
-            )
-        })
+impl<'a> Prepared<'a> {
+    fn new(row: &'a Row, position: usize, plan: &'a PluginSortPlan) -> Self {
+        let cell = cell_for(row, plan);
+        let rank = effective_rank(cell, plan.default_sort_rank);
+        Self {
+            row,
+            position,
+            rank,
+            sort_text: sort_text_for(cell, rank.is_none()).map(|text| (text, fold_name(text))),
+            is_folder: row.is_folder(),
+            name_key: if plan.name_comparison.case_sensitive {
+                Cow::Borrowed(row.name_str())
+            } else {
+                fold_name(row.name_str())
+            },
+        }
+    }
+}
+
+fn compare_prepared(left: &Prepared<'_>, right: &Prepared<'_>, plan: &PluginSortPlan) -> Ordering {
+    compare_ranks(left.rank, right.rank, plan.direction)
+        .then_with(|| compare_sort_texts(left, right, plan.direction))
         .then_with(|| compare_folders_first(left, right, plan.folders_first))
-        .then_with(|| compare_names(left.name_str(), right.name_str(), plan.name_comparison))
-        .then_with(|| left.id.cmp(&right.id))
+        .then_with(|| compare_names(left, right, plan.name_comparison))
+        .then_with(|| left.row.id.cmp(&right.row.id))
 }
 
 fn cell_for<'a>(row: &Row, plan: &'a PluginSortPlan) -> Option<&'a ColumnCell> {
@@ -102,12 +128,15 @@ fn compare_ranks(left: Option<f64>, right: Option<f64>, direction: SortDirection
 }
 
 fn compare_sort_texts(
-    left: Option<&str>,
-    right: Option<&str>,
+    left: &Prepared<'_>,
+    right: &Prepared<'_>,
     direction: SortDirection,
 ) -> Ordering {
-    match (left, right) {
-        (Some(a), Some(b)) => direct(compare_natural_ci(a, b), direction),
+    match (&left.sort_text, &right.sort_text) {
+        (Some((a, a_folded)), Some((b, b_folded))) => direct(
+            natural_compare(a_folded.as_bytes(), b_folded.as_bytes(), false).then_with(|| a.cmp(b)),
+            direction,
+        ),
         (Some(_), None) => Ordering::Less,
         (None, Some(_)) => Ordering::Greater,
         (None, None) => Ordering::Equal,
@@ -126,11 +155,15 @@ fn sort_text_for(cell: Option<&ColumnCell>, fallback_to_text: bool) -> Option<&s
         })
 }
 
-fn compare_folders_first(left: &Row, right: &Row, folders_first: bool) -> Ordering {
+fn compare_folders_first(
+    left: &Prepared<'_>,
+    right: &Prepared<'_>,
+    folders_first: bool,
+) -> Ordering {
     if !folders_first {
         return Ordering::Equal;
     }
-    right.is_folder().cmp(&left.is_folder())
+    right.is_folder.cmp(&left.is_folder)
 }
 
 fn direct(ordering: Ordering, direction: SortDirection) -> Ordering {
@@ -140,39 +173,34 @@ fn direct(ordering: Ordering, direction: SortDirection) -> Ordering {
     }
 }
 
-fn compare_natural_ci(left: &str, right: &str) -> Ordering {
-    compare_names(
-        left,
-        right,
-        NameComparison {
-            natural: true,
-            case_sensitive: false,
-        },
-    )
-}
-
-fn compare_names(left: &str, right: &str, comparison: NameComparison) -> Ordering {
-    let (left_folded, right_folded);
-    let (left_bytes, right_bytes) = if comparison.case_sensitive {
-        (left.as_bytes(), right.as_bytes())
-    } else {
-        left_folded = fold_name(left);
-        right_folded = fold_name(right);
-        (left_folded.as_bytes(), right_folded.as_bytes())
-    };
+fn compare_names(
+    left: &Prepared<'_>,
+    right: &Prepared<'_>,
+    comparison: NameComparison,
+) -> Ordering {
+    let (left_bytes, right_bytes) = (left.name_key.as_bytes(), right.name_key.as_bytes());
     let ordering = if comparison.natural {
         natural_compare(left_bytes, right_bytes, comparison.case_sensitive)
     } else {
         left_bytes.cmp(right_bytes)
     };
-    ordering.then_with(|| left.cmp(right))
+    ordering.then_with(|| left.row.name_str().cmp(right.row.name_str()))
 }
 
-fn fold_name(name: &str) -> String {
+fn fold_name(name: &str) -> Cow<'_, str> {
     if name.is_ascii() {
-        name.to_ascii_lowercase()
+        if name.bytes().all(|byte| !byte.is_ascii_uppercase()) {
+            Cow::Borrowed(name)
+        } else {
+            Cow::Owned(name.to_ascii_lowercase())
+        }
+    } else if name
+        .chars()
+        .all(|c| c.to_lowercase().eq(std::iter::once(c)))
+    {
+        Cow::Borrowed(name)
     } else {
-        name.to_lowercase()
+        Cow::Owned(name.to_lowercase())
     }
 }
 
