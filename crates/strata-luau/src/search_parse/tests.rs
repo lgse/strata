@@ -321,7 +321,7 @@ fn parses_valid_targets_and_rejects_invalid_ones() {
         ("time boolean", "target = { time = true }"),
         ("time infinite", "target = { time = math.huge }"),
         ("time NaN", "target = { time = 0 / 0 }"),
-        ("time with page", "target = { page = 1, extra = 2 }"),
+        ("time with column", "target = { time = 1, column = 1 }"),
     ];
     for (label, target) in invalid {
         let source = format!(r#"return {{ results = {{ {{ path = "/ok", {target} }} }} }}"#);
