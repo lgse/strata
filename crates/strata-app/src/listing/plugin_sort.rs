@@ -56,15 +56,7 @@ pub(super) fn sort_shown(
             .iter()
             .map(|&position| Prepared::new(&rows[position], position, plan))
             .collect();
-        prepared.sort_by(|left, right| {
-            compare_prepared(
-                left,
-                right,
-                &rows[left.position],
-                &rows[right.position],
-                plan,
-            )
-        });
+        prepared.sort_by(|left, right| compare_prepared(left, right, plan));
         for (slot, item) in shown.iter_mut().zip(&prepared) {
             *slot = item.position;
         }
@@ -77,11 +69,12 @@ pub(super) fn sort_shown(
 }
 
 struct Prepared<'a> {
+    row: &'a Row,
     position: usize,
     rank: Option<f64>,
     sort_text: Option<(&'a str, Cow<'a, str>)>,
     is_folder: bool,
-    folded_name: Cow<'a, str>,
+    name_key: Cow<'a, str>,
 }
 
 impl<'a> Prepared<'a> {
@@ -89,12 +82,13 @@ impl<'a> Prepared<'a> {
         let cell = cell_for(row, plan);
         let rank = effective_rank(cell, plan.default_sort_rank);
         Self {
+            row,
             position,
             rank,
             sort_text: sort_text_for(cell, rank.is_none()).map(|text| (text, fold_name(text))),
             is_folder: row.is_folder(),
-            folded_name: if plan.name_comparison.case_sensitive {
-                Cow::Borrowed("")
+            name_key: if plan.name_comparison.case_sensitive {
+                Cow::Borrowed(row.name_str())
             } else {
                 fold_name(row.name_str())
             },
@@ -102,26 +96,12 @@ impl<'a> Prepared<'a> {
     }
 }
 
-fn compare_prepared(
-    left: &Prepared<'_>,
-    right: &Prepared<'_>,
-    left_row: &Row,
-    right_row: &Row,
-    plan: &PluginSortPlan,
-) -> Ordering {
+fn compare_prepared(left: &Prepared<'_>, right: &Prepared<'_>, plan: &PluginSortPlan) -> Ordering {
     compare_ranks(left.rank, right.rank, plan.direction)
         .then_with(|| compare_sort_texts(left, right, plan.direction))
         .then_with(|| compare_folders_first(left, right, plan.folders_first))
-        .then_with(|| {
-            compare_names(
-                left_row.name_str(),
-                right_row.name_str(),
-                &left.folded_name,
-                &right.folded_name,
-                plan.name_comparison,
-            )
-        })
-        .then_with(|| left_row.id.cmp(&right_row.id))
+        .then_with(|| compare_names(left, right, plan.name_comparison))
+        .then_with(|| left.row.id.cmp(&right.row.id))
 }
 
 fn cell_for<'a>(row: &Row, plan: &'a PluginSortPlan) -> Option<&'a ColumnCell> {
@@ -194,23 +174,17 @@ fn direct(ordering: Ordering, direction: SortDirection) -> Ordering {
 }
 
 fn compare_names(
-    left: &str,
-    right: &str,
-    left_folded: &str,
-    right_folded: &str,
+    left: &Prepared<'_>,
+    right: &Prepared<'_>,
     comparison: NameComparison,
 ) -> Ordering {
-    let (left_bytes, right_bytes) = if comparison.case_sensitive {
-        (left.as_bytes(), right.as_bytes())
-    } else {
-        (left_folded.as_bytes(), right_folded.as_bytes())
-    };
+    let (left_bytes, right_bytes) = (left.name_key.as_bytes(), right.name_key.as_bytes());
     let ordering = if comparison.natural {
         natural_compare(left_bytes, right_bytes, comparison.case_sensitive)
     } else {
         left_bytes.cmp(right_bytes)
     };
-    ordering.then_with(|| left.cmp(right))
+    ordering.then_with(|| left.row.name_str().cmp(right.row.name_str()))
 }
 
 fn fold_name(name: &str) -> Cow<'_, str> {
