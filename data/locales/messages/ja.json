@@ -1265,6 +1265,5 @@
   "Matches Omarchy's window corners. A change here applies only to %{theme}.": "Omarchy のウィンドウの角に合わせています。ここでの変更は %{theme} にのみ適用されます。",
   "Overridden for %{theme}. Reset to match the theme.": "%{theme} 用に上書きされています。リセットするとテーマに合わせます。",
   "page %{page}": "%{page} ページ",
-  "line %{line}": "%{line} 行",
-  "%{time}": "%{time}"
+  "line %{line}": "%{line} 行"
 }

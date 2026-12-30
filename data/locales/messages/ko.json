@@ -1265,6 +1265,5 @@
   "Matches Omarchy's window corners. A change here applies only to %{theme}.": "Omarchy의 창 모서리에 맞춥니다. 여기서 변경하면 %{theme}에만 적용됩니다.",
   "Overridden for %{theme}. Reset to match the theme.": "%{theme}에 대해 재정의되었습니다. 테마에 맞추려면 초기화하세요.",
   "page %{page}": "%{page} 페이지",
-  "line %{line}": "%{line}번 줄",
-  "%{time}": "%{time}"
+  "line %{line}": "%{line}번 줄"
 }

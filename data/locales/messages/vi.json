@@ -1265,6 +1265,5 @@
   "Matches Omarchy's window corners. A change here applies only to %{theme}.": "Khớp với góc cửa sổ của Omarchy. Thay đổi tại đây chỉ áp dụng cho %{theme}.",
   "Overridden for %{theme}. Reset to match the theme.": "Đã ghi đè cho %{theme}. Đặt lại để khớp với chủ đề.",
   "page %{page}": "trang %{page}",
-  "line %{line}": "dòng %{line}",
-  "%{time}": "%{time}"
+  "line %{line}": "dòng %{line}"
 }

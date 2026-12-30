@@ -1265,6 +1265,5 @@
   "Matches Omarchy's window corners. A change here applies only to %{theme}.": "Matchar Omarchys fönsterhörn. En ändring här gäller bara %{theme}.",
   "Overridden for %{theme}. Reset to match the theme.": "Åsidosatt för %{theme}. Återställ för att matcha temat.",
   "page %{page}": "sida %{page}",
-  "line %{line}": "rad %{line}",
-  "%{time}": "%{time}"
+  "line %{line}": "rad %{line}"
 }

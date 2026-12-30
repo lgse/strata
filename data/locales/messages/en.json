@@ -1265,6 +1265,5 @@
   "Matches Omarchy's window corners. A change here applies only to %{theme}.": "Matches Omarchy's window corners. A change here applies only to %{theme}.",
   "Overridden for %{theme}. Reset to match the theme.": "Overridden for %{theme}. Reset to match the theme.",
   "page %{page}": "page %{page}",
-  "line %{line}": "line %{line}",
-  "%{time}": "%{time}"
+  "line %{line}": "line %{line}"
 }

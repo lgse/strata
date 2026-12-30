@@ -1265,6 +1265,5 @@
   "Matches Omarchy's window corners. A change here applies only to %{theme}.": "Zgodne z narożnikami okien Omarchy. Zmiana w tym miejscu dotyczy tylko motywu %{theme}.",
   "Overridden for %{theme}. Reset to match the theme.": "Zastąpiono dla motywu %{theme}. Zresetuj, aby dopasować do motywu.",
   "page %{page}": "strona %{page}",
-  "line %{line}": "wiersz %{line}",
-  "%{time}": "%{time}"
+  "line %{line}": "wiersz %{line}"
 }

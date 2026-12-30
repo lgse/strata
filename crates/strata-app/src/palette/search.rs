@@ -515,10 +515,7 @@ fn target_text(target: SearchTarget) -> String {
     match target {
         SearchTarget::Page { page } => rust_i18n::t!("page %{page}", page = page).into_owned(),
         SearchTarget::Line { line, .. } => rust_i18n::t!("line %{line}", line = line).into_owned(),
-        SearchTarget::Time { time } => {
-            let time = media_time::clock(Duration::from_secs_f64(time.max(0.0)));
-            rust_i18n::t!("%{time}", time = time).into_owned()
-        }
+        SearchTarget::Time { time } => media_time::clock(Duration::from_secs_f64(time.max(0.0))),
     }
 }
 

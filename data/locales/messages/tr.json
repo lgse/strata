@@ -1265,6 +1265,5 @@
   "Matches Omarchy's window corners. A change here applies only to %{theme}.": "Omarchy pencere köşeleriyle eşleşir. Buradaki değişiklik yalnızca %{theme} için geçerlidir.",
   "Overridden for %{theme}. Reset to match the theme.": "%{theme} için geçersiz kılındı. Temayla eşleşmesi için sıfırlayın.",
   "page %{page}": "sayfa %{page}",
-  "line %{line}": "satır %{line}",
-  "%{time}": "%{time}"
+  "line %{line}": "satır %{line}"
 }

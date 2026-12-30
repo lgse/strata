@@ -1265,6 +1265,5 @@
   "Matches Omarchy's window corners. A change here applies only to %{theme}.": "Відповідає кутам вікон Omarchy. Зміна тут застосовується лише до теми %{theme}.",
   "Overridden for %{theme}. Reset to match the theme.": "Перевизначено для теми %{theme}. Скиньте, щоб значення відповідало темі.",
   "page %{page}": "сторінка %{page}",
-  "line %{line}": "рядок %{line}",
-  "%{time}": "%{time}"
+  "line %{line}": "рядок %{line}"
 }

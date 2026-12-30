@@ -1265,6 +1265,5 @@
   "Matches Omarchy's window corners. A change here applies only to %{theme}.": "Az Omarchy ablaksarkaihoz igazodik. Az itteni módosítás csak erre a témára érvényes: %{theme}.",
   "Overridden for %{theme}. Reset to match the theme.": "Felülbírálva ennél a témánál: %{theme}. Állítsa vissza, hogy a témához igazodjon.",
   "page %{page}": "%{page}. oldal",
-  "line %{line}": "%{line}. sor",
-  "%{time}": "%{time}"
+  "line %{line}": "%{line}. sor"
 }

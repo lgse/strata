@@ -1265,6 +1265,5 @@
   "Matches Omarchy's window corners. A change here applies only to %{theme}.": "Corrisponde agli angoli delle finestre di Omarchy. Una modifica qui vale solo per %{theme}.",
   "Overridden for %{theme}. Reset to match the theme.": "Personalizzato per %{theme}. Ripristina per seguire il tema.",
   "page %{page}": "pagina %{page}",
-  "line %{line}": "riga %{line}",
-  "%{time}": "%{time}"
+  "line %{line}": "riga %{line}"
 }

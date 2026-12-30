@@ -1265,6 +1265,5 @@
   "Matches Omarchy's window corners. A change here applies only to %{theme}.": "Odpovídá rohům oken v Omarchy. Změna se zde použije jen pro motiv %{theme}.",
   "Overridden for %{theme}. Reset to match the theme.": "Pro motiv %{theme} je nastavena vlastní hodnota. Obnovením se znovu převezme z motivu.",
   "page %{page}": "stránka %{page}",
-  "line %{line}": "řádek %{line}",
-  "%{time}": "%{time}"
+  "line %{line}": "řádek %{line}"
 }

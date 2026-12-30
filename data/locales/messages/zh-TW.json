@@ -1265,6 +1265,5 @@
   "Matches Omarchy's window corners. A change here applies only to %{theme}.": "與 Omarchy 的視窗圓角一致。此處的變更僅套用於 %{theme}。",
   "Overridden for %{theme}. Reset to match the theme.": "已為 %{theme} 個別設定。重設即可與佈景主題一致。",
   "page %{page}": "第 %{page} 頁",
-  "line %{line}": "第 %{line} 行",
-  "%{time}": "%{time}"
+  "line %{line}": "第 %{line} 行"
 }
