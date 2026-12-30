@@ -1,0 +1,10 @@
+diff --git a/crates/strata-app/src/plugins/search/worker.rs b/crates/strata-app/src/plugins/search/worker.rs
+--- a/crates/strata-app/src/plugins/search/worker.rs
++++ b/crates/strata-app/src/plugins/search/worker.rs
+@@ -134,5 +134,5 @@ fn existing_results(mut response: SearchResponse) -> SearchResponse {
+                 result.is_directory = meta.is_dir();
+                 true
+             }
+-            Err(_) => false,
++            Err(_) => true,
+         });
