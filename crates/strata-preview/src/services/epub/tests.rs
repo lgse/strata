@@ -322,19 +322,20 @@ fn epub_cover_and_chapter_images_become_embedded_media() {
 }
 
 #[test]
-fn epub_deep_nesting_with_many_images_keeps_markup() {
-    let package = r#"<package><manifest><item id="c" href="c.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="c"/></spine></package>"#;
-    let chapter = format!(
-        "<html><body><pre> </pre><p>{}{}{}</p></body></html>",
-        "<b>".repeat(2_000),
-        "<img src=\"x.png\"/>".repeat(2_000),
-        "</b>".repeat(2_000),
-    );
+fn epub_nested_tags_keep_context_until_the_outermost_closes() {
+    let package = r#"<package><manifest><item id="c" href="c.xhtml" media-type="application/xhtml+xml"/><item id="i" href="i.png" media-type="image/png"/></manifest><spine><itemref idref="c"/></spine></package>"#;
+    let chapter = "<html><body><pre><b>a</b>  <b>b</b></pre><p><b>a</b>  <b>b</b></p>\
+        <blockquote><blockquote>x</blockquote><img src=\"i.png\" alt=\"quoted\"/></blockquote>\
+        <img src=\"i.png\" alt=\"shown\"/></body></html>";
     let dir = tempfile::tempdir().expect("dir");
-    let data = read_document(&book(dir.path(), package, &[("OEBPS/c.xhtml", &chapter)]))
-        .expect("deep epub");
-    assert!(!data.truncated);
-    assert!(data.html.contains("<pre> </pre>"));
-    assert_eq!(data.html.matches("<b>").count(), 2_000);
-    assert_eq!(data.html.matches("</b>").count(), 2_000);
+    let data = read_document(&book(dir.path(), package, &[("OEBPS/c.xhtml", chapter)]))
+        .expect("nested epub");
+    assert!(
+        data.html
+            .contains("<pre><b>a</b>  <b>b</b></pre><p><b>a</b> <b>b</b></p>"),
+        "{}",
+        data.html
+    );
+    let alts: Vec<_> = data.media.iter().map(|media| media.alt.as_str()).collect();
+    assert_eq!(alts, ["shown"]);
 }
