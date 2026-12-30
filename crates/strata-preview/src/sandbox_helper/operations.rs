@@ -144,12 +144,16 @@ fn preview_workbook(request: &Request<'_>) -> Result<(), String> {
 }
 
 fn preview_document(request: &Request<'_>) -> Result<(), String> {
-    let document =
-        match DocumentFormat::from_argument(request.value).ok_or("Invalid document format")? {
-            DocumentFormat::Docx => crate::services::docx::read_document(request.input)?,
-            DocumentFormat::Odt => crate::services::odt::read_document(request.input)?,
-            DocumentFormat::Epub => crate::services::epub::read_document(request.input)?,
-        };
+    use crate::services::{docx, epub, odt, office};
+    let format = DocumentFormat::from_argument(request.value).ok_or("Invalid document format")?;
+    let document = match format {
+        DocumentFormat::Docx => docx::read_document(request.input)?,
+        DocumentFormat::Odt | DocumentFormat::Odp => odt::read_document(request.input, format)?,
+        DocumentFormat::Epub => epub::read_document(request.input)?,
+        DocumentFormat::Doc | DocumentFormat::Ppt | DocumentFormat::Pptx => {
+            office::read_document(request.input, format)?
+        }
+    };
     write_bounded_json(request.output, &document, "Document output budget exceeded")
 }
 
@@ -226,7 +230,7 @@ const RENDERS: &[(&[&str], Render)] = &[
     }),
     (&["preview-image", "document-image"], preview_image),
     (&["preview-image-at"], preview_image_at),
-    (&["document-epub-image"], preview_epub_image),
+    (&["document-embedded-image"], preview_embedded_image),
     (&["document-mermaid"], |request| {
         Ok(document_media::mermaid(request.input)?.into())
     }),
@@ -271,14 +275,30 @@ fn image_preview(request: &Request<'_>, edge: u32) -> Result<Rendered, String> {
     })
 }
 
-fn preview_epub_image(request: &Request<'_>) -> Result<Rendered, String> {
-    let index = request
+fn preview_embedded_image(request: &Request<'_>) -> Result<Rendered, String> {
+    use crate::services::{epub, odt, office};
+    let (format, index) = request
         .value
-        .parse::<usize>()
-        .map_err(|_| "Invalid EPUB image index".to_owned())?;
-    let (bytes, extension) = crate::services::epub::read_image(request.input, index)?;
+        .split_once(':')
+        .and_then(|(format, index)| {
+            Some((
+                DocumentFormat::from_argument(format)?,
+                index.parse::<usize>().ok()?,
+            ))
+        })
+        .ok_or("Invalid embedded image")?;
+    let (bytes, extension) = match format {
+        DocumentFormat::Epub => epub::read_image(request.input, index)?,
+        DocumentFormat::Odp => odt::read_image(request.input, index)?,
+        DocumentFormat::Doc | DocumentFormat::Ppt | DocumentFormat::Pptx => {
+            office::read_image(request.input, format, index)?
+        }
+        DocumentFormat::Docx | DocumentFormat::Odt => {
+            return Err("This format has no embedded image previews".into());
+        }
+    };
     let mut input = tempfile::Builder::new()
-        .prefix("strata-epub-image-")
+        .prefix("strata-embedded-image-")
         .suffix(&extension)
         .tempfile()
         .map_err(|error| error.to_string())?;

@@ -46,7 +46,7 @@ pub(super) fn valid_output(operation: ParseOperation, data: &[u8]) -> bool {
             crate::services::table::TableData::from_json(data).is_ok()
         }
         ParseOperation::PreviewDocument(_) => {
-            crate::services::docx::RichTextData::from_json(data).is_ok()
+            crate::services::rich_text::RichTextData::from_json(data).is_ok()
         }
         ParseOperation::PreviewPdfText => crate::services::PdfTextIndex::from_json(data).is_ok(),
         ParseOperation::RawMetadata => raw_metadata::RawMetadata::from_json(data).is_ok(),

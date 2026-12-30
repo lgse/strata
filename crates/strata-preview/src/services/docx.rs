@@ -6,41 +6,12 @@ use docx_rs::{
     Bold, DocumentChild, Docx, Italic, Numberings, Paragraph, ParagraphChild, Run, RunChild,
     RunProperty, Table, TableCellContent, TableChild, TableRowChild, Underline,
 };
-use serde::{Deserialize, Serialize};
 
-use crate::sandbox::Cancellation;
-
-use super::document::{DOCUMENT_INPUT_LIMIT, ParsedDocument, parse_extracted_html};
+use super::rich_text::{HTML_LIMIT, RichTextData, escape};
 
 pub const DOCX_BYTE_LIMIT: u64 = 20 * 1024 * 1024;
-const HTML_LIMIT: usize = DOCUMENT_INPUT_LIMIT - 4096;
 
 mod namespaces;
-
-pub const EMBEDDED_MEDIA_LIMIT: usize = 64;
-pub const EMBEDDED_ALT_LIMIT: usize = 1024;
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum EmbeddedMediaKind {
-    Cover,
-    Image,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct EmbeddedMedia {
-    pub kind: EmbeddedMediaKind,
-    pub index: usize,
-    pub alt: String,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-pub struct RichTextData {
-    pub html: String,
-    pub truncated: bool,
-    #[serde(default)]
-    pub media: Vec<EmbeddedMedia>,
-}
 
 pub fn is_document(content_type: &str, name: &OsStr) -> bool {
     content_type == "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
@@ -48,26 +19,6 @@ pub fn is_document(content_type: &str, name: &OsStr) -> bool {
             .extension()
             .and_then(OsStr::to_str)
             .is_some_and(|extension| extension.eq_ignore_ascii_case("docx"))
-}
-
-impl RichTextData {
-    pub fn into_document(self, cancellation: &Cancellation) -> Result<ParsedDocument, String> {
-        parse_extracted_html(&self.html, self.truncated, cancellation)
-    }
-
-    pub fn from_json(bytes: &[u8]) -> Result<Self, String> {
-        let data: Self = serde_json::from_slice(bytes).map_err(|error| error.to_string())?;
-        if data.html.len() > DOCUMENT_INPUT_LIMIT
-            || data.media.len() > EMBEDDED_MEDIA_LIMIT
-            || data
-                .media
-                .iter()
-                .any(|media| media.alt.len() > EMBEDDED_ALT_LIMIT)
-        {
-            return Err("Document preview budget exceeded".into());
-        }
-        Ok(data)
-    }
 }
 
 // Called only by the resource-limited sandbox helper: reading a Word file
@@ -311,17 +262,6 @@ fn named_block(style: &str) -> Block {
         "subtitle" => Block::Heading(2),
         "quote" | "intensequote" => Block::Quote,
         _ => Block::Paragraph,
-    }
-}
-
-fn escape(text: &str, out: &mut String) {
-    for character in text.chars() {
-        match character {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            _ => out.push(character),
-        }
     }
 }
 
