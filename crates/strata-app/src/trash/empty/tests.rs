@@ -9,7 +9,7 @@ use std::{
 };
 
 use rune::{Key, KeyEvent, Mods};
-use strata_components::dialog::BACKDROP_KEY;
+use strata_components::dialog::{BACKDROP_KEY, CLOSING_SHIELD_KEY};
 use strata_core::model::Location;
 use strata_fs::app::BrowserEvent;
 
@@ -96,7 +96,13 @@ fn wait_card(host: &mut Offscreen, title: &str) {
     );
 }
 
+/// Presses the card's Cancel once a dialog that just closed no longer swallows clicks.
 fn cancel_card(host: &mut Offscreen) {
+    let shielded = |host: &Offscreen| {
+        let mut elements = host.runtime_ref().elements().into_iter();
+        elements.any(|el| el.key.as_deref() == Some(CLOSING_SHIELD_KEY))
+    };
+    assert!(host.run_until(PATIENCE, |host| !shielded(host)));
     click_role_named(host, &["button"], "Cancel emptying Trash");
 }
 

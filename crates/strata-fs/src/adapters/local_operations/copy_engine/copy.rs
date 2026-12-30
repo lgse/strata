@@ -329,13 +329,14 @@ impl Copy {
         &self,
         data: &mut Data,
         (source, source_stat): (BorrowedFd<'_>, &EntryStat),
-        (target, counted): (BorrowedFd<'_>, bool),
+        (target, counted): (Written<'_>, bool),
     ) -> Result<(ring::digest::Digest, u64), Failure> {
         let progress = (counted && self.counted).then_some(&*self.progress);
         data.copy_digested(
             self.fs,
             &self.cancelled,
-            (source, target),
+            target.mount,
+            (source, target.fd),
             source_stat.size,
             |bytes| {
                 if let Some(progress) = progress {
@@ -392,8 +393,7 @@ impl Copy {
         let copy_unsettled =
             self.recording && manifest::unsettled(stat, target.mount, now).is_some();
         if unsettled.is_some() || copy_unsettled {
-            let (digest, end) =
-                self.copy_digested(data, (source_fd, stat), (target.fd, counted))?;
+            let (digest, end) = self.copy_digested(data, (source_fd, stat), (target, counted))?;
             return Ok((Some(digest), Some(end), unsettled));
         }
         let end = self.copy_data(data, (source_fd, stat, source_mount), (target, counted))?;

@@ -12,6 +12,7 @@ pub(super) struct Mount {
     pub(super) deferred_close: Option<Duration>,
     pub(super) attribute_cache: Option<Duration>,
     pub(super) names: Option<MountNames>,
+    pub(super) slow_writeback: bool,
 }
 
 impl Mount {
@@ -30,6 +31,7 @@ impl Mount {
             deferred_close: capabilities.deferred_close,
             attribute_cache: capabilities.attribute_cache,
             names: capabilities.names,
+            slow_writeback: capabilities.slow_writeback,
         }
     }
 
