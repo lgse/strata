@@ -48,6 +48,7 @@ lzma-rust2 = { version = "0.27.0", default-features = false, features = ["std", 
 mermaid-svg = "0.7.0"
 mlua = { version = "0.11", features = ["luau", "vendored", "serialize", "send"] }
 notify = "8.2"
+office_oxide = { version = "0.1.17", default-features = false }
 pulldown-cmark = { version = "0.13", default-features = false }
 quick-xml = "0.41.0"
 ratex-layout = { version = "0.1.16", default-features = false }

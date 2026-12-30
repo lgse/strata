@@ -142,6 +142,10 @@ pub enum DocumentFormat {
     Docx,
     Odt,
     Epub,
+    Doc,
+    Ppt,
+    Pptx,
+    Odp,
 }
 
 impl DocumentFormat {
@@ -152,8 +156,10 @@ impl DocumentFormat {
             Some(Self::Odt)
         } else if crate::services::epub::is_document(content_type, name) {
             Some(Self::Epub)
+        } else if crate::services::odt::is_presentation(content_type, name) {
+            Some(Self::Odp)
         } else {
-            None
+            crate::services::office::document_format(content_type, name)
         }
     }
 
@@ -162,6 +168,10 @@ impl DocumentFormat {
             Self::Docx => "docx",
             Self::Odt => "odt",
             Self::Epub => "epub",
+            Self::Doc => "doc",
+            Self::Ppt => "ppt",
+            Self::Pptx => "pptx",
+            Self::Odp => "odp",
         }
     }
 
@@ -170,7 +180,22 @@ impl DocumentFormat {
             "docx" => Some(Self::Docx),
             "odt" => Some(Self::Odt),
             "epub" => Some(Self::Epub),
+            "doc" => Some(Self::Doc),
+            "ppt" => Some(Self::Ppt),
+            "pptx" => Some(Self::Pptx),
+            "odp" => Some(Self::Odp),
             _ => None,
+        }
+    }
+
+    fn input_size_limit(self) -> u64 {
+        match self {
+            Self::Docx => crate::services::docx::DOCX_BYTE_LIMIT,
+            Self::Odt => crate::services::odt::ODT_BYTE_LIMIT,
+            Self::Epub => crate::services::epub::EPUB_BYTE_LIMIT,
+            Self::Doc | Self::Ppt | Self::Pptx | Self::Odp => {
+                crate::services::office::OFFICE_BYTE_LIMIT
+            }
         }
     }
 }
@@ -192,7 +217,8 @@ pub enum ParseOperation {
     InspectImage,
     ConvertImage,
     DocumentImage,
-    DocumentEpubImage,
+    /// An image inside the document, by the index its reader gave it.
+    DocumentEmbeddedImage(DocumentFormat),
     DocumentMermaid,
     DocumentMath {
         display: bool,
@@ -236,7 +262,7 @@ impl ParseOperation {
             Self::InspectImage => "inspect-image",
             Self::ConvertImage => "convert-image",
             Self::DocumentImage => "document-image",
-            Self::DocumentEpubImage => "document-epub-image",
+            Self::DocumentEmbeddedImage(_) => "document-embedded-image",
             Self::DocumentMermaid => "document-mermaid",
             Self::DocumentMath { display: true } => "document-math",
             Self::DocumentMath { display: false } => "document-inline-math",
@@ -322,7 +348,7 @@ impl ParseOperation {
             Self::PreviewImage
             | Self::PreviewRaw
             | Self::DocumentImage
-            | Self::DocumentEpubImage
+            | Self::DocumentEmbeddedImage(_)
             | Self::DocumentMermaid
             | Self::DocumentMath { .. } => Some((800, 800, 800 * 800)),
             Self::PreviewPdf(size) => Some(size.image_limits()),
@@ -374,17 +400,10 @@ impl ParseOperation {
             }
             Self::PreviewRoute(_) => Some(crate::services::route_preview::MAX_ROUTE_INPUT_BYTES),
             Self::PreviewWorkbook => Some(crate::services::table::WORKBOOK_BYTE_LIMIT),
-            Self::PreviewDocument(DocumentFormat::Docx) => {
-                Some(crate::services::docx::DOCX_BYTE_LIMIT)
-            }
-            Self::PreviewDocument(DocumentFormat::Odt) => {
-                Some(crate::services::odt::ODT_BYTE_LIMIT)
-            }
-            Self::PreviewDocument(DocumentFormat::Epub) => {
-                Some(crate::services::epub::EPUB_BYTE_LIMIT)
+            Self::PreviewDocument(format) | Self::DocumentEmbeddedImage(format) => {
+                Some(format.input_size_limit())
             }
             Self::DocumentImage => Some(crate::services::document_media::IMAGE_INPUT_LIMIT),
-            Self::DocumentEpubImage => Some(crate::services::epub::EPUB_BYTE_LIMIT),
             Self::DocumentMermaid => {
                 Some(crate::services::document_media::DIAGRAM_INPUT_LIMIT as u64)
             }

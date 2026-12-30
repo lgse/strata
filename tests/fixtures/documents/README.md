@@ -40,6 +40,18 @@ preview maps or omits:
 The package contains `mimetype` (stored first and uncompressed),
 `META-INF/manifest.xml`, `styles.xml`, and `content.xml`.
 
+# Presentation and legacy Office preview fixtures
+
+`slides.pptx` and `slides.odp` are hand-authored minimal packages, and
+`slides.ppt` is a hand-authored minimal binary presentation. All three open in
+LibreOffice, though it draws the body placeholders of `slides.ppt` empty. They hold
+the same deck: a title slide, and a **Highlights** slide with nested points and a
+bar-chart PNG. PPTX and ODP add a link, a slide with a table whose cells merge
+across rows and columns, and speaker notes and a footer that the preview must drop.
+ODP and PPT also have a shape with text of its own. ODP has an empty placeholder.
+
+`report.doc` is `report.docx` saved as Word 97-2003 by LibreOffice.
+
 # PDF text-layer fixture
 
 `text.pdf` is a hand-written minimal PDF (single Helvetica text stream, no
