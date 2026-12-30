@@ -372,7 +372,7 @@ impl CodeState {
     }
 
     /// Reveals and selects 1-based `line`. Returns false when there is no such line.
-    pub fn reveal_line(&mut self, line: usize, _column: Option<usize>, tx: &mut Tx) -> bool {
+    pub fn reveal_line(&mut self, line: usize, tx: &mut Tx) -> bool {
         let lines = self.content.rows.lines();
         if line == 0 || line > lines {
             return false;
@@ -819,13 +819,9 @@ impl HostedPreview for CodeState {
 
     fn jump_to(&mut self, target: PreviewTarget, tx: &mut Tx) -> bool {
         match target {
-            PreviewTarget::Line { line, column } => usize::try_from(line).is_ok_and(|line| {
-                self.reveal_line(
-                    line,
-                    column.and_then(|column| usize::try_from(column).ok()),
-                    tx,
-                )
-            }),
+            PreviewTarget::Line { line, .. } => {
+                usize::try_from(line).is_ok_and(|line| self.reveal_line(line, tx))
+            }
             PreviewTarget::Page(_) | PreviewTarget::Time(_) => false,
         }
     }

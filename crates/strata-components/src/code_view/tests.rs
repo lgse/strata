@@ -543,11 +543,11 @@ fn appended_text_keeps_the_view_and_find_and_trims_whole_lines() {
 fn reveal_line_reveals_and_selects_the_right_line() {
     let mut st = CodeState::new("one\ntwo\nthree\nfour");
     let mut tx = Tx::default();
-    assert!(!st.reveal_line(0, None, &mut tx));
-    assert!(!st.reveal_line(5, None, &mut tx));
+    assert!(!st.reveal_line(0, &mut tx));
+    assert!(!st.reveal_line(5, &mut tx));
     assert!(st.pending().is_empty());
 
-    assert!(st.reveal_line(2, Some(2), &mut tx));
+    assert!(st.reveal_line(2, &mut tx));
     assert_eq!(
         (
             st.pending().first().cloned(),
@@ -563,7 +563,7 @@ fn reveal_line_reveals_and_selects_the_right_line() {
 
     // CRLF lines select their content without the line ending.
     let mut crlf = CodeState::new("alpha\r\nbeta\r\n");
-    crlf.reveal_line(2, None, &mut tx);
+    crlf.reveal_line(2, &mut tx);
     assert_eq!(
         crlf.pending().last(),
         Some(&Request::Select("code-l1/t".into(), 0..4))
