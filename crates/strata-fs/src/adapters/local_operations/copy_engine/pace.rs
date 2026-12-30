@@ -7,14 +7,14 @@ use std::{
 
 use rustix::io::Errno;
 
-use super::{Failure, Mount, is_unsupported};
+use super::{Failure, Mount};
 use crate::adapters::local_operations::fs_ops::FsOps;
 
 /// Two windows are the most a file leaves queued, and so what a cancelled copy still waits for.
 const LARGEST_WINDOW: u64 = 8 << 20;
 const FIRST_WINDOW: u64 = 1 << 20;
 
-/// Below a round trip of a distant server, a window would hold the copy back.
+/// Longer than a round trip to a distant server, whose windows would otherwise stay small.
 const SHORT_WAIT: Duration = Duration::from_millis(250);
 const LONG_WAIT: Duration = Duration::from_secs(1);
 
@@ -83,7 +83,7 @@ impl<'a, P: FnMut(u64)> Pace<'a, P> {
             return Ok(());
         }
         let filled = std::mem::take(&mut self.filling);
-        self.write_back(filled, false)?;
+        self.start(filled)?;
         match self.flying.replace(filled) {
             Some(flying) => self.settle(flying),
             None => Ok(()),
@@ -106,7 +106,10 @@ impl<'a, P: FnMut(u64)> Pace<'a, P> {
 
     fn settle(&mut self, written: Window) -> Result<(), Failure> {
         let started = Instant::now();
-        self.write_back(written, true)?;
+        if self.paced {
+            // Reporting an error clears it, so no later sync or close would fail for it.
+            self.write_back(written, true)?;
+        }
         let waited = started.elapsed();
         if waited < SHORT_WAIT {
             self.window = (self.window * 2).min(LARGEST_WINDOW);
@@ -117,24 +120,18 @@ impl<'a, P: FnMut(u64)> Pace<'a, P> {
         Ok(())
     }
 
-    fn write_back(&mut self, window: Window, wait: bool) -> Result<(), Failure> {
-        if !self.paced {
-            return Ok(());
-        }
-        let len = window.end - window.start;
-        match self.fs.write_back(self.target, window.start, len, wait) {
-            // A sandbox may refuse the call itself.
-            Err(error)
-                if is_unsupported(error)
-                    || matches!(
-                        error,
-                        Errno::INVAL | Errno::SPIPE | Errno::NOSYS | Errno::PERM
-                    ) =>
-            {
+    fn start(&mut self, window: Window) -> Result<(), Failure> {
+        match self.write_back(window, false) {
+            Err(Errno::NOSYS) => {
                 self.paced = false;
                 Ok(())
             }
-            result => result.map_err(Failure::Os),
+            started => started.map_err(Failure::Os),
         }
+    }
+
+    fn write_back(&self, window: Window, wait: bool) -> Result<(), Errno> {
+        let len = window.end - window.start;
+        self.fs.write_back(self.target, window.start, len, wait)
     }
 }

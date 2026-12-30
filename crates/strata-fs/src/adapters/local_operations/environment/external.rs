@@ -12,7 +12,6 @@ use crate::adapters::volume::mount_watch;
 /// Deeper than any real stack of partitions, RAID, LVM and dm-crypt.
 const MAX_STACK_DEPTH: usize = 8;
 
-/// The sysfs node of the block device `fd` is stored on.
 pub(super) fn device_of(system: &System, fd: BorrowedFd<'_>) -> Option<PathBuf> {
     let mut device = rustix::fs::fstat(fd).ok()?.st_dev;
     if rustix::fs::major(device) == 0 {

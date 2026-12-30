@@ -610,7 +610,7 @@ wait takes under 250 ms, and halves when one takes over a second, so progress ke
 link and a distant server is still kept busy. Bytes count as copied once their window is written. A
 file under 1 MiB is not waited for, which would slow down folders full of small files; NFS and SMB
 write those out at `close` anyway. An error writing back fails the file, as one from a write does.
-Where the call is refused, bytes count as they are written.
+Where the system lacks the call, bytes count as they are written.
 
 Written is not flushed: the data may still be in the server's or the drive's own cache, so
 [durability](#durability) does not rely on it. Internal disks are left to the page cache, where a

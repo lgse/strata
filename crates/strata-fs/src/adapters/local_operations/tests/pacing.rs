@@ -130,13 +130,12 @@ fn copies_within_a_slow_destination_queue_little() -> Result<(), Box<dyn Error>>
 #[test]
 fn fast_destinations_small_files_and_refusals_are_not_awaited() -> Result<(), Box<dyn Error>> {
     let _serial = serial()?;
-    let refused = |error| q_fail(external(), Op::StartWriteBack, "*", 0, error);
+    let refused = q_fail(external(), Op::StartWriteBack, "*", 0, Errno::NOSYS);
     for (quirks, len, awaited) in [
         (Quirks::ext4(), 40 * MIB, 0),
         (external(), MIB - 1, 0),
         (external(), MIB, 1),
-        (refused(Errno::INVAL), 40 * MIB, 0),
-        (refused(Errno::NOSYS), 40 * MIB, 0),
+        (refused, 40 * MIB, 0),
     ] {
         let (_root, sources, destination) = dirs()?;
         let source = sources.join("file.bin");
@@ -155,16 +154,20 @@ fn fast_destinations_small_files_and_refusals_are_not_awaited() -> Result<(), Bo
 }
 
 #[test]
-fn a_destination_that_fills_up_while_writing_back_fails_the_copy() -> Result<(), Box<dyn Error>> {
+fn errors_while_writing_back_fail_the_copy() -> Result<(), Box<dyn Error>> {
     let _serial = serial()?;
-    for op in [Op::StartWriteBack, Op::AwaitWriteBack] {
+    for (op, errno) in [
+        (Op::StartWriteBack, Errno::NOSPC),
+        (Op::AwaitWriteBack, Errno::NOSPC),
+        (Op::AwaitWriteBack, Errno::PERM),
+    ] {
         let (_root, sources, destination) = dirs()?;
         let source = sources.join("big.bin");
         fs::write(&source, vec![0x5a; 20 * MIB])?;
         let _source_scope = fq_at(&sources, Quirks::ext4());
-        let _scope = fq_at(&destination, q_fail(external(), op, "*", 0, Errno::NOSPC));
-        let error = copy_new(&source, &destination.join("big.bin")).expect_err("full");
-        assert!(error.matches(gio::IOErrorEnum::NoSpace) && names(&destination)?.is_empty());
+        let _scope = fq_at(&destination, q_fail(external(), op, "*", 0, errno));
+        assert!(copy_new(&source, &destination.join("big.bin")).is_err());
+        assert!(names(&destination)?.is_empty());
     }
     Ok(())
 }
