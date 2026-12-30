@@ -533,3 +533,24 @@ fn outside_columns_delete_with_nothing_selected_trashes_nothing() {
         },
     );
 }
+
+#[test]
+fn not_again_keeps_only_entries_not_being_deleted() {
+    let entry = |name: &str| file_entry(name, Location::local(format!("/x/{name}")), None);
+    fn kept<'a>(asked: &'a mut Vec<FileEntry>, deleting: &[FileEntry]) -> Vec<&'a str> {
+        super::not_again(asked, deleting);
+        asked.iter().map(|e| e.display_name.as_str()).collect()
+    }
+    let mut asked = vec![entry("a.txt"), entry("b.txt"), entry("c.txt")];
+    assert_eq!(
+        kept(&mut asked, &[entry("c.txt"), entry("a.txt")]),
+        ["b.txt"]
+    );
+    let mut asked = vec![entry("a.txt"), entry("b.txt")];
+    assert_eq!(kept(&mut asked, &[]), ["a.txt", "b.txt"]);
+    let mut asked = vec![entry("a.txt"), entry("a.txt"), entry("b.txt")];
+    assert_eq!(
+        kept(&mut asked, &[entry("a.txt"), entry("a.txt")]),
+        ["b.txt"]
+    );
+}
