@@ -623,6 +623,11 @@ impl Part for Menu {
             closing_at: None,
         }
     }
+
+    fn tab_hidden(app: &mut App, _: &mut Tx) {
+        // The wait that would reveal it belongs to the window, which has moved to another tab.
+        app.menu.state.reveal();
+    }
 }
 
 fn refresh_send_to_devices(app: &mut App) -> bool {
@@ -1289,7 +1294,7 @@ fn several(target: &EntryTarget<'_>) -> MenuModel {
     );
     let mut open = Section::default();
     if !target.any_administrator() {
-        // Open With's lookup enables Open once it finds a default application they share.
+        // Open With's lookup enables Open when one default application, or the portal, takes them all.
         open.items = vec![OPEN.item(typing).enabled(false), OPEN_WITH.item(typing)];
     }
     if target.entries.iter().any(FileEntry::is_directory) {

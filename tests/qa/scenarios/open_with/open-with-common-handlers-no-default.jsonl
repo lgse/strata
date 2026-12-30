@@ -4,9 +4,9 @@
 {"wait":{"selected":["readme.md","todo.txt"]},"message":"the selection to become ['readme.md', 'todo.txt']"}
 {"click":{"entry":"todo.txt"},"button":3}
 {"wait":{"menu_items":{}},"message":"the context menu for 'todo.txt'"}
-{"expect":{"state":{"target":{"menu_item":"Open"},"sensitive":false}},"message":"no shared default application"}
 {"wait":{"present":{"menu_item":"Open With…"}},"message":"the menu item 'Open With…'"}
 {"settle":{"menu_item":"Open With…"}}
+{"expect":{"state":{"target":{"menu_item":"Open"},"sensitive":false}},"message":"no shared default application"}
 {"click":{"menu_item":"Open With…"}}
 {"wait":{"menu_items":null},"message":"the menu to close"}
 {"wait":{"dialog":true},"message":"a dialog to appear"}

@@ -591,7 +591,7 @@ fn a_menu_waits_undrawn_only_for_a_provider_yet_to_answer() {
 
             assert!(!concealed_at_open(&mut host, PATIENCE), "no providers");
 
-            // A wait as long as the test's patience ends early only through the answer.
+            // A wait past the test's patience ends in time only through the answer.
             provider(&mut host, answering);
             assert!(concealed_at_open(&mut host, PATIENCE * 10));
             assert!(host.run_until(PATIENCE, |h| !h.app().menu.state.is_concealed()));
@@ -602,6 +602,16 @@ fn a_menu_waits_undrawn_only_for_a_provider_yet_to_answer() {
             assert!(concealed_at_open(&mut host, super::MENU_WAIT));
             assert!(host.run_until(PATIENCE, |h| !h.app().menu.state.is_concealed()));
             assert!(host.app().menu.state.is_open() && prov_actions(host.app()).is_empty());
+
+            assert!(concealed_at_open(&mut host, PATIENCE * 10));
+            let first = crate::shell::tabs::shown_tab(host.app());
+            let place = strata_core::model::Location::local(folder.path());
+            host.runtime().update(move |app, tx| {
+                crate::shell::tabs::open(app, Some(place), 1, tx);
+                crate::shell::tabs::show(app, first, tx);
+            });
+            let menu = &host.app().menu.state;
+            assert!(menu.is_open() && !menu.is_concealed(), "back in its tab");
 
             assert!(concealed_at_open(&mut host, PATIENCE * 10));
             host.runtime().key(KeyEvent::from(Key::Escape));
