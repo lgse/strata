@@ -3,7 +3,7 @@
 use mlua::{Table, Value};
 use strata_plugin_ir::{
     MAX_SEARCH_LOCATION_BYTES, MAX_SEARCH_PATH_BYTES, MAX_SEARCH_RESULTS, MAX_SEARCH_SNIPPET_BYTES,
-    SearchResponse, SearchResult,
+    SearchResponse, SearchResult, is_control_or_bidi_char,
 };
 
 use crate::error::LuauError;
@@ -61,15 +61,11 @@ fn parse_results(table: &Table, path: &str) -> Result<Vec<SearchResult>, LuauErr
 
 fn parse_result(table: &Table, path: &str) -> Result<SearchResult, LuauError> {
     let raw_path = req_string(table, "path", path)?;
-    if raw_path.is_empty()
-        || raw_path.len() > MAX_SEARCH_PATH_BYTES
-        || raw_path.chars().any(char::is_control)
-        || !raw_path.starts_with('/')
-    {
+    if !is_acceptable_result_path(&raw_path) {
         return Err(lower_err(
             &format!("{path}.path"),
             format!(
-                "search result path must be an absolute native path of 1..={MAX_SEARCH_PATH_BYTES} bytes with no control characters"
+                "search result path must be an absolute native path of 1..={MAX_SEARCH_PATH_BYTES} bytes with no '.' or '..' components and no control or bidi formatting characters"
             ),
         ));
     }
@@ -84,6 +80,15 @@ fn parse_result(table: &Table, path: &str) -> Result<SearchResult, LuauError> {
     })
 }
 
+/// Paths are rejected rather than normalized: a lexical `..` fold would disagree with the
+/// filesystem whenever a component is a symlink, so the shown and opened paths could differ.
+fn is_acceptable_result_path(raw: &str) -> bool {
+    raw.starts_with('/')
+        && raw.len() <= MAX_SEARCH_PATH_BYTES
+        && !raw.chars().any(is_control_or_bidi_char)
+        && !raw.split('/').any(|segment| matches!(segment, "." | ".."))
+}
+
 fn parse_location(table: &Table, path: &str) -> Result<Option<String>, LuauError> {
     let Some(raw) = opt_string(table, "location", path)? else {
         return Ok(None);
@@ -91,11 +96,11 @@ fn parse_location(table: &Table, path: &str) -> Result<Option<String>, LuauError
     if raw.is_empty() {
         return Ok(None);
     }
-    if raw.len() > MAX_SEARCH_LOCATION_BYTES || raw.chars().any(char::is_control) {
+    if raw.len() > MAX_SEARCH_LOCATION_BYTES || raw.chars().any(is_control_or_bidi_char) {
         return Err(lower_err(
             &format!("{path}.location"),
             format!(
-                "search result location must be <= {MAX_SEARCH_LOCATION_BYTES} bytes with no control characters"
+                "search result location must be <= {MAX_SEARCH_LOCATION_BYTES} bytes with no control or bidi formatting characters"
             ),
         ));
     }
@@ -114,12 +119,12 @@ fn parse_snippet(table: &Table, path: &str) -> Result<Option<String>, LuauError>
             ),
         ));
     }
-    let mut out = String::with_capacity(raw.len());
-    for ch in raw.chars() {
-        if matches!(ch, '\n' | '\t') || !ch.is_control() {
-            out.push(ch);
-        }
-    }
+    // Snippets quote file contents, where a stray control or format character is common, so
+    // they are stripped instead of failing the whole response.
+    let out: String = raw
+        .chars()
+        .filter(|&ch| matches!(ch, '\n' | '\t') || !is_control_or_bidi_char(ch))
+        .collect();
     if out.is_empty() {
         Ok(None)
     } else {

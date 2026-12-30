@@ -33,5 +33,20 @@ pub struct SearchResponse {
     pub results: Vec<SearchResult>,
 }
 
+/// Whether `ch` is a control character or a bidirectional formatting character (the
+/// embeddings, overrides, isolates and directional marks).
+///
+/// Plugin-supplied labels and results must not contain these: they can reorder or hide text
+/// so that a shown path differs from the one that is opened. Other invisible format characters
+/// such as zero-width joiners stay allowed because emoji sequences and several scripts need them.
+#[must_use]
+pub fn is_control_or_bidi_char(ch: char) -> bool {
+    ch.is_control()
+        || matches!(
+            ch,
+            '\u{061C}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'
+        )
+}
+
 #[cfg(test)]
 mod tests;

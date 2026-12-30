@@ -14,6 +14,7 @@ pub mod messages;
 pub mod preview;
 pub mod search;
 pub mod sidebar;
+pub mod unix_http_query;
 pub mod view_node;
 
 pub use annotations::{
@@ -48,7 +49,7 @@ pub use preview::{
 };
 pub use search::{
     MAX_SEARCH_LABEL_BYTES, MAX_SEARCH_LOCATION_BYTES, MAX_SEARCH_PATH_BYTES, MAX_SEARCH_RESULTS,
-    MAX_SEARCH_SNIPPET_BYTES, SearchResponse, SearchResult,
+    MAX_SEARCH_SNIPPET_BYTES, SearchResponse, SearchResult, is_control_or_bidi_char,
 };
 pub use sidebar::{
     MAX_ALLOWED_UNIX_HTTP_PATHS, MAX_ALLOWED_UNIX_SOCKETS, MAX_SIDEBAR_ACTION_ID_BYTES,
@@ -63,6 +64,10 @@ pub use sidebar::{
     SidebarBadge, SidebarItem, SidebarItemAction, SidebarRefreshCtx, SidebarRefreshTrigger,
     SidebarSectionUpdate, SidebarSnapshot, is_valid_sidebar_action_id, is_valid_sidebar_item_id,
     validate_plugin_navigation_uri,
+};
+pub use unix_http_query::{
+    MAX_UNIX_HTTP_QUERY_ENCODED_BYTES, MAX_UNIX_HTTP_QUERY_KEY_BYTES, MAX_UNIX_HTTP_QUERY_PAIRS,
+    MAX_UNIX_HTTP_QUERY_VALUE_BYTES, encode_unix_http_query,
 };
 pub use view_node::{
     ActionBinding, ActionRef, Align, BadgeTone, ButtonVariant, CanvasOp, CanvasPoint, ChoiceOption,

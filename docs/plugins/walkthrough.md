@@ -64,7 +64,7 @@ override_builtin = true
 
 A few details worth noticing right away:
 
-- **`api_version = 3`** targets Strata's plugin API (`1..=4`). Always declare it explicitly.
+- **`api_version = 3`** names the plugin API this plugin is written for. Strata accepts `1` to `4`; each version adds plugin kinds and capabilities (search plugins need `4`). Always declare it explicitly.
 - **`capabilities = []`** requests no extra host permissions. Reading the currently previewed file via `strata.file.*` is always allowed automatically and scoped strictly to that single file.
 - **`override_builtin = true`** tells Strata to run this plugin *before* its built-in previewer (because Strata already previews `.csv` and `.tsv` natively). For custom formats Strata does not recognize natively, leave `override_builtin = false` (the default) so your plugin runs only when the built-in previewer returns `Unsupported`. Users can always override this toggle per plugin in **Settings → Plugins**, or click **Show built-in preview** if a pre-builtin plugin errors.
 

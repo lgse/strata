@@ -1106,6 +1106,32 @@ fn rejects_invalid_v4_search_manifests() {
             "#
             .to_owned(),
         ),
+        (
+            "search label bidi override",
+            r#"
+            id = "a.search"
+            name = "Search"
+            version = "1.0.0"
+            api_version = 4
+            kinds = ["search"]
+            [search]
+            label = "Docs\u202Etxt.exe"
+            "#
+            .to_owned(),
+        ),
+        (
+            "search label bidi isolate",
+            r#"
+            id = "a.search"
+            name = "Search"
+            version = "1.0.0"
+            api_version = 4
+            kinds = ["search"]
+            [search]
+            label = "\u2067Docs"
+            "#
+            .to_owned(),
+        ),
     ];
 
     for (label, src) in cases {

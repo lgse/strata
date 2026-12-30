@@ -232,7 +232,7 @@ Required whenever `"search"` is declared in `kinds` (and rejected otherwise). Re
 
 | Field | Type | Default | Validation & Semantics |
 | --- | --- | --- | --- |
-| `label` | `string` | *(required)* | Short display label, non-empty after trim, `<= 48` bytes, no control characters. Shown in the Ctrl+K search source switcher; the plugin `name` is the long name. Translated from the plugin's [`locales/`](#translation-files), and for bundled plugins from Strata's catalogs. |
+| `label` | `string` | *(required)* | Short display label, non-empty after trim, `<= 48` bytes, no control characters and no bidi formatting characters (`U+061C`, `U+200E`, `U+200F`, `U+202A..U+202E`, `U+2066..U+2069`). Shown in the Ctrl+K search source switcher; the plugin `name` is the long name. Translated from the plugin's [`locales/`](#translation-files), and for bundled plugins from Strata's catalogs. |
 
 ### `[[settings_schema]]` & `plugins.toml` storage
 
@@ -409,7 +409,7 @@ All Rust `None` and JSON `null` values serialize to Luau `nil`.
 | `M.annotate_directory` | `(ctx: DirectoryAnnotateCtx) -> DirectoryAnnotation?` | 500 ms CPU / 10,000 ms wall *(cancellable)* | Annotation hook (`kinds = ["annotations"]`, `api_version >= 2`). Runs on `strata-luau-annotator`. Return a `DirectoryAnnotation` table or `nil` to contribute no annotations. |
 | `M.sidebar_items` | `(ctx: SidebarRefreshCtx) -> SidebarSnapshot?` | 500 ms CPU / 8,000 ms wall *(cancellable)* | Sidebar refresh hook (`kinds = ["sidebar"]`, `api_version >= 3`). Runs on `strata-luau-sidebar`. Read plugin settings via `strata.config.get()`. Return a `SidebarSnapshot` table or `nil`. |
 | `M.on_sidebar_action` | `(ctx: SidebarActionCtx) -> SidebarActionResult?` | 500 ms CPU / 8,000 ms wall *(cancellable)* | Optional sidebar context-menu callback invoked for actions with `kind = "callback"`. Return `{ refresh?, copy_text?, open_uri? }` or `nil`. |
-| `M.search` | `(query: string) -> SearchResults?` | 500 ms CPU / 8,000 ms wall *(cancellable)* | Search provider hook (`kinds = ["search"]`, `api_version >= 4`). Runs on `strata-luau-search` only when the user searches with this provider selected. Return `{ results = { { path, location?, snippet?, is_directory? }, ... } }` with at most **100** results (`path` must be absolute; `location` <= 256 B; `snippet` <= 512 B) or `nil`. |
+| `M.search` | `(query: string) -> SearchResults?` | 500 ms CPU / 8,000 ms wall *(cancellable)* | Search provider hook (`kinds = ["search"]`, `api_version >= 4`; required for that kind). Runs on `strata-luau-search` only when the user searches with this provider selected. Return `{ results = { { path, location?, snippet?, is_directory? }, ... } }` (or the bare array) with at most **100** results (`path` must be absolute with no `.`/`..` components; `location` a string <= 256 B; `snippet` <= 512 B) or `nil`. See [the search contract](#search-plugin-contract-msearch-api_version--4). |
 
 ### Directory annotations contract (`M.annotate_directory`)
 
@@ -528,17 +528,22 @@ Search plugins receive only the trimmed query string and return `nil` or a resul
 	results = {                          -- max 100 results; more is an error
 		{
 			path = "/abs/path/file.pdf", -- required absolute path
-			location = "page 4",         -- optional, <= 256 B
-			snippet = "matched text…",   -- optional, <= 512 B
+			location = "page 4",         -- optional string, <= 256 B
+			snippet = "matched text…",   -- optional string, <= 512 B
 			is_directory = false,        -- optional, default false
 		},
 	},
 }
 ```
 
+The array of results may also be returned directly, without the `results` wrapper (`return { { path = "/abs/file" } }`); the two shapes mean the same thing. Returning `nil` shows no results.
+
+A search hook cannot start programs (the search worker binds no `[process]` policy, so `strata.process.run` raises `denied`) and cannot read the user's files: `strata.file.*` and `strata.fs.*` see only the plugin's own directory. A provider that searches file contents therefore needs an external indexer (a daemon that keeps its own index) reached over [`strata.unix_http`](#strataunix_http-api_version--3): the plugin sends the query with the request's `query` field and turns the indexer's reply into results.
+
 - `M.search` runs on demand on `strata-luau-search` with a **500 ms** CPU interrupt budget and an **8,000 ms** wall-clock budget; it is called only while the user searches with that provider selected, never in the background.
-- Invalid results fail the query with an error: a relative, empty, or over-long path, a `location` over 256 bytes, a `snippet` over 512 bytes, a field of the wrong type, or more than 100 results. Control characters are rejected in `location` and stripped from `snippet` except `\t` and `\n`.
-- Providers that query an external indexer declare `capabilities = ["unix_http"]` and allowlist the socket and request paths in `[unix_http]`. The provider label shown in Ctrl+K comes from `[search].label`.
+- A plugin whose `kinds` include `"search"` must define `M.search`; without it every query fails with `plugin declares kind "search" but defines no M.search`.
+- Invalid results fail the query with an error: a relative, empty, or over-long path (`<= 4,096` B), a path with a `.` or `..` component (paths are rejected, never normalized, because a lexical `..` fold disagrees with the filesystem across symbolic links), a `location` over 256 bytes, a `snippet` over 512 bytes, a field of the wrong type, or more than 100 results. Control characters and bidi formatting characters (embeddings, overrides, isolates and the `U+061C`/`U+200E`/`U+200F` marks) are rejected in `path` and `location`; zero-width joiners and other format characters stay allowed because emoji sequences and several scripts need them, and stripped from `snippet` (which keeps `\t` and `\n`).
+- Providers that query an external indexer declare `capabilities = ["unix_http"]` and allowlist the socket and the exact request path in `[unix_http]`; the query itself travels in the request's [`query`](#strataunix_httpgetrequest---unixhttpresponse) table, never in the path. The provider label shown in Ctrl+K comes from `[search].label`.
 
 `manifest.toml`:
 
@@ -560,7 +565,7 @@ allowed_sockets = ["/run/user/1000/local-index.sock"]
 allowed_paths = ["/documents"]
 ```
 
-`init.luau`:
+`init.luau`, for an indexer that answers `GET /documents?q=<query>&limit=<n>` with `{ "hits": [{ "path": ..., "page": ..., "excerpt": ... }] }`:
 
 ```lua
 --!strict
@@ -571,6 +576,7 @@ function M.search(query: string): SearchResults?
 	local ok, response = pcall(strata.unix_http.get, {
 		socket = "/run/user/1000/local-index.sock",
 		path = "/documents",
+		query = { q = query, limit = "50" },
 		timeout_ms = 2000,
 	})
 	if not ok or response.status ~= 200 then
@@ -579,15 +585,13 @@ function M.search(query: string): SearchResults?
 
 	local decoded = strata.json.decode(response.body)
 	local results: { SearchResult } = {}
-	if type(decoded) == "table" and type(decoded.documents) == "table" then
-		local needle = string.lower(query)
-		for _, doc in decoded.documents do
-			if type(doc.path) == "string" and type(doc.title) == "string"
-				and string.find(string.lower(doc.title), needle, 1, true) then
+	if type(decoded) == "table" and type(decoded.hits) == "table" then
+		for _, hit in decoded.hits do
+			if type(hit.path) == "string" then
 				table.insert(results, {
-					path = doc.path,
-					location = doc.page,
-					snippet = doc.snippet,
+					path = hit.path,
+					location = if hit.page ~= nil then "page " .. tostring(hit.page) else nil,
+					snippet = if type(hit.excerpt) == "string" then hit.excerpt else nil,
 					is_directory = false,
 				})
 			end
@@ -598,6 +602,8 @@ end
 
 return M
 ```
+
+Strata sends `GET /documents?limit=50&q=annual%20report HTTP/1.1` for the query `annual report`; the indexer does the matching.
 
 ---
 
@@ -1053,7 +1059,8 @@ end
 | Field | Type | Required | Default / Rules |
 | --- | --- | --- | --- |
 | `socket` | `string` | Yes | Exact match against `[unix_http].allowed_sockets`. |
-| `path` | `string` | Yes | Exact match against `[unix_http].allowed_paths`. |
+| `path` | `string` | Yes | Exact match against `[unix_http].allowed_paths`. It may not carry a query string: `?`, `#`, and `%` are rejected. |
+| `query` | `{ [string]: string }` | No | Query parameters. Strata appends them after the path has matched the allowlist, as `?key=value&...` in byte order of the keys, percent-encoding every byte outside `A-Z a-z 0-9 - . _ ~` (a space becomes `%20`, UTF-8 is encoded byte by byte). At most `16` pairs (`MAX_UNIX_HTTP_QUERY_PAIRS`); keys `1..=64` B, values `<= 1,024` B, no control characters; the encoded suffix `<= 4,096` B. Keys and values must both be strings (use `tostring` for numbers); anything else raises an error before the request is sent. |
 | `host` | `string` | No | Optional HTTP `Host` header (`hostname[:port]`, `1..=128` B, `[A-Za-z0-9._-]+`, port `1..=65535`; defaults to `"localhost"`). |
 | `timeout_ms` | `number` | No | Default `2,000` ms, clamped to `100..=5,000` ms and further capped to the active hook's remaining wall-clock budget (down to `1` ms; fails immediately if 0 ms remain). Covers connect + write + read under a single deadline. |
 

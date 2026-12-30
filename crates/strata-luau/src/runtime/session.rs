@@ -528,11 +528,12 @@ pub(crate) fn invoke_search(
     let module: Table = lua
         .named_registry_value(MODULE_KEY)
         .map_err(|e| classify_lua_error(&e, AbortReason::None, req.cpu_budget))?;
-    let Some(search_fn) = hook(&module, "search")
+    let search_fn: Function = hook(&module, "search")
         .map_err(|e| classify_lua_error(&e, AbortReason::None, req.cpu_budget))?
-    else {
-        return Ok((None, 0));
-    };
+        .ok_or_else(|| VmFailure::Runtime {
+            message: "plugin declares kind \"search\" but defines no M.search".to_owned(),
+            traceback: String::new(),
+        })?;
 
     let guard = InterruptGuard::new_with_wall_clock(
         lua,

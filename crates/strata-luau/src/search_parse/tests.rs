@@ -16,7 +16,7 @@ fn parses_valid_results_and_nil() {
             return {
                 results = {
                     {
-                        path = "/home/alice/notes.md",
+                        path = "/home/alice/.notes/v1..2.md",
                         location = "line 3",
                         snippet = "hello\n\tworld",
                         is_directory = false,
@@ -38,7 +38,7 @@ fn parses_valid_results_and_nil() {
         .expect("parse")
         .expect("some response");
     assert_eq!(resp.results.len(), 3);
-    assert_eq!(resp.results[0].path, "/home/alice/notes.md");
+    assert_eq!(resp.results[0].path, "/home/alice/.notes/v1..2.md");
     assert_eq!(resp.results[0].location.as_deref(), Some("line 3"));
     assert_eq!(resp.results[0].snippet.as_deref(), Some("hello\n\tworld"));
     assert!(!resp.results[0].is_directory);
@@ -122,6 +122,30 @@ fn rejects_bad_paths_locations_snippets_and_is_directory() {
             r#"return { results = { { path = "/bad\npath" } } }"#.to_owned(),
         ),
         (
+            "path with '..' component",
+            r#"return { results = { { path = "/home/alice/../bob/secret" } } }"#.to_owned(),
+        ),
+        (
+            "path with trailing '..'",
+            r#"return { results = { { path = "/home/alice/.." } } }"#.to_owned(),
+        ),
+        (
+            "path with '.' component",
+            r#"return { results = { { path = "/home/./alice" } } }"#.to_owned(),
+        ),
+        (
+            "path with bidi override",
+            r#"return { results = { { path = "/home/alice/\u{202E}fdp.exe" } } }"#.to_owned(),
+        ),
+        (
+            "path with right-to-left mark",
+            r#"return { results = { { path = "/home/alice/no\u{200F}tes.md" } } }"#.to_owned(),
+        ),
+        (
+            "location with bidi isolate",
+            r#"return { results = { { path = "/ok", location = "line \u{2066}3" } } }"#.to_owned(),
+        ),
+        (
             "oversized path",
             format!(
                 r#"return {{ results = {{ {{ path = "/" .. string.rep("a", {}) }} }} }}"#,
@@ -173,16 +197,19 @@ fn rejects_bad_paths_locations_snippets_and_is_directory() {
 }
 
 #[test]
-fn strips_non_newline_control_chars_from_snippet() {
+fn strips_control_and_bidi_chars_except_newline_and_tab_from_snippet() {
     let lua = Lua::new();
     let val: Value = lua
-        .load(r#"return { results = { { path = "/ok", snippet = "a\x1bb\x07c\nd\te" } } }"#)
+        .load(r#"return { results = { { path = "/ok", snippet = "a\x1bb\x07c\nd\te\u{202E}f\u{200B}g" } } }"#)
         .eval()
         .expect("eval");
     let resp = parse_search_response(&val)
         .expect("parse")
         .expect("some response");
-    assert_eq!(resp.results[0].snippet.as_deref(), Some("abc\nd\te"));
+    assert_eq!(
+        resp.results[0].snippet.as_deref(),
+        Some("abc\nd\tef\u{200B}g")
+    );
 
     let control_only: Value = lua
         .load(r#"return { results = { { path = "/ok", snippet = "\x07\x1b" } } }"#)

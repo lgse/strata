@@ -8,7 +8,7 @@ use crate::annotations::{
     MAX_COLUMN_TITLE_BYTES, MAX_COLUMN_WIDTH, MAX_COLUMNS_PER_PLUGIN, MAX_WATCH_ROOT_PATHS,
     MIN_COLUMN_WIDTH,
 };
-use crate::search::MAX_SEARCH_LABEL_BYTES;
+use crate::search::{MAX_SEARCH_LABEL_BYTES, is_control_or_bidi_char};
 use crate::sidebar::{
     MAX_ALLOWED_UNIX_HTTP_PATHS, MAX_ALLOWED_UNIX_SOCKETS, MAX_SIDEBAR_REFRESH_INTERVAL_MS,
     MAX_SIDEBAR_SECTION_ID_BYTES, MAX_SIDEBAR_SECTION_TITLE_BYTES, MAX_SIDEBAR_SECTIONS_PER_PLUGIN,
@@ -471,12 +471,12 @@ pub(super) fn validate_search_manifest(manifest: &PluginManifest) -> Result<(), 
 fn validate_search_table(plugin_id: &str, search: &SearchManifest) -> Result<(), ManifestError> {
     if search.label.trim().is_empty()
         || search.label.len() > MAX_SEARCH_LABEL_BYTES
-        || search.label.chars().any(char::is_control)
+        || search.label.chars().any(is_control_or_bidi_char)
     {
         return Err(validation_err(
             plugin_id,
             format!(
-                "[search].label must be non-empty, <= {MAX_SEARCH_LABEL_BYTES} bytes, with no control characters"
+                "[search].label must be non-empty, <= {MAX_SEARCH_LABEL_BYTES} bytes, with no control or bidi formatting characters"
             ),
         ));
     }

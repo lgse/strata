@@ -91,6 +91,7 @@ fn search_hook_returns_results_updates_metrics_and_uses_unix_http_and_json() {
             local resp = strata.unix_http.get({
                 socket = "/run/demo/daemon.sock",
                 path = "/v0/search",
+                query = { q = query, limit = "20" },
                 host = "local-daemon.sock",
             })
             local data = strata.json.decode(resp.body)
@@ -141,6 +142,13 @@ fn search_hook_returns_results_updates_metrics_and_uses_unix_http_and_json() {
     assert_eq!(reqs.len(), 1);
     assert_eq!(reqs[0].socket, "/run/demo/daemon.sock");
     assert_eq!(reqs[0].path, "/v0/search");
+    assert_eq!(
+        reqs[0].query,
+        BTreeMap::from([
+            ("limit".to_owned(), "20".to_owned()),
+            ("q".to_owned(), "needle".to_owned()),
+        ])
+    );
     assert_eq!(reqs[0].host.as_deref(), Some("local-daemon.sock"));
     assert_eq!(reqs[0].timeout_ms, Some(2_000));
     drop(reqs);
@@ -152,7 +160,7 @@ fn search_hook_returns_results_updates_metrics_and_uses_unix_http_and_json() {
 }
 
 #[test]
-fn search_returns_none_for_missing_hook_and_non_search_kind() {
+fn search_fails_without_hook_and_returns_none_for_non_search_kind() {
     let tmp = tempfile::tempdir().expect("tempdir");
 
     write_plugin(
@@ -206,15 +214,13 @@ fn search_returns_none_for_missing_hook_and_non_search_kind() {
 
     let missing = mgr
         .search("acme.nohook", "query", Arc::new(AtomicBool::new(false)))
-        .expect("missing hook is not an error");
-    assert!(missing.is_none());
-    assert_eq!(
-        mgr.descriptor("acme.nohook")
-            .expect("descriptor")
-            .metrics
-            .search_queries,
-        1
+        .expect_err("a search plugin without M.search must fail");
+    assert!(
+        missing.to_string().contains("defines no M.search"),
+        "unexpected error: {missing}"
     );
+    let metrics = mgr.descriptor("acme.nohook").expect("descriptor").metrics;
+    assert_eq!((metrics.search_queries, metrics.errors), (0, 1));
 
     let wrong_kind = mgr
         .search("acme.sidebar", "query", Arc::new(AtomicBool::new(false)))
@@ -287,6 +293,15 @@ fn search_enforces_unix_http_capability_allowlist_and_per_hook_limits() {
                 host = "evil\r\nX-Injected: 1",
             })
             assert(not bad_ok, "invalid host must fail before bridge")
+            for _, bad_query in ipairs({ "q=x", { q = 5 }, { "positional" }, { q = "a\nb" } }) do
+                local ok, err = pcall(strata.unix_http.get, {
+                    socket = "/run/demo/daemon.sock",
+                    path = "/v0/status",
+                    query = bad_query,
+                })
+                assert(not ok, "invalid query must fail before bridge")
+                assert(string.find(tostring(err), "query", 1, true), tostring(err))
+            end
 
             for _ = 1, 4 do
                 strata.unix_http.get({ socket = "/run/demo/daemon.sock", path = "/v0/status" })
