@@ -185,6 +185,14 @@ impl FsEnvironment for Scoped {
         }
     }
 
+    fn external(&self, fd: BorrowedFd<'_>) -> bool {
+        assert_off_main_thread();
+        match scope_for(fd) {
+            Some(scope) => scope.quirk(|quirks| quirks.external),
+            None => System.external(fd),
+        }
+    }
+
     fn holders(&self, folder: BorrowedFd<'_>, leftovers: &[OsString]) -> Option<Holder> {
         assert_off_main_thread();
         let this_process = || holders::scan(folder, leftovers, &[std::process::id()]);
