@@ -360,7 +360,13 @@ fn restore_math_copy_text(units: &mut [DocumentUnit]) {
 }
 
 impl DocumentUnit {
+    /// Spans must be sorted by range start, as layout-built units guarantee.
     pub fn copy_range(&self, range: Range<usize>) -> String {
+        let mut math = self
+            .spans
+            .iter()
+            .filter(|span| matches!(span.style, DocumentSpanStyle::Math(_)));
+        let mut next_math = math.next();
         let mut output = String::new();
         for (index, character) in self
             .text
@@ -369,10 +375,13 @@ impl DocumentUnit {
             .skip(range.start)
             .take(range.end.saturating_sub(range.start))
         {
-            if let Some(source) = self.spans.iter().find_map(|span| match &span.style {
-                DocumentSpanStyle::Math(source) if span.range.contains(&index) => Some(source),
-                _ => None,
-            }) {
+            while next_math.is_some_and(|span| span.range.end <= index) {
+                next_math = math.next();
+            }
+            if let Some(DocumentSpanStyle::Math(source)) = next_math
+                .filter(|span| span.range.contains(&index))
+                .map(|span| &span.style)
+            {
                 output.push('$');
                 output.push_str(source);
                 output.push('$');
