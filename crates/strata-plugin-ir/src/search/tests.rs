@@ -65,7 +65,6 @@ fn search_target_validates_ranges_and_serializes_its_three_shapes() {
         ),
     ];
     for (target, expected) in valid {
-        assert!(target.is_valid());
         let json = serde_json::to_string(&target).expect("serialize");
         assert_eq!(json, expected);
         let back: SearchTarget = serde_json::from_str(&json).expect("deserialize");

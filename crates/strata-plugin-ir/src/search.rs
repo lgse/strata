@@ -56,15 +56,6 @@ impl SearchTarget {
             Err("search target time must be finite and 0..=10000000 seconds")
         }
     }
-
-    /// Returns whether this target is in the validated ranges.
-    pub fn is_valid(&self) -> bool {
-        match *self {
-            Self::Page { page } => Self::page(page).is_ok(),
-            Self::Line { line, column } => Self::line(line, column).is_ok(),
-            Self::Time { time } => Self::time(time).is_ok(),
-        }
-    }
 }
 
 impl Serialize for SearchTarget {
