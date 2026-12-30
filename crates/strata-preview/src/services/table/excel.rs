@@ -22,16 +22,52 @@ pub(super) fn cell_display<'a>(
     path: &'a Path,
 ) -> impl FnMut(Position, &Data) -> String + 'a {
     let styles = OnceCell::new();
-    move |pos, cell| {
+    move |pos, cell| display_with(&styles, workbook, sheet, path, pos, cell)
+}
+
+pub(super) struct CellDisplay {
+    styles: Option<(Styles, bool)>,
+}
+
+impl CellDisplay {
+    pub(super) fn load_xlsx(
+        book: &mut calamine::Xlsx<std::io::BufReader<std::fs::File>>,
+        sheet: &str,
+    ) -> Self {
+        let styles = book
+            .worksheet_style(sheet)
+            .ok()
+            .map(|range| (Styles::Xlsx(range), book.has_1904_epoch()));
+        Self { styles }
+    }
+
+    pub(super) fn format(&self, pos: Position, cell: &Data) -> String {
         if !matches!(cell, Data::DateTime(_) | Data::DateTimeIso(_)) {
             return cell.to_string();
         }
-        styles
-            .get_or_init(|| Styles::load(workbook, sheet, path))
+        self.styles
             .as_ref()
             .and_then(|(styles, mac_epoch)| styles.display(pos, cell, *mac_epoch))
             .unwrap_or_else(|| cell.to_string())
     }
+}
+
+fn display_with<'a>(
+    styles: &'a OnceCell<Option<(Styles, bool)>>,
+    workbook: &'a mut Workbook,
+    sheet: &'a str,
+    path: &'a Path,
+    pos: Position,
+    cell: &Data,
+) -> String {
+    if !matches!(cell, Data::DateTime(_) | Data::DateTimeIso(_)) {
+        return cell.to_string();
+    }
+    styles
+        .get_or_init(|| Styles::load(workbook, sheet, path))
+        .as_ref()
+        .and_then(|(styles, mac_epoch)| styles.display(pos, cell, *mac_epoch))
+        .unwrap_or_else(|| cell.to_string())
 }
 
 impl Styles {

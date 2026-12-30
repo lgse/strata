@@ -168,6 +168,9 @@ pub fn read_workbook(path: &Path) -> Result<TableData, String> {
         .ok_or("Workbook has no worksheets")?
         .name
         .clone();
+    if let calamine::Sheets::Xlsx(book) = &mut workbook {
+        return read_xlsx_streamed(book, &sheet, path);
+    }
     let range = workbook
         .worksheet_range(&sheet)
         .map_err(|e| e.to_string())?;
@@ -185,6 +188,111 @@ pub fn read_workbook(path: &Path) -> Result<TableData, String> {
             break;
         }
     }
+    Ok(table)
+}
+
+fn read_xlsx_streamed(
+    book: &mut calamine::Xlsx<std::io::BufReader<std::fs::File>>,
+    sheet: &str,
+    _path: &Path,
+) -> Result<TableData, String> {
+    let display = excel::CellDisplay::load_xlsx(book, sheet);
+    let mut reader = match book.worksheet_cells_reader(sheet) {
+        Ok(reader) => reader,
+        Err(calamine::XlsxError::NotAWorksheet(_)) => {
+            return Ok(TableData {
+                rows: Vec::new(),
+                truncated: false,
+            });
+        }
+        Err(error) => return Err(error.to_string()),
+    };
+    let mut cells: Vec<((u32, u32), String)> = Vec::new();
+    let mut text_bytes = 0usize;
+    let mut over_budget = false;
+    while let Some(cell) = reader.next_cell().map_err(|e| e.to_string())? {
+        if matches!(cell.get_value(), calamine::DataRef::Empty) {
+            continue;
+        }
+        let pos = cell.get_position();
+        let data: calamine::Data = cell.get_value().clone().into();
+        let value = display.format(pos, &data);
+        text_bytes = text_bytes.saturating_add(value.len());
+        cells.push((pos, value));
+        if cells.len() > TABLE_VALUE_LIMIT || text_bytes > TABLE_TEXT_LIMIT {
+            over_budget = true;
+            break;
+        }
+    }
+    let mut table = TableData {
+        rows: Vec::new(),
+        truncated: false,
+    };
+    if cells.is_empty() {
+        return Ok(table);
+    }
+    cells.sort_by_key(|(pos, _)| *pos);
+    let top = cells.first().map(|(pos, _)| pos.0).unwrap_or_default();
+    let bottom = cells.last().map(|(pos, _)| pos.0).unwrap_or_default();
+    let left = cells.iter().map(|(pos, _)| pos.1).min().unwrap_or_default();
+    let right = cells.iter().map(|(pos, _)| pos.1).max().unwrap_or_default();
+    let mut values = 0usize;
+    let mut text = 0usize;
+    let mut index = 0usize;
+    for row in top..=bottom {
+        let start = index;
+        while index < cells.len() && cells[index].0.0 == row {
+            index += 1;
+        }
+        let mut row_cells: Vec<(u32, String)> = cells[start..index]
+            .iter_mut()
+            .map(|((_, col), value)| (*col, std::mem::take(value)))
+            .collect();
+        row_cells.sort_by_key(|(col, _)| *col);
+        let mut deduped: Vec<(u32, String)> = Vec::with_capacity(row_cells.len());
+        for cell in row_cells {
+            match deduped.last_mut() {
+                Some((last_col, last_value)) if *last_col == cell.0 => {
+                    *last_value = cell.1;
+                }
+                _ => deduped.push(cell),
+            }
+        }
+        let mut iter = deduped.into_iter();
+        let mut next = iter.next();
+        let mut next_col = left;
+        let row_values = std::iter::from_fn(move || {
+            while let Some((col, _)) = &next {
+                if *col >= next_col {
+                    break;
+                }
+                next = iter.next();
+            }
+            if next_col > right {
+                return None;
+            }
+            match next.take() {
+                Some((col, value)) if col == next_col => {
+                    next_col = next_col.saturating_add(1);
+                    next = iter.next();
+                    Some(value)
+                }
+                Some(cell) => {
+                    next = Some(cell);
+                    next_col = next_col.saturating_add(1);
+                    Some(String::new())
+                }
+                None => {
+                    next_col = next_col.saturating_add(1);
+                    Some(String::new())
+                }
+            }
+        });
+        if !push_row(&mut table, row_values, &mut values, &mut text) {
+            break;
+        }
+    }
+    table.truncated |= over_budget;
     Ok(table)
 }
 
