@@ -76,7 +76,6 @@ pub fn read_document(path: &Path, format: DocumentFormat) -> Result<RichTextData
     parse_package(&mut archive).map(Parser::finish)
 }
 
-/// Extracts one slide image inside the helper for the document-media renderer.
 pub fn read_image(path: &Path, index: usize) -> Result<(Vec<u8>, String), String> {
     let mut archive = open_package(path, OFFICE_BYTE_LIMIT)?;
     let parser = parse_package(&mut archive)?;
@@ -128,7 +127,6 @@ fn image_extension(part: &str) -> Option<String> {
     .then_some(extension)
 }
 
-/// Looks up an attribute of the current element by namespace and local name.
 type Attribute<'a> = &'a dyn Fn(&[u8], &[u8]) -> Result<Option<String>, String>;
 
 #[derive(Clone, Copy, Default, Eq, PartialEq)]

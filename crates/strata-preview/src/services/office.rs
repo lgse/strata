@@ -60,7 +60,6 @@ pub fn read_document(path: &Path, format: DocumentFormat) -> Result<RichTextData
     Ok(convert(&read_sections(path, format)?, format).finish())
 }
 
-/// Extracts one picture inside the helper for the document-media renderer.
 pub fn read_image(
     path: &Path,
     format: DocumentFormat,

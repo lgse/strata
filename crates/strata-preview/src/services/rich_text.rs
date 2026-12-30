@@ -53,7 +53,6 @@ impl RichTextData {
         parse_extracted_html(&self.html, self.truncated, cancellation)
     }
 
-    /// Lays the document out with its embedded images, and returns the warnings to show.
     pub fn into_layout(
         self,
         format: DocumentFormat,
