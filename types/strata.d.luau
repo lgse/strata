@@ -712,9 +712,9 @@ export type SearchResult = {
 	--- Absolute path to the matching file or folder, with no `.` or `..` components and no
 	--- control or bidi formatting characters (overrides, isolates, directional marks).
 	path: string,
-	--- Optional in-file location shown on the row when `target` is absent (a string of up
-	--- to 256 bytes; use `tostring` for numbers). Control and bidi formatting characters
-	--- are rejected.
+	--- Optional in-file location shown on the row; when absent, the row shows text derived
+	--- from `target` (a string of up to 256 bytes; use `tostring` for numbers). Control and
+	--- bidi formatting characters are rejected.
 	location: string?,
 	--- Optional machine-readable destination opened in the preview: exactly one of
 	--- `{ page = n }`, `{ line = n, column = n? }`, or `{ time = seconds }`. Unknown or
