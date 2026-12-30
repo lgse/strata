@@ -301,6 +301,7 @@ impl Browser {
                         let select_name = self.revealable_archive(context, archive_name);
                         emit(BrowserEvent::ArchiveCompleted {
                             select_name,
+                            complete: report.skipped.is_empty() && report.kept.is_empty(),
                             cancelled: false,
                         });
                     }

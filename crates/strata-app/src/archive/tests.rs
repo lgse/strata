@@ -8,9 +8,12 @@ use std::{
 
 use rune::{Key, KeyEvent, Mods, Tx};
 use strata_core::model::{EntryKind, FileEntry, Location, MetadataValue};
-use strata_fs::services::{CancelledOperation, OperationEvent};
+use strata_fs::services::{
+    CancelledOperation, OperationEvent, OperationRequestId, PasswordFailure, SkippedItem,
+    SpecialKind, TransferReport,
+};
 
-use super::{extract_entry, extract_to_chosen};
+use super::{Afterwards::Keep, ExtractJob, extract_entry, extract_to_chosen};
 use crate::{
     App,
     commands::{self, On, Outcome},
@@ -142,14 +145,14 @@ fn run_extract_and_password(mut host: Offscreen) {
 
     // 1. Rootless archive errors; abandoned extract_to_chosen clears pending nav; plain tar selects in place.
     host.runtime()
-        .update(|app, tx| extract_entry(app, dummy_archive(Path::new("/"), "root.zip"), tx));
+        .update(|app, tx| extract_entry(app, dummy_archive(Path::new("/"), "root.zip"), Keep, tx));
     idle(&mut host);
     assert!(has_a11y(&host.tree(), "dialog", "Cannot extract"));
     press(&mut host, Key::Escape, Mods::default());
 
     let (enc_e, d) = (dummy_archive(&enc, "content-encrypted.7z"), docs.clone());
     host.runtime()
-        .update(move |app, tx| extract_to_chosen(app, enc_e, d, tx));
+        .update(move |app, tx| extract_to_chosen(app, ExtractJob::new(enc_e, d, Keep), tx));
     assert!(host.run_until(PATIENCE, |h| h.app().archive.open));
     press(&mut host, Key::Escape, Mods::default());
 
@@ -226,7 +229,9 @@ fn run_extract_and_password(mut host: Offscreen) {
     );
     press(&mut host, Key::Enter, Mods::default());
     let out = folder.path().join("protected.txt");
-    assert!(host.run_until(PATIENCE, |_| out.exists()));
+    assert!(host.run_until(PATIENCE, |h| {
+        out.exists() && !h.app().browser().has_foreground_operation()
+    }));
     assert_eq!(
         std::fs::read_to_string(&out).expect("out"),
         "password retry works\n"
@@ -235,7 +240,7 @@ fn run_extract_and_password(mut host: Offscreen) {
     // 4. Cross-folder extract_to_chosen and stale Reset clear pending nav.
     let (e2, d2) = (dummy_archive(&other_tar, "other.tar"), docs.clone());
     host.runtime()
-        .update(move |app, tx| extract_to_chosen(app, e2, d2, tx));
+        .update(move |app, tx| extract_to_chosen(app, ExtractJob::new(e2, d2, Keep), tx));
     assert!(host.run_until(PATIENCE, |h| is_selected_at(h, &docs, "into_docs.txt")));
 
     let pics = Location::local(folder.path().join("pictures"));
@@ -325,7 +330,7 @@ fn run_batch_extraction(mut host: Offscreen) {
             request_id,
             total: 0,
         });
-        h.run_until(PATIENCE, |h| has_a11y(&h.tree(), "dialog", title))
+        h.run_until(PATIENCE, |h| has_a11y(&h.tree(), "group", title))
     };
     select(&mut host, &["a.zip", "b.zip", "c.zip"]);
     run_row(&mut host, "extract", &batch_dir.path().join("a.zip"));
@@ -340,8 +345,33 @@ fn run_batch_extraction(mut host: Offscreen) {
         host.run_until(PATIENCE, |_| held.asked() == 2)
             && shows(&mut host, "Extracting archive 2 of 3")
     );
+    assert!(!shell::modal_open(host.app()));
 
-    host.app().browser().cancel_file_operation();
+    run_row(&mut host, "extract", &batch_dir.path().join("c.zip"));
+    assert!(held.asked() == 2 && has_a11y(&host.tree(), "dialog", "Another operation is active"));
+    press(&mut host, Key::Escape, Mods::default());
+
+    let origin = shell::tabs::shown_tab(host.app());
+    let elsewhere = Location::local(folder.path());
+    let there = elsewhere.clone();
+    host.runtime().update(move |app: &mut App, tx| {
+        shell::tabs::open(app, Some(there), 1, tx);
+    });
+    idle(&mut host);
+    let other = shell::tabs::shown_tab(host.app());
+    held.report(|request_id| OperationEvent::Extracted {
+        request_id,
+        first_name: None,
+        created: Vec::new(),
+    });
+    assert!(
+        host.run_until(PATIENCE, |_| held.asked() == 3)
+            && shows(&mut host, "Extracting archive 3 of 3")
+    );
+    assert_eq!(shell::tabs::shown_tab(host.app()), other);
+
+    let browser = shell::tabs::tab_browser(host.app(), origin).cloned();
+    browser.expect("the batch's tab").cancel_file_operation();
     let res = CancelledOperation {
         completed: Vec::new(),
         failed: Vec::new(),
@@ -357,6 +387,162 @@ fn run_batch_extraction(mut host: Offscreen) {
         "dialog",
         "Operation cancelled"
     )));
+    press(&mut host, Key::Escape, Mods::default());
+    host.runtime().update(move |app: &mut App, tx| {
+        shell::tabs::show(app, origin, tx);
+    });
     idle(&mut host);
-    assert!(held.asked() == 2 && host.app().archive.batch.is_none());
+    assert!(held.asked() == 3 && host.app().archive.batch.is_none());
+
+    let archive = dummy_archive(&batch_dir.path().join("a.zip"), "a.zip");
+    let chosen = Location::local(folder.path().join("documents"));
+    host.runtime()
+        .update(move |app, tx| extract_to_chosen(app, ExtractJob::new(archive, chosen, Keep), tx));
+    assert_eq!(held.asked(), 4);
+    host.app().browser().navigate(elsewhere.clone());
+    idle(&mut host);
+    held.report(|request_id| OperationEvent::Extracted {
+        request_id,
+        first_name: Some("todo.txt".into()),
+        created: Vec::new(),
+    });
+    idle(&mut host);
+    assert_eq!(host.app().browser().active_location(), Some(elsewhere));
+}
+
+#[test]
+fn delete_after_extracting_takes_only_fully_extracted_archives() {
+    hosted(
+        MODULE,
+        "delete_after_extracting_takes_only_fully_extracted_archives",
+        run_delete_after_extracting,
+    );
+}
+
+fn extracted(request_id: OperationRequestId) -> OperationEvent {
+    OperationEvent::Extracted {
+        request_id,
+        first_name: None,
+        created: Vec::new(),
+    }
+}
+
+fn failed(
+    password_failure: Option<PasswordFailure>,
+) -> impl Fn(OperationRequestId) -> OperationEvent {
+    move |request_id| OperationEvent::Failed {
+        request_id,
+        message: "refused".into(),
+        password_failure,
+    }
+}
+
+fn cancelled(request_id: OperationRequestId) -> OperationEvent {
+    OperationEvent::Cancelled {
+        request_id,
+        result: CancelledOperation {
+            completed: Vec::new(),
+            failed: Vec::new(),
+            not_attempted: Vec::new(),
+            affected_locations: HashSet::new(),
+        },
+    }
+}
+
+fn link_left_out(request_id: OperationRequestId) -> OperationEvent {
+    OperationEvent::ItemsReported {
+        request_id,
+        report: TransferReport {
+            skipped: vec![SkippedItem {
+                location: Location::local("/tmp/link"),
+                kind: SpecialKind::Symlink,
+            }],
+            ..TransferReport::default()
+        },
+    }
+}
+
+fn run_delete_after_extracting(mut host: Offscreen) {
+    let folder = tempfile::tempdir().expect("archives");
+    for name in ["a.zip", "b.zip", "c.zip"] {
+        std::fs::write(folder.path().join(name), "held").expect("zip");
+    }
+    open_dir(&mut host, folder.path());
+    let held = Rc::new(HeldExtractions::default());
+    host.app().browser().set_operation_provider(held.clone());
+    let a = folder.path().join("a.zip");
+    let report = |host: &mut Offscreen, event: &dyn Fn(OperationRequestId) -> OperationEvent| {
+        held.report(event);
+        idle(host);
+    };
+    let deleted = || -> Vec<(Vec<String>, bool)> {
+        let requests = held.take_deletes().into_iter();
+        let names = |entries: Vec<FileEntry>| entries.into_iter().map(|e| e.display_name).collect();
+        requests.map(|r| (names(r.entries), r.permanent)).collect()
+    };
+    let trashed = |names: &[&str]| vec![(names.iter().map(|&n| n.to_owned()).collect(), false)];
+
+    type Ends<'a> = &'a [&'a dyn Fn(OperationRequestId) -> OperationEvent];
+    let cases: [(&str, Ends<'_>, bool); 5] = [
+        ("extract", &[&extracted], false),
+        ("extract-delete", &[&failed(None)], false),
+        ("extract-delete", &[&cancelled], false),
+        ("extract-delete", &[&link_left_out, &extracted], false),
+        ("extract-delete", &[&extracted], true),
+    ];
+    for (index, (action, ends, removed)) in cases.into_iter().enumerate() {
+        select(&mut host, &["a.zip"]);
+        run_row(&mut host, action, &a);
+        for end in ends {
+            assert!(
+                deleted().is_empty(),
+                "case {index}: before the extraction ended"
+            );
+            report(&mut host, end);
+        }
+        let expected = if removed {
+            trashed(&["a.zip"])
+        } else {
+            Vec::new()
+        };
+        assert_eq!(deleted(), expected, "case {index}");
+        press(&mut host, Key::Escape, Mods::default());
+    }
+
+    run_row(&mut host, "extract-delete", &a);
+    report(&mut host, &failed(Some(PasswordFailure::Required)));
+    assert!(host.app().archive.open && deleted().is_empty());
+    press(&mut host, Key::Text("secret".into()), Mods::default());
+    press(&mut host, Key::Enter, Mods::default());
+    report(&mut host, &extracted);
+    assert_eq!(deleted(), trashed(&["a.zip"]));
+
+    select(&mut host, &["a.zip", "b.zip", "c.zip"]);
+    run_row(&mut host, "extract-delete", &a);
+    report(&mut host, &extracted);
+    report(&mut host, &failed(None));
+    assert!(deleted().is_empty(), "nothing goes before the batch ends");
+    let origin = shell::tabs::shown_tab(host.app());
+    let there = Location::local(std::env::temp_dir());
+    host.runtime().update(move |app: &mut App, tx| {
+        shell::tabs::open(app, Some(there), 1, tx);
+    });
+    idle(&mut host);
+    report(&mut host, &extracted);
+    assert_ne!(shell::tabs::shown_tab(host.app()), origin);
+    assert_eq!(deleted(), trashed(&["a.zip", "c.zip"]));
+    press(&mut host, Key::Escape, Mods::default());
+    host.runtime().update(move |app: &mut App, tx| {
+        shell::tabs::show(app, origin, tx);
+    });
+    idle(&mut host);
+
+    select(&mut host, &["a.zip", "b.zip"]);
+    run_row(&mut host, "extract-delete", &a);
+    report(&mut host, &extracted);
+    report(&mut host, &cancelled);
+    assert!(
+        deleted().is_empty(),
+        "a cancelled batch keeps every archive"
+    );
 }

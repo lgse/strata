@@ -13,7 +13,7 @@ use std::{
 
 use gio::prelude::*;
 use rune::{Key, KeyEvent};
-use strata_components::progress_dock::{OpId, Placement};
+use strata_components::progress_dock::OpId;
 use strata_core::model::Location;
 use strata_fs::{
     adapters::{FsOp, FsQuirks, Quirks},
@@ -22,7 +22,7 @@ use strata_fs::{
 };
 
 use super::{
-    super::{begin_transfer, dialog_open, send_to, transfer_to_chosen},
+    super::{begin_transfer, send_to, transfer_to_chosen},
     a11y_node, click_key, dock_op, last_op, wait_listed,
 };
 use crate::{
@@ -117,7 +117,7 @@ fn assert_revealed(host: &Offscreen, op_id: OpId, moving: bool) {
     assert!(
         op.revealed() && op.shown.count.is_none() && &*op.live.meta.get() == "Preparing items…"
     );
-    assert!(op.spec.placement == Placement::Dock && !dialog_open(host.app()));
+    assert!(!shell::modal_open(host.app()));
     assert_eq!(
         op.spec.cancel_label,
         if moving {
@@ -174,7 +174,7 @@ fn run_preparing(mut host: Offscreen) {
         assert!(host.run_until(PATIENCE, |h| !shell::tabs::is_busy(
             h.app(),
             shell::tabs::shown_tab(h.app())
-        ) && !dialog_open(h.app())));
+        )));
         while host.turn() {}
     }
 
@@ -188,11 +188,7 @@ fn run_preparing(mut host: Offscreen) {
     disk.release();
     assert!(host.run_until(PATIENCE, |h| conflict_dialog::is_open(h.app())));
     while host.turn() {}
-    assert!(
-        dock_op(&host, op_id).is_none()
-            && !dialog_open(host.app())
-            && host.app().transfer.preparing.is_empty()
-    );
+    assert!(dock_op(&host, op_id).is_none() && host.app().transfer.preparing.is_empty());
     send_key(&mut host, KeyEvent::from(Key::Escape));
     while host.turn() {}
 
@@ -256,11 +252,7 @@ fn run_preparing(mut host: Offscreen) {
                 .update(move |app, tx| assert!(shell::tabs::close(app, tab2, tx)));
             host.step_virtual(0.0);
         }
-        assert!(
-            cancel.is_cancelled()
-                && !dialog_open(host.app())
-                && host.app().transfer.preparing.is_empty()
-        );
+        assert!(cancel.is_cancelled() && host.app().transfer.preparing.is_empty());
         disk.release();
         disk.wait_answered(&mut host);
         assert!(disk.untouched());
@@ -369,7 +361,6 @@ fn copies_overlap_and_moves_queue_cancellable_transfers() {
             let moving = last_op(&host);
             host.step_virtual(0.0);
             host.step_virtual(0.4);
-            assert!(!dialog_open(host.app()));
             submit(&mut host, "cancel", true);
             submit(&mut host, "later", false);
             let cancel = host.app().transfer.preparing[0].op_id;
@@ -528,8 +519,7 @@ fn run_late_preparing_move_guard(mut host: Offscreen) {
     host.step_virtual(0.0);
     host.step_virtual(0.4);
     assert!(
-        !dialog_open(host.app())
-            && host.app().progress_dock.ops.foreground_op_id(tab).is_none()
+        host.app().progress_dock.ops.foreground_op_id(tab).is_none()
             && !host.app().browser().has_foreground_operation()
             && !host.app().browser().has_background_operations()
     );

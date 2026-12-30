@@ -17,8 +17,7 @@ use crate::{
         self, ConflictActions, ConflictChoice, ConflictFocus, ConflictPrompt, compact_display_path,
         covered_by_answer, shown_name, unreplaceable_explanation,
     },
-    error_dialog::{self, Error},
-    shell,
+    error_dialog, shell,
     slots::TabKey,
 };
 
@@ -233,13 +232,7 @@ pub(super) fn start_resolved_transfer(
         if let Some(op_id) = preparing_op {
             app.progress_dock.ops.dismiss_preparing(op_id);
         }
-        error_dialog::show(
-            app,
-            Error::new(
-                tr("Another operation is active"),
-                tr("Wait for the running operation to finish, then try again."),
-            ),
-        );
+        error_dialog::show_operation_active(app);
         return;
     }
     let destination = plan.destination;

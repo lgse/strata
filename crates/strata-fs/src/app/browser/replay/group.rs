@@ -12,6 +12,7 @@ use super::super::undo::{
     retain_replay_move_items, undo_move_parents,
 };
 use super::super::{Browser, BrowserEvent};
+use super::locations::replay_targets;
 
 impl Browser {
     pub fn expect_group_folder(&self, created: Location) {
@@ -138,6 +139,7 @@ impl Browser {
                 records: items.iter().map(|item| item.record.clone()).collect(),
             },
         )));
+        self.describe_return(&replay_targets(false, &items));
         self.emit(BrowserEvent::TransferStarted {
             total,
             moving: true,

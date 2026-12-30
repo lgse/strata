@@ -11,6 +11,9 @@
 {"wait":{"all":[{"dialog":null},{"pane":"$root"},{"selected":["activation"],"dir":"$root"},{"focused":"activation"}]},"message":"the new folder 'activation' to be selected and focused without navigating"}
 {"fs":{"path":"activation/activated.txt","write":"keep existing edits\n"}}
 {"click":{"entry":"activation.zip"},"button":3}
+{"wait":{"present":{"menu_item":"Extract to…"}},"message":"the menu item 'Extract to…'"}
+{"settle":{"menu_item":"Extract to…"}}
+{"move":{"menu_item":"Extract to…"}}
 {"wait":{"present":{"menu_item":"Extract here"}},"message":"the context menu item 'Extract here' for 'activation.zip'"}
 {"activate":{"role":"menu item","name":"Extract here"}}
 {"fs":{"path":"activation (1)/activated.txt","text":"extracted by activation\n"},"message":"Extract here to bundle the members in a fresh 'activation (1)'"}

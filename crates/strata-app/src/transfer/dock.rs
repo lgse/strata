@@ -4,8 +4,8 @@ use std::collections::{HashMap, HashSet};
 
 use rune::{El, Tx};
 use strata_components::progress_dock::{
-    Dock, DockIntent, DockView, OpId, OpSpec, Placement, Progress, ProgressDialog, REVEAL_DELAY,
-    Sample, Transfer as TransferCounts, reveal_after,
+    Dock, DockIntent, DockView, OpId, OpSpec, Progress, REVEAL_DELAY, Sample,
+    Transfer as TransferCounts, reveal_after,
 };
 use strata_core::{
     i18n::{count, integer, tr},
@@ -25,7 +25,8 @@ use super::{
     words,
 };
 use crate::{
-    App, archive,
+    App,
+    archive::{self, ArchiveEnd},
     error_dialog::{self, Error},
     shell,
     slots::{Frame, TabKey},
@@ -55,13 +56,11 @@ pub(super) struct Ops {
     foreground: HashMap<TabKey, TrackedOp>,
     background: HashMap<BgKey, TrackedOp>,
     preparing_owners: HashMap<OpId, TabKey>,
-    preparing_dialogs: Vec<OpId>,
     preparing_handoffs: HashMap<BgKey, OpId>,
     pending_send_to: HashMap<BgKey, PendingSendToCompletion>,
     finished_send_to: HashMap<TabKey, FinishedSendToCompletion>,
     pre_docked: HashMap<BgKey, EarlyDock>,
     pub(super) just_docked: HashMap<TabKey, OperationRequestId>,
-    pub(super) queued_cancels: Vec<OpId>,
     pub(super) notice_actions: HashMap<OpId, NoticeAction>,
 }
 
@@ -75,13 +74,11 @@ impl Default for Ops {
             foreground: HashMap::new(),
             background: HashMap::new(),
             preparing_owners: HashMap::new(),
-            preparing_dialogs: Vec::new(),
             preparing_handoffs: HashMap::new(),
             pending_send_to: HashMap::new(),
             finished_send_to: HashMap::new(),
             pre_docked: HashMap::new(),
             just_docked: HashMap::new(),
-            queued_cancels: Vec::new(),
             notice_actions: HashMap::new(),
         }
     }
@@ -121,7 +118,6 @@ impl Ops {
     ) -> Option<OpId> {
         let op_id = self.preparing_handoffs.remove(&(tab, request_id))?;
         self.preparing_owners.remove(&op_id);
-        self.preparing_dialogs.retain(|&id| id != op_id);
         Some(op_id)
     }
 
@@ -131,7 +127,6 @@ impl Ops {
 
     pub(super) fn dismiss_preparing(&mut self, op_id: OpId) {
         self.preparing_owners.remove(&op_id);
-        self.preparing_dialogs.retain(|&id| id != op_id);
         self.preparing_handoffs.retain(|_, &mut id| id != op_id);
         self.dock.remove(op_id);
     }
@@ -187,35 +182,6 @@ impl Ops {
         request_id: OperationRequestId,
     ) -> Option<OpId> {
         self.background.get(&(tab, request_id)).map(|op| op.op_id)
-    }
-
-    fn is_open_dialog(&self, op_id: OpId) -> bool {
-        self.dock.op(op_id).is_some_and(|op| {
-            op.revealed() && op.spec.placement == Placement::Dialog && op.ended().is_none()
-        })
-    }
-
-    pub(super) fn dialog_op_id(&self, active_tab: TabKey) -> Option<OpId> {
-        if let Some(fg) = self.foreground.get(&active_tab)
-            && self.is_open_dialog(fg.op_id)
-        {
-            return Some(fg.op_id);
-        }
-        if let Some(fg) = self
-            .foreground
-            .values()
-            .find(|fg| self.is_open_dialog(fg.op_id))
-        {
-            return Some(fg.op_id);
-        }
-        self.preparing_dialogs
-            .iter()
-            .copied()
-            .find(|&op_id| self.is_open_dialog(op_id))
-    }
-
-    pub(super) fn dialog_holds_keyboard(&self, active_tab: TabKey) -> bool {
-        self.dialog_op_id(active_tab).is_some()
     }
 
     fn target_for_op(&self, op_id: OpId) -> Option<(TabKey, Option<OperationRequestId>)> {
@@ -295,7 +261,6 @@ impl Ops {
             return;
         };
         tracked.docked = true;
-        self.dock.set_placement(tracked.op_id, Placement::Dock);
         self.background.insert((tab, request_id), tracked);
         self.set_just_docked(tab, Some(request_id));
     }
@@ -422,26 +387,6 @@ pub(super) fn build_overlay(app: &App, frame: &mut Frame<'_, App>) -> Option<El>
     None
 }
 
-pub(super) fn build_dialog(app: &App, frame: &mut Frame<'_, App>) -> Option<El> {
-    let op_id = app
-        .progress_dock
-        .ops
-        .dialog_op_id(shell::tabs::shown_tab(app))?;
-    let mut dialog = ProgressDialog::new(
-        "progress",
-        |app: &App| &app.progress_dock.ops.dock,
-        |app: &mut App| &mut app.progress_dock.ops.dock,
-        op_id,
-    )
-    .reduced_motion(!app.look.animations)
-    .on_intent(on_dialog_intent);
-    if let Some(focus) = shell::view_focus(app) {
-        dialog = dialog.return_focus(focus);
-    }
-    dialog.build(app, &app.look, frame.layer);
-    None
-}
-
 pub(super) fn on_dock_intent(app: &mut App, intent: DockIntent, tx: &mut Tx) {
     match intent {
         DockIntent::Cancel(op_id) => {
@@ -474,16 +419,8 @@ fn restore_listing_focus(app: &App, op_id: OpId, tx: &mut Tx) {
     }
 }
 
-fn on_dialog_intent(app: &mut App, intent: DockIntent) {
-    if let DockIntent::Cancel(op_id) = intent
-        && !super::cancel_preparing(app, op_id)
-    {
-        app.progress_dock.ops.queued_cancels.push(op_id);
-    }
-}
-
 pub(super) fn cancel_op(app: &mut App, op_id: OpId) {
-    if super::cancel_preparing(app, op_id) {
+    if super::cancel_preparing(app, op_id) || crate::trash::empty::cancel(app, op_id) {
         return;
     }
     let Some((tab, request_id)) = app.progress_dock.ops.target_for_op(op_id) else {
@@ -503,7 +440,6 @@ struct TransferSpec {
     info: String,
     destination: String,
     destination_description: String,
-    placement: Placement,
     reveal_after: f64,
 }
 
@@ -514,13 +450,11 @@ fn transfer_op_spec(spec: TransferSpec) -> OpSpec {
         (IconName::Copy, tr("Copying items"), tr("Cancel copying"))
     };
     let mut op = OpSpec::new(icon, title, spec.info);
-    op.subtitle = Some(tr("Cancelling will not undo completed changes"));
     op.destination = (!spec.destination.is_empty()).then_some(spec.destination);
     op.destination_description =
         (!spec.destination_description.is_empty()).then_some(spec.destination_description);
     op.cancel_label = cancel_label;
     op.transfer = true;
-    op.placement = spec.placement;
     op.reveal_after = spec.reveal_after;
     op
 }
@@ -551,34 +485,16 @@ impl PreparingRow {
     }
 }
 
-pub(super) enum PreparingKind {
-    Transfer { moving: bool },
-    Replay,
-}
-
-pub(super) fn start_preparing(
-    ops: &mut Ops,
-    tab: TabKey,
-    kind: PreparingKind,
-    row: PreparingRow,
-) -> OpId {
-    let (moving, placement) = match kind {
-        PreparingKind::Transfer { moving } => (moving, Placement::Dock),
-        PreparingKind::Replay => (true, Placement::Dialog),
-    };
+pub(super) fn start_preparing(ops: &mut Ops, tab: TabKey, moving: bool, row: PreparingRow) -> OpId {
     let op_id = ops.allocate_id();
     let spec = transfer_op_spec(TransferSpec {
         moving,
         info: row.info,
         destination: row.destination_label,
         destination_description: row.destination_description,
-        placement,
         reveal_after: REVEAL_DELAY,
     });
     ops.preparing_owners.insert(op_id, tab);
-    if placement == Placement::Dialog {
-        ops.preparing_dialogs.push(op_id);
-    }
     let mut tx = Tx::default();
     ops.dock.start(op_id, spec, &mut tx);
     ops.dock.progress(
@@ -607,12 +523,7 @@ pub(super) fn on_transfer_started(app: &mut App, tab: TabKey, start: StartedTran
         })
     });
     app.progress_dock.ops.set_just_docked(tab, docked);
-    let placement = if docked.is_some() || start.moving {
-        Placement::Dock
-    } else {
-        Placement::Dialog
-    };
-    if placement == Placement::Dock {
+    if docked.is_some() || start.moving {
         super::chosen::forget_navigation(app, tab);
     }
     let request_id = docked.or(start.request_id);
@@ -636,7 +547,6 @@ pub(super) fn on_transfer_started(app: &mut App, tab: TabKey, start: StartedTran
         info: start.info,
         destination: start.destination,
         destination_description: start.destination_description,
-        placement,
         reveal_after,
     });
 
@@ -850,6 +760,23 @@ pub(super) fn on_archive_started(app: &mut App, tab: TabKey, start: StartedArchi
     track_archive(app, tab, card, tx);
 }
 
+/// An extraction leaves no completion card, so a quick one of unknown size must not flash.
+fn archive_reveal_after(app: &App, op_id: OpId, start: &StartedArchive) -> f64 {
+    let continues = app
+        .progress_dock
+        .ops
+        .dock
+        .op(op_id)
+        .is_some_and(|op| op.revealed());
+    if continues {
+        0.0
+    } else if start.compressing || start.total > 0 {
+        reveal_after((start.total > 0).then_some(start.total))
+    } else {
+        REVEAL_DELAY
+    }
+}
+
 struct ArchiveCard {
     start: StartedArchive,
     op_id: OpId,
@@ -877,27 +804,18 @@ fn track_archive(app: &mut App, tab: TabKey, card: ArchiveCard, tx: &mut Tx) {
         title: extraction,
     } = card;
     let archive_destination = docked.and_then(|_| archive::take_pending_destination(app, tab));
-    let (title, cancel_label, placement) = if start.compressing {
-        (
-            tr("Compressing items"),
-            tr("Cancel compressing"),
-            Placement::Dock,
-        )
+    let (title, cancel_label) = if start.compressing {
+        (tr("Compressing items"), tr("Cancel compressing"))
     } else {
-        (
-            extraction,
-            tr("Cancel archive processing"),
-            Placement::Dialog,
-        )
+        (extraction, tr("Cancel archive processing"))
     };
+    let reveal_after = archive_reveal_after(app, op_id, &start);
     let mut spec = OpSpec::new(IconName::Archive, title, start.info);
-    spec.subtitle = Some(tr("Cancelling will not undo completed changes"));
     spec.destination = (!start.destination.is_empty()).then_some(start.destination);
     spec.destination_description =
         (!start.destination_description.is_empty()).then_some(start.destination_description);
     spec.cancel_label = cancel_label;
-    spec.placement = placement;
-    spec.reveal_after = reveal_after((start.total > 0).then_some(start.total));
+    spec.reveal_after = reveal_after;
 
     let tracked = TrackedOp {
         op_id,
@@ -998,8 +916,8 @@ impl StartedRemoval {
     }
 }
 
-/// Docks a delete or a restore as its own job: left as the browser's foreground operation,
-/// the next operation started in the tab would replace it and cancel it half done.
+/// Docks a delete as its own job, so the next operation in the tab does not wait for it.
+/// A restore or a replay keeps the browser's foreground, which refuses other operations.
 pub(super) fn on_removal_started(app: &mut App, tab: TabKey, start: StartedRemoval, tx: &mut Tx) {
     let Some(browser) = shell::tabs::tab_browser(app, tab).cloned() else {
         return;
@@ -1035,16 +953,10 @@ pub(super) fn on_removal_started(app: &mut App, tab: TabKey, start: StartedRemov
         (IconName::Trash, tr("Deleting items"), tr("Cancel deleting"))
     };
     let mut spec = OpSpec::new(icon, title, start.info);
-    spec.subtitle = Some(tr("Cancelling will not undo completed changes"));
     spec.destination = (!start.destination.is_empty()).then_some(start.destination);
     spec.destination_description =
         (!start.destination_description.is_empty()).then_some(start.destination_description);
     spec.cancel_label = cancel_label;
-    spec.placement = if docked.is_some() {
-        Placement::Dock
-    } else {
-        Placement::Dialog
-    };
     spec.reveal_after = reveal_after((start.total > 0).then_some(start.total));
     let request_id = docked.or(start.request_id);
     let tracked = TrackedOp {
@@ -1086,7 +998,6 @@ pub(super) fn on_removal_started(app: &mut App, tab: TabKey, start: StartedRemov
     }
 }
 
-/// Discards prepared animations for any tracked operation whose progress card/dialog has revealed.
 pub(super) fn discard_revealed_animations(app: &mut App) {
     let ops = &app.progress_dock.ops;
     let revealed: Vec<(TabKey, Option<OperationRequestId>)> = ops
@@ -1101,7 +1012,7 @@ pub(super) fn discard_revealed_animations(app: &mut App) {
     }
 }
 
-fn removal_sample(completed: usize, total: usize) -> Sample {
+pub(super) fn removal_sample(completed: usize, total: usize) -> Sample {
     if total == 0 {
         return Sample::new(Progress::Unknown).status(tr("Preparing…"));
     }
@@ -1196,30 +1107,6 @@ pub(super) fn on_removal_finished(
     true
 }
 
-/// How an archive operation ended: `cancelled` when `OperationCancelled` follows.
-#[derive(Default)]
-pub(super) struct ArchiveEnd {
-    select_name: String,
-    cancelled: bool,
-}
-
-impl ArchiveEnd {
-    /// What an `ArchiveCompleted` says; no other event ends an archive operation.
-    pub(super) fn of(event: &BrowserEvent) -> Self {
-        let BrowserEvent::ArchiveCompleted {
-            select_name,
-            cancelled,
-        } = event
-        else {
-            return Self::default();
-        };
-        Self {
-            select_name: select_name.clone(),
-            cancelled: *cancelled,
-        }
-    }
-}
-
 fn clear_tab_transfer_follow_ups(app: &mut App, tab: TabKey) {
     shell::tabs::with_tab_transfer(app, tab, |_, transfer| {
         transfer.pending_reveal = None;
@@ -1246,16 +1133,13 @@ pub(super) fn on_archive_completed(
     end: ArchiveEnd,
     tx: &mut Tx,
 ) -> bool {
-    let ArchiveEnd {
-        select_name,
-        cancelled,
-    } = end;
     let tracked = app.progress_dock.ops.take_tracked(tab, bg);
     let from_background = bg.is_some() || tracked.as_ref().is_some_and(|op| op.docked);
     if from_background {
         let Some(tracked) = tracked else {
             return false;
         };
+        let select_name = end.select_name;
         let completed =
             app.progress_dock
                 .ops
@@ -1275,18 +1159,8 @@ pub(super) fn on_archive_completed(
         };
         return completed || revealed;
     }
-    if tab == shell::tabs::shown_tab(app) {
-        archive::on_completed(app, select_name, cancelled, tx);
-        release_foreground(app, tab, tracked);
-    } else {
-        if let Some(tracked) = tracked {
-            app.progress_dock.ops.dock.remove(tracked.op_id);
-        }
-        shell::tabs::later_for(app, tab).then(move |app, tx| {
-            archive::on_completed(app, select_name, cancelled, tx);
-            true
-        });
-    }
+    archive::on_completed(app, tab, end, tx);
+    release_foreground(app, tab, tracked);
     true
 }
 
@@ -1339,26 +1213,9 @@ fn handle_foreground_failure(
 ) -> bool {
     clear_tab_transfer_follow_ups(app, tab);
     app.progress_dock.ops.finished_send_to.remove(&tab);
-    if tab == shell::tabs::shown_tab(app) {
-        let handled = archive::on_operation_failed(app, password_failure, detail, tx);
-        release_foreground(app, tab, tracked);
-        return handled;
-    }
-    if let Some(tracked) = tracked {
-        app.progress_dock.ops.dock.remove(tracked.op_id);
-    }
-    if !archive::has_foreground_follow_up(app, tab) {
-        let _ = archive::abandon_follow_ups(app, tab);
-        return false;
-    }
-    let detail = detail.to_owned();
-    shell::tabs::later_for(app, tab).then(move |app, tx| {
-        if !archive::on_operation_failed(app, password_failure, &detail, tx) {
-            error_dialog::show(app, Error::new(tr("Unable to complete operation"), detail));
-        }
-        true
-    });
-    true
+    let handled = archive::on_operation_failed(app, tab, (password_failure, detail), tx);
+    release_foreground(app, tab, tracked);
+    handled
 }
 
 pub(super) fn on_operation_completed_with_errors(app: &mut App, tab: TabKey) -> bool {

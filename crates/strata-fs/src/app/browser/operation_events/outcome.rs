@@ -178,6 +178,7 @@ impl Browser {
 
     fn publish_archive_outcome(self: &Rc<Self>, outcome: Outcome<'_>, event: OperationEvent) {
         let undoing = outcome.completion.undoing;
+        let complete = outcome.report.skipped.is_empty() && outcome.report.kept.is_empty();
         let select_name = match event {
             OperationEvent::Compressed {
                 archive_name,
@@ -206,6 +207,7 @@ impl Browser {
         };
         self.emit(BrowserEvent::ArchiveCompleted {
             select_name,
+            complete,
             cancelled: false,
         });
     }
@@ -339,6 +341,7 @@ impl Browser {
         if outcome.completion.archiving {
             self.emit(BrowserEvent::ArchiveCompleted {
                 select_name: String::new(),
+                complete: false,
                 cancelled: true,
             });
         }

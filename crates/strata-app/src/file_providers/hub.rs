@@ -644,6 +644,15 @@ impl Hub {
             .any(|p| matches!(p, Pending::Menu(j, _, k) if *j == index && k == key))
     }
 
+    /// Whether a provider asked about `key` has yet to answer, with no earlier answer to show.
+    pub(super) fn awaits_menu(&self, key: &MenuKey) -> bool {
+        self.providers.iter().enumerate().any(|(index, provider)| {
+            !provider.disconnected
+                && provider.cached_menu(key).is_none()
+                && self.is_requesting_menu(index, key)
+        })
+    }
+
     pub(super) fn menu(&mut self, key: &MenuKey) -> MenuResult {
         let mut out = Vec::new();
         for i in 0..self.providers.len() {

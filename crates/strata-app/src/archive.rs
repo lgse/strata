@@ -26,21 +26,81 @@ use crate::{
     slots::{Heard, Listener, Part, Place, Scope, Setup, TabKey},
 };
 
+/// What becomes of an archive once everything in it has been extracted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Afterwards {
+    Keep,
+    Remove,
+}
+
 #[derive(Clone)]
-struct ExtractJob {
+pub(crate) struct ExtractJob {
     entry: FileEntry,
     destination: Location,
     members: Option<ArchiveMembers>,
+    afterwards: Afterwards,
+}
+
+impl ExtractJob {
+    pub(crate) fn new(entry: FileEntry, destination: Location, afterwards: Afterwards) -> Self {
+        Self {
+            entry,
+            destination,
+            members: None,
+            afterwards,
+        }
+    }
+}
+
+/// How an archive operation ended: `cancelled` when `OperationCancelled` follows.
+#[derive(Default)]
+pub(crate) struct ArchiveEnd {
+    pub(crate) select_name: String,
+    complete: bool,
+    cancelled: bool,
+}
+
+impl ArchiveEnd {
+    /// What an `ArchiveCompleted` says; no other event ends an archive operation.
+    pub(crate) fn of(event: &BrowserEvent) -> Self {
+        let BrowserEvent::ArchiveCompleted {
+            select_name,
+            complete,
+            cancelled,
+        } = event
+        else {
+            return Self::default();
+        };
+        Self {
+            select_name: select_name.clone(),
+            complete: *complete,
+            cancelled: *cancelled,
+        }
+    }
+}
+
+/// The folder picked in the chooser, shown when the extraction ends unless the tab has
+/// left the folder it was started from.
+#[derive(Clone)]
+struct ChosenFolder {
+    destination: Location,
+    started_in: Option<Location>,
+}
+
+impl ChosenFolder {
+    fn applies_in(&self, folder: Option<&Location>) -> bool {
+        folder == self.started_in.as_ref() || folder == Some(&self.destination)
+    }
 }
 
 struct PasswordTarget {
     job: ExtractJob,
-    navigate_after_extract: Option<Location>,
+    navigate_after_extract: Option<ChosenFolder>,
 }
 
 struct PasswordForm {
     job: ExtractJob,
-    navigate_after_extract: Option<Location>,
+    navigate_after_extract: Option<ChosenFolder>,
     password: TextEdit,
     revealed: bool,
     error: Option<&'static str>,
@@ -77,7 +137,9 @@ pub(crate) struct Archive {
     pending_select: Vec<String>,
     extract_destination: Option<Location>,
     pending_extract_retry: Option<ExtractJob>,
-    pending_navigate: Option<Location>,
+    pending_navigate: Option<ChosenFolder>,
+    /// The archive being extracted, when it is to be removed afterwards.
+    pending_removal: Option<FileEntry>,
     batch: Option<batch::Batch>,
 }
 
@@ -102,6 +164,7 @@ impl Part for Archive {
             extract_destination: None,
             pending_extract_retry: None,
             pending_navigate: None,
+            pending_removal: None,
             batch: None,
         }
     }
@@ -120,8 +183,18 @@ impl Part for Archive {
     }
 
     const COMMANDS: &'static [Action<App>] = &[
-        Action::new("extract", extract_here),
-        Action::new("extract-to", crate::chooser::floating::extract_to),
+        Action::new("extract", |app, call, tx| {
+            extract_here(app, call, Afterwards::Keep, tx)
+        }),
+        Action::new("extract-delete", |app, call, tx| {
+            extract_here(app, call, Afterwards::Remove, tx)
+        }),
+        Action::new("extract-to", |app, call, _| {
+            crate::chooser::floating::extract_to(app, call, Afterwards::Keep)
+        }),
+        Action::new("extract-to-delete", |app, call, _| {
+            crate::chooser::floating::extract_to(app, call, Afterwards::Remove)
+        }),
     ];
 }
 
@@ -140,7 +213,7 @@ fn record_password_retry(archive: &mut Archive, job: &ExtractJob) {
     archive.pending_extract_retry = supports.then(|| job.clone());
 }
 
-fn extract_here(app: &mut App, call: &Call<'_>, tx: &mut Tx) -> Outcome {
+fn extract_here(app: &mut App, call: &Call<'_>, afterwards: Afterwards, tx: &mut Tx) -> Outcome {
     let entries = match call.on {
         On::Row((depth, id)) => menus::context_entries(app, depth, id).map(|(_, entries)| entries),
         On::Focus => {
@@ -152,7 +225,7 @@ fn extract_here(app: &mut App, call: &Call<'_>, tx: &mut Tx) -> Outcome {
     if let Some(entries) = entries.filter(|entries| {
         !crate::remote_status::out_of_reach(app, None, entries) && extractable(entries).is_ok()
     }) {
-        extract_entries(app, entries, tx);
+        extract_entries(app, entries, afterwards, tx);
     }
     Outcome::Ran
 }
@@ -173,15 +246,23 @@ pub(crate) fn extractable(entries: &[FileEntry]) -> Result<(), Refused> {
 }
 
 /// Extracts each archive beside itself, one after another.
-pub(crate) fn extract_entries(app: &mut App, mut entries: Vec<FileEntry>, tx: &mut Tx) {
+pub(crate) fn extract_entries(
+    app: &mut App,
+    mut entries: Vec<FileEntry>,
+    afterwards: Afterwards,
+    tx: &mut Tx,
+) {
     if entries.len() > 1 {
-        batch::start(app, entries, tx);
+        if refuse_while_busy(app) {
+            return;
+        }
+        batch::start(app, entries, afterwards, tx);
     } else if let Some(entry) = entries.pop() {
-        extract_entry(app, entry, tx);
+        extract_entry(app, entry, afterwards, tx);
     }
 }
 
-pub(crate) fn extract_entry(app: &mut App, entry: FileEntry, tx: &mut Tx) {
+pub(crate) fn extract_entry(app: &mut App, entry: FileEntry, afterwards: Afterwards, tx: &mut Tx) {
     if entry.location.native_path().is_none() {
         return;
     }
@@ -195,58 +276,70 @@ pub(crate) fn extract_entry(app: &mut App, entry: FileEntry, tx: &mut Tx) {
         );
         return;
     };
-    extract_entry_to(app, entry, parent, tx);
+    extract_whole(app, ExtractJob::new(entry, parent, afterwards), tx);
 }
 
-pub(crate) fn extract_entry_to(
+pub(crate) fn extract_whole(app: &mut App, job: ExtractJob, tx: &mut Tx) {
+    if refuse_while_busy(app) {
+        return;
+    }
+    app.archive.batch = None;
+    let tab = shell::tabs::shown_tab(app);
+    run_extract(app, tab, (job, None), tx);
+}
+
+/// Refuses an extraction before it takes over the follow-ups of the one running.
+fn refuse_while_busy(app: &mut App) -> bool {
+    let busy = !app.browser.can_start_operation();
+    if busy {
+        error_dialog::show_operation_active(app);
+    }
+    busy
+}
+
+fn run_extract(
     app: &mut App,
-    entry: FileEntry,
-    destination: Location,
+    tab: TabKey,
+    (job, password): (ExtractJob, Option<String>),
     tx: &mut Tx,
 ) {
-    app.archive.batch = None;
-    begin_extract(app, entry, destination, tx);
-}
-
-fn begin_extract(app: &mut App, entry: FileEntry, destination: Location, tx: &mut Tx) {
-    let job = ExtractJob {
-        entry,
-        destination,
-        members: None,
-    };
-    run_extract(app, job, None, tx);
-}
-
-fn run_extract(app: &mut App, job: ExtractJob, password: Option<String>, tx: &mut Tx) {
-    app.archive.extract_destination = Some(job.destination.clone());
-    record_password_retry(&mut app.archive, &job);
-    shell::publish(app);
-    let ExtractJob {
-        entry,
-        destination,
-        members,
-    } = job;
-    match members {
-        Some(members) => app
-            .browser
-            .extract_members(entry, destination, members, password),
-        None => app.browser.extract(entry, destination, false, password),
+    if tab == shell::tabs::shown_tab(app) {
+        shell::publish(app);
     }
+    shell::tabs::with_tab_archive(app, tab, |browser, archive| {
+        archive.extract_destination = Some(job.destination.clone());
+        record_password_retry(archive, &job);
+        if browser.can_start_operation() {
+            let removing = job.afterwards == Afterwards::Remove;
+            archive.pending_removal = removing.then(|| job.entry.clone());
+        }
+        let ExtractJob {
+            entry,
+            destination,
+            members,
+            ..
+        } = job;
+        match members {
+            Some(members) => browser.extract_members(entry, destination, members, password),
+            None => browser.extract(entry, destination, false, password),
+        }
+    });
     shell::settle(app, tx);
 }
 
-pub(crate) fn extract_to_chosen(
-    app: &mut App,
-    entry: FileEntry,
-    destination: Location,
-    tx: &mut Tx,
-) {
-    app.archive.pending_navigate = Some(destination.clone());
-    extract_entry_to(app, entry, destination, tx);
+pub(crate) fn extract_to_chosen(app: &mut App, job: ExtractJob, tx: &mut Tx) {
+    if refuse_while_busy(app) {
+        return;
+    }
+    navigate_when_extracted(app, job.destination.clone());
+    extract_whole(app, job, tx);
 }
 
-pub(crate) fn clear_extract_destination(app: &mut App) {
-    app.archive.extract_destination = None;
+fn navigate_when_extracted(app: &mut App, destination: Location) {
+    app.archive.pending_navigate = Some(ChosenFolder {
+        destination,
+        started_in: app.browser.active_location(),
+    });
 }
 
 pub(crate) fn prepare_compression(app: &mut App, destination: Location) {
@@ -271,6 +364,7 @@ pub(crate) fn abandon_follow_ups(app: &mut App, tab: TabKey) -> Option<String> {
         archive.extract_destination = None;
         archive.pending_extract_retry = None;
         archive.pending_navigate = None;
+        archive.pending_removal = None;
         archive.batch.take().and_then(|batch| batch.detail())
     })
     .flatten()
@@ -291,12 +385,6 @@ pub(crate) fn batch_extracting(app: &App, tab: TabKey) -> bool {
         .is_some_and(batch::Batch::extracting)
 }
 
-/// Whether `tab` has a password retry or batch extraction follow-up for a foreground failure.
-pub(crate) fn has_foreground_follow_up(app: &App, tab: TabKey) -> bool {
-    shell::tabs::tab_archive(app, tab)
-        .is_some_and(|archive| archive.pending_extract_retry.is_some() || archive.batch.is_some())
-}
-
 /// Keeps a batch archive's report for the batch's end; `false` outside a batch.
 pub(crate) fn defer_report(app: &mut App, tab: TabKey, report: &TransferReport) -> bool {
     shell::tabs::with_tab_archive(app, tab, |_, archive| match &mut archive.batch {
@@ -312,33 +400,50 @@ pub(crate) fn defer_report(app: &mut App, tab: TabKey, report: &TransferReport) 
 /// What a failed foreground operation still needs: `detail` is shown when this returns `false`.
 pub(crate) fn on_operation_failed(
     app: &mut App,
-    password_failure: Option<PasswordFailure>,
-    detail: &str,
+    tab: TabKey,
+    (password_failure, detail): (Option<PasswordFailure>, &str),
     tx: &mut Tx,
 ) -> bool {
-    let archive = &mut app.archive;
-    archive.pending_destination = None;
-    archive.pending_select.clear();
-    archive.extract_destination = None;
-    let retry = archive.pending_extract_retry.take();
-    let navigate_after_extract = archive.pending_navigate.take();
-    let prompt = retry.zip(extract_password_retry(password_failure));
-    let Some((job, invalid_password)) = prompt else {
-        return batch::on_archive_failed(app, detail, tx);
-    };
-    if let Some(batch) = &mut app.archive.batch {
-        batch.pause();
-    }
-    open_password_dialog(
-        app,
-        PasswordTarget {
+    let prompt = shell::tabs::with_tab_archive(app, tab, |_, archive| {
+        archive.pending_destination = None;
+        archive.pending_select.clear();
+        archive.extract_destination = None;
+        archive.pending_removal = None;
+        let retry = archive.pending_extract_retry.take();
+        let navigate_after_extract = archive.pending_navigate.take();
+        let (job, invalid_password) = retry.zip(extract_password_retry(password_failure))?;
+        if let Some(batch) = &mut archive.batch {
+            batch.pause();
+        }
+        let target = PasswordTarget {
             job,
             navigate_after_extract,
-        },
-        invalid_password,
-        tx,
-    );
+        };
+        Some((target, invalid_password))
+    })
+    .flatten();
+    let Some((target, invalid_password)) = prompt else {
+        return batch::on_archive_failed(app, tab, detail, tx);
+    };
+    when_shown(app, tab, tx, move |app, tx| {
+        open_password_dialog(app, target, invalid_password, tx);
+        true
+    });
     true
+}
+
+/// Runs what needs `tab` on screen: now, or once it is shown again.
+fn when_shown(
+    app: &mut App,
+    tab: TabKey,
+    tx: &mut Tx,
+    update: impl FnOnce(&mut App, &mut Tx) -> bool + 'static,
+) -> bool {
+    if tab == shell::tabs::shown_tab(app) {
+        return update(app, tx);
+    }
+    shell::tabs::later_for(app, tab).then(update);
+    false
 }
 
 fn open_password_dialog(
@@ -364,7 +469,8 @@ fn cancel(app: &mut App, tx: &mut Tx) {
     if let Some(form) = &mut app.archive.form {
         form.wipe_secret();
     }
-    batch::finish(app, tx);
+    let tab = shell::tabs::shown_tab(app);
+    batch::finish(app, tab, tx);
 }
 
 fn clear_error(app: &mut App) {
@@ -393,6 +499,13 @@ fn submit(app: &mut App, tx: &mut Tx) {
         tx.focus(view::password_key(form.generation), false);
         return;
     }
+    // A transfer that waited for this archive may have started behind the prompt.
+    if refuse_while_busy(app) {
+        return;
+    }
+    let Some(form) = app.archive.form.as_mut() else {
+        return;
+    };
     let job = form.job.clone();
     let navigate = form.navigate_after_extract.clone();
     let password = form.password.text.clone();
@@ -402,7 +515,8 @@ fn submit(app: &mut App, tx: &mut Tx) {
     if let Some(batch) = &mut app.archive.batch {
         batch.resume();
     }
-    run_extract(app, job, Some(password), tx);
+    let tab = shell::tabs::shown_tab(app);
+    run_extract(app, tab, (job, Some(password)), tx);
 }
 
 fn queue_event(event: &BrowserEvent, heard: &mut Heard<'_, App>) {
@@ -410,7 +524,7 @@ fn queue_event(event: &BrowserEvent, heard: &mut Heard<'_, App>) {
         BrowserEvent::ExtractRequested { entry } => {
             let entry = entry.clone();
             heard.then(move |app, tx| {
-                extract_entry(app, entry, tx);
+                extract_entry(app, entry, Afterwards::Keep, tx);
                 true
             });
         }
@@ -443,26 +557,55 @@ fn queue_event(event: &BrowserEvent, heard: &mut Heard<'_, App>) {
     }
 }
 
-pub(crate) fn on_completed(
+pub(crate) fn on_completed(app: &mut App, tab: TabKey, end: ArchiveEnd, tx: &mut Tx) -> bool {
+    let ArchiveEnd {
+        select_name,
+        complete,
+        cancelled,
+    } = end;
+    let taken = shell::tabs::with_tab_archive(app, tab, |_, archive| {
+        archive.pending_extract_retry = None;
+        let removal = archive.pending_removal.take().filter(|_| complete);
+        let batched = archive.batch.is_some();
+        if batched {
+            archive.pending_destination = None;
+            archive.pending_select.clear();
+        }
+        (archive.extract_destination.take(), removal, batched)
+    });
+    let Some((extract_destination, removal, batched)) = taken else {
+        return false;
+    };
+    if batched {
+        let extracted = extract_destination.filter(|_| !select_name.is_empty());
+        let done = batch::Done {
+            extracted: extracted.zip(Some(select_name)),
+            removal,
+            cancelled,
+        };
+        return batch::on_archive_done(app, tab, done, tx);
+    }
+    let shown = when_shown(app, tab, tx, move |app, tx| {
+        show_completed(app, extract_destination, select_name, tx)
+    });
+    crate::trash::remove_extracted(app, tab, removal.into_iter().collect(), tx);
+    shown
+}
+
+fn show_completed(
     app: &mut App,
+    extract_destination: Option<Location>,
     select_name: String,
-    cancelled: bool,
     tx: &mut Tx,
 ) -> bool {
-    app.archive.pending_extract_retry = None;
-    let extract_destination = app.archive.extract_destination.take();
-    if app.archive.batch.is_some() {
-        app.archive.pending_destination = None;
-        app.archive.pending_select.clear();
-        let extracted = extract_destination.filter(|_| !select_name.is_empty());
-        return batch::on_archive_done(app, extracted.zip(Some(select_name)), cancelled, tx);
-    }
     if select_name.is_empty() {
         app.archive.pending_destination = None;
         app.archive.pending_select.clear();
     }
-    if let Some(destination) = app.archive.pending_navigate.take() {
-        return navigate_to_result(app, destination, select_name, tx);
+    let here = app.browser.active_location();
+    let chosen = app.archive.pending_navigate.take();
+    if let Some(chosen) = chosen.filter(|chosen| chosen.applies_in(here.as_ref())) {
+        return navigate_to_result(app, chosen.destination, select_name, tx);
     }
     let pending_destination = (!select_name.is_empty())
         .then(|| app.archive.pending_destination.clone())

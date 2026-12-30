@@ -6,7 +6,7 @@ use gio::prelude::*;
 use rune::Tx;
 use strata_components::{
     dialog::{Focus, MESSAGE_WIDTH, StrataDialog, Tone},
-    progress_dock::{Dock, DockIntent, OpId, OpSpec, Placement, Progress, ProgressDialog, Sample},
+    progress_dock::OpId,
 };
 use strata_core::{
     i18n::{count, file_size, tr},
@@ -26,6 +26,7 @@ use crate::{
     error_dialog::{self, Error},
     shell,
     slots::{Frame, Later, TabKey},
+    transfer::emptying,
 };
 
 pub(crate) fn root() -> Location {
@@ -95,18 +96,10 @@ pub(super) struct Empty {
     emptying: Option<EmptyingOp>,
     /// Shared active counter (`0` or `1`) read by sibling-window close guards.
     running_count: Rc<Cell<usize>>,
-    /// Drives the blocking `"Emptying Trash"` [`ProgressDialog`].
-    progress: Dock,
-    /// Cancel intent queued from the progress dialog handler for the next `poll`.
-    cancel_requested: Option<OpId>,
-    #[cfg(test)]
-    observed_progress: Vec<String>,
 }
 
 impl Empty {
     pub(super) fn new() -> Self {
-        let mut progress = Dock::new();
-        progress.set_words(crate::transfer::progress_words());
         Self {
             dialog: None,
             open: false,
@@ -115,10 +108,6 @@ impl Empty {
             confirmed: None,
             emptying: None,
             running_count: Rc::new(Cell::new(0)),
-            progress,
-            cancel_requested: None,
-            #[cfg(test)]
-            observed_progress: Vec::new(),
         }
     }
 
@@ -132,16 +121,6 @@ impl Empty {
 
     fn sync_running_count(&self) {
         self.running_count.set(usize::from(self.is_running()));
-    }
-
-    fn dialog_open(&self) -> bool {
-        self.emptying.as_ref().is_some_and(|op| {
-            self.progress.op(op.op_id).is_some_and(|shown| {
-                shown.revealed()
-                    && shown.spec.placement == Placement::Dialog
-                    && shown.ended().is_none()
-            })
-        })
     }
 }
 
@@ -163,17 +142,31 @@ pub(crate) fn is_running(app: &App) -> bool {
     app.trash.is_emptying()
 }
 
-pub(crate) fn dialog_open(app: &App) -> bool {
-    app.trash.empty.dialog_open()
+pub(super) fn runs_in_window(app: &App) -> bool {
+    let mut tabs = shell::tabs::tabs(app).iter();
+    tabs.any(|&tab| shell::tabs::is_emptying_trash(app, tab))
+}
+
+/// Emptying the Trash now would run twice, or delete items still being restored.
+fn refuse_while_trash_is_busy(app: &mut App) -> bool {
+    let mut tabs = shell::tabs::tabs(app).iter();
+    let restoring = tabs.any(|&tab| {
+        shell::tabs::tab_browser(app, tab).is_some_and(|browser| browser.is_restoring_from_trash())
+    });
+    let busy = restoring || runs_in_window(app);
+    if busy {
+        error_dialog::show_operation_active(app);
+    }
+    busy
 }
 
 pub(super) fn run(app: &mut App, _: &Call<'_>, _: &mut Tx) -> Outcome {
     if app.trash.open
         || app.trash.empty.open
-        || app.trash.empty.is_running()
         || app.trash.restore.open
         || app.trash.restore.is_confirmed()
         || listed_empty(app)
+        || refuse_while_trash_is_busy(app)
     {
         return Outcome::Ran;
     }
@@ -319,23 +312,7 @@ pub(super) fn confirmed(app: &mut App) {
     empty.sync_running_count();
 }
 
-pub(super) fn poll(app: &mut App, clock: f64, tx: &mut Tx) -> bool {
-    app.trash.empty.progress.set_animations(app.look.animations);
-    let cancelled = app
-        .trash
-        .empty
-        .cancel_requested
-        .take()
-        .is_some_and(|op_id| cancel_emptying(app, op_id));
-    let started = start_confirmed(app, tx);
-    let ticked = app.trash.empty.progress.tick(clock, tx);
-    if cancelled {
-        shell::settle(app, tx);
-    }
-    cancelled || started || ticked
-}
-
-fn start_confirmed(app: &mut App, tx: &mut Tx) -> bool {
+pub(super) fn poll(app: &mut App, tx: &mut Tx) -> bool {
     let Some(generation) = app.trash.empty.confirmed.take() else {
         return false;
     };
@@ -345,45 +322,25 @@ fn start_confirmed(app: &mut App, tx: &mut Tx) -> bool {
         .dialog
         .as_ref()
         .map(|dialog| dialog.generation);
-    if latest != Some(generation) || app.trash.empty.emptying.is_some() {
-        app.trash.empty.sync_running_count();
+    app.trash.empty.sync_running_count();
+    if latest != Some(generation) {
         return false;
+    }
+    if refuse_while_trash_is_busy(app) {
+        return true;
     }
     start_emptying(app, tx);
     true
-}
-
-fn deleted_status(processed: usize) -> String {
-    rust_i18n::t!("%{items} deleted", items = item_count_label(processed)).into_owned()
-}
-
-fn empty_sample(processed: usize) -> Sample {
-    Sample::new(Progress::Count(processed)).status(deleted_status(processed))
 }
 
 fn start_emptying(app: &mut App, tx: &mut Tx) {
     app.browser.focus_active();
     let origin_tab = shell::tabs::shown_tab(app);
     let trash = root();
-    let empty = &mut app.trash.empty;
-    empty.dialog = None;
-    empty.generations += 1;
-    let op_id = empty.generations;
-
-    let mut spec = OpSpec::new(IconName::Trash, tr("Emptying Trash"), String::new());
-    spec.subtitle = Some(tr("This may take a moment"));
-    spec.cancel_label = tr("Cancel emptying Trash");
-    spec.placement = Placement::Dialog;
-    spec.reveal_after = 0.0;
-    let now = tx.clock();
-    #[cfg(test)]
-    empty.observed_progress.clear();
-    empty.progress.start(op_id, spec, tx);
-    empty.progress.progress(op_id, empty_sample(0), now, tx);
-
+    let op_id = emptying::start(app, tx);
     let cancellable = gio::Cancellable::new();
     let task_cancellable = cancellable.clone();
-    let task_trash = trash.clone();
+    let trash_file = gio_file_for_location(&trash);
     let later = shell::window_later(app);
     let progress_later = later.clone();
     #[cfg(test)]
@@ -393,17 +350,13 @@ fn start_emptying(app: &mut App, tx: &mut Tx) {
         if let Some(delay) = delay {
             glib::timeout_future(delay).await;
         }
-        let result = empty_trash(
-            &gio_file_for_location(&task_trash),
-            &task_cancellable,
-            move |processed| {
-                progress_later.then(move |app: &mut App, tx: &mut Tx| {
-                    update_progress(app, origin_tab, op_id, processed, tx)
-                });
-            },
-        )
+        let result = empty_trash(&trash_file, &task_cancellable, move |done, total| {
+            progress_later.then(move |app: &mut App, tx: &mut Tx| {
+                emptying::progress(app, op_id, (done, total), tx)
+            });
+        })
         .await;
-        later.then(move |app: &mut App, _| finished(app, origin_tab, op_id, &task_trash, result));
+        later.then(move |app: &mut App, tx| finished(app, (origin_tab, op_id), result, tx));
     });
     app.trash.empty.emptying = Some(EmptyingOp {
         op_id,
@@ -414,68 +367,50 @@ fn start_emptying(app: &mut App, tx: &mut Tx) {
     app.trash.empty.sync_running_count();
 }
 
-fn update_progress(
-    app: &mut App,
-    origin_tab: TabKey,
-    op_id: OpId,
-    processed: usize,
-    tx: &mut Tx,
-) -> bool {
-    let now = tx.clock();
-    shell::tabs::with_tab_trash(app, origin_tab, |_, trash| {
-        let empty = &mut trash.empty;
-        if empty.emptying.as_ref().is_none_or(|op| op.op_id != op_id) {
-            return false;
-        }
-        let changed = empty
-            .progress
-            .progress(op_id, empty_sample(processed), now, tx);
-        #[cfg(test)]
-        if let Some(shown) = empty.progress.op(op_id) {
-            empty
-                .observed_progress
-                .push(shown.live.status.get().to_string());
-        }
-        changed
-    })
-    .unwrap_or(false)
+/// Cancels the emptying that card `op_id` shows; `false` when it shows another operation.
+pub(crate) fn cancel(app: &mut App, op_id: OpId) -> bool {
+    let tabs = shell::tabs::tabs(app).to_vec();
+    let cancelled = tabs.into_iter().any(|tab| {
+        let taken = take_emptying(app, tab, op_id);
+        taken.is_some_and(|op| {
+            op.cancellable.cancel();
+            op.task.abort();
+            true
+        })
+    });
+    if cancelled {
+        tracing::debug!("empty trash cancelled");
+        emptying::remove(app, op_id);
+        crate::sidebar::refresh_trash(app);
+    }
+    cancelled
 }
 
-fn cancel_emptying(app: &mut App, op_id: OpId) -> bool {
-    let Some(op) = app.trash.empty.emptying.take_if(|op| op.op_id == op_id) else {
-        return false;
-    };
-    tracing::debug!("empty trash cancelled");
-    op.cancellable.cancel();
-    op.task.abort();
-    app.trash.empty.sync_running_count();
-    app.trash.empty.progress.remove(op.op_id);
-    app.browser.refresh_columns_at(&op.trash);
-    crate::sidebar::refresh_trash(app);
-    app.browser.focus_active();
-    true
+/// Ends `tab`'s emptying `op_id`, and reloads the Trash that tab lists.
+fn take_emptying(app: &mut App, tab: TabKey, op_id: OpId) -> Option<EmptyingOp> {
+    shell::tabs::with_tab_trash(app, tab, |browser, trash| {
+        let empty = &mut trash.empty;
+        let op = empty.emptying.take_if(|op| op.op_id == op_id)?;
+        empty.sync_running_count();
+        browser.refresh_columns_at(&op.trash);
+        Some(op)
+    })
+    .flatten()
 }
 
 fn finished(
     app: &mut App,
-    origin_tab: TabKey,
-    op_id: OpId,
-    trash: &Location,
+    (origin_tab, op_id): (TabKey, OpId),
     result: Result<EmptyTrashOutcome, glib::Error>,
+    tx: &mut Tx,
 ) -> bool {
-    let completed = shell::tabs::with_tab_trash(app, origin_tab, |browser, trash_part| {
-        let empty = &mut trash_part.empty;
-        if empty.emptying.take_if(|op| op.op_id == op_id).is_none() {
-            return false;
-        }
-        empty.sync_running_count();
-        empty.progress.remove(op_id);
-        browser.refresh_columns_at(trash);
-        true
-    })
-    .unwrap_or(false);
-    if !completed {
+    if take_emptying(app, origin_tab, op_id).is_none() {
         return false;
+    }
+    if result.as_ref().is_ok_and(|outcome| outcome.failed == 0) {
+        emptying::complete(app, op_id, tx);
+    } else {
+        emptying::remove(app, op_id);
     }
     crate::sidebar::refresh_trash(app);
     report_result(app, result);
@@ -519,33 +454,12 @@ fn failure_summary(outcome: &EmptyTrashOutcome) -> String {
     summary
 }
 
-fn on_progress_intent(app: &mut App, intent: DockIntent) {
-    if let DockIntent::Cancel(op_id) = intent {
-        app.trash.empty.cancel_requested = Some(op_id);
-    }
-}
-
 fn dialog_key(generation: u64) -> String {
     format!("empty-trash-{generation}")
 }
 
-/// The confirmation or progress dialog, while it is open or closing.
+/// The confirmation dialog, while it is open or closing.
 pub(super) fn build(app: &App, frame: &mut Frame<'_, App>) {
-    if let Some(op) = app.trash.empty.emptying.as_ref() {
-        let mut progress = ProgressDialog::new(
-            format!("empty-trash-progress-{}", op.op_id),
-            |app: &App| &app.trash.empty.progress,
-            |app: &mut App| &mut app.trash.empty.progress,
-            op.op_id,
-        )
-        .reduced_motion(!app.look.animations)
-        .on_intent(on_progress_intent);
-        if let Some(view) = shell::view_focus(app) {
-            progress = progress.return_focus(view);
-        }
-        progress.build(app, &app.look, frame.layer);
-        return;
-    }
     let empty = &app.trash.empty;
     let Some(dialog) = empty.dialog.as_ref() else {
         return;
@@ -586,11 +500,6 @@ pub(super) fn build(app: &App, frame: &mut Frame<'_, App>) {
     built.build(&app.look, frame.layer);
 }
 
-/// The dialog is open: the window's commands wait.
-pub(super) fn holds(app: &App) -> bool {
-    app.trash.empty.open || dialog_open(app)
-}
-
 /// The key prefix of an open Empty Trash confirmation dialog, for Left/Right button focus.
 pub(super) fn confirm_key(app: &App) -> Option<String> {
     let empty = &app.trash.empty;
@@ -606,18 +515,6 @@ pub(super) fn shown(app: &App) -> Option<(bool, &'static str)> {
         Phase::Confirm { .. } => "confirm",
     };
     Some((app.trash.empty.open, phase))
-}
-
-#[cfg(test)]
-pub(super) fn progress_status(app: &App) -> Option<String> {
-    let op = app.trash.empty.emptying.as_ref()?;
-    let shown = app.trash.empty.progress.op(op.op_id)?;
-    Some(shown.live.status.get().to_string())
-}
-
-#[cfg(test)]
-pub(super) fn observed_progress(app: &App) -> &[String] {
-    &app.trash.empty.observed_progress
 }
 
 #[cfg(test)]

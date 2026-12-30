@@ -93,6 +93,8 @@ struct Open {
     submenu: Vec<usize>,
     /// Suppresses hover-driven submenu open/close after keyboard input until the pointer enters a row.
     hover_suppressed: bool,
+    /// Open but not drawn yet: see [`ContextMenuState::conceal`].
+    concealed: bool,
     locked_width: Cell<Option<LockedWidth>>,
     scroll_bars: RefCell<Vec<Bar>>,
 }
@@ -125,6 +127,7 @@ impl ContextMenuState {
             model,
             submenu: Vec::new(),
             hover_suppressed: false,
+            concealed: false,
             locked_width: Cell::new(None),
             scroll_bars: RefCell::new(Vec::new()),
         });
@@ -137,6 +140,25 @@ impl ContextMenuState {
             open.submenu = remapped;
             open.model = model;
         }
+    }
+
+    /// Leaves the open menu undrawn until [`Self::reveal`], for a host about to add rows to it.
+    /// It takes keys and presses meanwhile, as a drawn menu does.
+    pub fn conceal(&mut self) {
+        if let Some(open) = &mut self.open {
+            open.concealed = true;
+        }
+    }
+
+    /// Draws a concealed menu. Returns whether one was concealed.
+    pub fn reveal(&mut self) -> bool {
+        self.open
+            .as_mut()
+            .is_some_and(|open| std::mem::take(&mut open.concealed))
+    }
+
+    pub fn is_concealed(&self) -> bool {
+        self.open.as_ref().is_some_and(|open| open.concealed)
     }
 
     /// Closes the menu, handing back what it was for.
@@ -267,6 +289,9 @@ impl ContextMenuState {
             return locked.width;
         }
         let width = measured();
+        if open.concealed {
+            return width;
+        }
         open.locked_width.set(Some(LockedWidth {
             font_px,
             min_width,

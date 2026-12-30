@@ -62,7 +62,6 @@ pub(in crate::settings_dialog) fn build(app: &App, frame: &mut Frame<'_, App>) {
 
     let stacked = app.settings_dialog.is_open()
         || app.settings_dialog.notice.is_open()
-        || crate::transfer::dialog_open(app)
         || crate::conflict_dialog::is_open(app);
 
     let mut dialog = StrataDialog::new(DIALOG_KEY, title, |_| {})

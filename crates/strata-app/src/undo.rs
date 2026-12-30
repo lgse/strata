@@ -220,6 +220,7 @@ struct ActiveCheck {
 
 #[derive(Clone, Copy)]
 struct MoveReplay {
+    tab: TabKey,
     replay: Replay,
     grouped: bool,
 }
@@ -234,7 +235,7 @@ fn check_with<T, F>(
     replay: Replay,
     row: PreparingRow,
     probe: impl FnOnce(gio::Cancellable) -> F,
-    resume: impl FnOnce(&mut App, T, Option<OpId>) + 'static,
+    resume: impl FnOnce(&mut App, T, OpId) + 'static,
 ) -> bool
 where
     T: 'static,
@@ -244,7 +245,7 @@ where
         return true;
     }
     let origin_tab = shell::tabs::shown_tab(app);
-    let op_id = transfer::start_preparing_dialog(app, origin_tab, row);
+    let op_id = transfer::start_preparing_replay(app, origin_tab, row);
     let cancellable = gio::Cancellable::new();
     app.undo.push_checking(CheckingTask {
         replay,
@@ -275,7 +276,7 @@ where
 fn check(
     app: &mut App,
     request: CheckRequest,
-    resume: impl FnOnce(&mut App, Vec<Presence>, Option<OpId>) + 'static,
+    resume: impl FnOnce(&mut App, Vec<Presence>, OpId) + 'static,
 ) -> bool {
     let locations = request.locations;
     check_with(
@@ -287,11 +288,7 @@ fn check(
     )
 }
 
-fn finish_checking(
-    app: &mut App,
-    active: ActiveCheck,
-    resume: impl FnOnce(&mut App, Option<OpId>) + 'static,
-) {
+fn finish_checking(app: &mut App, active: ActiveCheck, resume: impl FnOnce(&mut App, OpId)) {
     let taken = shell::tabs::with_tab_undo(app, active.origin_tab, |_, undo| {
         undo.take_checking(active.op_id)
     });
@@ -299,15 +296,7 @@ fn finish_checking(
         transfer::dismiss_preparing(app, active.op_id);
         return;
     }
-    if active.origin_tab == shell::tabs::shown_tab(app) {
-        resume(app, Some(active.op_id));
-    } else {
-        transfer::dismiss_preparing(app, active.op_id);
-        shell::tabs::later_for(app, active.origin_tab).then(move |app, _| {
-            resume(app, None);
-            true
-        });
-    }
+    resume(app, active.op_id);
 }
 
 /// `replay_existing_locations`: a copy undone or the Trash redone, for what is still there.
@@ -326,15 +315,14 @@ fn replay_existing(
         row: PreparingRow::for_trash(first.display_name()),
         locations: locations.clone(),
     };
-    check(app, request, move |app, presence, preparing_op| {
-        if let Some(op_id) = preparing_op {
-            transfer::dismiss_preparing(app, op_id);
-        }
+    let browser = app.browser.clone();
+    check(app, request, move |app, presence, op_id| {
+        transfer::dismiss_preparing(app, op_id);
         let existing = found(locations, presence);
         if existing.is_empty() {
-            replay.discard(&app.browser);
+            replay.discard(&browser);
         } else {
-            dispatch(&app.browser, replay.generation, existing);
+            dispatch(&browser, replay.generation, existing);
         }
     })
 }
@@ -358,15 +346,14 @@ fn undo_merge(
         row: folder_row(first, first),
         locations: created.clone(),
     };
-    check(app, request, move |app, presence, preparing_op| {
-        if let Some(op_id) = preparing_op {
-            transfer::dismiss_preparing(app, op_id);
-        }
+    let browser = app.browser.clone();
+    check(app, request, move |app, presence, op_id| {
+        transfer::dismiss_preparing(app, op_id);
         let created = found(created, presence);
         if created.is_empty() && overwritten.is_empty() {
-            replay.discard(&app.browser);
+            replay.discard(&browser);
         } else {
-            app.browser.undo_merge(generation, created, overwritten);
+            browser.undo_merge(generation, created, overwritten);
         }
     })
 }
@@ -387,7 +374,11 @@ fn replay_move(app: &mut App, replay: Replay, records: Vec<MoveRecord>, grouped:
         .flat_map(|record| <[Location; 2]>::from(replay.ends(record)))
         .collect();
     let row = folder_row(&item, &destination);
-    let target = MoveReplay { replay, grouped };
+    let target = MoveReplay {
+        tab: shell::tabs::shown_tab(app),
+        replay,
+        grouped,
+    };
     check_with(
         app,
         replay,
@@ -409,13 +400,15 @@ fn replay_move(app: &mut App, replay: Replay, records: Vec<MoveRecord>, grouped:
     )
 }
 
-fn resume_move(
-    app: &mut App,
-    target: MoveReplay,
-    checked: CheckedMove,
-    preparing_op: Option<OpId>,
-) {
-    let MoveReplay { replay, grouped } = target;
+fn resume_move(app: &mut App, target: MoveReplay, checked: CheckedMove, preparing_op: OpId) {
+    let MoveReplay {
+        tab,
+        replay,
+        grouped,
+    } = target;
+    let Some(browser) = shell::tabs::tab_browser(app, tab).cloned() else {
+        return;
+    };
     let CheckedMove { sorted, stranded } = checked;
     let Sorted {
         accepted,
@@ -424,14 +417,11 @@ fn resume_move(
         ..
     } = sorted;
     if accepted.is_empty() && collisions.is_empty() {
-        if let Some(op_id) = preparing_op {
-            transfer::dismiss_preparing(app, op_id);
-        }
+        transfer::dismiss_preparing(app, preparing_op);
         if grouped && missing > 0 && !replay.redo {
-            app.browser
-                .discard_group_keep_folder(replay.redo, replay.generation);
+            browser.discard_group_keep_folder(replay.redo, replay.generation);
         } else {
-            replay.discard(&app.browser);
+            replay.discard(&browser);
         }
         if !stranded.is_empty() {
             error_dialog::show(app, stranded_originals_notice(replay.redo, stranded));
@@ -439,6 +429,7 @@ fn resume_move(
         return;
     }
     let pending = PendingReplay {
+        tab,
         replay,
         collisions,
         accepted,
@@ -448,12 +439,10 @@ fn resume_move(
         }),
     };
     if pending.collisions.is_empty() {
-        dispatch_replay(app, pending, preparing_op);
+        dispatch_replay(app, pending, Some(preparing_op));
         return;
     }
-    if let Some(op_id) = preparing_op {
-        transfer::dismiss_preparing(app, op_id);
-    }
+    transfer::dismiss_preparing(app, preparing_op);
     resolve_replay_collisions(app, pending);
 }
 
@@ -512,6 +501,7 @@ fn stranded_originals_notice(redo: bool, stranded: Vec<(Location, ItemIdentity)>
 
 fn dispatch_replay(app: &mut App, pending: PendingReplay, preparing_op: Option<OpId>) {
     let PendingReplay {
+        tab,
         replay,
         accepted,
         group,
@@ -524,18 +514,18 @@ fn dispatch_replay(app: &mut App, pending: PendingReplay, preparing_op: Option<O
         }
         return;
     }
-    let before = app.browser.last_started_operation();
-    let started = start_replay_move(&app.browser, replay, accepted, group);
+    let Some(browser) = shell::tabs::tab_browser(app, tab).cloned() else {
+        return;
+    };
+    let before = browser.last_started_operation();
+    let started = start_replay_move(&browser, replay, accepted, group);
     if let Some(op_id) = preparing_op {
         let request_id = started
-            .then(|| app.browser.last_started_operation())
+            .then(|| browser.last_started_operation())
             .flatten()
             .filter(|&id| Some(id) != before);
         match request_id {
-            Some(request_id) => {
-                let tab = shell::tabs::shown_tab(app);
-                transfer::handoff_preparing(app, tab, request_id, op_id);
-            }
+            Some(request_id) => transfer::handoff_preparing(app, tab, request_id, op_id),
             None => transfer::dismiss_preparing(app, op_id),
         }
     }

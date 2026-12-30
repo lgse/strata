@@ -21,8 +21,9 @@ use strata_fs::{
 
 use crate::{
     App,
+    archive::ArchiveEnd,
     clipboard::{self, paths},
-    commands::{Action, Call, Holds, Keys, On, Outcome, Stage},
+    commands::{Action, Call, Keys, On, Outcome, Stage},
     conflict_dialog::ConflictFocus,
     error_dialog::{self, Error},
     filter, menus, shell,
@@ -32,6 +33,7 @@ use crate::{
 mod chosen;
 mod collisions;
 mod dock;
+pub(crate) mod emptying;
 mod image_paste;
 mod report;
 pub(crate) mod reveal;
@@ -49,7 +51,6 @@ pub(crate) use send_to::{
     send_to_removable_device,
 };
 pub(crate) use tenxer::{InPlaceTransfer, paste_preferring, start_in_place_transfer};
-pub(crate) use words::translated as progress_words;
 
 #[derive(Clone, PartialEq, Eq)]
 struct PreparingKey {
@@ -212,16 +213,6 @@ pub(crate) fn finish_removal_for_test(
     dock::on_removal_finished(app, tab, bg, succeeded, tx)
 }
 
-/// Whether any blocking operation progress dialog is currently open.
-pub(crate) fn dialog_open(app: &App) -> bool {
-    app.progress_dock
-        .ops
-        .dialog_holds_keyboard(shell::tabs::shown_tab(app))
-        || crate::trash::empty::dialog_open(app)
-}
-
-pub(crate) struct TransferDialog;
-
 impl Part for Transfer {
     const PLACE: Place<App> = Place::Overlays(|_, _| None);
     const SCOPE: Scope = Scope::Tab;
@@ -285,14 +276,6 @@ impl Part for ProgressDock {
             .ops
             .dock
             .set_animations(app.look.animations);
-        let cancels = std::mem::take(&mut app.progress_dock.ops.queued_cancels);
-        let cancelled = !cancels.is_empty();
-        for op_id in cancels {
-            dock::cancel_op(app, op_id);
-        }
-        if cancelled {
-            shell::settle(app, tx);
-        }
         if !app.progress_dock.waiting.is_empty() && !crate::conflict_dialog::is_open(app) {
             let mut waiting = std::mem::take(&mut app.progress_dock.waiting);
             waiting.retain(|&id| !try_prepare(app, id));
@@ -305,28 +288,12 @@ impl Part for ProgressDock {
         let ops = &mut app.progress_dock.ops;
         ops.notice_actions
             .retain(|id, _| ops.dock.op(*id).is_some());
-        ticked || cancelled
-    }
-}
-
-impl Part for TransferDialog {
-    const PLACE: Place<App> = Place::Dialogs(dock::build_dialog);
-    const SCOPE: Scope = Scope::Window;
-
-    fn new(_: &Setup<'_>) -> Self {
-        Self
-    }
-
-    fn keyboard(app: &App) -> Option<Holds> {
-        app.progress_dock
-            .ops
-            .dialog_holds_keyboard(shell::tabs::shown_tab(app))
-            .then_some(Holds::Modal { field: false })
+        ticked
     }
 }
 
 /// Routes operation progress, completions, and errors from any tab's browser (active or parked)
-/// directly to the window-scoped progress dock and dialog host.
+/// directly to the window-scoped progress dock.
 pub(crate) fn observe_tab_operations(browser: &Rc<Browser>, tab: TabKey, later: Later<App>) {
     let observed = Rc::downgrade(browser);
     browser.observe(move |event| {
@@ -415,15 +382,9 @@ fn queue_transfer_event(
             });
             true
         }
-        BrowserEvent::MoveInProgress => {
+        BrowserEvent::OperationInProgress => {
             queue_for_tab(later, tab, |app, _| {
-                error_dialog::show(
-                    app,
-                    Error::new(
-                        tr("Another operation is active"),
-                        tr("Wait for the running operation to finish, then try again."),
-                    ),
-                );
+                error_dialog::show_operation_active(app);
                 true
             });
             true
@@ -535,7 +496,7 @@ fn queue_archive_event(
             true
         }
         BrowserEvent::ArchiveCompleted { .. } => {
-            let end = dock::ArchiveEnd::of(event);
+            let end = ArchiveEnd::of(event);
             queue_for_tab(later, tab, move |app, tx| {
                 dock::on_archive_completed(app, tab, None, end, tx)
             });
@@ -1121,9 +1082,7 @@ fn begin_transfer_request_for(app: &mut App, origin_tab: TabKey, req: TransferRe
     let op_id = dock::start_preparing(
         &mut app.progress_dock.ops,
         origin_tab,
-        dock::PreparingKind::Transfer {
-            moving: key.move_sources,
-        },
+        key.move_sources,
         PreparingRow::for_folder(info, &key.destination),
     );
     let task = PreparingTask {
@@ -1230,15 +1189,10 @@ async fn prepare_transfer_targets(task: &PreparingTask) -> PreparedTransfer {
     }
 }
 
-/// Starts a modal `"Preparing items…"` dialog entry for a tab and schedules a poll so
-/// its reveal delay timer arms immediately.
-pub(crate) fn start_preparing_dialog(app: &mut App, tab: TabKey, row: PreparingRow) -> OpId {
-    let op_id = dock::start_preparing(
-        &mut app.progress_dock.ops,
-        tab,
-        dock::PreparingKind::Replay,
-        row,
-    );
+/// Docks a `"Preparing items…"` row for a replay and schedules a poll so its reveal
+/// delay timer arms immediately.
+pub(crate) fn start_preparing_replay(app: &mut App, tab: TabKey, row: PreparingRow) -> OpId {
+    let op_id = dock::start_preparing(&mut app.progress_dock.ops, tab, true, row);
     let later = shell::window_later(app);
     later.then(|_, tx| {
         tx.wake_after(std::time::Duration::ZERO);
@@ -1248,7 +1202,6 @@ pub(crate) fn start_preparing_dialog(app: &mut App, tab: TabKey, row: PreparingR
     op_id
 }
 
-/// Hands off a preparing dialog entry to a newly started browser transfer operation.
 pub(crate) fn handoff_preparing(
     app: &mut App,
     tab: TabKey,
@@ -1416,7 +1369,7 @@ pub(crate) fn show_notice_card(
 
 /// Starts a non-cancellable docked progress card for a drive formatting operation.
 pub(crate) fn start_drive_format(app: &mut App, display_name: &str, tx: &mut Tx) -> OpId {
-    use strata_components::progress_dock::{OpSpec, Placement, Progress, Sample};
+    use strata_components::progress_dock::{OpSpec, Progress, Sample};
     use strata_kit::icons::IconName;
 
     let ops = &mut app.progress_dock.ops;
@@ -1429,7 +1382,6 @@ pub(crate) fn start_drive_format(app: &mut App, display_name: &str, tx: &mut Tx)
     spec.destination =
         Some(rust_i18n::t!("Drive: %{display_name}", display_name = display_name).into_owned());
     spec.cancellable = false;
-    spec.placement = Placement::Dock;
     spec.reveal_after = 0.0;
     let now = tx.clock();
     ops.dock.start(op_id, spec, tx);

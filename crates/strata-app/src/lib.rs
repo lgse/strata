@@ -139,7 +139,6 @@ slots::parts! {
     transfer: transfer::Transfer,
     motion: motion::Motion,
     progress_dock: transfer::ProgressDock,
-    transfer_dialog: transfer::TransferDialog,
     conflict_dialog: conflict_dialog::ConflictDialog,
     archive: archive::Archive,
     file_providers: file_providers::FileProviders,

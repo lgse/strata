@@ -22,7 +22,8 @@ use strata_fs::{
 
 use super::{Asked, close_and_return, prompt_builder, spec::PromptKind};
 use crate::{
-    App, archive,
+    App,
+    archive::{self, Afterwards, ExtractJob},
     filter::{
         self,
         session::{Input, Scope, Session},
@@ -619,7 +620,9 @@ fn place_into(app: &mut App, mut placing: Placing, tx: &mut Tx) -> Result<(), &'
     match placing.kind {
         PromptKind::ExtractTo => {
             let target = placing.targets.remove(0);
-            archive::extract_entry_to(app, target, Location::local(placing.folder), tx);
+            let folder = Location::local(placing.folder);
+            let job = ExtractJob::new(target, folder, Afterwards::Keep);
+            archive::extract_whole(app, job, tx);
             Ok(())
         }
         _ => validate_and_transfer(app, placing),

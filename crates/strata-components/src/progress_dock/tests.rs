@@ -203,15 +203,9 @@ fn rate_meter_countdown_jobs_and_dock_state_machine() {
         (
             &*op.live.meta.get(),
             &*op.live.percent.get(),
-            &*op.live.count.get(),
-            op.shown.items_line.as_deref()
+            &*op.live.count.get()
         ),
-        (
-            "8 MB/s · 4s left",
-            "30%",
-            "3/10",
-            Some("3 of 10 files · b.jpg")
-        )
+        ("8 MB/s · 4s left", "30%", "3/10")
     );
     assert!(
         !dock.progress(1, xfer(12_100_000, 40_000_000, 3, 10), 3.05, &mut tx)

@@ -10,8 +10,8 @@ use strata_core::{
 };
 use strata_fs::services::{ArchiveMembers, SecretString};
 
-use super::{ExtractJob, run_extract};
-use crate::App;
+use super::{Afterwards, ExtractJob, run_extract};
+use crate::{App, shell};
 
 /// A drag or chooser can outlive the preview, or finish in another tab.
 #[derive(Clone)]
@@ -51,14 +51,19 @@ pub(crate) fn on_pick(app: &mut App, picking: Picking, tx: &mut Tx) {
 }
 
 pub(crate) fn extract(app: &mut App, picked: Picked, destination: Location, tx: &mut Tx) {
+    if super::refuse_while_busy(app) {
+        return;
+    }
     app.archive.batch = None;
     let job = ExtractJob {
         entry: picked.entry,
         destination,
         members: Some(picked.members),
+        afterwards: Afterwards::Keep,
     };
     let password = picked.password.map(|secret| secret.expose().to_owned());
-    run_extract(app, job, password, tx);
+    let tab = shell::tabs::shown_tab(app);
+    run_extract(app, tab, (job, password), tx);
 }
 
 pub(crate) fn extract_here(app: &mut App, tx: &mut Tx) {
@@ -77,8 +82,12 @@ pub(crate) fn extract_to(app: &mut App) {
     let labels = (tr("Extract to"), tr("Extract here"));
     crate::chooser::floating::pick_folder(app, labels.0, labels.1, move |app, tx, folder| {
         if let Some(folder) = folder {
-            app.archive.pending_navigate = Some(Location::local(folder.clone()));
-            extract(app, picked, Location::local(folder), tx);
+            if super::refuse_while_busy(app) {
+                return;
+            }
+            let destination = Location::local(folder);
+            super::navigate_when_extracted(app, destination.clone());
+            extract(app, picked, destination, tx);
         }
     });
 }

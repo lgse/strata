@@ -348,6 +348,7 @@ pub(crate) fn open(app: &mut App, request: Request, tx: &mut Tx) {
         app.menu.templates.splice(&mut opening.model, &templates);
         app.menu
             .show(depth, opening, Point::new(anchor.x, anchor.y));
+        crate::file_providers::conceal_until_answered(app);
         crate::open_with::prepare_menu(app, depth, entry);
     }
 }
@@ -622,6 +623,11 @@ impl Part for Menu {
             closing_at: None,
         }
     }
+
+    fn tab_hidden(app: &mut App, _: &mut Tx) {
+        // The wait that would reveal it belongs to the window, which has moved to another tab.
+        app.menu.state.reveal();
+    }
 }
 
 fn refresh_send_to_devices(app: &mut App) -> bool {
@@ -673,11 +679,6 @@ impl Menu {
         &mut self,
     ) -> (&mut ContextMenuState, &mut send_to::OpenSendTo) {
         (&mut self.state, &mut self.send_to)
-    }
-
-    /// The Open row, with the hint `app`'s keymap shows.
-    pub(crate) fn open_item(app: &App) -> Item {
-        OPEN.item(Hints::of(shell::preferences(app)))
     }
 
     fn name(&self) -> &str {
@@ -848,7 +849,18 @@ pub(crate) const RESTORE_ITEMS: Row =
     row("restore", "Restore items", IconName::Undo).tenxer_hint(key::RESTORE.shown());
 pub(crate) const REMOVE_FROM_RECENT: Row =
     row("remove-from-recent", "Remove from Recent", IconName::Recent);
+pub(crate) const EXTRACT_MENU: Row = row("extract-menu", "Extract to…", IconName::FolderArchive);
 pub(crate) const EXTRACT: Row = row("extract", "Extract here", IconName::Extract);
+pub(crate) const EXTRACT_DELETE: Row =
+    row("extract-delete", "Extract here and delete", IconName::Trash);
+pub(crate) const EXTRACT_TO_FOLDER: Row =
+    row("extract-to", "Extract to folder…", IconName::FolderInput);
+pub(crate) const EXTRACT_TO_FOLDER_DELETE: Row = row(
+    "extract-to-delete",
+    "Extract to folder and delete…",
+    IconName::Trash,
+);
+/// The preview's menu for picked members, which never touches the archive itself.
 pub(crate) const EXTRACT_TO: Row = row("extract-to", "Extract to…", IconName::FolderArchive);
 pub(crate) const CUT: Row = row("cut", "Cut", IconName::Cut)
     .hint(key::CUT.shown())
@@ -933,7 +945,11 @@ const ROWS: &[Row] = &[
     RESTORE,
     RESTORE_ITEMS,
     REMOVE_FROM_RECENT,
+    EXTRACT_MENU,
     EXTRACT,
+    EXTRACT_DELETE,
+    EXTRACT_TO_FOLDER,
+    EXTRACT_TO_FOLDER_DELETE,
     EXTRACT_TO,
     CUT,
     COPY,
@@ -1098,6 +1114,21 @@ fn open_in(typing: Hints) -> Item {
     Item::submenu(OPEN_IN.id, tr(OPEN_IN.label), [children]).icon(OPEN_IN.icon)
 }
 
+/// A chosen folder takes one archive at a time.
+fn extract_menu(target: &EntryTarget<'_>) -> Item {
+    let one = target.selected().len() == 1;
+    let deletable = target.removable() && !target.in_trash() && target.can_delete != Some(false);
+    let rows = [
+        [(EXTRACT, true), (EXTRACT_TO_FOLDER, one)],
+        [
+            (EXTRACT_DELETE, deletable),
+            (EXTRACT_TO_FOLDER_DELETE, deletable && one),
+        ],
+    ];
+    let sections = rows.map(|rows| section(&rows, target.typing));
+    Item::submenu(EXTRACT_MENU.id, tr(EXTRACT_MENU.label), sections).icon(EXTRACT_MENU.icon)
+}
+
 struct DeleteSpec<'a> {
     in_trash: bool,
     entries: &'a [FileEntry],
@@ -1202,7 +1233,6 @@ fn single(target: &EntryTarget<'_>) -> MenuModel {
     let in_trash = target.in_trash();
     let removable = target.removable();
     let folder = entry.is_directory();
-    let archive = ArchiveFormat::for_entry(entry).is_some();
     let mut open = section(
         &[
             (OPEN, true),
@@ -1226,8 +1256,9 @@ fn single(target: &EntryTarget<'_>) -> MenuModel {
     if target.recent_removable() {
         open.items.push(REMOVE_FROM_RECENT.item(typing));
     }
-    open.items
-        .extend(section(&[(EXTRACT, archive), (EXTRACT_TO, archive)], typing).items);
+    if ArchiveFormat::for_entry(entry).is_some() {
+        open.items.push(extract_menu(target));
+    }
     MenuModel::new()
         .header_line(entry.display_name.clone())
         .header_line(compact_path(&entry.location))
@@ -1261,7 +1292,11 @@ fn several(target: &EntryTarget<'_>) -> MenuModel {
         "%{items} selected",
         items = count("items", target.entries.len())
     );
-    let mut open = section(&[(OPEN_WITH, !target.any_administrator())], typing);
+    let mut open = Section::default();
+    if !target.any_administrator() {
+        // Open With's lookup enables Open when one default application, or the portal, takes them all.
+        open.items = vec![OPEN.item(typing).enabled(false), OPEN_WITH.item(typing)];
+    }
     if target.entries.iter().any(FileEntry::is_directory) {
         open.items.push(open_in(typing));
     }
@@ -1271,9 +1306,9 @@ fn several(target: &EntryTarget<'_>) -> MenuModel {
     if target.recent_removable() {
         open.items.push(REMOVE_FROM_RECENT.item(typing));
     }
-    let archives = crate::archive::extractable(target.entries).is_ok();
-    open.items
-        .extend(section(&[(EXTRACT, archives)], typing).items);
+    if crate::archive::extractable(target.entries).is_ok() {
+        open.items.push(extract_menu(target));
+    }
     MenuModel::new()
         .header_line(heading)
         .header_line(summary(target.entries))

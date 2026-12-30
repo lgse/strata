@@ -54,9 +54,7 @@ pub(super) fn build_dialog(app: &App, frame: &mut Frame<'_, App>) {
     let Some(notice) = state.shown.as_ref() else {
         return;
     };
-    let stacked = app.settings_dialog.is_open()
-        || crate::transfer::dialog_open(app)
-        || crate::conflict_dialog::is_open(app);
+    let stacked = app.settings_dialog.is_open() || crate::conflict_dialog::is_open(app);
     let mut dialog = StrataDialog::new("settings-save-notice", notice.title.clone(), dismiss)
         .open(true)
         .stacked(stacked)

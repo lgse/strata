@@ -138,9 +138,8 @@ such as sshfs apply it to the target.
 
 ## Extraction targets
 
-**Extract here** and **Extract to…** in the item context menu, the 10xer `; e`
-and `; E` chords, and extraction on Enter or double-click apply only to a
-regular file, or a symlink to one, with a local path and a recognised archive
+The **Extract to…** submenu in the item context menu, the 10xer `; e` and
+`; E` chords, and extraction on Enter or double-click apply only to a regular file, or a symlink to one, with a local path and a recognised archive
 extension. Recognised archives are ZIP (including `.skill`), 7z, RAR, TAR,
 compressed TAR (`.tar.gz`/`.tgz`, `.tar.xz`/`.txz`, `.tar.zst`/`.tzst`, and
 `.tar.bz2`/`.tbz`/`.tbz2`), and single compressed files (`.gz`, `.xz`, `.zst`,
@@ -151,19 +150,33 @@ other folder and offers no Extract actions. FIFOs, sockets, devices, and
 broken links named like archives are not extracted either; activation opens
 them externally and the chords report "Not an archive".
 
+### Deleting the archive afterwards
+
+**Extract here and delete** and **Extract to folder and delete…**, in the same
+submenu, move the archive to the Trash once everything in it has been extracted.
+Where there is no Trash, Strata asks before deleting it permanently. The archive
+stays where it is when the extraction fails or is cancelled, when its password
+prompt is closed, and when something had to be left out, such as a symbolic link
+the destination cannot hold. The two rows are hidden where the archive cannot be
+deleted. Undo takes two steps: the first brings the archive back, the second
+moves what was extracted to the Trash.
+
 ### Several archives at once
 
-**Extract here**, from the context menu or `; e`, also takes a selection of
-several archives. The action is offered only when every selected item meets the
+**Extract here** and **Extract here and delete**, from the context menu, and `; e`
+also take a selection of several archives. The action is offered only when every selected item meets the
 rule above: a selection that includes a folder, a plain file, a remote item, or
 an unsupported archive shows no Extract action and extracts nothing, rather than
-part of the selection. **Extract to…** and `; E` take one archive.
+part of the selection. The **Extract to folder** rows and `; E` take one archive.
 
 The archives are extracted one after another, in listing order, each beside
 itself and each as its own operation: the output and renaming rules above, the
-password prompt, and Undo apply per archive. One progress dialog stays up for
-the whole selection, titled with the archive it is on, such as "Extracting
-archive 2 of 5".
+password prompt, and Undo apply per archive. One card stays in the progress
+dock for the whole selection, titled with the archive it is on, such as
+"Extracting archive 2 of 5". The window stays usable meanwhile, and the batch
+goes on while another tab is shown. A copy or move started in the same tab
+waits for the archive being extracted; other file operations there are refused
+until it ends.
 
 - An archive that fails does not stop the ones after it. What was extracted
   stays, the results are selected, and one dialog at the end names each failed
@@ -171,8 +184,12 @@ archive 2 of 5".
 - Cancel stops the archive being extracted as it would on its own, and no later
   archive starts. The cancellation summary adds any archive that had already
   failed.
-- A password-protected archive prompts when its turn comes. Closing the prompt
-  leaves that archive, and the archives after it, unextracted.
+- A password-protected archive prompts when its turn comes, or once its tab is
+  shown again. Closing the prompt leaves that archive, and the archives after
+  it, unextracted.
+- **Extract here and delete** moves the fully extracted archives to the Trash
+  together when the batch ends, also when others failed. Cancelling the batch
+  keeps every archive.
 
 ### Selected members of an archive
 

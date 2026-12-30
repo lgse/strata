@@ -84,7 +84,7 @@ pub(crate) struct Trash {
     foreground_trashing: Option<(OperationRequestId, Vec<FileEntry>)>,
     /// Entries for docked background Move to Trash operations, keyed by request id.
     docked_trashing: HashMap<OperationRequestId, Vec<FileEntry>>,
-    /// Empty Trash's dialog and active progress ([`empty`]).
+    /// Empty Trash's dialog and the emptying that runs ([`empty`]).
     empty: empty::Empty,
     /// Manual Restore from Trash's dialog ([`restore`]).
     restore: restore::Restore,
@@ -154,14 +154,11 @@ impl Part for Trash {
         }))
     }
 
-    fn poll(app: &mut App, clock: f64, tx: &mut Tx) -> bool {
-        let emptying = empty::poll(app, clock, tx);
+    fn poll(app: &mut App, _: f64, tx: &mut Tx) -> bool {
+        let emptying = empty::poll(app, tx);
         let restoring = restore::poll(app, tx);
         let queued = std::mem::take(&mut app.trash.queued);
-        let modal_open = app.trash.open
-            || app.trash.empty.open
-            || app.trash.empty.is_running()
-            || app.trash.restore.open;
+        let modal_open = app.trash.open || app.trash.empty.open || app.trash.restore.open;
         let has_waiting = !modal_open && !app.trash.waiting.is_empty();
         if queued.is_empty() && !has_waiting {
             if restoring {
@@ -180,7 +177,7 @@ impl Part for Trash {
     }
 
     fn keyboard(app: &App) -> Option<Holds> {
-        (app.trash.open || empty::holds(app) || restore::holds(app))
+        (app.trash.open || app.trash.empty.open || restore::holds(app))
             .then_some(Holds::Modal { field: false })
     }
 
@@ -280,10 +277,7 @@ fn prune_waiting(app: &mut App, origin_tab: TabKey, deleting: &[FileEntry]) {
 }
 
 fn open_next_waiting(app: &mut App) {
-    let modal_open = app.trash.open
-        || app.trash.empty.open
-        || app.trash.empty.is_running()
-        || app.trash.restore.open;
+    let modal_open = app.trash.open || app.trash.empty.open || app.trash.restore.open;
     if modal_open {
         return;
     }
@@ -301,7 +295,7 @@ pub(crate) fn carry_confirm(from: &mut Trash, to: &mut Trash) {
     if from.open {
         from.open = false;
         let sizing = from.sizing.take();
-        let to_busy = to.open || to.empty.open || to.empty.is_running() || to.restore.open;
+        let to_busy = to.open || to.empty.open || to.restore.open;
         if to_busy {
             if let Some(task) = sizing {
                 task.abort();
@@ -448,8 +442,7 @@ fn on_server(location: &Location) -> bool {
     location.native_path().is_none() && !is_trash(location) && !location.is_recent_location()
 }
 
-fn trash_unsupported(app: &App, entries: &[FileEntry]) -> bool {
-    let browser = &app.browser;
+fn trash_unsupported(browser: &strata_fs::app::Browser, entries: &[FileEntry]) -> bool {
     let unsupported = |entry: &FileEntry| {
         if entry.location.is_administrator() {
             return true;
@@ -506,13 +499,26 @@ fn request(app: &mut App, entries: Vec<FileEntry>, permanent: bool, tx: &mut Tx)
             return Outcome::Ran;
         }
         show(app, entries, Kind::Permanent);
-    } else if trash_unsupported(app, &entries) {
+    } else if trash_unsupported(&app.browser, &entries) {
         show(app, entries, Kind::TrashUnavailable);
     } else {
         let origin_tab = shell::tabs::shown_tab(app);
         move_to_trash(app, origin_tab, entries, tx);
     }
     Outcome::Ran
+}
+
+/// Moves archives `tab` has extracted to the Trash, asking before deleting them for good where
+/// there is none.
+pub(crate) fn remove_extracted(app: &mut App, tab: TabKey, archives: Vec<FileEntry>, tx: &mut Tx) {
+    let Some(browser) = shell::tabs::tab_browser(app, tab).filter(|_| !archives.is_empty()) else {
+        return;
+    };
+    if trash_unsupported(browser, &archives) {
+        show_for_tab(app, tab, archives, Kind::TrashUnavailable);
+    } else {
+        move_to_trash(app, tab, archives, tx);
+    }
 }
 
 pub(crate) fn dock_trashing(app: &mut App, tab: TabKey, request_id: OperationRequestId) {
@@ -548,13 +554,7 @@ fn move_to_trash(app: &mut App, origin_tab: TabKey, entries: Vec<FileEntry>, tx:
     };
     crate::transfer::dock_foreground_if_backgroundable(app, origin_tab);
     if browser.has_foreground_operation() {
-        error_dialog::show(
-            app,
-            Error::new(
-                tr("Another operation is active"),
-                tr("Wait for the running operation to finish, then try again."),
-            ),
-        );
+        error_dialog::show_operation_active(app);
         return;
     }
     leave_folder_being_deleted(&browser, &entries);
@@ -646,7 +646,7 @@ fn request_confirmed(app: &mut App, entries: Vec<FileEntry>, permanent: bool) {
             return;
         }
         Kind::Permanent
-    } else if trash_unsupported(app, &entries) {
+    } else if trash_unsupported(&app.browser, &entries) {
         Kind::TrashUnavailable
     } else {
         Kind::Trash
@@ -663,11 +663,7 @@ fn show_for_tab(app: &mut App, origin_tab: TabKey, entries: Vec<FileEntry>, kind
     let Some(browser) = shell::tabs::tab_browser(app, origin_tab).cloned() else {
         return;
     };
-    if app.trash.open
-        || app.trash.empty.open
-        || app.trash.empty.is_running()
-        || app.trash.restore.open
-    {
+    if app.trash.open || app.trash.empty.open || app.trash.restore.open {
         app.trash.waiting.push_back((origin_tab, entries, kind));
         return;
     }

@@ -59,6 +59,27 @@ impl Browser {
         self.operation_destination_label.replace(label);
     }
 
+    pub(super) fn describe_operation(&self, item: &Location, destination: OperationDestination) {
+        self.operation_description.replace(item.display_name());
+        self.set_operation_destination(destination);
+    }
+
+    /// Names the folder `locations` return to, when they share one.
+    pub(super) fn describe_return(&self, locations: &[Location]) {
+        let Some(first) = locations.first() else {
+            return;
+        };
+        self.operation_description.replace(first.display_name());
+        let folder = first.parent();
+        if let Some(folder) = &folder
+            && locations
+                .iter()
+                .all(|item| item.parent() == Some(folder.clone()))
+        {
+            self.set_operation_destination(OperationDestination::Folder(folder));
+        }
+    }
+
     pub fn operation_destination_label(&self) -> String {
         self.operation_destination_label.borrow().clone()
     }
@@ -68,9 +89,8 @@ impl Browser {
             self.emit(BrowserEvent::TransferCancellationPending);
             return None;
         }
-        // A docked move still owns foreground undo and source-removal state.
-        if self.transfer_operation.get() == Some(true) {
-            self.emit(BrowserEvent::MoveInProgress);
+        if self.foreground_occupied() {
+            self.emit(BrowserEvent::OperationInProgress);
             return None;
         }
         Some(self.begin_operation())
@@ -80,7 +100,24 @@ impl Browser {
     pub fn can_start_operation(&self) -> bool {
         self.operation_provider.borrow().is_some()
             && !self.cancellation_pending()
-            && self.transfer_operation.get() != Some(true)
+            && !self.foreground_occupied()
+    }
+
+    /// Whether beginning another operation would cancel the current one half done: it shows
+    /// in the dock but keeps the foreground, which owns its undo and follow-up state.
+    fn foreground_occupied(&self) -> bool {
+        self.current_operation.get().is_some()
+            && !self.operation_backgroundable.get()
+            && (self.transfer_operation.get().is_some()
+                || self.deletion_operation.get()
+                || self.restoration_operation.get()
+                || self.archive_operation.get())
+    }
+
+    /// Whether items are still being taken back from the Trash, which emptying it would delete.
+    pub fn is_restoring_from_trash(&self) -> bool {
+        self.current_operation.get().is_some()
+            && (self.restoration_operation.get() || self.undo_claim.borrow().is_some())
     }
 
     fn cancellation_pending(&self) -> bool {

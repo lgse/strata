@@ -330,7 +330,7 @@ fn rename_abandon_failures_extract_cancel_reveal_rules_and_fallback_targets() {
     assert_eq!(browser.current_operation.get(), None);
     assert!(has_ev!(
         events,
-        BrowserEvent::ArchiveCompleted { select_name, cancelled: true } if select_name.is_empty()
+        BrowserEvent::ArchiveCompleted { select_name, complete: false, cancelled: true } if select_name.is_empty()
     ));
 
     // Transfer reveal rules across copy, move, and suppressed/navigated-away cases.

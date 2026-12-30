@@ -197,14 +197,28 @@ fn entry_folder_archive_selection_pin_hints_and_trash_models() {
     };
     assert_eq!(
         sections(&entry(&one(&arch, true)))[2],
-        [
-            "Open",
-            "Open With…",
-            "Quick preview",
-            "Extract here",
-            "Extract to…"
-        ]
+        ["Open", "Open With…", "Quick preview", "Extract to…"]
     );
+    let extracts = |target: &EntryTarget<'_>| -> Vec<Vec<String>> {
+        let model = entry(target);
+        let submenu = item_of(&model, "Extract to…").submenu.as_ref().unwrap();
+        let shown = submenu.iter().filter(|section| !section.items.is_empty());
+        shown
+            .map(|section| section.items.iter().map(|i| i.label.clone()).collect())
+            .collect()
+    };
+    let (keep, delete) = (
+        ["Extract here", "Extract to folder…"],
+        ["Extract here and delete", "Extract to folder and delete…"],
+    );
+    assert_eq!(extracts(&one(&arch, true)), [keep, delete]);
+    let pair = [arch.clone(), file("b.tar.gz")];
+    assert_eq!(extracts(&of(&arch, &pair, true)), [[keep[0]], [delete[0]]]);
+    let locked = EntryTarget {
+        can_delete: Some(false),
+        ..one(&arch, false)
+    };
+    assert_eq!(extracts(&locked), [keep]);
     assert_eq!(
         sections(&entry(&one(&prog, true)))[2],
         ["Open", "Open With…", "Quick preview", "Run"]
@@ -217,9 +231,12 @@ fn entry_folder_archive_selection_pin_hints_and_trash_models() {
         file("d.xz"),
     ];
     for (extra, exp) in [
-        (None, vec!["Open With…", "Extract here"]),
-        (Some(file("n.txt")), vec!["Open With…"]),
-        (Some(directory("f.zip")), vec!["Open With…", "Open in…"]),
+        (None, vec!["Open", "Open With…", "Extract to…"]),
+        (Some(file("n.txt")), vec!["Open", "Open With…"]),
+        (
+            Some(directory("f.zip")),
+            vec!["Open", "Open With…", "Open in…"],
+        ),
     ] {
         let list: Vec<_> = archs.iter().cloned().chain(extra).collect();
         assert_eq!(sections(&entry(&of(&list[0], &list, true)))[2], exp);

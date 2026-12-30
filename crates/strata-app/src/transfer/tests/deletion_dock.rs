@@ -3,7 +3,7 @@
 use std::{collections::HashSet, rc::Rc};
 
 use rune::{Key, KeyEvent};
-use strata_components::progress_dock::{EndKind, IMMEDIATE_ITEMS, OpId, Placement};
+use strata_components::progress_dock::{EndKind, IMMEDIATE_ITEMS, OpId};
 use strata_core::model::{FileEntry, Location};
 use strata_fs::{
     services::{CancelledOperation, OperationEvent, OperationRequestId, RestoreTrashItem},
@@ -13,7 +13,7 @@ use strata_kit::icons::IconName;
 
 use super::{a11y_node, dir_entry, dock, dock_op, dock_op_for, file_entries, last_op};
 use crate::{
-    error_dialog,
+    App, error_dialog,
     host::offscreen::Offscreen,
     shell,
     test_support::{hosted, send_key},
@@ -71,10 +71,7 @@ fn run_deletion_dock(mut host: Offscreen) {
         let locs: Vec<Location> = entries.iter().map(|e| e.location.clone()).collect();
         let (req, op_id) = start_delete(&mut host, trash, entries);
         let op = dock_op(&host, op_id).expect("op");
-        assert_eq!(
-            (op.spec.placement, op.spec.destination.as_deref()),
-            (Placement::Dock, Some(dest))
-        );
+        assert_eq!(op.spec.destination.as_deref(), Some(dest));
 
         held.emit(
             req,
@@ -218,7 +215,7 @@ fn run_deletion_dock(mut host: Offscreen) {
     send_key(&mut host, KeyEvent::from(Key::Escape));
     host.step_virtual(0.0);
 
-    // 4. Trash restore uses Placement::Dialog and removes on finish.
+    // 4. Trash restore docks, names where its items return, and leaves no card.
     let items: Vec<RestoreTrashItem> = file_entries(temp.path(), IMMEDIATE_ITEMS)
         .into_iter()
         .enumerate()
@@ -227,6 +224,7 @@ fn run_deletion_dock(mut host: Offscreen) {
             destination: temp.path().join(format!("r-{i:02}")),
         })
         .collect();
+    let returns_to = format!("→ {}", temp.path().display());
     let locs: Vec<Location> = items.iter().map(|i| i.entry.location.clone()).collect();
     host.app().browser().restore(items);
     let r_req = host
@@ -242,10 +240,18 @@ fn run_deletion_dock(mut host: Offscreen) {
         .foreground_op_id(shell::tabs::shown_tab(host.app()))
         .expect("fg");
     let op = dock_op(&host, r_op).expect("op");
+    assert_eq!(op.spec.destination.as_deref(), Some(returns_to.as_str()));
+    assert!(!shell::modal_open(host.app()));
+    host.runtime().update(|app: &mut App, tx| {
+        crate::commands::run(app, "empty-trash", crate::commands::On::Focus, tx);
+    });
+    host.step_virtual(0.0);
     assert_eq!(
-        (op.spec.placement, op.spec.destination.as_deref()),
-        (Placement::Dialog, None)
+        error_dialog::shown_details(host.app()).map(|d| d.2),
+        Some("Another operation is active")
     );
+    send_key(&mut host, KeyEvent::from(Key::Escape));
+    host.step_virtual(0.0);
     held.emit(
         r_req,
         OperationEvent::RestoreProgress {
@@ -256,7 +262,10 @@ fn run_deletion_dock(mut host: Offscreen) {
         },
     );
     host.step_virtual(0.3);
-    assert_eq!(&*dock_op(&host, r_op).expect("op").live.status.get(), "25%");
+    assert_eq!(
+        &*dock_op(&host, r_op).expect("op").live.percent.get(),
+        "25%"
+    );
     held.emit(
         r_req,
         OperationEvent::Restored {

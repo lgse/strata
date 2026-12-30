@@ -133,7 +133,10 @@ nonempty opaque string of at most 2,048 UTF-8 bytes. Action and submenu labels
 remain as supplied, without repeated provider suffixes. The section heading
 identifies their source using the registered name or id, including when different
 providers supply identical labels. Empty sections and their headings disappear.
-Menus populate asynchronously; retained provider sections and branches reuse
+Menus populate asynchronously. When a provider has no recent answer for the selection,
+Strata holds the menu back for up to 80 ms so its rows appear with the rest; a later
+answer adds them to the menu on screen. Answer `menu` from state you already have
+rather than querying a service each time. Retained provider sections and branches reuse
 their models on refresh. Removed leaves are disabled before removal, including
 when their containing section or branch is withdrawn or the menu closes.
 

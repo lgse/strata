@@ -7,9 +7,12 @@ use strata_fs::{
     services::{ItemIdentity, MoveRecord, TransferConflict, UndoMoveItem},
 };
 
-use crate::conflict_dialog::{
-    ConflictChoice, ConflictPrompt, compact_display_path, covered_by_answer,
-    unreplaceable_explanation,
+use crate::{
+    conflict_dialog::{
+        ConflictChoice, ConflictPrompt, compact_display_path, covered_by_answer,
+        unreplaceable_explanation,
+    },
+    slots::TabKey,
 };
 
 /// Which way a replay runs, and the history entry it is (`ReplayKey`).
@@ -142,6 +145,7 @@ pub(super) struct GroupReplay {
 
 #[derive(Clone, Debug)]
 pub(super) struct PendingReplay {
+    pub(super) tab: TabKey,
     pub(super) replay: Replay,
     pub(super) collisions: Vec<ReplayCollision>,
     pub(super) accepted: Vec<UndoMoveItem>,
