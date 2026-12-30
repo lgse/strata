@@ -15,6 +15,7 @@ use strata_kit::look::Look;
 use strata_kit::typography::line_of;
 
 use super::data::PaletteItem;
+use super::field::FieldKeys;
 use super::intent::{PaletteIntent, Via};
 use super::mode::{PaletteMode, ResultKind};
 use super::model::Phase;
@@ -52,8 +53,7 @@ pub(super) struct Ctx<S> {
     pub key: String,
     pub access: fn(&mut S) -> &mut PaletteState,
     pub emit: Emit<S>,
-    pub new_tab: Rc<[Chord]>,
-    pub reveal: Rc<[Chord]>,
+    pub keys: Rc<FieldKeys>,
     /// Whether a middle click opens a result ([`SearchPalette::middle_click_opens`]).
     pub middle_opens: bool,
     /// Whether secondary presses on the field emit [`PaletteIntent::FieldMenu`].
@@ -64,8 +64,7 @@ pub struct SearchPalette<S> {
     key: String,
     get: fn(&S) -> &PaletteState,
     access: fn(&mut S) -> &mut PaletteState,
-    new_tab: Vec<Chord>,
-    reveal: Vec<Chord>,
+    keys: FieldKeys,
     thumbs: Option<Thumbs<S>>,
     on_visible: Option<Visible<S>>,
     return_focus_on_open: Option<String>,
@@ -85,8 +84,7 @@ impl<S: 'static> SearchPalette<S> {
             key: key.into(),
             get,
             access,
-            new_tab: vec![Chord::parse("mod+enter").expect("a chord")],
-            reveal: vec![Chord::parse("alt+enter").expect("a chord")],
+            keys: FieldKeys::default(),
             thumbs: None,
             on_visible: None,
             return_focus_on_open: None,
@@ -98,7 +96,15 @@ impl<S: 'static> SearchPalette<S> {
     }
 
     pub fn new_tab_keys(mut self, chords: Vec<Chord>) -> Self {
-        self.new_tab = chords;
+        self.keys.new_tab = chords;
+        self
+    }
+
+    /// The keys that step to the next and the previous search source (Tab and Shift+Tab by
+    /// default), while the mode offers more than one.
+    pub fn source_keys(mut self, next: Vec<Chord>, previous: Vec<Chord>) -> Self {
+        self.keys.next_source = next;
+        self.keys.previous_source = previous;
         self
     }
 
@@ -157,8 +163,7 @@ impl<S: 'static> SearchPalette<S> {
             key: self.key.clone(),
             access: self.access,
             emit: self.emit.clone(),
-            new_tab: self.new_tab.into(),
-            reveal: self.reveal.into(),
+            keys: Rc::new(self.keys),
             middle_opens: self.middle_opens,
             field_menu: self.field_menu,
         };
@@ -230,56 +235,65 @@ fn bar<S: 'static>(
         )
         .child(combobox);
     if mode.has_provider_choices() {
-        let (access, emit) = (cx.access, cx.emit.clone());
-        let label = mode
-            .active_provider()
-            .map_or_else(String::new, |provider| provider.label.clone());
-        bar = bar.child(
-            row()
-                .key(format!("{}-provider", cx.key))
-                .role("button")
-                .label(mode.provider_label.clone())
-                .h(look.frame.control)
-                .px(look.space.sm)
-                .gap(look.space.xs)
-                .items_center()
-                .fill(k.c.surface_weak)
-                .hover(k.c.hover)
-                .preserve_focus_on_press(true)
-                .on_background_press(move |s: &mut S, tx: &mut Tx| {
-                    let polled = access(s).cycle_provider();
-                    route(&emit, s, polled, tx);
-                })
-                .child(
-                    text(label)
-                        .font(k.ty.small)
-                        .color(k.c.text_muted)
-                        .truncate()
-                        .a11y_hidden(),
-                )
-                .child(
-                    icon(look.icon(IconName::ChevronDown), HINT_ICON)
-                        .color(k.c.icon_accent)
-                        .a11y_hidden(),
-                ),
-        );
+        bar = bar.child(source_switcher(cx, look, mode));
     }
     if state.busy() {
-        bar = bar.child(
-            el().key(format!("{}-busy", cx.key))
-                .role("progressbar")
-                .label(mode.busy.clone())
-                // The wrapper carries the name; the spinner itself says nothing more.
-                .child(
-                    Spinner::new()
-                        .size(look.icon_size.md)
-                        .color(k.c.icon_accent)
-                        .build(k)
-                        .a11y_hidden(),
-                ),
-        );
+        bar = bar.child(busy_spinner(cx, look, mode));
     }
     col().w_full().child(bar).child(rule(k.c.border_base))
+}
+
+/// The button that steps to the next search source, naming the active one as its value.
+fn source_switcher<S: 'static>(cx: &Ctx<S>, look: &Look, mode: &PaletteMode) -> El {
+    let k = &look.kit;
+    let (access, emit) = (cx.access, cx.emit.clone());
+    let label = mode
+        .active_provider()
+        .map_or_else(String::new, |provider| provider.label.clone());
+    row()
+        .key(format!("{}-provider", cx.key))
+        .role("button")
+        .label(mode.provider_label.clone())
+        .a11y_value(label.clone())
+        .h(look.frame.control)
+        .px(look.space.sm)
+        .gap(look.space.xs)
+        .items_center()
+        .fill(k.c.surface_weak)
+        .hover(k.c.hover)
+        .preserve_focus_on_press(true)
+        .on_background_press(move |s: &mut S, tx: &mut Tx| {
+            let polled = access(s).cycle_provider(1);
+            route(&emit, s, polled, tx);
+        })
+        .child(
+            text(label)
+                .font(k.ty.small)
+                .color(k.c.text_muted)
+                .truncate()
+                .a11y_hidden(),
+        )
+        .child(
+            icon(look.icon(IconName::ChevronDown), HINT_ICON)
+                .color(k.c.icon_accent)
+                .a11y_hidden(),
+        )
+}
+
+/// The spinner while the query runs, named by the mode's busy words.
+fn busy_spinner<S>(cx: &Ctx<S>, look: &Look, mode: &PaletteMode) -> El {
+    let k = &look.kit;
+    el().key(format!("{}-busy", cx.key))
+        .role("progressbar")
+        .label(mode.busy.clone())
+        // The wrapper carries the name; the spinner itself says nothing more.
+        .child(
+            Spinner::new()
+                .size(look.icon_size.md)
+                .color(k.c.icon_accent)
+                .build(k)
+                .a11y_hidden(),
+        )
 }
 
 /// A 1 pt rule across the panel.
@@ -644,10 +658,14 @@ fn result_row<S: 'static>(
         .on_secondary_press(move |s, p, tx| menu_box(s, p, tx))
         .child(row_content(rows, item, active, thumb))
         .child(rule(k.c.border_muted));
-    col()
+    let mut option = col()
         .role("option")
         // Strata names a row by its full path.
-        .label(item.detail.clone())
+        .label(item.detail.clone());
+    if let Some(snippet) = &item.snippet {
+        option = option.description(snippet.clone());
+    }
+    option
         .focus_selected(active)
         .w_full()
         .h(rows.row_h)

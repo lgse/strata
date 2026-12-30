@@ -4,6 +4,7 @@
 
 pub(crate) mod annotations;
 mod bridge;
+mod cancel;
 mod descriptors;
 pub(crate) mod images;
 mod part;
@@ -39,8 +40,8 @@ use strata_fs::services::{ListenerGuard, Listeners};
 use strata_kit::look::Look;
 use strata_luau::ThemeInfo;
 use strata_plugin_ir::{
-    Capability, PanelCtx, PanelPreview, PluginDescriptor, PluginFindStatus, PluginHealth,
-    PluginKeyEvent, PluginKind, PluginSource, PreviewCtx, SidebarRefreshTrigger, SimplePreview,
+    PanelCtx, PanelPreview, PluginDescriptor, PluginFindStatus, PluginHealth, PluginKeyEvent,
+    PluginKind, PluginSource, PreviewCtx, SimplePreview,
 };
 
 pub(crate) use annotations::{ComposedColumn, ComposedDirectoryAnnotation};
@@ -55,8 +56,8 @@ use annotations::{ActiveJobCancel, AnnotationStore, AnnotatorCmd, AnnotatorEvent
 use descriptors::DescriptorStore;
 #[cfg(test)]
 use descriptors::merge_descriptors;
-use search::{SearchCancel, SearchCmd, SearchEvent};
-use sidebar::{SidebarCancel, SidebarCmd, SidebarEvent, SidebarPluginStore};
+use search::{SearchCancel, SearchCmd};
+use sidebar::{SidebarCancel, SidebarCmd, SidebarPluginStore};
 use worker::{WorkerCmd, WorkerEvent};
 use workers::ServicePaths;
 
@@ -386,148 +387,6 @@ impl PluginService {
         self.listeners.add(cb)
     }
 
-    /// Active `PluginKind::Search` providers, sorted by display label for the Ctrl+K switcher.
-    pub(crate) fn search_providers(&self) -> Vec<SearchProviderInfo> {
-        if !self.globally_enabled() {
-            return Vec::new();
-        }
-        let cfg = self.config.borrow();
-        let mut providers: Vec<SearchProviderInfo> = self
-            .descriptors()
-            .iter()
-            .filter(|desc| {
-                desc.manifest.has_kind(PluginKind::Search)
-                    && matches!(desc.health, PluginHealth::Active)
-                    && descriptors::enabled_in(&cfg, desc)
-            })
-            .filter_map(|desc| {
-                desc.manifest
-                    .search
-                    .as_ref()
-                    .map(|search| SearchProviderInfo {
-                        id: desc.manifest.id.clone(),
-                        label: search.label.clone(),
-                    })
-            })
-            .collect();
-        providers.sort_by(|a, b| {
-            a.label
-                .to_lowercase()
-                .cmp(&b.label.to_lowercase())
-                .then_with(|| a.id.cmp(&b.id))
-        });
-        providers
-    }
-
-    /// Sends `query` to the search provider `plugin_id` and hands the outcome to `on_result`
-    /// on the UI thread. A newer request cancels the running hook.
-    pub(crate) fn request_search(
-        &self,
-        plugin_id: &str,
-        query: &str,
-        on_result: impl FnOnce(SearchOutcome) + 'static,
-    ) {
-        let request_id = self.next_search_id.get();
-        self.next_search_id.set(request_id.wrapping_add(1).max(1));
-        self.search_pending
-            .borrow_mut()
-            .insert(request_id, Box::new(on_result));
-        self.search_cancel.cancel_running();
-        let _ = self.search_tx.send(SearchCmd::Query {
-            plugin_id: plugin_id.to_owned(),
-            query: query.to_owned(),
-            request_id,
-        });
-    }
-
-    fn bump_sidebar_epoch(&self) -> u64 {
-        let next = self.sidebar_epoch.get().wrapping_add(1).max(1);
-        self.sidebar_epoch.set(next);
-        next
-    }
-
-    fn recompose_sidebar(&self) -> bool {
-        let descriptors = self.descriptors();
-        let cfg = self.config.borrow();
-        let enabled = self.globally_enabled();
-        let mut store = self.sidebar_store.borrow_mut();
-        let changed = store.recompose(&descriptors, &cfg, enabled);
-        if changed {
-            self.global_sidebar_rev
-                .store(store.rev(), Ordering::Release);
-        }
-        changed
-    }
-
-    fn notify_sidebar_updated(&self) {
-        self.for_each_live_window(|later| {
-            later.then(|app: &mut App, tx: &mut Tx| {
-                crate::sidebar::sync_plugin_sections(app, Some(tx))
-            });
-        });
-    }
-
-    pub(crate) fn global_sidebar_rev(&self) -> u64 {
-        self.global_sidebar_rev.load(Ordering::Acquire)
-    }
-
-    pub(crate) fn composed_sidebar_sections(&self) -> Arc<Vec<ComposedSidebarSection>> {
-        if !self.globally_enabled() {
-            return Arc::new(Vec::new());
-        }
-        self.sidebar_store.borrow().sections()
-    }
-
-    pub(crate) fn set_sidebar_section_collapsed(
-        &self,
-        plugin_id: &str,
-        section_id: &str,
-        collapsed: bool,
-    ) {
-        {
-            let mut cfg = self.config.borrow_mut();
-            cfg.set_sidebar_section_collapsed(plugin_id, section_id.to_owned(), collapsed);
-        }
-        self.bump_ui_config_revision();
-        self.save_config_async();
-        if self.recompose_sidebar() {
-            self.notify_sidebar_updated();
-            crate::host::queues::wake_pending();
-        }
-    }
-
-    pub(crate) fn refresh_sidebar_plugin(&self, plugin_id: &str, trigger: SidebarRefreshTrigger) {
-        if !self.globally_enabled() {
-            return;
-        }
-        let _ = self.sidebar_tx.send(SidebarCmd::RefreshPlugin {
-            plugin_id: plugin_id.to_owned(),
-            trigger,
-            epoch: self.sidebar_epoch.get(),
-        });
-    }
-
-    pub(crate) fn invoke_sidebar_action(
-        &self,
-        plugin_id: &str,
-        section_id: &str,
-        item_id: &str,
-        action_id: &str,
-        window_id: u64,
-    ) {
-        if !self.globally_enabled() {
-            return;
-        }
-        let _ = self.sidebar_tx.send(SidebarCmd::InvokeAction {
-            plugin_id: plugin_id.to_owned(),
-            section_id: section_id.to_owned(),
-            item_id: item_id.to_owned(),
-            action_id: action_id.to_owned(),
-            window_id,
-            action_epoch: self.sidebar_epoch.get(),
-        });
-    }
-
     /// Mirrors a live change of `Preferences::plugins_enabled`. Every worker drops its plugin VMs
     /// when the switch goes off and loads them again when it comes back on.
     pub(crate) fn set_globally_enabled(&self, enabled: bool) {
@@ -695,7 +554,7 @@ impl PluginService {
             epoch: sidebar_epoch,
         });
         if !enabled {
-            self.search_cancel.cancel_running();
+            self.cancel_search_plugin(id);
         }
         let _ = self.search_tx.send(SearchCmd::SetEnabled {
             plugin_id: id.to_owned(),
@@ -815,7 +674,7 @@ impl PluginService {
             plugin_id: id.to_owned(),
             epoch: sidebar_epoch,
         });
-        self.search_cancel.cancel_running();
+        self.cancel_search_plugin(id);
         let _ = self.search_tx.send(SearchCmd::ReloadPlugin {
             plugin_id: id.to_owned(),
         });
@@ -1210,7 +1069,7 @@ impl PluginService {
                             plugin_id: plugin_id.clone(),
                             epoch: sidebar_epoch,
                         });
-                        self.search_cancel.cancel_running();
+                        self.cancel_search_plugin(plugin_id);
                         let _ = self.search_tx.send(SearchCmd::ReloadPlugin {
                             plugin_id: plugin_id.clone(),
                         });
@@ -1229,7 +1088,7 @@ impl PluginService {
                     plugin_id: plugin_id.clone(),
                     epoch: sidebar_epoch,
                 });
-                self.search_cancel.cancel_running();
+                self.cancel_search_plugin(&plugin_id);
                 let _ = self.search_tx.send(SearchCmd::ReloadPlugin { plugin_id });
             }
             WorkerEvent::OpenFinished {
@@ -1318,165 +1177,6 @@ impl PluginService {
         crate::host::queues::wake_pending();
     }
 
-    fn handle_sidebar_event(&self, event: SidebarEvent) {
-        match event {
-            SidebarEvent::SnapshotUpdated {
-                plugin_id,
-                snapshot,
-                epoch,
-            } => {
-                if epoch != self.sidebar_epoch.get() || !self.globally_enabled() {
-                    return;
-                }
-                if !self.is_sidebar_plugin_effectively_enabled(&plugin_id) {
-                    return;
-                }
-                self.sidebar_store
-                    .borrow_mut()
-                    .upsert_snapshot(plugin_id, snapshot);
-                if self.recompose_sidebar() {
-                    self.notify_sidebar_updated();
-                }
-            }
-            SidebarEvent::PluginCleared { plugin_id, epoch } => {
-                if epoch != self.sidebar_epoch.get() {
-                    return;
-                }
-                self.sidebar_store.borrow_mut().remove_plugin(&plugin_id);
-                if self.recompose_sidebar() {
-                    self.notify_sidebar_updated();
-                }
-            }
-            SidebarEvent::ActionCompleted {
-                plugin_id,
-                action_epoch,
-                window_id,
-                open_uri,
-                copy_text,
-            } => {
-                self.handle_sidebar_action_completed(
-                    &plugin_id,
-                    action_epoch,
-                    window_id,
-                    open_uri,
-                    copy_text,
-                );
-            }
-            SidebarEvent::Change(change) => {
-                if self.recompose_sidebar() {
-                    self.notify_sidebar_updated();
-                }
-                self.listeners.notify(|cb| cb(change.clone()));
-            }
-            SidebarEvent::Wake => {
-                if self.recompose_sidebar() {
-                    self.notify_sidebar_updated();
-                }
-                self.redraw_windows();
-            }
-        }
-        crate::host::queues::wake_pending();
-    }
-
-    fn handle_search_event(&self, event: SearchEvent) {
-        match event {
-            SearchEvent::Results {
-                request_id,
-                response,
-            } => {
-                if let Some(callback) = self.search_pending.borrow_mut().remove(&request_id) {
-                    callback(SearchOutcome::Results(response));
-                }
-            }
-            SearchEvent::Failed {
-                request_id,
-                message,
-            } => {
-                if let Some(callback) = self.search_pending.borrow_mut().remove(&request_id) {
-                    callback(SearchOutcome::Failed(message));
-                }
-            }
-            SearchEvent::Cancelled { request_id } => {
-                self.search_pending.borrow_mut().remove(&request_id);
-            }
-            SearchEvent::Change(change) => {
-                self.listeners.notify(|cb| cb(change.clone()));
-            }
-            SearchEvent::Wake => self.redraw_windows(),
-        }
-        crate::host::queues::wake_pending();
-    }
-
-    fn is_sidebar_plugin_effectively_enabled(&self, plugin_id: &str) -> bool {
-        let descriptors = self.descriptors();
-        let Some(desc) = descriptors.iter().find(|d| d.manifest.id == plugin_id) else {
-            return false;
-        };
-        if !desc.manifest.has_kind(PluginKind::Sidebar)
-            || !matches!(desc.health, PluginHealth::Active)
-        {
-            return false;
-        }
-        descriptors::enabled_in(&self.config.borrow(), desc)
-    }
-
-    fn handle_sidebar_action_completed(
-        &self,
-        plugin_id: &str,
-        action_epoch: u64,
-        window_id: u64,
-        open_uri: Option<String>,
-        copy_text: Option<String>,
-    ) {
-        if action_epoch != self.sidebar_epoch.get() || !self.globally_enabled() {
-            return;
-        }
-        let descriptors = self.descriptors();
-        let Some(desc) = descriptors.iter().find(|d| d.manifest.id == plugin_id) else {
-            return;
-        };
-        let enabled = descriptors::enabled_in(&self.config.borrow(), desc);
-        if !enabled || !matches!(desc.health, PluginHealth::Active) {
-            return;
-        }
-        let target_later = {
-            let mut windows = self.windows.borrow_mut();
-            windows.retain(|_, w| w.is_live());
-            windows.get(&window_id).and_then(WeakLater::upgrade)
-        };
-        let Some(later) = target_later else {
-            return;
-        };
-        let allowed_copy =
-            copy_text.filter(|_| desc.manifest.has_capability(Capability::Clipboard));
-        #[cfg(test)]
-        let allowed_copy = if let (Some(text), Some(sink)) =
-            (allowed_copy.as_ref(), self.test_clipboard.borrow().as_ref())
-        {
-            sink(text.clone());
-            None
-        } else {
-            allowed_copy
-        };
-        if allowed_copy.is_none() && open_uri.is_none() {
-            return;
-        }
-        later.then(move |app: &mut App, tx: &mut Tx| {
-            if let Some(text) = allowed_copy {
-                app.clipboard.write_text(&text);
-            }
-            if let Some(raw_uri) = open_uri
-                && let Some(loc) =
-                    crate::sidebar::resolve_plugin_uri(&raw_uri, app.browser.is_chooser_mode())
-            {
-                app.browser.navigate_location(loc, false);
-                crate::shell::settle(app, tx);
-                return true;
-            }
-            false
-        });
-    }
-
     fn handle_clipboard_copy(&self, text: String) {
         #[cfg(test)]
         if let Some(sink) = self.test_clipboard.borrow().as_ref().cloned() {
@@ -1503,6 +1203,7 @@ impl Drop for PluginService {
         self.active_cancel.cancel_all();
         self.sidebar_cancel.cancel_all();
         self.search_cancel.cancel_all();
+        self.cancel_pending_searches();
         let _ = self.worker_tx.send(WorkerCmd::Shutdown);
         let _ = self.annotator_tx.send(AnnotatorCmd::Shutdown);
         let _ = self.sidebar_tx.send(SidebarCmd::Shutdown);
@@ -1539,20 +1240,6 @@ fn dispatch_annotator_event(service_id: u64, event: AnnotatorEvent) {
     let service = SERVICES.with(|map| map.borrow().get(&service_id).and_then(Weak::upgrade));
     if let Some(service) = service {
         service.handle_annotator_event(event);
-    }
-}
-
-fn dispatch_sidebar_event(service_id: u64, event: SidebarEvent) {
-    let service = SERVICES.with(|map| map.borrow().get(&service_id).and_then(Weak::upgrade));
-    if let Some(service) = service {
-        service.handle_sidebar_event(event);
-    }
-}
-
-fn dispatch_search_event(service_id: u64, event: SearchEvent) {
-    let service = SERVICES.with(|map| map.borrow().get(&service_id).and_then(Weak::upgrade));
-    if let Some(service) = service {
-        service.handle_search_event(event);
     }
 }
 

@@ -478,6 +478,18 @@ through `crates/strata-app/src/commands/` (and `crates/strata-app/src/window_key
 after modal and inline-edit guards.
 Each runs wherever the active map binds it.
 
+### Global search sources
+
+While Ctrl+K offers search provider plugins besides the built-in name search,
+`NEXT_SEARCH_SOURCE` (**Tab**) and `PREVIOUS_SEARCH_SOURCE` (**Shift+Tab**) step
+through the sources, wrapping at either end, and the footer names both keys. The
+palette's field matches them (`crates/strata-app/src/palette/search.rs` hands the
+active map's bindings to the search palette as chords), so they act only in the
+palette; with a single source, Tab and Shift+Tab move focus as usual. Both are
+unlisted in the F1 reference and are rebindable under "Search and tools" in
+**Settings → Keyboard**; the conflict checker scopes them, like
+`OPEN_CONTAINING_FOLDER`, to the search palette.
+
 ### Text fields
 
 When a text field has focus and a press matches an editing binding (copy, cut,

@@ -62,7 +62,7 @@ pub(crate) struct Palette {
     found: HashMap<String, SearchItem>,
     /// The active search source: empty for the built-in index, else a provider plugin id.
     provider: String,
-    /// Search provider results for the active query, by id (the path).
+    /// Search provider results shown, by row id: the result's index, then its path.
     provider_found: HashMap<String, SearchResult>,
     /// The result's menu ([`menu`]).
     menu: ContextMenuState,
@@ -154,11 +154,13 @@ impl Part for Palette {
 
     fn poll(app: &mut App, clock: f64, tx: &mut Tx) -> bool {
         let open = app.palette.state.is_open();
+        let mut sources = false;
         if open {
             app.palette.state.tick();
+            sources = search::providers_changed(app, tx);
         }
         let thumbs = thumbs::poll(app, clock, tx);
-        restore_after_close(app, open, tx) | thumbs
+        restore_after_close(app, open, tx) | thumbs | sources
     }
 
     const COMMANDS: &'static [Action<App>] = &[
@@ -265,6 +267,7 @@ fn build(app: &App, frame: &mut Frame<'_, App>) -> Option<El> {
     }
     app.palette.thumbs.set_scale(frame.cx.env().scale);
     let step = app.palette.thumbs.step(&app.look);
+    let (next_source, previous_source) = search::source_keys(app);
     let mut palette = SearchPalette::new(
         KEY,
         |app: &App| &app.palette.state,
@@ -282,6 +285,7 @@ fn build(app: &App, frame: &mut Frame<'_, App>) -> Option<El> {
         false
     })
     .new_tab_keys(Vec::new())
+    .source_keys(next_source, previous_source)
     .middle_click_opens(false)
     .reduced_motion(frame.cx.is_reduced_motion())
     .field_menu(false)
@@ -388,7 +392,7 @@ fn route(app: &mut App, polled: Polled, tx: &mut Tx) {
 fn heard(app: &mut App, intent: PaletteIntent, tx: &mut Tx) {
     match intent {
         PaletteIntent::Query(query) if jump::is_open(app) => jump::asked(app, &query, tx),
-        PaletteIntent::Query(query) => search::asked(app, &query),
+        PaletteIntent::Query(query) => search::asked(app, &query, tx),
         PaletteIntent::Provider { id } => search::provider_changed(app, &id, tx),
         PaletteIntent::Open { id, .. } => act::open(app, &id, tx),
         PaletteIntent::Reveal { id } => act::reveal(app, &id, tx),

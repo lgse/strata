@@ -179,6 +179,11 @@ const NAMES: &[(Command, &str)] = &[
         OPEN_CONTAINING_FOLDER,
         "Open containing folder (global search)",
     ),
+    (NEXT_SEARCH_SOURCE, "Next search source (global search)"),
+    (
+        PREVIOUS_SEARCH_SOURCE,
+        "Previous search source (global search)",
+    ),
     (FIND, "Find a name in this listing"),
     (FIND_BACKWARD, "Find a name backward"),
     (REPEAT_FIND, "Repeat the last find"),

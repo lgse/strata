@@ -18,20 +18,21 @@ use strata_desktop::settings::plugins::{
     restore_missing_bundled_plugins,
 };
 use strata_luau::ThemeInfo;
-use strata_plugin_ir::PluginSource;
+use strata_plugin_ir::{PluginKind, PluginManifest, PluginSource};
 
 #[cfg(test)]
 use super::PluginService;
 use super::annotations::{ActiveJobCancel, AnnotatorCmd, AnnotatorInit, spawn_annotator};
 use super::bridge::{StrataHostBridge, TimerRegistry};
 use super::descriptors::DescriptorStore;
-use super::search::{SearchCancel, SearchCmd, SearchInit, spawn_search_worker};
-use super::sidebar::{SidebarCancel, SidebarCmd, SidebarInit, spawn_sidebar_worker};
-use super::worker::{WorkerCmd, WorkerInit, spawn_worker};
-use super::{
-    dispatch_annotator_event, dispatch_clipboard_copy, dispatch_search_event,
-    dispatch_sidebar_event, dispatch_worker_event,
+use super::search::{
+    SearchCancel, SearchCmd, SearchInit, dispatch_search_event, spawn_search_worker,
 };
+use super::sidebar::{
+    SidebarCancel, SidebarCmd, SidebarInit, dispatch_sidebar_event, spawn_sidebar_worker,
+};
+use super::worker::{WorkerCmd, WorkerInit, spawn_worker};
+use super::{dispatch_annotator_event, dispatch_clipboard_copy, dispatch_worker_event};
 
 #[cfg(test)]
 mod tests;
@@ -73,6 +74,38 @@ impl ServicePaths {
         out.push((self.user_dir.clone(), PluginSource::User));
         out
     }
+}
+
+/// Whether a plugin folder under `roots` declares `plugin_id` with `kind`, for a reload of a
+/// plugin the worker has not loaded yet.
+pub(super) fn manifest_exists_for_kind(
+    roots: &[(PathBuf, PluginSource)],
+    plugin_id: &str,
+    kind: PluginKind,
+) -> bool {
+    roots
+        .iter()
+        .filter_map(|(root, _)| std::fs::read_dir(root).ok())
+        .flat_map(|entries| entries.flatten())
+        .filter_map(|entry| std::fs::read_to_string(entry.path().join("manifest.toml")).ok())
+        .filter_map(|content| PluginManifest::from_toml_str(&content).ok())
+        .any(|manifest| manifest.id == plugin_id && manifest.has_kind(kind))
+}
+
+/// Single-owner `PluginChange` rule: of the workers that load a plugin, only the first in this
+/// order reports its changes, so a plugin of several kinds is announced once.
+const CHANGE_OWNER_ORDER: [PluginKind; 4] = [
+    PluginKind::Preview,
+    PluginKind::Annotations,
+    PluginKind::Sidebar,
+    PluginKind::Search,
+];
+
+pub(super) fn reports_changes_as(manifest: &PluginManifest, kind: PluginKind) -> bool {
+    CHANGE_OWNER_ORDER
+        .iter()
+        .take_while(|earlier| **earlier != kind)
+        .all(|earlier| !manifest.has_kind(*earlier))
 }
 
 pub(super) struct Start<'a> {

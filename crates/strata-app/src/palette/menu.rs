@@ -40,7 +40,11 @@ impl Part for PaletteMenu {
 
 /// A right-click on the result `id`, now highlighted, at `at`.
 pub(super) fn open(app: &mut App, id: &str, at: Point) {
-    let has_folder = Path::new(id)
+    let path = match app.palette.provider_found.get(id) {
+        Some(result) => Path::new(&result.path),
+        None => Path::new(id),
+    };
+    let has_folder = path
         .parent()
         .is_some_and(|folder| !folder.as_os_str().is_empty());
     let row = Item::new(REVEAL, tr("Open containing folder"))

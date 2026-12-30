@@ -5,7 +5,7 @@ use std::{
     time::Duration,
 };
 
-use rune::Tx;
+use rune::{Chord, Tx};
 use strata_components::{
     contract::ThumbKey,
     search_palette::{
@@ -18,8 +18,8 @@ use strata_core::{
 };
 use strata_desktop::{
     keys::{
-        Binding, Key, Keys, Shown,
-        bindings::{DOWN, OPEN_CONTAINING_FOLDER, UP},
+        Command, Keys, Map,
+        bindings::{DOWN, NEXT_SEARCH_SOURCE, OPEN_CONTAINING_FOLDER, PREVIOUS_SEARCH_SOURCE, UP},
         shown,
     },
     settings::Preferences,
@@ -51,14 +51,7 @@ pub(super) fn mode(snapshot: &Snapshot, chooser: bool, active: &str) -> PaletteM
         .first()
         .filter(|root| is_uri_path(root))
         .map(|root| Location::uri(root.to_string_lossy()));
-    let mut providers = vec![PaletteProvider {
-        id: String::new(),
-        label: tr("Name search"),
-    }];
-    providers.extend(snapshot.providers.iter().map(|provider| PaletteProvider {
-        id: provider.id.clone(),
-        label: provider.label.clone(),
-    }));
+    let providers = sources(snapshot);
     let active_provider = providers
         .iter()
         .position(|provider| provider.id == active)
@@ -70,39 +63,17 @@ pub(super) fn mode(snapshot: &Snapshot, chooser: bool, active: &str) -> PaletteM
         title: prompt.clone(),
         field_label: prompt.clone(),
         placeholder: prompt,
-        description: Some(match &remote {
-            // `display_path` redacts credentials.
-            Some(location) => rust_i18n::t!(
-                "Search locations:\n%{locations}",
-                locations = location.display_path()
-            )
-            .into_owned(),
-            None => rust_i18n::t!(
-                "Search locations:\n%{locations}\nGVfs remote shares are not included.",
-                locations = locations.join("\n")
-            )
-            .into_owned(),
-        }),
+        description: Some(scope_description(remote.as_ref(), &locations)),
         list_label: tr("Search results"),
-        idle: Some(match &remote {
-            Some(_) => {
-                let text = tr("Type to search this remote location");
-                IdleText {
-                    cleared: text.clone(),
-                    first: text,
-                }
-            }
-            None => IdleText {
-                first: tr("Type to search Home and mounted drives"),
-                cleared: tr(
-                    "Type to search Home and mounted drives\nFuzzy matching · try a name or path fragment",
-                ),
-            },
-        }),
+        idle: Some(idle_text(remote.is_some())),
         searching: tr("Searching…"),
         no_results: no_results.clone(),
         no_results_empty: no_results,
-        busy: tr("Indexing files…"),
+        // A provider runs the query itself: nothing is indexed.
+        busy: match active_provider {
+            0 => tr("Indexing files…"),
+            _ => tr("Searching…"),
+        },
         partial: tr("Partial results"),
         hints: hints_with_switch(chooser, switchable),
         count: items,
@@ -116,6 +87,66 @@ pub(super) fn mode(snapshot: &Snapshot, chooser: bool, active: &str) -> PaletteM
         snippets: active_provider != 0,
         ..PaletteMode::search(&locations)
     }
+}
+
+/// The built-in name search, then each provider the snapshot lists.
+fn sources(snapshot: &Snapshot) -> Vec<PaletteProvider> {
+    let mut providers = vec![PaletteProvider {
+        id: String::new(),
+        label: tr("Name search"),
+    }];
+    providers.extend(snapshot.providers.iter().map(|provider| PaletteProvider {
+        id: provider.id.clone(),
+        label: provider.label.clone(),
+    }));
+    providers
+}
+
+/// The field's description: where the search looks.
+fn scope_description(remote: Option<&Location>, locations: &[String]) -> String {
+    match remote {
+        // `display_path` redacts credentials.
+        Some(location) => rust_i18n::t!(
+            "Search locations:\n%{locations}",
+            locations = location.display_path()
+        )
+        .into_owned(),
+        None => rust_i18n::t!(
+            "Search locations:\n%{locations}\nGVfs remote shares are not included.",
+            locations = locations.join("\n")
+        )
+        .into_owned(),
+    }
+}
+
+fn idle_text(remote: bool) -> IdleText {
+    if remote {
+        let text = tr("Type to search this remote location");
+        return IdleText {
+            cleared: text.clone(),
+            first: text,
+        };
+    }
+    IdleText {
+        first: tr("Type to search Home and mounted drives"),
+        cleared: tr(
+            "Type to search Home and mounted drives\nFuzzy matching · try a name or path fragment",
+        ),
+    }
+}
+
+/// The keys that step through the search sources, from the active keymap.
+pub(super) fn source_keys(app: &App) -> (Vec<Chord>, Vec<Chord>) {
+    let _ = shell::live_keys(app);
+    let map = Map::active();
+    let chords = |command: Command| {
+        command
+            .bindings_in(map)
+            .into_iter()
+            .filter_map(crate::shortcuts::binding_chord)
+            .collect()
+    };
+    (chords(NEXT_SEARCH_SOURCE), chords(PREVIOUS_SEARCH_SOURCE))
 }
 
 pub(super) fn items(n: usize) -> String {
@@ -149,7 +180,7 @@ fn hints_with_switch(chooser: bool, switchable: bool) -> Vec<Hint> {
         hints.push(Hint::text(with_keys(
             "%{keys}  switch source",
             None,
-            Keys::One(Shown::Binding(Binding::plain(Key::Tab))),
+            Keys::Any(shown![NEXT_SEARCH_SOURCE, PREVIOUS_SEARCH_SOURCE]),
         )));
     }
     hints
@@ -163,6 +194,8 @@ pub(super) struct Snapshot {
     show_hidden: bool,
     limits: SearchLimits,
     providers: Vec<SearchProviderInfo>,
+    /// What `providers` was read at: the plugin service's revisions and global switch.
+    providers_read: ((u64, u64), bool),
 }
 
 impl Snapshot {
@@ -170,6 +203,7 @@ impl Snapshot {
         let preferences = shell::preferences(app);
         let active = app.browser.active_location();
         let chooser = app.browser.is_chooser_mode();
+        let plugins = crate::plugins::service(app);
         Self {
             roots: super::roots::remote_root(active.as_ref())
                 .map(|root| vec![root])
@@ -180,8 +214,9 @@ impl Snapshot {
             providers: if chooser {
                 Vec::new()
             } else {
-                crate::plugins::service(app).search_providers()
+                plugins.search_providers()
             },
+            providers_read: (plugins.ui_revision(), plugins.globally_enabled()),
         }
     }
 
@@ -208,11 +243,11 @@ impl Snapshot {
     }
 }
 
-pub(super) fn asked(app: &mut App, query: &PaletteQuery) {
+pub(super) fn asked(app: &mut App, query: &PaletteQuery, tx: &mut Tx) {
     app.palette.asked = query.generation;
     let text = query.text.trim().to_owned();
     if !app.palette.provider.is_empty() {
-        asked_provider(app, &text, query.generation);
+        asked_provider(app, &text, query.generation, tx);
         return;
     }
     let input = app.palette.search.input();
@@ -230,11 +265,56 @@ pub(super) fn asked(app: &mut App, query: &PaletteQuery) {
     app.palette.session.update(input, &text, limits, deliver);
 }
 
-/// The user asked for the search source `id`: switch and re-run the current query.
+/// The user asked for the search source `id`: switch and re-run the current query. A source
+/// that has gone since the palette last looked falls back to name search.
 pub(super) fn provider_changed(app: &mut App, id: &str, tx: &mut Tx) {
-    if !id.is_empty() && !app.palette.search.providers.iter().any(|p| p.id == id) {
-        return;
+    reload_providers(app);
+    let id = if offered(app, id) { id } else { "" };
+    switch_source(app, id, tx);
+}
+
+/// The plugins changed while the palette is open: list the sources again, and fall back to
+/// name search if the active one went away.
+pub(super) fn providers_changed(app: &mut App, tx: &mut Tx) -> bool {
+    if !app.palette.state.is_open() || super::jump::is_open(app) || !reload_providers(app) {
+        return false;
     }
+    let active = app.palette.provider.clone();
+    let id = if offered(app, &active) {
+        active
+    } else {
+        String::new()
+    };
+    switch_source(app, &id, tx);
+    true
+}
+
+/// Whether `id` is the built-in search or a provider the snapshot lists.
+fn offered(app: &App, id: &str) -> bool {
+    id.is_empty() || app.palette.search.providers.iter().any(|p| p.id == id)
+}
+
+/// Reads the search providers again if the plugins changed; whether the list did.
+fn reload_providers(app: &mut App) -> bool {
+    if app.browser.is_chooser_mode() {
+        return false;
+    }
+    let plugins = crate::plugins::service(app);
+    let read = (plugins.ui_revision(), plugins.globally_enabled());
+    let snapshot = &mut app.palette.search;
+    if snapshot.providers_read == read {
+        return false;
+    }
+    snapshot.providers_read = read;
+    let providers = plugins.search_providers();
+    if snapshot.providers == providers {
+        return false;
+    }
+    snapshot.providers = providers;
+    true
+}
+
+fn switch_source(app: &mut App, id: &str, tx: &mut Tx) {
     app.palette.provider = id.to_owned();
     app.palette.session.cancel();
     app.palette.found.clear();
@@ -249,11 +329,16 @@ pub(super) fn provider_changed(app: &mut App, id: &str, tx: &mut Tx) {
     super::route(app, polled, tx);
 }
 
-fn asked_provider(app: &mut App, text: &str, generation: u64) {
+/// Asks the active provider; the rows shown keep their results until its answer replaces them.
+fn asked_provider(app: &mut App, text: &str, generation: u64, tx: &mut Tx) {
     super::thumbs::clear(app);
-    app.palette.found.clear();
-    app.palette.provider_found.clear();
     if text.is_empty() {
+        // Nothing to ask: the idle text shows, and the spinner stops.
+        app.palette.provider_found.clear();
+        let _ = app
+            .palette
+            .state
+            .deliver(Answer::new(generation, Vec::new()).done(), tx);
         return;
     }
     let plugin_id = app.palette.provider.clone();
@@ -264,7 +349,8 @@ fn asked_provider(app: &mut App, text: &str, generation: u64) {
             provider_delivered(app, &plugin_id, generation, outcome, tx)
         });
     };
-    crate::plugins::service(app).request_search(&app.palette.provider, text, callback);
+    let requester = shell::window_id(app);
+    crate::plugins::service(app).request_search(requester, &app.palette.provider, text, callback);
 }
 
 fn provider_delivered(
@@ -280,34 +366,42 @@ fn provider_delivered(
     {
         return false;
     }
-    match outcome {
+    let response = match outcome {
+        SearchOutcome::Results(response) => response,
+        // A cancelled query of the current generation still ends, with nothing found.
+        SearchOutcome::Cancelled => Default::default(),
         SearchOutcome::Failed(message) => {
             let text =
                 rust_i18n::t!("Search provider failed: %{message}", message = message).into_owned();
             let _ = app.palette.state.fail(generation, text);
-            true
+            return true;
         }
-        SearchOutcome::Results(response) => {
-            let found = response.results;
-            let items = {
-                let preferences = shell::preferences(app);
-                found
-                    .iter()
-                    .map(|item| provider_item(item, preferences))
-                    .collect()
-            };
-            app.palette.provider_found = found
-                .iter()
-                .map(|item| (item.path.clone(), item.clone()))
-                .collect();
-            let answer = Answer::new(generation, items).done();
-            let changed = app.palette.state.deliver(answer, tx).changed;
-            if changed {
-                tx.wake_after(Duration::ZERO);
-            }
-            changed
+        SearchOutcome::Unavailable => {
+            let text = rust_i18n::t!("The search provider is not available").into_owned();
+            let _ = app.palette.state.fail(generation, text);
+            return true;
         }
+    };
+    let found = response.results;
+    let items = {
+        let preferences = shell::preferences(app);
+        found
+            .iter()
+            .enumerate()
+            .map(|(index, item)| provider_item(index, item, preferences))
+            .collect()
+    };
+    app.palette.provider_found = found
+        .into_iter()
+        .enumerate()
+        .map(|(index, item)| (provider_id(index, &item), item))
+        .collect();
+    let answer = Answer::new(generation, items).done();
+    let changed = app.palette.state.deliver(answer, tx).changed;
+    if changed {
+        tx.wake_after(Duration::ZERO);
     }
+    changed
 }
 
 /// A batch for the query the field holds: every result so far, done once the index is read.
@@ -355,9 +449,15 @@ pub(super) fn item(found: &SearchItem, preferences: &Preferences) -> PaletteItem
     item_with_thumb(found, None, preferences)
 }
 
+/// A provider result's row id: its place in the answer, then its path, since one file can match
+/// more than once.
+fn provider_id(index: usize, found: &SearchResult) -> String {
+    format!("{index}:{}", found.path)
+}
+
 /// A search provider's result: the file name over its path and optional location, with its
 /// optional snippet.
-fn provider_item(found: &SearchResult, preferences: &Preferences) -> PaletteItem {
+fn provider_item(index: usize, found: &SearchResult, preferences: &Preferences) -> PaletteItem {
     let path = Path::new(&found.path);
     let name = path
         .file_name()
@@ -377,7 +477,7 @@ fn provider_item(found: &SearchResult, preferences: &Preferences) -> PaletteItem
         Some(location) if !location.is_empty() => format!("{}  ·  {}", found.path, location),
         _ => found.path.clone(),
     };
-    let built = PaletteItem::new(found.path.clone(), name, detail)
+    let built = PaletteItem::new(provider_id(index, found), name, detail)
         .icon(icon)
         .icon_key(icon_key)
         .maybe_color(color)

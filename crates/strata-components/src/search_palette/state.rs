@@ -194,15 +194,16 @@ impl PaletteState {
             .is_some_and(PaletteMode::has_provider_choices)
     }
 
-    /// Advances the active search source and asks the host for it.
-    pub(crate) fn cycle_provider(&mut self) -> Polled {
+    /// Steps the active search source by `step` (wrapping) and asks the host for it.
+    pub(crate) fn cycle_provider(&mut self, step: isize) -> Polled {
         let Some(mode) = &self.mode else {
             return Polled::default();
         };
         if !mode.has_provider_choices() {
             return Polled::default();
         }
-        let next = (mode.active_provider + 1) % mode.providers.len();
+        let next = (mode.active_provider as isize + step).rem_euclid(mode.providers.len() as isize);
+        let next = next as usize;
         let Some(provider) = mode.providers.get(next) else {
             return Polled::default();
         };
