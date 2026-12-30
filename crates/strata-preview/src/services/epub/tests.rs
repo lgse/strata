@@ -320,3 +320,21 @@ fn epub_cover_and_chapter_images_become_embedded_media() {
         (b"map".to_vec(), ".png".to_owned())
     );
 }
+
+#[test]
+fn epub_deep_nesting_with_many_images_keeps_markup() {
+    let package = r#"<package><manifest><item id="c" href="c.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="c"/></spine></package>"#;
+    let chapter = format!(
+        "<html><body><pre> </pre><p>{}{}{}</p></body></html>",
+        "<b>".repeat(2_000),
+        "<img src=\"x.png\"/>".repeat(2_000),
+        "</b>".repeat(2_000),
+    );
+    let dir = tempfile::tempdir().expect("dir");
+    let data = read_document(&book(dir.path(), package, &[("OEBPS/c.xhtml", &chapter)]))
+        .expect("deep epub");
+    assert!(!data.truncated);
+    assert!(data.html.contains("<pre> </pre>"));
+    assert_eq!(data.html.matches("<b>").count(), 2_000);
+    assert_eq!(data.html.matches("</b>").count(), 2_000);
+}

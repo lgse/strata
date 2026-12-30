@@ -341,8 +341,34 @@ struct Body {
     html: String,
     media: Vec<EmbeddedMedia>,
     open: Vec<&'static str>,
+    open_counts: HashMap<&'static str, usize>,
     skipped: usize,
     truncated: bool,
+}
+
+impl Body {
+    fn push_open(&mut self, tag: &'static str) {
+        self.open.push(tag);
+        *self.open_counts.entry(tag).or_default() += 1;
+    }
+
+    fn pop_open(&mut self) -> Option<&'static str> {
+        let tag = self.open.pop()?;
+        let drained = if let Some(count) = self.open_counts.get_mut(tag) {
+            *count -= 1;
+            *count == 0
+        } else {
+            false
+        };
+        if drained {
+            self.open_counts.remove(tag);
+        }
+        Some(tag)
+    }
+
+    fn has_open(&self, tag: &'static str) -> bool {
+        self.open_counts.get(tag).is_some_and(|count| *count > 0)
+    }
 }
 
 impl Body {
@@ -408,7 +434,7 @@ impl Body {
                     self.html.push_str("<a href=\"");
                     escape_attribute(&href, &mut self.html);
                     self.html.push_str("\">");
-                    self.open.push("a");
+                    self.push_open("a");
                 }
             }
             _ if is_boundary(name) => self.boundary(),
@@ -418,7 +444,7 @@ impl Body {
                         self.boundary();
                     }
                     let _ = write!(self.html, "<{tag}>");
-                    self.open.push(tag);
+                    self.push_open(tag);
                 }
             }
         }
@@ -436,11 +462,14 @@ impl Body {
         let Some(tag) = mirrored(name) else {
             return;
         };
+        if !self.has_open(tag) {
+            return;
+        }
         let Some(position) = self.open.iter().rposition(|open| *open == tag) else {
             return;
         };
         while self.open.len() > position {
-            let Some(tag) = self.open.pop() else {
+            let Some(tag) = self.pop_open() else {
                 break;
             };
             let _ = write!(self.html, "</{tag}>");
@@ -451,10 +480,9 @@ impl Body {
         // The rendered parser flattens table cells, quotes and links to text,
         // where an image marker would show as literal text.
         if self.truncated
-            || self
-                .open
+            || ["td", "th", "blockquote", "a"]
                 .iter()
-                .any(|tag| matches!(*tag, "td" | "th" | "blockquote" | "a"))
+                .any(|tag| self.has_open(tag))
         {
             return;
         }
@@ -489,7 +517,7 @@ impl Body {
     /// Ends a paragraph the way HTML closes `p` before a block-level element.
     fn boundary(&mut self) {
         if self.open.last() == Some(&"p") {
-            self.open.pop();
+            let _ = self.pop_open();
             self.html.push_str("</p>");
         }
     }
@@ -505,7 +533,7 @@ impl Body {
             return;
         }
         if text.bytes().all(|byte| byte.is_ascii_whitespace()) {
-            if self.open.contains(&"pre") {
+            if self.has_open("pre") {
                 escape(text, &mut self.html);
             } else if !self.open.is_empty() {
                 self.html.push(' ');
@@ -519,7 +547,7 @@ impl Body {
         {
             self.boundary();
             self.html.push_str("<p>");
-            self.open.push("p");
+            self.push_open("p");
         }
         // Unlike ODT's pending-buffer parser, text appends directly: cap each
         // event at the remaining budget so output always fits the JSON limit.
@@ -544,7 +572,7 @@ impl Body {
     }
 
     fn close_all(&mut self) {
-        while let Some(tag) = self.open.pop() {
+        while let Some(tag) = self.pop_open() {
             let _ = write!(self.html, "</{tag}>");
         }
     }
