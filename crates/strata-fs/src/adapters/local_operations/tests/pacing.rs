@@ -154,20 +154,24 @@ fn fast_destinations_small_files_and_refusals_are_not_awaited() -> Result<(), Bo
 }
 
 #[test]
-fn errors_while_writing_back_fail_the_copy() -> Result<(), Box<dyn Error>> {
+fn errors_while_writing_back_fail_the_copy_and_interruptions_do_not() -> Result<(), Box<dyn Error>>
+{
     let _serial = serial()?;
-    for (op, errno) in [
-        (Op::StartWriteBack, Errno::NOSPC),
-        (Op::AwaitWriteBack, Errno::NOSPC),
-        (Op::AwaitWriteBack, Errno::PERM),
+    for (op, errno, left) in [
+        (Op::StartWriteBack, Errno::NOSPC, 0),
+        (Op::AwaitWriteBack, Errno::NOSPC, 0),
+        (Op::AwaitWriteBack, Errno::PERM, 0),
+        (Op::StartWriteBack, Errno::INTR, 1),
+        (Op::AwaitWriteBack, Errno::INTR, 1),
     ] {
         let (_root, sources, destination) = dirs()?;
         let source = sources.join("big.bin");
         fs::write(&source, vec![0x5a; 20 * MIB])?;
         let _source_scope = fq_at(&sources, Quirks::ext4());
         let _scope = fq_at(&destination, q_fail(external(), op, "*", 0, errno));
-        assert!(copy_new(&source, &destination.join("big.bin")).is_err());
-        assert!(names(&destination)?.is_empty());
+        let copied = copy_new(&source, &destination.join("big.bin"));
+        assert_eq!(copied.is_ok(), left == 1, "{op:?} {errno}");
+        assert_eq!(names(&destination)?.len(), left);
     }
     Ok(())
 }

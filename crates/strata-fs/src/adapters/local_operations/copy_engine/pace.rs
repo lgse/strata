@@ -132,6 +132,11 @@ impl<'a, P: FnMut(u64)> Pace<'a, P> {
 
     fn write_back(&self, window: Window, wait: bool) -> Result<(), Errno> {
         let len = window.end - window.start;
-        self.fs.write_back(self.target, window.start, len, wait)
+        loop {
+            match self.fs.write_back(self.target, window.start, len, wait) {
+                Err(Errno::INTR) => {}
+                done => return done,
+            }
+        }
     }
 }
