@@ -137,7 +137,8 @@ jobs:
     needs: prepare
     strategy:
       fail-fast: false
-      # The fat-LTO link of `strata` peaks near 19 GB, more than a standard runner has.
+      # The fat-LTO link of `strata` peaks near 19 GB on x86_64 and 24 GB on aarch64, more
+      # than a standard runner has.
       matrix:
         include:
           - target: x86_64-unknown-linux-gnu
