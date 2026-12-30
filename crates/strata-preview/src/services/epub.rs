@@ -354,14 +354,8 @@ impl Body {
 
     fn pop_open(&mut self) -> Option<&'static str> {
         let tag = self.open.pop()?;
-        let drained = if let Some(count) = self.open_counts.get_mut(tag) {
+        if let Some(count) = self.open_counts.get_mut(tag) {
             *count -= 1;
-            *count == 0
-        } else {
-            false
-        };
-        if drained {
-            self.open_counts.remove(tag);
         }
         Some(tag)
     }
@@ -369,9 +363,7 @@ impl Body {
     fn has_open(&self, tag: &'static str) -> bool {
         self.open_counts.get(tag).is_some_and(|count| *count > 0)
     }
-}
 
-impl Body {
     fn chapter(&mut self, xhtml: &[u8], base: &str, images: &HashMap<String, usize>) {
         let before = self.html.len();
         if before > 0 {
