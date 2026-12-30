@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-use std::{ffi::OsStr, fmt::Write as _, path::Path};
+use std::{collections::HashMap, ffi::OsStr, fmt::Write as _, path::Path};
 
 use docx_rs::{
     Bold, DocumentChild, Docx, Italic, Numberings, Paragraph, ParagraphChild, Run, RunChild,
@@ -41,7 +41,7 @@ struct Body {
 }
 
 impl Body {
-    fn paragraph(&mut self, paragraph: &Paragraph, numberings: &Numberings) {
+    fn paragraph(&mut self, paragraph: &Paragraph, numberings: &NumberingIndex) {
         let markup = inline_markup(&paragraph.children);
         if markup.trim().is_empty() {
             return;
@@ -55,7 +55,7 @@ impl Body {
             let ordered = numbering
                 .id
                 .as_ref()
-                .is_some_and(|id| is_ordered(numberings, id.id, level));
+                .is_some_and(|id| numberings.is_ordered(id.id, level));
             self.open_lists(level + 1, ordered);
             let _ = write!(self.html, "<li>{markup}</li>");
         } else {
@@ -155,10 +155,11 @@ impl Body {
 }
 
 fn to_html(docx: &Docx) -> RichTextData {
+    let numberings = NumberingIndex::from_numberings(&docx.numberings);
     let mut body = Body::default();
     for child in &docx.document.children {
         match child {
-            DocumentChild::Paragraph(paragraph) => body.paragraph(paragraph, &docx.numberings),
+            DocumentChild::Paragraph(paragraph) => body.paragraph(paragraph, &numberings),
             DocumentChild::Table(table) => body.table(table),
             _ => {}
         }
@@ -226,24 +227,44 @@ fn underlined(property: &RunProperty) -> bool {
         .is_some_and(|underline| *underline != Underline::new("none"))
 }
 
-fn is_ordered(numberings: &Numberings, id: usize, level: usize) -> bool {
-    numberings
-        .numberings
-        .iter()
-        .find(|numbering| numbering.id == id)
-        .and_then(|numbering| {
-            numberings
-                .abstract_nums
-                .iter()
-                .find(|abstract_num| abstract_num.id == numbering.abstract_num_id)
-        })
-        .and_then(|abstract_num| {
-            abstract_num
-                .levels
-                .iter()
-                .find(|entry| entry.level == level)
-        })
-        .is_some_and(|entry| entry.format.val != "bullet")
+struct NumberingIndex {
+    by_numbering: HashMap<usize, usize>,
+    by_abstract: HashMap<usize, HashMap<usize, bool>>,
+}
+
+impl NumberingIndex {
+    fn from_numberings(numberings: &Numberings) -> Self {
+        let mut by_numbering = HashMap::new();
+        for numbering in &numberings.numberings {
+            by_numbering
+                .entry(numbering.id)
+                .or_insert(numbering.abstract_num_id);
+        }
+        let mut by_abstract = HashMap::new();
+        for abstract_num in &numberings.abstract_nums {
+            by_abstract.entry(abstract_num.id).or_insert_with(|| {
+                let mut levels = HashMap::new();
+                for entry in &abstract_num.levels {
+                    levels
+                        .entry(entry.level)
+                        .or_insert(entry.format.val != "bullet");
+                }
+                levels
+            });
+        }
+        Self {
+            by_numbering,
+            by_abstract,
+        }
+    }
+
+    fn is_ordered(&self, id: usize, level: usize) -> bool {
+        self.by_numbering
+            .get(&id)
+            .and_then(|abstract_id| self.by_abstract.get(abstract_id))
+            .and_then(|levels| levels.get(&level))
+            .is_some_and(|ordered| *ordered)
+    }
 }
 
 enum Block {
