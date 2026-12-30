@@ -452,43 +452,23 @@ impl PreviewLoad {
         let cancellation = self.cancellation.clone();
         let backend = self.backend;
         let result = gio::spawn_blocking(move || {
-            let is_workbook = matches!(operation, ParseOperation::PreviewWorkbook);
-            let is_epub = matches!(
-                operation,
-                ParseOperation::PreviewDocument(DocumentFormat::Epub)
-            );
+            let format = match operation {
+                ParseOperation::PreviewDocument(format) => Some(format),
+                _ => None,
+            };
             let output = render(&path, operation, 0, backend, &cancellation)?;
-            if is_workbook {
+            let (document, warnings) = if let Some(format) = format {
+                crate::services::rich_text::RichTextData::from_json(&output.data)?
+                    .into_layout(format, &cancellation)?
+            } else {
                 let parsed =
                     crate::services::table::TableData::from_json(&output.data)?.into_document();
-                return layout_document(parsed.document, &cancellation).map(|document| {
-                    PreviewContent::Rendered {
-                        document,
-                        warnings: parsed.warnings,
-                    }
-                });
-            }
-            let data = crate::services::docx::RichTextData::from_json(&output.data)?;
-            if is_epub {
-                let media = data.media.clone();
-                let parsed = crate::services::epub::parse_rich_text(data, &cancellation)?;
-                return crate::services::epub::layout_rich_document(
-                    parsed.document,
-                    &media,
-                    &cancellation,
+                (
+                    layout_document(parsed.document, &cancellation)?,
+                    parsed.warnings,
                 )
-                .map(|document| PreviewContent::Rendered {
-                    document,
-                    warnings: parsed.warnings,
-                });
-            }
-            let parsed = data.into_document(&cancellation)?;
-            layout_document(parsed.document, &cancellation).map(|document| {
-                PreviewContent::Rendered {
-                    document,
-                    warnings: parsed.warnings,
-                }
-            })
+            };
+            Ok(PreviewContent::Rendered { document, warnings })
         })
         .await;
         self.abort_safe.set(true);

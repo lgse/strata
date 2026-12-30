@@ -10,7 +10,11 @@ use zip::{ZipWriter, write::SimpleFileOptions};
 use super::*;
 use crate::{
     sandbox::{Cancellation, DocumentFormat},
-    services::DocumentBlock,
+    services::{
+        DocumentBlock, DocumentMedia, DocumentUnitKind,
+        document::DOCUMENT_INPUT_LIMIT,
+        rich_text::{EMBEDDED_ALT_LIMIT, parse_rich_text},
+    },
 };
 
 const CONTAINER: &str = r#"<?xml version="1.0"?><container xmlns="urn:oasis:names:tc:opendocument:xmlns:container" version="1.0"><rootfiles><rootfile full-path="OEBPS/package.opf" media-type="application/oebps-package+xml"/></rootfiles></container>"#;
@@ -278,10 +282,9 @@ fn epub_cover_and_chapter_images_become_embedded_media() {
         ]
     );
 
-    let media = data.media.clone();
-    let parsed = parse_rich_text(data, &Cancellation::default()).expect("parsed");
-    let layout =
-        layout_rich_document(parsed.document, &media, &Cancellation::default()).expect("layout");
+    let (layout, _) = data
+        .into_layout(DocumentFormat::Epub, &Cancellation::default())
+        .expect("layout");
     let sources: Vec<_> = layout
         .units
         .iter()
@@ -295,10 +298,12 @@ fn epub_cover_and_chapter_images_become_embedded_media() {
         sources[..2],
         [
             DocumentMedia::EmbeddedImage {
+                format: DocumentFormat::Epub,
                 cover: true,
                 index: 0,
             },
             DocumentMedia::EmbeddedImage {
+                format: DocumentFormat::Epub,
                 cover: false,
                 index: 3,
             },
@@ -308,7 +313,7 @@ fn epub_cover_and_chapter_images_become_embedded_media() {
         layout
             .units
             .iter()
-            .all(|unit| !unit.text.contains("strata-epub-media"))
+            .all(|unit| !unit.text.contains("strata-media"))
     );
     assert_eq!(
         read_image(&path, 3).expect("chapter image"),
