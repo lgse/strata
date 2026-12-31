@@ -456,6 +456,30 @@ fn picking_a_repeated_file_does_not_extract_its_namesakes() -> Result<(), Box<dy
 }
 
 #[test]
+fn sevenz_ultra_dictionaries_extract() -> Result<(), Box<dyn Error>> {
+    // `printf hello | 7z a -mx=9 -sihello.txt ultra.7z`: a 256 MiB LZMA2 dictionary.
+    const ULTRA: &[u8] =
+        b"\x37\x7a\xbc\xaf\x27\x1c\x00\x04\xb9\xbe\x80\x82\x09\x00\x00\x00\x00\x00\x00\x00\
+        \x5a\x00\x00\x00\x00\x00\x00\x00\x17\x18\x56\x0f\x01\x00\x04\x68\x65\x6c\x6c\x6f\
+        \x00\x01\x04\x06\x00\x01\x09\x09\x00\x07\x0b\x01\x00\x01\x21\x21\x01\x20\x0c\x05\
+        \x00\x08\x0a\x01\x86\xa6\x10\x36\x00\x00\x05\x01\x19\x0c\x00\x00\x00\x00\x00\x00\
+        \x00\x00\x00\x00\x00\x00\x11\x15\x00\x68\x00\x65\x00\x6c\x00\x6c\x00\x6f\x00\x2e\
+        \x00\x74\x00\x78\x00\x74\x00\x00\x00\x14\x0a\x01\x00\xe5\xda\x69\xee\xc6\x98\xdd\
+        \x01\x15\x06\x01\x00\x20\x80\x80\x11\x00\x00";
+    let _serial = serial()?;
+    let root = tempfile::tempdir()?;
+    let archive = root.path().join("ultra.7z");
+    fs::write(&archive, ULTRA)?;
+    let dest = tempfile::tempdir()?;
+    expect_extracted_as(
+        &run_extraction(extract_request(1, &archive, dest.path())),
+        "hello.txt",
+    );
+    assert_eq!(fs::read(dest.path().join("hello.txt"))?, b"hello");
+    Ok(())
+}
+
+#[test]
 fn picked_members_land_directly_relative_to_their_folder() -> Result<(), Box<dyn Error>> {
     let _serial = serial()?;
     let root = tempfile::tempdir()?;
