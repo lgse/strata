@@ -2,6 +2,8 @@
 
 use rune::ScrollPos;
 use strata_kit::look::Look;
+use strata_kit::shape::LookParams;
+use strata_kit::tokens::{self, Value};
 
 use super::{Bar, BarLook, BarMode, offset_at, thumb};
 
@@ -151,4 +153,29 @@ fn runtime_drag_keeps_expanded_width_until_release_and_overrides_grab_cursor() {
     rt.frame(0.016);
     assert!(!rt.state.bar.is_dragging());
     assert_eq!(spans(&rt.state.bar), ((284.0, 16.0), (296.0, 4.0, 4.0)));
+}
+
+#[test]
+fn every_bar_follows_corner_roundness_until_a_theme_sets_its_radius() {
+    let radii = |look: &Look| {
+        [
+            BarLook::app(look),
+            BarLook::listing(look),
+            BarLook::list(look),
+            BarLook::column(look),
+            BarLook::strip(look),
+        ]
+        .map(|bar| (bar.thumb_radius, bar.trough_radius))
+    };
+    for (roundness, radius) in [(0, 0.0), (60, 1.2), (200, 4.0)] {
+        let mut look = Look::fallback(false).with_params(&LookParams {
+            roundness,
+            ..LookParams::default()
+        });
+        assert_eq!(radii(&look), [(radius, radius); 5], "{roundness} %");
+
+        tokens::set(&mut look, "scroll.thumb.radius", Value::Length(3.0)).unwrap();
+        tokens::set(&mut look, "scroll.trough.radius", Value::Length(1.0)).unwrap();
+        assert_eq!(radii(&look), [(3.0, 1.0); 5], "{roundness} % overridden");
+    }
 }
