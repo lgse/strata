@@ -11,8 +11,8 @@ use std::{
 };
 
 use super::{
-    IndexState, MAX_INDEX_ENTRIES, RESULT_LIMIT, SearchCommand, SearchCoverage, SearchEvent,
-    SearchHandle, SearchItem, SharedIndex, WalkProgress, fold_for_search,
+    IndexState, MAX_INDEX_ENTRIES, SearchCommand, SearchCoverage, SearchEvent, SearchHandle,
+    SearchItem, SharedIndex, WalkProgress, fold_for_search,
     scoring::{SearchScorer, insert_match_with_limit, score_index_with_limit},
 };
 
@@ -124,8 +124,7 @@ impl<'a> QueryWorker<'a> {
     fn update_matches(&mut self, state: &IndexState, query_changed: bool, index_changed: bool) {
         let lists = self.lists();
         let stale = query_changed || self.revision != state.revision;
-        let extends_beyond_first_page = index_changed && self.progress.limit > RESULT_LIMIT;
-        if stale || extends_beyond_first_page {
+        if stale {
             self.rescore(&state.items, lists);
         } else if index_changed && lists {
             self.score_new_items(&state.items);
