@@ -12,6 +12,7 @@ use super::{MULTIPART_MODEL_MESSAGE, Matrix, Point, VERTEX_LIMIT_MESSAGE, triang
 use crate::services::model_preview::*;
 
 const IDENTITY: Matrix = [1., 0., 0., 0., 1., 0., 0., 0., 1., 0., 0., 0.];
+const MAX_3MF_XML_DEPTH: usize = 32;
 const MODEL_RELATIONSHIP: &str = "http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel";
 const THUMBNAIL_RELATIONSHIP: &str =
     "http://schemas.openxmlformats.org/package/2006/relationships/metadata/thumbnail";
@@ -104,11 +105,24 @@ impl ModelParts {
     fn read(xml: &[u8]) -> Result<Self, String> {
         let mut reader = Reader::from_reader(xml);
         let mut parts = Self::default();
+        let mut depth = 0usize;
         loop {
             let event = reader.read_event().map_err(|_| "Invalid 3MF model XML")?;
             match event {
-                Event::Start(tag) | Event::Empty(tag) => parts.tag(&tag)?,
-                Event::End(tag) if tag.local_name().as_ref() == b"object" => parts.current = None,
+                Event::Start(tag) => {
+                    depth += 1;
+                    if depth > MAX_3MF_XML_DEPTH {
+                        return Err("3MF XML nesting limit exceeded".into());
+                    }
+                    parts.tag(&tag)?;
+                }
+                Event::Empty(tag) => parts.tag(&tag)?,
+                Event::End(tag) => {
+                    depth = depth.saturating_sub(1);
+                    if tag.local_name().as_ref() == b"object" {
+                        parts.current = None;
+                    }
+                }
                 Event::Eof => break,
                 _ => {}
             }
