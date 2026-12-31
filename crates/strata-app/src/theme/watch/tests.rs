@@ -62,6 +62,12 @@ fn custom_theme_reload_errors_debounce_stale_guard_and_bundled_override() {
             fs::write(dir.join("broken.toml"), "not valid = [").unwrap();
             let (path, drac) = (dir.join("live-reload.toml"), dir.join("dracula.toml"));
             write_theme_at(&path, "Live Reload", "#112233");
+            let source = fs::read_to_string(&path).unwrap();
+            fs::write(
+                &path,
+                format!("{source}[tokens]\nlayout = \"floating\"\nunknown = 42\n"),
+            )
+            .unwrap();
             write_theme_at(&drac, "Custom Dracula", "#123456");
 
             // Startup warns on broken.toml while loading valid siblings.
@@ -74,6 +80,10 @@ fn custom_theme_reload_errors_debounce_stale_guard_and_bundled_override() {
             });
             let mut host = host.unwrap();
             assert!(captured_event(&logs, "invalid custom theme").contains("broken.toml"));
+            assert!(
+                captured_event(&logs, "invalid token in custom theme").contains("live-reload.toml")
+            );
+            assert!(host.app().look.slots.pane.card.floats());
             assert!(
                 shell::themes(host.app()).custom_theme("broken").is_none()
                     && host.app().look.kit.c.bg_accent == rgb(0x11, 0x22, 0x33)
@@ -101,6 +111,8 @@ fn custom_theme_reload_errors_debounce_stale_guard_and_bundled_override() {
             });
             settle_for(&mut host, Duration::from_millis(140));
             assert_eq!(shell::themes(host.app()).custom_reload_count(), before + 1);
+
+            assert!(!host.app().look.slots.pane.card.floats());
 
             // Truncation & invalid TOML retain last valid palette; deleting falls back cleanly.
             for bad in ["", "not valid = ["] {

@@ -185,6 +185,7 @@ fn build(app: &App, controls: Option<El>, frame: &mut Frame<'_, App>) -> Option<
     .content_types(crate::dnd::CONTENT_TYPES)
     .tab_open(drops::tab_open)
     .badges(badges_shown(app))
+    .trailing(controls)
     .spring_delay(spring)
     .labels(labels())
     .words(words())
@@ -193,7 +194,7 @@ fn build(app: &App, controls: Option<El>, frame: &mut Frame<'_, App>) -> Option<
     });
     let band = strip.build_layered(&app.look, frame.cx, frame.layer);
     debug_assert_eq!(new_tab_key(app.tab_strip.state.key()), "tabs-new");
-    Some(band.window_drag().children(controls))
+    Some(band.window_drag())
 }
 
 fn badges_shown(app: &App) -> bool {

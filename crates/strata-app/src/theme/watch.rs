@@ -19,7 +19,10 @@ use strata_core::{
     storage,
 };
 use strata_fs::adapters::{Watched, watch};
-use strata_kit::theme::{Theme, ThemeError, parse_custom};
+use strata_kit::{
+    overrides::OverrideError,
+    theme::{Theme, ThemeError, parse_custom},
+};
 
 use crate::{App, slots::WeakLater};
 
@@ -33,6 +36,7 @@ const MAX_SYMLINK_HOPS: usize = 40;
 pub(super) enum CustomThemeWarning {
     Read { path: PathBuf, error: io::Error },
     Parse { path: PathBuf, error: ThemeError },
+    Token { path: PathBuf, error: OverrideError },
 }
 
 /// One disk scan of `themes_directory()`: parsed custom themes, all `.toml` stems present on disk
@@ -51,6 +55,9 @@ pub(super) fn emit_warnings(warnings: &[CustomThemeWarning]) {
             }
             CustomThemeWarning::Parse { path, error } => {
                 tracing::warn!(%error, path = %path.display(), "invalid custom theme");
+            }
+            CustomThemeWarning::Token { path, error } => {
+                tracing::warn!(%error, path = %path.display(), "invalid token in custom theme");
             }
         }
     }
@@ -96,7 +103,15 @@ pub(super) fn read_custom_themes_in(directory: &Path) -> CustomThemeSnapshot {
             }
         };
         match parse_custom(stem, &contents) {
-            Ok(theme) => snapshot.themes.push(theme),
+            Ok(theme) => {
+                for error in theme.tokens.errors() {
+                    snapshot.warnings.push(CustomThemeWarning::Token {
+                        path: path.clone(),
+                        error: error.clone(),
+                    });
+                }
+                snapshot.themes.push(theme);
+            }
             Err(error) => snapshot
                 .warnings
                 .push(CustomThemeWarning::Parse { path, error }),
