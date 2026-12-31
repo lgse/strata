@@ -233,6 +233,26 @@ pub(crate) fn drop_viewer(app: &mut App, parts: Parts) {
     cancel_in_app(app, &cancelled);
 }
 
+pub(crate) fn drop_nonshown(app: &mut App) {
+    drop_views(app, crate::shell::view_focus(app));
+}
+
+pub(crate) fn drop_all_views(app: &mut App) {
+    drop_views(app, None);
+}
+
+fn drop_views(app: &mut App, shown: Option<&str>) {
+    if shown != Some(crate::list::VIEW) {
+        crate::list::thumbs::drop_thumbs(app);
+    }
+    if shown != Some(crate::icons::VIEW) {
+        crate::icons::drop_thumbs(app);
+    }
+    if shown != Some(crate::columns::VIEW) {
+        crate::columns::thumbs::drop_thumbs(app);
+    }
+}
+
 /// Drains cancelled tickets from the window store and cancels matching jobs across every viewer.
 pub(crate) fn drain_cancelled(app: &mut App) {
     let cancelled = app.window.thumbnails_mut().take_cancelled();
