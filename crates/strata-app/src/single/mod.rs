@@ -175,6 +175,11 @@ pub(crate) trait SinglePane: 'static {
 
     /// The view-shaped loading skeleton shown once a read outlasts [`surface::GRACE`].
     fn loading_skeleton(app: &App, label: &str) -> El;
+
+    /// A message shown under the view's headings, kept in the part of the pane on screen.
+    fn message_in_view(_: &App, message: El) -> El {
+        message
+    }
 }
 
 fn pane<V: SinglePane>(app: &App) -> &Pane {
@@ -227,7 +232,7 @@ fn shown_status<V: SinglePane>(app: &App) -> Option<El> {
     if in_place_filtered::<V>(app)
         && let Some(el) = filter::pane::status(app)
     {
-        return Some(el);
+        return Some(V::message_in_view(app, el));
     }
     match surface_status::<V>(app)? {
         surface::Status::Pending => None,
