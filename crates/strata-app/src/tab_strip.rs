@@ -305,6 +305,15 @@ pub(crate) fn select(app: &mut App, key: TabKey, tx: &mut Tx) -> bool {
     tabs_of::show(app, key, tx)
 }
 
+/// Shows the tab numbered `digit`, where `0` is the tenth, or the last tab when there are fewer.
+pub(crate) fn select_numbered(app: &mut App, digit: u8, tx: &mut Tx) {
+    let index = (usize::from(digit) + 9) % 10;
+    let order = tabs(app);
+    if let Some(&key) = order.get(index).or(order.last()) {
+        select(app, key, tx);
+    }
+}
+
 pub(crate) fn new_tab(app: &mut App, tx: &mut Tx) {
     if drops::blocked(app) {
         return;
