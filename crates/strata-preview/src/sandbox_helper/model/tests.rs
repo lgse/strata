@@ -167,3 +167,22 @@ fn three_mf_relationships_multipart_fanout_and_raster_budget() {
         err.contains("rendering limit") && !stages.borrow().contains(&ModelPreviewStage::Finishing)
     );
 }
+
+#[test]
+fn threemf_deep_nesting_is_rejected() {
+    let xml = "<a>".repeat(1_000);
+    assert_eq!(
+        triangles_3mf(xml.as_bytes()).expect_err("deep"),
+        "3MF XML nesting limit exceeded"
+    );
+    let at_limit = format!("{}<object id=\"1\"></object>", "<a>".repeat(31));
+    assert_ne!(
+        triangles_3mf(at_limit.as_bytes()).expect_err("at limit"),
+        "3MF XML nesting limit exceeded"
+    );
+    let over_limit = format!("{}<object id=\"1\"></object>", "<a>".repeat(32));
+    assert_eq!(
+        triangles_3mf(over_limit.as_bytes()).expect_err("over limit"),
+        "3MF XML nesting limit exceeded"
+    );
+}
