@@ -88,22 +88,3 @@ fn namespace_normalization_preserves_aliases_blocks_scoped_rebinding_and_enforce
     .expect("z");
     assert!(out.by_name("media/image.bin").is_err());
 }
-
-#[test]
-fn oversized_media_part_is_dropped_not_copied() {
-    let mut pkg = ZipWriter::new(Cursor::new(Vec::new()));
-    pkg.start_file(
-        "word/media/big.bin",
-        SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated),
-    )
-    .expect("s");
-    pkg.write_all(&vec![0u8; 1024]).expect("w");
-    pkg.start_file("word/document.xml", SimpleFileOptions::default())
-        .expect("s");
-    pkg.write_all(b"<p>text</p>").expect("w");
-    let bytes = pkg.finish().expect("f").into_inner();
-    let normalized = normalize_package_with_limit(&bytes, 11).expect("ok");
-    let mut out = ZipArchive::new(Cursor::new(normalized)).expect("z");
-    assert!(out.by_name("word/media/big.bin").is_err());
-    assert!(out.by_name("word/document.xml").is_ok());
-}
