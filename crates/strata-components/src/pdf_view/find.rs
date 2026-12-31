@@ -3,6 +3,8 @@
 use super::layer::PlainText;
 use super::model::Shared;
 
+pub(crate) const MAX_HITS: usize = 100_000;
+
 #[derive(Clone, Copy)]
 pub(crate) enum SearchSource<'a> {
     Layer(&'a Shared),
@@ -55,9 +57,15 @@ impl Find {
             return;
         }
         for (page, source) in sources {
-            self.hits.extend(page_hits(query, page, source));
+            let remaining = MAX_HITS.saturating_sub(self.hits.len());
+            self.hits
+                .extend(page_hits(query, page, source).take(remaining));
+            if self.hits.len() == MAX_HITS {
+                break;
+            }
         }
         self.hits.sort();
+        self.hits.truncate(MAX_HITS);
         self.current = (!self.hits.is_empty()).then_some(0);
     }
 
@@ -78,14 +86,18 @@ impl Find {
         let mut found = Vec::new();
         for (page, source) in pages {
             replaced.push(page);
-            if let Some(source) = source {
-                found.extend(page_hits(&self.query, page, source));
+            if let Some(source) = source
+                && found.len() < MAX_HITS
+            {
+                let remaining = MAX_HITS - found.len();
+                found.extend(page_hits(&self.query, page, source).take(remaining));
             }
         }
         self.hits
             .retain(|h| replaced.binary_search(&h.page).is_err());
         self.hits.append(&mut found);
         self.hits.sort();
+        self.hits.truncate(MAX_HITS);
         match current {
             Some(c) => {
                 self.current = self.hits.iter().position(|h| *h == c).or_else(|| {
