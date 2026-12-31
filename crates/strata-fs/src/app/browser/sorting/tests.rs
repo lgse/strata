@@ -54,6 +54,16 @@ fn staged_sort_worker_stale_filtering_failure_orphan_and_background_publish() {
             DirectoryChange::Remove(batch_entry("removed").location),
         );
         browser.handle_directory_change(0, &watched, DirectoryChange::Upsert(batch_entry("added")));
+        browser
+            .sorting
+            .borrow_mut()
+            .get_mut(&0)
+            .expect("sorting")
+            .deltas
+            .push((
+                loc("/elsewhere"),
+                DirectoryChange::Upsert(batch_entry("foreign")),
+            ));
         if failed {
             browser.fail_staged_sort(task(RequestId(1)));
         } else {
