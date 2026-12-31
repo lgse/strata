@@ -93,6 +93,7 @@ fn sevenz_decode_error(error: sevenz_rust2::Error) -> ArchiveError {
         error @ (Error::UnsupportedCompressionMethod(_)
         | Error::Unsupported(_)
         | Error::ExternalUnsupported
+        | Error::MaxMemLimited { .. }
         | Error::UnsupportedVersion { .. }) => unsupported_archive(&error),
         error => {
             tracing::warn!(%error, "unexpected 7z decoder error");
@@ -636,8 +637,13 @@ pub(super) fn extract_7z_from_reader<'a>(
     let mut session =
         ExtractionSession::open(to.into(), archive_name, progress, cancelled, report)?;
     let password_supplied = !password.is_empty();
-    let mut archive =
-        sevenz_rust2::ArchiveReader::new(reader, password).map_err(sevenz_decode_error)?;
+    let mut archive = sevenz_rust2::ArchiveReader::new_with_memory_limit(
+        reader,
+        password,
+        XZ_DECODER_MEMORY_LIMIT_KIB as usize,
+    )
+    .map_err(sevenz_decode_error)?;
+    archive.set_thread_count(1);
     let decrypting = encrypted_7z_members(archive.archive())
         .into_iter()
         .map(|encrypted| password_supplied && encrypted)
