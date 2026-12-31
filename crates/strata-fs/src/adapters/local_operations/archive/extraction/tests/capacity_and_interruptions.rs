@@ -3,7 +3,10 @@
 use std::{error::Error, fs, io, io::Read, path::Path, sync::atomic::Ordering};
 
 use super::{
-    super::{ArchiveError, ArchiveMembers, ArchiveOutcome, MemberContent, MemberMetadata, Picked},
+    super::{
+        ARCHIVE_TOO_LARGE_MESSAGE, ArchiveError, ArchiveMembers, ArchiveOutcome,
+        MAX_ARCHIVE_ENTRIES, MemberContent, MemberMetadata, Picked,
+    },
     Harness, Node, TestReader, assert_tree, file, unread,
 };
 
@@ -280,5 +283,22 @@ fn cancellation_mid_copy_cleanup_and_pending_sanitization() -> Result<(), Box<dy
             ("redirect", Node::Link(Path::new("missing").to_path_buf())),
         ],
     )?;
+    Ok(())
+}
+
+#[test]
+fn member_cap_counts_extracted_members_only() -> Result<(), Box<dyn Error>> {
+    let mut h = Harness::new()?;
+    let mut s = h.open()?;
+    s.member_count = MAX_ARCHIVE_ENTRIES - 1;
+    for _ in 0..4 {
+        s.skip_member();
+    }
+    s.extract_file("one.txt", b"one")?;
+    let res = s.extract_member("dir", MemberContent::Directory, MemberMetadata::NONE);
+    let msg = s.finish_failed(res);
+    assert!(msg.contains(ARCHIVE_TOO_LARGE_MESSAGE), "{msg}");
+    assert_eq!(s.progress.load(Ordering::Relaxed), 5);
+    assert_tree(s.destination, [("archive/one.txt", file(b"one"))])?;
     Ok(())
 }

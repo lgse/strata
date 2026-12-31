@@ -28,6 +28,7 @@ use super::{
         creation_failed, hard_link_failed, names_archive_root, process_umask,
         sanitized_archive_path, symlink_failed,
     },
+    listing::{ARCHIVE_TOO_LARGE_MESSAGE, MAX_ARCHIVE_ENTRIES},
 };
 
 #[cfg(test)]
@@ -176,6 +177,7 @@ pub(super) struct ExtractionSession<'a> {
     roots: Vec<PathBuf>,
     seen_roots: HashSet<PathBuf>,
     completed: Vec<PathBuf>,
+    member_count: usize,
     /// Directory-only leftovers can be discarded after a failed password attempt.
     has_content: bool,
     interrupted: Option<InterruptedMember>,
@@ -234,6 +236,7 @@ impl<'a> ExtractionSession<'a> {
             roots: Vec::new(),
             seen_roots: HashSet::new(),
             completed: Vec::new(),
+            member_count: 0,
             has_content: false,
             interrupted: None,
             written: 0,
@@ -374,6 +377,10 @@ impl<'a> ExtractionSession<'a> {
             self.skip_member();
             return Ok(());
         };
+        if self.member_count >= MAX_ARCHIVE_ENTRIES {
+            return Err(archive_failed(crate::i18n::tr(ARCHIVE_TOO_LARGE_MESSAGE)));
+        }
+        self.member_count += 1;
         let name = name.as_ref().to_string_lossy();
         if let Err(error) = self.check_cancelled() {
             self.interrupted = Some(InterruptedMember::NotAttempted(self.resolver.known(path)));
@@ -442,6 +449,7 @@ impl<'a> ExtractionSession<'a> {
                                 unheld @ Unmade::Unheld(_) => match staging.open_extracted(&target)
                                 {
                                     Ok(Some((mut source, size))) => {
+                                        self.member_count = self.member_count.saturating_sub(1);
                                         return self.extract_member(
                                             &member,
                                             MemberContent::File(&mut source, Some(size)),
