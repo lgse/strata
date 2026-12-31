@@ -233,7 +233,9 @@ impl Layer {
 
     pub fn selection_runs(&self, start: usize, end: usize) -> Vec<[f32; 4]> {
         let (start, end) = (start.min(end), start.max(end));
-        self.lines
+        let lo = self.lines.partition_point(|line| line.end <= start);
+        let hi = self.lines.partition_point(|line| line.start < end);
+        self.lines[lo..hi]
             .iter()
             .filter_map(|line| {
                 let (first, last) = (start.max(line.start), end.min(line.end));
