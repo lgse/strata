@@ -27,8 +27,9 @@ fn normalize_package_with_limit(bytes: &[u8], limit: u64) -> Result<Vec<u8>, Str
     for index in 0..input.len() {
         let mut part = input.by_index(index).map_err(|e| e.to_string())?;
         let name = part.name().map_err(|e| e.to_string())?.into_owned();
-        if !name.ends_with(".xml") && !name.ends_with(".rels") {
-            output.raw_copy_file(part).map_err(|e| e.to_string())?;
+        // docx-rs unpacks media whole, whatever size it claims, and the preview shows only text.
+        let lowered = name.to_ascii_lowercase();
+        if !lowered.ends_with(".xml") && !lowered.ends_with(".rels") {
             continue;
         }
         let mut xml = Vec::new();
