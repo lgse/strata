@@ -523,6 +523,25 @@ class InstallerTests(unittest.TestCase):
                 )
                 self.assertFalse((fixture.home / ".config/hypr").exists())
 
+    def test_desktop_entry_update_preserves_user_mime_types(self) -> None:
+        with InstallerFixture() as fixture:
+            entry = fixture.home / "data/applications/io.github.lgse.Strata.desktop"
+            entry.parent.mkdir(parents=True, exist_ok=True)
+            entry.write_text(
+                "[Desktop Entry]\nExec=strata %U\n"
+                "MimeType=inode/directory;application/x-custom;broken|entry;application/zip;\n",
+                encoding="utf-8",
+            )
+            result = fixture.run("--with-desktop-entry")
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            content = entry.read_text(encoding="utf-8")
+            mime = next(line for line in content.splitlines() if line.startswith("MimeType="))
+            self.assertIn("application/x-custom;", mime)
+            self.assertEqual(mime.count("application/x-custom"), 1)
+            self.assertEqual(mime.count("application/zip"), 1)
+            self.assertIn("application/x-tar;", mime)
+            self.assertIn("x-scheme-handler/trash;", mime)
+
     def test_file_manager_service_uses_the_installed_binary(self) -> None:
         for reload_status in (0, 1, None):
             with self.subTest(reload_status=reload_status), tempfile.TemporaryDirectory() as home:

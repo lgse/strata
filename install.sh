@@ -2028,16 +2028,49 @@ install_arch_dependencies() {
 }
 
 install_desktop_entry() {
-  local extracted=$1 make_default=$2 desktop_dir icon_dir escaped_bin staged
+  local extracted=$1 make_default=$2 desktop_dir icon_dir escaped_bin staged existing
+  local merged mime_line kind seen line line_file
+  local -a kinds
   desktop_dir=${XDG_DATA_HOME:-$HOME/.local/share}/applications
   icon_dir=${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor
   staged=$TEMP_DIR/$APP_ID.desktop
+  existing=$desktop_dir/$APP_ID.desktop
   escaped_bin=${BIN_PATH//&/\\&}
+
+  # Keep MIME types the user added to an already installed entry while taking
+  # the release's new list and Exec path.
+  merged=""
+  seen=" "
+  while IFS= read -r line; do
+    mime_line=${line#MimeType=}
+    IFS=';' read -ra kinds <<< "$mime_line"
+    for kind in "${kinds[@]}"; do
+      kind=${kind#"${kind%%[![:space:]]*}"}
+      kind=${kind%"${kind##*[![:space:]]}"}
+      # A malformed entry could break the sed expression below.
+      [[ $kind =~ ^[[:alnum:].+_-]+/[[:alnum:].+_-]+$ ]] || continue
+      case " $seen " in
+        *" $kind "*) continue ;;
+      esac
+      seen+="$kind "
+      merged+="${merged:+;}$kind"
+    done
+  done < <(
+    for line_file in "$existing" "$extracted/$APP_ID.desktop"; do
+      [[ -r $line_file ]] && grep '^MimeType=' "$line_file" || true
+    done
+  )
 
   install -Dm644 "$extracted/$APP_ID.svg" \
     "$icon_dir/scalable/apps/$APP_ID.svg"
-  sed "s|^Exec=strata |Exec=$escaped_bin |" "$extracted/$APP_ID.desktop" >"$staged"
-  install -Dm644 "$staged" "$desktop_dir/$APP_ID.desktop"
+  if [[ -n $merged ]]; then
+    sed -e "s|^Exec=strata |Exec=$escaped_bin |" \
+      -e "s|^MimeType=.*|MimeType=$merged;|" \
+      "$extracted/$APP_ID.desktop" >"$staged"
+  else
+    sed "s|^Exec=strata |Exec=$escaped_bin |" "$extracted/$APP_ID.desktop" >"$staged"
+  fi
+  install -Dm644 "$staged" "$existing"
 
   command -v update-desktop-database >/dev/null 2>&1 \
     && update-desktop-database "$desktop_dir" 2>/dev/null || true

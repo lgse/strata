@@ -13,14 +13,13 @@ use std::{
 use super::{
     super::Provider, APPLICATION_ICON, DESKTOP_ENTRY, InstallCancel, InstallRequest, InstallStop,
     UpdateMethod, aur_repository_version_from_response, desktop_entry_with_exec,
-    download_to_file_bounded, is_old_instance, package_repository_version_for,
-    parse_package_version, refresh_desktop_metadata, repository_database_version, restore_rollback,
-    retire_old_instances, stage_rollback, update_method_for, verified_download_url,
-    verify_staged_binary,
+    desktop_entry_with_existing, download_to_file_bounded, is_old_instance,
+    package_repository_version_for, parse_package_version, refresh_desktop_metadata,
+    repository_database_version, restore_rollback, retire_old_instances, stage_rollback,
+    update_method_for, verified_download_url, verify_staged_binary,
 };
 
-const PACKAGED_ENTRY: &str =
-    "[Desktop Entry]\nType=Application\nName=Strata\nExec=strata %U\nIcon=io.github.lgse.Strata\n";
+const PACKAGED_ENTRY: &str = "[Desktop Entry]\nType=Application\nName=Strata\nExec=strata %U\nIcon=io.github.lgse.Strata\nMimeType=inode/directory;application/zip;\n";
 
 fn write_exec(path: &Path, body: &str) {
     fs::write(path, body).expect("ok");
@@ -49,6 +48,28 @@ fn serve_http(headers: &str, body: Vec<u8>) -> String {
         }
     });
     format!("http://127.0.0.1:{port}/strata.tar.gz")
+}
+
+#[test]
+fn desktop_entry_refresh_preserves_user_mime_types_and_adds_release_types() {
+    let template = "[Desktop Entry]\nExec=strata %U\nMimeType=inode/directory;application/zip;application/x-tar;\n";
+    let existing = "[Desktop Entry]\nExec=/old/strata %U\nMimeType=inode/directory;application/x-custom;application/zip;text/x-note;text/x-note;\n";
+    let updated = desktop_entry_with_existing(template, existing, Path::new("/new/strata"));
+    assert!(updated.contains("Exec=/new/strata %U\n"));
+    assert!(updated.contains(
+        "MimeType=inode/directory;application/x-custom;application/zip;text/x-note;application/x-tar;\n"
+    ));
+    assert_eq!(
+        desktop_entry_with_existing(
+            "[Desktop Entry]\nExec=strata %U\n",
+            existing,
+            Path::new("/new/strata")
+        ),
+        desktop_entry_with_exec(
+            "[Desktop Entry]\nExec=strata %U\n",
+            Path::new("/new/strata")
+        )
+    );
 }
 
 #[test]
@@ -255,13 +276,14 @@ fn desktop_entry_launch_metadata_url_validation_rollback_and_bounds() {
     fs::create_dir_all(&apps).expect("ok");
     fs::write(
         apps.join(DESKTOP_ENTRY),
-        "[Desktop Entry]\nExec=strata %U\n",
+        "[Desktop Entry]\nExec=strata %U\nMimeType=application/x-custom;application/zip;\n",
     )
     .expect("ok");
     refresh_desktop_metadata(&pkg, &bin, &data);
     let updated = fs::read_to_string(apps.join(DESKTOP_ENTRY)).expect("ok");
     assert!(
         updated.contains("Icon=io.github.lgse.Strata\n")
+            && updated.contains("MimeType=application/x-custom;application/zip;inode/directory;\n")
             && fs::read(&icon).expect("ok") == b"<svg/>"
     );
 

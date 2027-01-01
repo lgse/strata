@@ -585,6 +585,79 @@ fn chooser_lifecycle_icons_typing_defaults_guards_and_footer_refusals() {
 }
 
 #[test]
+fn a_file_strata_only_claims_as_an_archive_never_opens_in_strata_again() {
+    let data_dirs = tempfile::tempdir().unwrap();
+    link_mime(data_dirs.path());
+    in_own_process(
+        &format!("{MODULE}::a_file_strata_only_claims_as_an_archive_never_opens_in_strata_again"),
+        &[("XDG_DATA_DIRS", data_dirs.path().as_os_str())],
+        || {
+            let (apps, config) = (
+                glib::user_data_dir().join("applications"),
+                glib::user_config_dir(),
+            );
+            let log = glib::user_data_dir().join("opened.log");
+            let bin = glib::user_data_dir().join("record-open");
+            for dir in [&apps, &config] {
+                std::fs::create_dir_all(dir).unwrap();
+            }
+            std::fs::write(
+                &bin,
+                format!(
+                    "#!/bin/sh\nprintf '%s\\n' \"$1\" >> \"{}\"\n",
+                    log.display()
+                ),
+            )
+            .unwrap();
+            std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+            for (id, name) in [
+                ("io.github.lgse.Strata", "Strata"),
+                ("unpacker", "Unpacker"),
+            ] {
+                std::fs::write(
+                    apps.join(format!("{id}.desktop")),
+                    format!(
+                        "[Desktop Entry]\nType=Application\nName={name}\nExec={} {id} %U\n",
+                        bin.display()
+                    ),
+                )
+                .unwrap();
+            }
+            std::fs::write(
+                config.join("mimeapps.list"),
+                "[Added Associations]\napplication/zip=io.github.lgse.Strata.desktop;\n\
+                 application/gzip=io.github.lgse.Strata.desktop;unpacker.desktop;\n",
+            )
+            .unwrap();
+
+            let folder = tempfile::tempdir().unwrap();
+            let (book, scan) = (
+                folder.path().join("book.epub"),
+                folder.path().join("scan.ps.gz"),
+            );
+            std::fs::write(&book, b"PK\x03\x04").unwrap();
+            std::fs::write(&scan, b"\x1f\x8b\x08\x00").unwrap();
+            let mut host = Offscreen::new(UiThread::claim().unwrap(), startup::load_settings());
+            open_fixture(&mut host, folder.path());
+            let open = |host: &mut Offscreen, path: &Path| {
+                let location = Location::local(path);
+                host.runtime()
+                    .update(move |app, _| super::open_location_at(app, &location, None));
+            };
+
+            open(&mut host, &scan);
+            assert!(host.run_until(PATIENCE, |_| log.exists()));
+            open(&mut host, &book);
+            assert!(host.run_until(PATIENCE, |h| h.app().open_with.open));
+            key(&mut host, Key::Enter);
+            assert!(host.run_until(PATIENCE, |_| {
+                std::fs::read_to_string(&log).is_ok_and(|opened| opened == "unpacker\nunpacker\n")
+            }));
+        },
+    );
+}
+
+#[test]
 fn finder_alias_navigates_into_its_folder_or_reports_a_missing_target() {
     in_own_process(
         &format!("{MODULE}::finder_alias_navigates_into_its_folder_or_reports_a_missing_target"),

@@ -150,6 +150,10 @@ other folder and offers no Extract actions. FIFOs, sockets, devices, and
 broken links named like archives are not extracted either; activation opens
 them externally and the chords report "Not an archive".
 
+Opening an archive from another application, or with `strata file.zip`, opens
+its containing folder with the archive selected rather than extracting it
+immediately; press Enter or double-click it to extract it as above.
+
 ### Deleting the archive afterwards
 
 **Extract here and delete** and **Extract to folder and delete…**, in the same

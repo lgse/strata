@@ -511,7 +511,7 @@ Download the matching `strata-<version>-<target>.debug` asset from the same rele
 
 In-app updates verify [signed release manifests](docs/signed-updates.md) inside Strata, without `gh`, a GitHub account, or a token. Releases published before signed manifests were introduced require manual installation; the updater never falls back to checksum-only verification.
 
-For a manual installation, use **Settings → Updates** for verified in-app updates, or repeat the download, verification, and installation steps for a newer release. An in-app update replaces the bundled plugins beside the binary with those of the new release. It also refreshes an already installed desktop entry and application icon from the new archive; it never creates desktop metadata that was not installed before. If the user opted into Strata's system file chooser, the update stops any running Strata portal backend so subsequent dialogs activate the newly installed build on demand without restarting the portal frontend. Package-managed installations are updated only by their system package manager.
+For a manual installation, use **Settings → Updates** for verified in-app updates, or repeat the download, verification, and installation steps for a newer release. An in-app update replaces the bundled plugins beside the binary with those of the new release. It also refreshes an already installed desktop entry and application icon from the new archive, keeping any MIME types you added to the entry's `MimeType` line; it never creates desktop metadata that was not installed before. If the user opted into Strata's system file chooser, the update stops any running Strata portal backend so subsequent dialogs activate the newly installed build on demand without restarting the portal frontend. Package-managed installations are updated only by their system package manager.
 
 For a per-user installation, prefer the [uninstaller](#uninstalling). To remove
 it manually, first verify that `~/.local/bin/strata` is still the file manager.
@@ -537,11 +537,16 @@ Launch Strata with an optional local directory:
 ```bash
 strata                      # home directory
 strata ~/Documents          # a specific directory
+strata ~/Downloads/file.zip # show a file selected in its folder
 strata --unlock-volume DEVICE  # unlock an encrypted volume
 strata --install-udiskie-unlock   # install Strata as the udiskie unlock handler
 strata --uninstall-udiskie-unlock # restore the previous udiskie configuration
 strata --version            # print the installed version
 ```
+
+A file argument, including an archive, opens its containing folder with the file
+selected. It does not start extraction by itself; press <kbd>Enter</kbd> or
+double-click the selected archive in Strata to extract it.
 
 In the default map, useful shortcuts include <kbd>Ctrl</kbd>+<kbd>K</kbd> for recursive search, <kbd>Ctrl</kbd>+<kbd>L</kbd> for a path or URI, <kbd>Ctrl</kbd>+<kbd>F</kbd> to filter the current pane, <kbd>Ctrl</kbd>+<kbd>Z</kbd> to undo or <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd> to redo the latest reversible file operation, <kbd>Space</kbd> for preview, <kbd>F2</kbd> to rename, and <kbd>Alt</kbd>+arrow keys for history and parent navigation.
 
@@ -573,6 +578,19 @@ xdg-mime query default inode/directory
 ```
 
 The final command should print `io.github.lgse.Strata.desktop`. The desktop entry's filename matches the `io.github.lgse.Strata` application ID that Strata's windows report, so desktop shells match a running window to this entry and draw its `Icon` value. Log out and back in if a shell caches launcher icons.
+
+The entry also advertises the archive types Strata extracts: ZIP, 7z, RAR, TAR, gzip, bzip2, xz and zstd, including their compressed TAR variants. Your desktop may pick Strata for an archive type that has no default application yet. To make Strata open those archives from other applications in any case, set it as their default:
+
+```bash
+for mime in application/zip application/x-7z-compressed application/vnd.rar \
+  application/x-tar application/x-compressed-tar application/gzip \
+  application/x-bzip2-compressed-tar application/x-bzip2 application/x-bzip1-compressed-tar \
+  application/x-xz-compressed-tar application/x-xz application/x-zstd-compressed-tar application/zstd; do
+  xdg-mime default io.github.lgse.Strata.desktop "$mime"
+done
+```
+
+In-app updates refresh the desktop entry and keep any MIME types you added to its `MimeType` line.
 
 When building from source, `mise run install-local` installs the binary, bundled plugins, icon, and desktop entry in the same locations, and `mise run uninstall-local` removes them.
 
