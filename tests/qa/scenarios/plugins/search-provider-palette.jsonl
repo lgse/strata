@@ -1,0 +1,56 @@
+{"scenario":"search-provider-palette","modes":["list"],"layout":"us","mutation":null,"known_bug":null,"setup":[{"fs":{"path":"$home/demo-docs","mkdir":true,"parents":true}},{"fs":{"path":"$home/demo-docs/field-notes.txt","write":"Lantern route along the north ridge\nCamp supplies for the second night\n"}},{"plugin":{"add":"demo.docs","files":{"manifest.toml":"id = \"demo.docs\"\nname = \"Demo Docs\"\nversion = \"0.1.0\"\napi_version = 4\ndescription = \"Finds made-up passages in the demo notes.\"\nkinds = [\"search\"]\n\n[search]\nlabel = \"Demo Docs\"\n","init.luau":"local M = {}\n\nfunction M.search(query: string)\n\tif query == \"\" then\n\t\treturn nil\n\tend\n\tif query == \"broken\" then\n\t\terror(\"index offline\")\n\tend\n\tlocal notes = \"$home/demo-docs/field-notes.txt\"\n\treturn {\n\t\tresults = {\n\t\t\t{ path = notes, location = \"page 1\", snippet = \"Lantern route along the north ridge\" },\n\t\t\t{ path = \"$home/demo-docs/lost-notes.txt\", location = \"page 2\", snippet = \"A note that is not on disk\" },\n\t\t\t{ path = notes, location = \"page 4\", snippet = \"Camp supplies for the second night\" },\n\t\t},\n\t}\nend\n\nreturn M\n"},"enabled":true,"granted":["run"]}}]}
+{"key":"ctrl+k"}
+{"wait":{"field":{}},"message":"the search palette field to take focus"}
+{"remember":{"field":true},"as":"field"}
+{"wait":{"present":{"role":"button","name":"Search source"}},"message":"the source switcher to appear once the Demo Docs provider is ready"}
+{"expect":{"present":{"role":"label","name":"Tab / Shift+Tab  switch source"}},"message":"the footer names the keys that switch source","timeout_ms":0}
+{"type":"field-notes"}
+{"wait":{"field":{"of":"field","text":"field-notes"}},"message":"the query to be typed"}
+{"wait":{"present":{"role":"list item","name":"$home/demo-docs/field-notes.txt"}},"message":"built-in Name search, active first, to find field-notes.txt by name"}
+{"expect":{"absent":{"role":"list item","name":"$home/demo-docs/field-notes.txt  ·  page 1"}},"message":"Name search shows no provider rows","timeout_ms":0}
+{"key":"Tab"}
+{"wait":{"all":[{"present":{"role":"list item","name":"$home/demo-docs/field-notes.txt  ·  page 1","description":"Lantern route along the north ridge"}},{"present":{"role":"list item","name":"$home/demo-docs/field-notes.txt  ·  page 4","description":"Camp supplies for the second night"}}]},"message":"Tab to switch to Demo Docs and re-run the query, showing both located hits in field-notes.txt with their snippets"}
+{"wait":{"present":{"role":"status bar","name":"2 items"}},"message":"exactly two provider rows: the hit on a path missing from disk is dropped"}
+{"expect":[{"absent":{"role":"list item","name_matches":"lost-notes"}},{"absent":{"role":"list item","name":"$home/demo-docs/field-notes.txt"}}],"message":"no row for the missing path and no Name search row in provider mode","timeout_ms":0}
+{"key":"shift+Tab"}
+{"wait":{"present":{"role":"list item","name":"$home/demo-docs/field-notes.txt"}},"message":"Shift+Tab to return to Name search and re-run the query by name"}
+{"expect":[{"absent":{"role":"list item","name":"$home/demo-docs/field-notes.txt  ·  page 1"}},{"absent":{"role":"list item","name":"$home/demo-docs/field-notes.txt  ·  page 4"}}],"message":"provider rows leave with the provider","timeout_ms":0}
+{"key":"Tab"}
+{"wait":{"all":[{"present":{"role":"list item","name":"$home/demo-docs/field-notes.txt  ·  page 1","description":"Lantern route along the north ridge"}},{"present":{"role":"list item","name":"$home/demo-docs/field-notes.txt  ·  page 4","description":"Camp supplies for the second night"}}]},"message":"Tab to select Demo Docs again"}
+{"key":"ctrl+a"}
+{"key":"BackSpace"}
+{"wait":{"field":{"of":"field","text":""}},"message":"the query to be cleared"}
+{"wait":{"all":[{"present":{"role":"status bar","name_matches":"^Type to search with Demo Docs\\nResults come from the Demo Docs plugin$"}},{"absent":{"role":"list item","name":"$home/demo-docs/field-notes.txt  ·  page 1"}}]},"message":"an empty query in provider mode shows the Demo Docs idle text and no rows"}
+{"wait":{"absent":{"role":"progress bar"}},"message":"an empty query in provider mode leaves no spinner running"}
+{"type":"ridge"}
+{"wait":{"field":{"of":"field","text":"ridge"}},"message":"the new query to be typed"}
+{"wait":{"all":[{"present":{"role":"list item","name":"$home/demo-docs/field-notes.txt  ·  page 1","description":"Lantern route along the north ridge"}},{"present":{"role":"list item","name":"$home/demo-docs/field-notes.txt  ·  page 4","description":"Camp supplies for the second night"}}]},"message":"the provider to answer the new query"}
+{"key":"Down"}
+{"wait":{"state":{"target":{"role":"list item","name":"$home/demo-docs/field-notes.txt  ·  page 4"},"selected":true}},"message":"Down to make the second hit the active row"}
+{"expect":{"state":{"target":{"role":"list item","name":"$home/demo-docs/field-notes.txt  ·  page 1"},"selected":false}},"message":"the first hit is no longer the active row","timeout_ms":0}
+{"key":"Return"}
+{"wait":{"editable_fields":0},"message":"Enter on the second hit to close the palette"}
+{"wait":{"directory":"demo-docs"},"message":"the browser to reveal the hit's folder 'demo-docs'"}
+{"wait":{"selected":["field-notes.txt"],"dir":"demo-docs"},"message":"the hit's file to be selected in its folder"}
+{"wait":{"preview":true},"message":"the preview drawer to open on the hit's file"}
+{"key":"ctrl+k"}
+{"wait":{"field":{}},"message":"the search palette field to take focus again"}
+{"remember":{"field":true},"as":"field"}
+{"wait":{"present":{"role":"button","name":"Search source"}},"message":"the source switcher on the reopened palette"}
+{"key":"Tab"}
+{"type":"field-notes"}
+{"wait":{"field":{"of":"field","text":"field-notes"}},"message":"the query to be typed in Demo Docs"}
+{"wait":{"all":[{"present":{"role":"list item","name":"$home/demo-docs/field-notes.txt  ·  page 1","description":"Lantern route along the north ridge"}},{"present":{"role":"list item","name":"$home/demo-docs/field-notes.txt  ·  page 4","description":"Camp supplies for the second night"}}]},"message":"Demo Docs to answer in the reopened palette"}
+{"key":"ctrl+a"}
+{"type":"broken"}
+{"wait":{"present":{"role":"status bar","name_matches":"^Search provider failed: .*index offline$"}},"message":"a provider that raises an error to say so"}
+{"expect":{"present":{"role":"button","name":"Search source"}},"message":"the failed provider stays selected while its error shows","timeout_ms":0}
+{"key":"ctrl+a"}
+{"type":"field-notes"}
+{"wait":{"field":{"of":"field","text":"field-notes"}},"message":"the query to be typed after the failure"}
+{"fs":{"path":"$config/strata/plugins/demo.docs/manifest.toml","write":"id = \"demo.docs\"\nname = \"Demo Docs\"\nversion = \"0.1.0\"\napi_version = 4\ndescription = \"Finds made-up passages in the demo notes.\"\nkinds = [\"search\"]\ncapabilities = [\"fs\"]\n\n[search]\nlabel = \"Demo Docs\"\n"}}
+{"wait":{"absent":{"role":"button","name":"Search source"}},"message":"Demo Docs, turned off by an update asking for new permissions, to leave the source switcher while the palette is open"}
+{"wait":{"present":{"role":"list item","name":"$home/demo-docs/field-notes.txt"}},"message":"the open palette to fall back to Name search and re-run the query by name"}
+{"expect":[{"absent":{"role":"list item","name":"$home/demo-docs/field-notes.txt  ·  page 1"}},{"absent":{"role":"list item","name":"$home/demo-docs/field-notes.txt  ·  page 4"}}],"message":"no provider rows remain after the fallback","timeout_ms":0}
+{"key":"Escape"}
+{"wait":{"editable_fields":0},"message":"Escape to close the palette"}

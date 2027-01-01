@@ -30,7 +30,7 @@ pub(super) fn build(ctx: PageCtx<'_>) -> Vec<El> {
         RowSpec::new(
             GLOBAL_ENABLE_KEY,
             "Enable plugins",
-            "Run custom Luau plugins for file previews and folder annotations.",
+            "Run custom Luau plugins for file previews, folder annotations, sidebar sections, and search sources.",
         ),
         prefs.plugins_enabled,
         |app, on, tx| {

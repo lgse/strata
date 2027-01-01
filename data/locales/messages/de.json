@@ -884,6 +884,8 @@
   "Type a full path here": "Hier einen vollständigen Pfad eingeben",
   "Type a path": "Pfad eingeben",
   "Type to search Home and mounted drives\nFuzzy matching · try a name or path fragment": "Tippen, um den persönlichen Ordner und eingehängte Laufwerke zu durchsuchen\nUnscharfe Suche · versuchen Sie einen Namen oder einen Teil des Pfads",
+  "Type to search with %{provider}": "Tippen, um mit %{provider} zu suchen",
+  "Results come from the %{provider} plugin": "Die Ergebnisse stammen vom Plugin %{provider}",
   "Unable to check folder": "Ordner konnte nicht geprüft werden",
   "Unable to determine the selected file type": "Der Typ der ausgewählten Datei kann nicht ermittelt werden",
   "Unable to determine the trash volume because the mount table is unavailable": "Das Papierkorb-Laufwerk kann nicht ermittelt werden, da die Einhängetabelle nicht verfügbar ist",

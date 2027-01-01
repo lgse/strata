@@ -694,6 +694,37 @@ export type SidebarPlugin = {
 }
 
 --------------------------------------------------------------------------------
+-- Search Provider Plugin Types (`api_version = 4`)
+--------------------------------------------------------------------------------
+
+export type SearchResult = {
+	--- Absolute path to the matching file or folder, with no `.` or `..` components and no
+	--- control or bidi formatting characters (overrides, isolates, directional marks).
+	path: string,
+	--- Optional in-file location, such as a page or line (a string of up to 256 bytes; use
+	--- `tostring` for numbers). Control and bidi formatting characters are rejected.
+	location: string?,
+	--- Optional matched text preview (up to 512 bytes). Control and bidi formatting characters
+	--- other than tab and newline are stripped.
+	snippet: string?,
+	--- Marks the result as a folder; defaults to false.
+	is_directory: boolean?,
+}
+
+export type SearchResults = {
+	--- Up to 100 results; returning more fails the query. `M.search` may also return the bare
+	--- array (`{ SearchResult }`) without this wrapper.
+	results: { SearchResult }?,
+}
+
+export type SearchPlugin = {
+	--- Called only while the user searches with this provider selected. Required: a search
+	--- plugin without it fails every query. It cannot run programs or read the user's files;
+	--- reach an external indexer with `strata.unix_http.get` and its `query` field.
+	search: (query: string) -> SearchResults?,
+}
+
+--------------------------------------------------------------------------------
 -- Host `strata.*` API Types
 --------------------------------------------------------------------------------
 
@@ -735,7 +766,12 @@ export type ProcessRunOutput = {
 
 export type UnixHttpGetRequest = {
 	socket: string,
+	--- Exact match against `[unix_http].allowed_paths`; may not contain `?`, `#` or `%`.
 	path: string,
+	--- Query parameters appended after the path matched the allowlist, as `?k=v&...` in key
+	--- order with every byte outside `A-Za-z0-9-._~` percent-encoded. Up to 16 pairs, keys
+	--- 1..=64 bytes, values up to 1,024 bytes, no control characters, encoded up to 4,096 bytes.
+	query: { [string]: string }?,
 	host: string?,
 	timeout_ms: number?,
 }
@@ -747,7 +783,7 @@ export type UnixHttpResponse = {
 }
 
 export type StrataModule = {
-	--- Host plugin API version supported by this Strata runtime (currently `3`).
+	--- Host plugin API version supported by this Strata runtime (currently `4`).
 	api_version: number,
 	log: {
 		debug: (msg: string) -> (),

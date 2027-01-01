@@ -1,0 +1,14 @@
+diff --git a/crates/strata-app/src/palette/search.rs b/crates/strata-app/src/palette/search.rs
+--- a/crates/strata-app/src/palette/search.rs
++++ b/crates/strata-app/src/palette/search.rs
+@@ -335,10 +335,6 @@ fn asked_provider(app: &mut App, text: &str, generation: u64, tx: &mut Tx) {
+     if text.is_empty() {
+         // Nothing to ask: the idle text shows, and the spinner stops.
+         app.palette.provider_found.clear();
+-        let _ = app
+-            .palette
+-            .state
+-            .deliver(Answer::new(generation, Vec::new()).done(), tx);
+         return;
+     }
+     let plugin_id = app.palette.provider.clone();

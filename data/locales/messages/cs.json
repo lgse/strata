@@ -884,6 +884,8 @@
   "Type a full path here": "Napište sem celou cestu",
   "Type a path": "Zadejte cestu",
   "Type to search Home and mounted drives\nFuzzy matching · try a name or path fragment": "Pište a prohledejte domovskou složku i připojené disky\nPřibližné hledání · zkuste název nebo část cesty",
+  "Type to search with %{provider}": "Pište a hledejte pomocí %{provider}",
+  "Results come from the %{provider} plugin": "Výsledky poskytuje zásuvný modul %{provider}",
   "Unable to check folder": "Složku nelze zkontrolovat",
   "Unable to determine the selected file type": "Typ vybraného souboru nelze určit",
   "Unable to determine the trash volume because the mount table is unavailable": "Svazek koše nelze určit, protože tabulka připojení není k dispozici",

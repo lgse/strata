@@ -143,7 +143,7 @@ impl Model {
         }
     }
 
-    fn clear(&mut self) {
+    pub(super) fn clear(&mut self) {
         self.shown.clear();
         self.shown_text = None;
         self.highlighted = None;

@@ -884,6 +884,8 @@
   "Type a full path here": "Buraya tam bir yol yazın",
   "Type a path": "Yol yazın",
   "Type to search Home and mounted drives\nFuzzy matching · try a name or path fragment": "Ev klasöründe ve bağlı sürücülerde aramak için yazın\nYaklaşık eşleşme · bir ad ya da yol parçası deneyin",
+  "Type to search with %{provider}": "%{provider} ile aramak için yazın",
+  "Results come from the %{provider} plugin": "Sonuçlar %{provider} eklentisinden gelir",
   "Unable to check folder": "Klasör denetlenemiyor",
   "Unable to determine the selected file type": "Seçili dosyanın türü belirlenemiyor",
   "Unable to determine the trash volume because the mount table is unavailable": "Bağlama tablosu kullanılamadığından Çöp Kutusu birimi belirlenemiyor",

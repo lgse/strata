@@ -10,6 +10,8 @@ pub const ANNOTATE_INTERRUPT_BUDGET: Duration = Duration::from_millis(500);
 pub const ANNOTATE_WALL_CLOCK_BUDGET: Duration = Duration::from_millis(10_000);
 pub const SIDEBAR_INTERRUPT_BUDGET: Duration = Duration::from_millis(500);
 pub const SIDEBAR_WALL_CLOCK_BUDGET: Duration = Duration::from_millis(8_000);
+pub const SEARCH_INTERRUPT_BUDGET: Duration = Duration::from_millis(500);
+pub const SEARCH_WALL_CLOCK_BUDGET: Duration = Duration::from_millis(8_000);
 
 #[derive(Debug, Default)]
 struct BudgetState {

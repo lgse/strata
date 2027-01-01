@@ -1,0 +1,12 @@
+diff --git a/crates/strata-app/src/plugins/search/service.rs b/crates/strata-app/src/plugins/search/service.rs
+--- a/crates/strata-app/src/plugins/search/service.rs
++++ b/crates/strata-app/src/plugins/search/service.rs
+@@ -23,7 +23,7 @@ impl PluginService {
+             .filter(|desc| {
+                 let listed = match desc.health {
+                     PluginHealth::Active => true,
+-                    PluginHealth::Error { .. } => desc.manifest.id == selected,
++                    PluginHealth::Error { .. } => false,
+                     _ => false,
+                 };
+                 listed

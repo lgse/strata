@@ -64,6 +64,9 @@ pub struct ProcessRunOutput {
 pub struct UnixHttpGetRequest {
     pub socket: String,
     pub path: String,
+    /// Query parameters the host percent-encodes and appends after the allowlisted `path`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub query: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub host: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

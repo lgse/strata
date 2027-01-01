@@ -884,6 +884,8 @@
   "Type a full path here": "Введите здесь полный путь",
   "Type a path": "Введите путь",
   "Type to search Home and mounted drives\nFuzzy matching · try a name or path fragment": "Введите текст для поиска в домашней папке и на подключённых дисках\nНечёткое совпадение · попробуйте часть имени или пути",
+  "Type to search with %{provider}": "Введите текст для поиска через %{provider}",
+  "Results come from the %{provider} plugin": "Результаты предоставляет плагин %{provider}",
   "Unable to check folder": "Не удалось проверить папку",
   "Unable to determine the selected file type": "Не удалось определить тип выбранного файла",
   "Unable to determine the trash volume because the mount table is unavailable": "Не удалось определить том корзины: таблица монтирования недоступна",

@@ -9,6 +9,27 @@ use super::state::{PaletteState, Polled};
 use super::view::{Ctx, route};
 use crate::contract::Point;
 
+/// The chords the field reads besides typing, from the host's keymap.
+#[derive(Clone, Debug)]
+pub(super) struct FieldKeys {
+    pub new_tab: Vec<Chord>,
+    pub reveal: Vec<Chord>,
+    pub next_source: Vec<Chord>,
+    pub previous_source: Vec<Chord>,
+}
+
+impl Default for FieldKeys {
+    fn default() -> Self {
+        let chord = |text: &str| vec![Chord::parse(text).expect("a chord")];
+        Self {
+            new_tab: chord("mod+enter"),
+            reveal: chord("alt+enter"),
+            next_source: chord("tab"),
+            previous_source: chord("shift+tab"),
+        }
+    }
+}
+
 pub(super) fn field<S: 'static>(
     cx: &Ctx<S>,
     look: &Look,
@@ -43,8 +64,7 @@ pub(super) fn field<S: 'static>(
         return field;
     }
     let (change, keys) = (cx.emit.clone(), cx.emit.clone());
-    let new_tab = cx.new_tab.clone();
-    let reveal = cx.reveal.clone();
+    let field_keys = cx.keys.clone();
     let results = super::results_key(&cx.key);
     let key = cx.key.clone();
     let mut field = field
@@ -54,7 +74,7 @@ pub(super) fn field<S: 'static>(
             route(&change, s, polled, tx);
         })
         .on_input_key(move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| {
-            let (polled, taken) = on_key(access(s), ev, tx, &new_tab, &reveal, &key, &results);
+            let (polled, taken) = on_key(access(s), ev, tx, &field_keys, &key, &results);
             route(&keys, s, polled, tx);
             taken
         });
@@ -78,12 +98,23 @@ fn matches_with(chord: &Chord, extra: ChordMod, ev: &KeyEvent, tx: &Tx) -> bool 
     chord.matches_tx(ev, tx) || (!chord.has(extra) && chord.with(extra).matches_tx(ev, tx))
 }
 
+/// Which way `ev` steps through the search sources, if it is one of their keys.
+fn source_step(keys: &FieldKeys, ev: &KeyEvent, tx: &Tx) -> Option<isize> {
+    let pressed = |chords: &[Chord]| chords.iter().any(|c| c.matches_tx(ev, tx));
+    if pressed(&keys.next_source) {
+        Some(1)
+    } else if pressed(&keys.previous_source) {
+        Some(-1)
+    } else {
+        None
+    }
+}
+
 pub(super) fn on_key(
     st: &mut PaletteState,
     ev: &KeyEvent,
     tx: &mut Tx,
-    new_tab: &[Chord],
-    reveal: &[Chord],
+    keys: &FieldKeys,
     key: &str,
     results: &str,
 ) -> (Polled, bool) {
@@ -99,14 +130,16 @@ pub(super) fn on_key(
         return (st.escape(), true);
     }
     // Strata matches Alt+Enter with Hyper or Meta held too; Rune reports those as Super.
-    if reveal
+    if keys
+        .reveal
         .iter()
         .any(|c| matches_with(c, ChordMod::Super, ev, tx))
     {
         return (st.reveal_highlighted(tx), true);
     }
     // Strata's open_in_new_tab ignores Shift.
-    if new_tab
+    if keys
+        .new_tab
         .iter()
         .any(|c| matches_with(c, ChordMod::Shift, ev, tx))
     {
@@ -114,6 +147,9 @@ pub(super) fn on_key(
             return (Polled::default(), true);
         }
         return (st.open_highlighted(true, tx), true);
+    }
+    if let Some(step) = source_step(keys, ev, tx).filter(|_| st.has_provider_choices()) {
+        return (st.cycle_provider(step), true);
     }
     let plain = !(m.ctrl || m.alt || m.cmd || m.logo);
     match ev.key {

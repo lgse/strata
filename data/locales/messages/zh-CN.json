@@ -884,6 +884,8 @@
   "Type a full path here": "请在此处输入完整路径",
   "Type a path": "输入路径",
   "Type to search Home and mounted drives\nFuzzy matching · try a name or path fragment": "输入以搜索主文件夹和已挂载的驱动器\n模糊匹配 · 可输入名称或部分路径",
+  "Type to search with %{provider}": "输入以使用 %{provider} 搜索",
+  "Results come from the %{provider} plugin": "结果来自 %{provider} 插件",
   "Unable to check folder": "无法检查文件夹",
   "Unable to determine the selected file type": "无法确定所选文件的类型",
   "Unable to determine the trash volume because the mount table is unavailable": "挂载表不可用，无法确定回收站所在的卷",

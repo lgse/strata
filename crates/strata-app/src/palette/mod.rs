@@ -15,6 +15,7 @@ use strata_desktop::keys::{
     bindings::{JUMP_TO_FOLDER, SEARCH},
 };
 use strata_fs::services::{NavigationHistory, SearchItem};
+use strata_plugin_ir::SearchResult;
 
 use crate::{
     App,
@@ -59,6 +60,10 @@ pub(crate) struct Palette {
     search: search::Snapshot,
     /// Each result shown, by its id: its path.
     found: HashMap<String, SearchItem>,
+    /// The active search source: empty for the built-in index, else a provider plugin id.
+    provider: String,
+    /// Search provider results shown, by row id: the result's index, then its path.
+    provider_found: HashMap<String, SearchResult>,
     /// The result's menu ([`menu`]).
     menu: ContextMenuState,
     ids: Ids,
@@ -110,6 +115,8 @@ impl Part for Palette {
             asked: 0,
             search: search::Snapshot::default(),
             found: HashMap::new(),
+            provider: String::new(),
+            provider_found: HashMap::new(),
             menu: ContextMenuState::default(),
             ids: setup.ids.clone(),
             thumbs: thumbs::Thumbs::new(setup.later.clone(), setup.worn.clone()),
@@ -147,11 +154,13 @@ impl Part for Palette {
 
     fn poll(app: &mut App, clock: f64, tx: &mut Tx) -> bool {
         let open = app.palette.state.is_open();
+        let mut sources = false;
         if open {
             app.palette.state.tick();
+            sources = search::providers_changed(app, tx);
         }
         let thumbs = thumbs::poll(app, clock, tx);
-        restore_after_close(app, open, tx) | thumbs
+        restore_after_close(app, open, tx) | thumbs | sources
     }
 
     const COMMANDS: &'static [Action<App>] = &[
@@ -258,6 +267,7 @@ fn build(app: &App, frame: &mut Frame<'_, App>) -> Option<El> {
     }
     app.palette.thumbs.set_scale(frame.cx.env().scale);
     let step = app.palette.thumbs.step(&app.look);
+    let (next_source, previous_source) = search::source_keys(app);
     let mut palette = SearchPalette::new(
         KEY,
         |app: &App| &app.palette.state,
@@ -275,6 +285,7 @@ fn build(app: &App, frame: &mut Frame<'_, App>) -> Option<El> {
         false
     })
     .new_tab_keys(Vec::new())
+    .source_keys(next_source, previous_source)
     .middle_click_opens(false)
     .reduced_motion(frame.cx.is_reduced_motion())
     .field_menu(false)
@@ -296,8 +307,14 @@ fn toggle(app: &mut App, _: &Call<'_>, tx: &mut Tx) -> Outcome {
         }
         leave_location_edit(app, tx);
         app.palette.search = search::Snapshot::capture(app);
+        app.palette.provider.clear();
+        app.palette.provider_found.clear();
     }
-    let mode = search::mode(app.palette.search.roots(), app.browser.is_chooser_mode());
+    let mode = search::mode(
+        &app.palette.search,
+        app.browser.is_chooser_mode(),
+        &app.palette.provider,
+    );
     let polled = app.palette.state.toggle(mode);
     route(app, polled, tx);
     Outcome::Ran
@@ -375,7 +392,8 @@ fn route(app: &mut App, polled: Polled, tx: &mut Tx) {
 fn heard(app: &mut App, intent: PaletteIntent, tx: &mut Tx) {
     match intent {
         PaletteIntent::Query(query) if jump::is_open(app) => jump::asked(app, &query, tx),
-        PaletteIntent::Query(query) => search::asked(app, &query),
+        PaletteIntent::Query(query) => search::asked(app, &query, tx),
+        PaletteIntent::Provider { id } => search::provider_changed(app, &id, tx),
         PaletteIntent::Open { id, .. } => act::open(app, &id, tx),
         PaletteIntent::Reveal { id } => act::reveal(app, &id, tx),
         PaletteIntent::ResultMenu { id, at } => menu::open(app, &id, at),
@@ -388,6 +406,8 @@ fn heard(app: &mut App, intent: PaletteIntent, tx: &mut Tx) {
 fn closed(app: &mut App, by: By) {
     app.palette.session.cancel();
     app.palette.found.clear();
+    app.palette.provider.clear();
+    app.palette.provider_found.clear();
     app.palette.menu.close();
     thumbs::clear(app);
     if matches!(by, By::Open | By::Reveal) {

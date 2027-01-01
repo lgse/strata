@@ -4,9 +4,11 @@
 
 pub(crate) mod annotations;
 mod bridge;
+mod cancel;
 mod descriptors;
 pub(crate) mod images;
 mod part;
+pub(crate) mod search;
 mod shutdown;
 pub(crate) mod sidebar;
 mod text;
@@ -38,13 +40,14 @@ use strata_fs::services::{ListenerGuard, Listeners};
 use strata_kit::look::Look;
 use strata_luau::ThemeInfo;
 use strata_plugin_ir::{
-    Capability, PanelCtx, PanelPreview, PluginDescriptor, PluginFindStatus, PluginHealth,
-    PluginKeyEvent, PluginKind, PluginSource, PreviewCtx, SidebarRefreshTrigger, SimplePreview,
+    PanelCtx, PanelPreview, PluginDescriptor, PluginFindStatus, PluginHealth, PluginKeyEvent,
+    PluginKind, PluginSource, PreviewCtx, SimplePreview,
 };
 
 pub(crate) use annotations::{ComposedColumn, ComposedDirectoryAnnotation};
 pub(crate) use images::DecodedPluginImage;
 pub(crate) use part::{Plugins, service, sync_globally_enabled, sync_theme};
+pub(crate) use search::{SearchOutcome, SearchProviderInfo};
 pub(crate) use sidebar::ComposedSidebarSection;
 pub(crate) use text::PluginText;
 pub(crate) use theme_sync::{is_light_look, theme_info_from_look};
@@ -53,7 +56,8 @@ use annotations::{ActiveJobCancel, AnnotationStore, AnnotatorCmd, AnnotatorEvent
 use descriptors::DescriptorStore;
 #[cfg(test)]
 use descriptors::merge_descriptors;
-use sidebar::{SidebarCancel, SidebarCmd, SidebarEvent, SidebarPluginStore};
+use search::{SearchCancel, SearchCmd};
+use sidebar::{SidebarCancel, SidebarCmd, SidebarPluginStore};
 use worker::{WorkerCmd, WorkerEvent};
 use workers::ServicePaths;
 
@@ -134,6 +138,7 @@ pub(crate) enum PluginSessionEvent {
 type ChangeCallback = Rc<dyn Fn(PluginChange)>;
 type OpenCallback = Box<dyn FnOnce(PluginOpenOutcome)>;
 type SessionCallback = Rc<dyn Fn(PluginSessionEvent)>;
+type SearchCallback = Box<dyn FnOnce(SearchOutcome)>;
 #[cfg(test)]
 type ClipboardSink = Rc<dyn Fn(String)>;
 
@@ -164,6 +169,11 @@ pub(crate) struct PluginService {
     annotator_handle: RefCell<Option<JoinHandle<()>>>,
     sidebar_tx: Sender<SidebarCmd>,
     sidebar_handle: RefCell<Option<JoinHandle<()>>>,
+    search_cancel: Arc<SearchCancel>,
+    search_tx: Sender<SearchCmd>,
+    search_handle: RefCell<Option<JoinHandle<()>>>,
+    next_search_id: Cell<u64>,
+    search_pending: RefCell<HashMap<u64, SearchCallback>>,
     #[cfg(test)]
     test_clipboard: RefCell<Option<ClipboardSink>>,
 }
@@ -224,6 +234,11 @@ impl PluginService {
             annotator_handle: RefCell::new(workers.annotator_handle),
             sidebar_tx: workers.sidebar_tx,
             sidebar_handle: RefCell::new(workers.sidebar_handle),
+            search_cancel: workers.search_cancel,
+            search_tx: workers.search_tx,
+            search_handle: RefCell::new(workers.search_handle),
+            next_search_id: Cell::new(1),
+            search_pending: RefCell::new(HashMap::new()),
             #[cfg(test)]
             test_clipboard: RefCell::new(None),
         });
@@ -372,94 +387,6 @@ impl PluginService {
         self.listeners.add(cb)
     }
 
-    fn bump_sidebar_epoch(&self) -> u64 {
-        let next = self.sidebar_epoch.get().wrapping_add(1).max(1);
-        self.sidebar_epoch.set(next);
-        next
-    }
-
-    fn recompose_sidebar(&self) -> bool {
-        let descriptors = self.descriptors();
-        let cfg = self.config.borrow();
-        let enabled = self.globally_enabled();
-        let mut store = self.sidebar_store.borrow_mut();
-        let changed = store.recompose(&descriptors, &cfg, enabled);
-        if changed {
-            self.global_sidebar_rev
-                .store(store.rev(), Ordering::Release);
-        }
-        changed
-    }
-
-    fn notify_sidebar_updated(&self) {
-        self.for_each_live_window(|later| {
-            later.then(|app: &mut App, tx: &mut Tx| {
-                crate::sidebar::sync_plugin_sections(app, Some(tx))
-            });
-        });
-    }
-
-    pub(crate) fn global_sidebar_rev(&self) -> u64 {
-        self.global_sidebar_rev.load(Ordering::Acquire)
-    }
-
-    pub(crate) fn composed_sidebar_sections(&self) -> Arc<Vec<ComposedSidebarSection>> {
-        if !self.globally_enabled() {
-            return Arc::new(Vec::new());
-        }
-        self.sidebar_store.borrow().sections()
-    }
-
-    pub(crate) fn set_sidebar_section_collapsed(
-        &self,
-        plugin_id: &str,
-        section_id: &str,
-        collapsed: bool,
-    ) {
-        {
-            let mut cfg = self.config.borrow_mut();
-            cfg.set_sidebar_section_collapsed(plugin_id, section_id.to_owned(), collapsed);
-        }
-        self.bump_ui_config_revision();
-        self.save_config_async();
-        if self.recompose_sidebar() {
-            self.notify_sidebar_updated();
-            crate::host::queues::wake_pending();
-        }
-    }
-
-    pub(crate) fn refresh_sidebar_plugin(&self, plugin_id: &str, trigger: SidebarRefreshTrigger) {
-        if !self.globally_enabled() {
-            return;
-        }
-        let _ = self.sidebar_tx.send(SidebarCmd::RefreshPlugin {
-            plugin_id: plugin_id.to_owned(),
-            trigger,
-            epoch: self.sidebar_epoch.get(),
-        });
-    }
-
-    pub(crate) fn invoke_sidebar_action(
-        &self,
-        plugin_id: &str,
-        section_id: &str,
-        item_id: &str,
-        action_id: &str,
-        window_id: u64,
-    ) {
-        if !self.globally_enabled() {
-            return;
-        }
-        let _ = self.sidebar_tx.send(SidebarCmd::InvokeAction {
-            plugin_id: plugin_id.to_owned(),
-            section_id: section_id.to_owned(),
-            item_id: item_id.to_owned(),
-            action_id: action_id.to_owned(),
-            window_id,
-            action_epoch: self.sidebar_epoch.get(),
-        });
-    }
-
     /// Mirrors a live change of `Preferences::plugins_enabled`. Every worker drops its plugin VMs
     /// when the switch goes off and loads them again when it comes back on.
     pub(crate) fn set_globally_enabled(&self, enabled: bool) {
@@ -470,6 +397,7 @@ impl PluginService {
         let sidebar_epoch = self.bump_sidebar_epoch();
         self.active_cancel.set_globally_enabled(enabled);
         self.sidebar_cancel.set_globally_enabled(enabled);
+        self.search_cancel.set_globally_enabled(enabled);
         let _ = self.worker_tx.send(WorkerCmd::SetGloballyEnabled(enabled));
         let _ = self
             .annotator_tx
@@ -478,6 +406,9 @@ impl PluginService {
             enabled,
             epoch: sidebar_epoch,
         });
+        let _ = self
+            .search_tx
+            .send(SearchCmd::SetGloballyEnabled { enabled });
 
         if !enabled {
             if self.annotations.borrow_mut().clear() {
@@ -619,8 +550,16 @@ impl PluginService {
         let _ = self.sidebar_tx.send(SidebarCmd::SetEnabled {
             plugin_id: id.to_owned(),
             enabled,
-            granted,
+            granted: granted.clone(),
             epoch: sidebar_epoch,
+        });
+        if !enabled {
+            self.cancel_search_plugin(id);
+        }
+        let _ = self.search_tx.send(SearchCmd::SetEnabled {
+            plugin_id: id.to_owned(),
+            enabled,
+            granted,
         });
     }
 
@@ -655,8 +594,12 @@ impl PluginService {
         });
         let _ = self.sidebar_tx.send(SidebarCmd::SetSetting {
             plugin_id: id.to_owned(),
-            overrides,
+            overrides: overrides.clone(),
             epoch: self.sidebar_epoch.get(),
+        });
+        let _ = self.search_tx.send(SearchCmd::SetSetting {
+            plugin_id: id.to_owned(),
+            overrides,
         });
     }
 
@@ -676,6 +619,9 @@ impl PluginService {
         let _ = self.sidebar_tx.send(SidebarCmd::ResetSettings {
             plugin_id: id.to_owned(),
             epoch: self.sidebar_epoch.get(),
+        });
+        let _ = self.search_tx.send(SearchCmd::ResetSettings {
+            plugin_id: id.to_owned(),
         });
     }
 
@@ -699,9 +645,14 @@ impl PluginService {
             reply: None,
         });
         let _ = self.sidebar_tx.send(SidebarCmd::ReloadAll {
+            roots: roots.clone(),
+            config: cfg.clone(),
+            epoch: sidebar_epoch,
+            reply: None,
+        });
+        let _ = self.search_tx.send(SearchCmd::ReloadAll {
             roots,
             config: cfg,
-            epoch: sidebar_epoch,
             reply: None,
         });
     }
@@ -722,6 +673,10 @@ impl PluginService {
         let _ = self.sidebar_tx.send(SidebarCmd::ReloadPlugin {
             plugin_id: id.to_owned(),
             epoch: sidebar_epoch,
+        });
+        self.cancel_search_plugin(id);
+        let _ = self.search_tx.send(SearchCmd::ReloadPlugin {
+            plugin_id: id.to_owned(),
         });
     }
 
@@ -762,10 +717,19 @@ impl PluginService {
         let sidebar_sent = self
             .sidebar_tx
             .send(SidebarCmd::ReloadAll {
-                roots,
-                config: fresh,
+                roots: roots.clone(),
+                config: fresh.clone(),
                 epoch: sidebar_epoch,
                 reply: Some(sidebar_tx_reply),
+            })
+            .is_ok();
+        let (search_tx_reply, search_rx_reply) = mpsc::channel();
+        let search_sent = self
+            .search_tx
+            .send(SearchCmd::ReloadAll {
+                roots,
+                config: fresh,
+                reply: Some(search_tx_reply),
             })
             .is_ok();
         if worker_sent {
@@ -776,6 +740,9 @@ impl PluginService {
         }
         if sidebar_sent {
             let _ = sidebar_rx_reply.recv_timeout(PORTAL_RELOAD_WAIT);
+        }
+        if search_sent {
+            let _ = search_rx_reply.recv_timeout(PORTAL_RELOAD_WAIT);
         }
         if self.recompose_sidebar() {
             self.notify_sidebar_updated();
@@ -1081,9 +1048,14 @@ impl PluginService {
                             reply: None,
                         });
                         let _ = self.sidebar_tx.send(SidebarCmd::ReloadAll {
+                            roots: roots.clone(),
+                            config: config.clone(),
+                            epoch: sidebar_epoch,
+                            reply: None,
+                        });
+                        let _ = self.search_tx.send(SearchCmd::ReloadAll {
                             roots,
                             config,
-                            epoch: sidebar_epoch,
                             reply: None,
                         });
                     }
@@ -1097,6 +1069,10 @@ impl PluginService {
                             plugin_id: plugin_id.clone(),
                             epoch: sidebar_epoch,
                         });
+                        self.cancel_search_plugin(plugin_id);
+                        let _ = self.search_tx.send(SearchCmd::ReloadPlugin {
+                            plugin_id: plugin_id.clone(),
+                        });
                     }
                     _ => {}
                 }
@@ -1109,9 +1085,11 @@ impl PluginService {
                     plugin_id: plugin_id.clone(),
                 });
                 let _ = self.sidebar_tx.send(SidebarCmd::ReloadPlugin {
-                    plugin_id,
+                    plugin_id: plugin_id.clone(),
                     epoch: sidebar_epoch,
                 });
+                self.cancel_search_plugin(&plugin_id);
+                let _ = self.search_tx.send(SearchCmd::ReloadPlugin { plugin_id });
             }
             WorkerEvent::OpenFinished {
                 session_id,
@@ -1199,136 +1177,6 @@ impl PluginService {
         crate::host::queues::wake_pending();
     }
 
-    fn handle_sidebar_event(&self, event: SidebarEvent) {
-        match event {
-            SidebarEvent::SnapshotUpdated {
-                plugin_id,
-                snapshot,
-                epoch,
-            } => {
-                if epoch != self.sidebar_epoch.get() || !self.globally_enabled() {
-                    return;
-                }
-                if !self.is_sidebar_plugin_effectively_enabled(&plugin_id) {
-                    return;
-                }
-                self.sidebar_store
-                    .borrow_mut()
-                    .upsert_snapshot(plugin_id, snapshot);
-                if self.recompose_sidebar() {
-                    self.notify_sidebar_updated();
-                }
-            }
-            SidebarEvent::PluginCleared { plugin_id, epoch } => {
-                if epoch != self.sidebar_epoch.get() {
-                    return;
-                }
-                self.sidebar_store.borrow_mut().remove_plugin(&plugin_id);
-                if self.recompose_sidebar() {
-                    self.notify_sidebar_updated();
-                }
-            }
-            SidebarEvent::ActionCompleted {
-                plugin_id,
-                action_epoch,
-                window_id,
-                open_uri,
-                copy_text,
-            } => {
-                self.handle_sidebar_action_completed(
-                    &plugin_id,
-                    action_epoch,
-                    window_id,
-                    open_uri,
-                    copy_text,
-                );
-            }
-            SidebarEvent::Change(change) => {
-                if self.recompose_sidebar() {
-                    self.notify_sidebar_updated();
-                }
-                self.listeners.notify(|cb| cb(change.clone()));
-            }
-            SidebarEvent::Wake => {
-                if self.recompose_sidebar() {
-                    self.notify_sidebar_updated();
-                }
-                self.redraw_windows();
-            }
-        }
-        crate::host::queues::wake_pending();
-    }
-
-    fn is_sidebar_plugin_effectively_enabled(&self, plugin_id: &str) -> bool {
-        let descriptors = self.descriptors();
-        let Some(desc) = descriptors.iter().find(|d| d.manifest.id == plugin_id) else {
-            return false;
-        };
-        if !desc.manifest.has_kind(PluginKind::Sidebar)
-            || !matches!(desc.health, PluginHealth::Active)
-        {
-            return false;
-        }
-        descriptors::enabled_in(&self.config.borrow(), desc)
-    }
-
-    fn handle_sidebar_action_completed(
-        &self,
-        plugin_id: &str,
-        action_epoch: u64,
-        window_id: u64,
-        open_uri: Option<String>,
-        copy_text: Option<String>,
-    ) {
-        if action_epoch != self.sidebar_epoch.get() || !self.globally_enabled() {
-            return;
-        }
-        let descriptors = self.descriptors();
-        let Some(desc) = descriptors.iter().find(|d| d.manifest.id == plugin_id) else {
-            return;
-        };
-        let enabled = descriptors::enabled_in(&self.config.borrow(), desc);
-        if !enabled || !matches!(desc.health, PluginHealth::Active) {
-            return;
-        }
-        let target_later = {
-            let mut windows = self.windows.borrow_mut();
-            windows.retain(|_, w| w.is_live());
-            windows.get(&window_id).and_then(WeakLater::upgrade)
-        };
-        let Some(later) = target_later else {
-            return;
-        };
-        let allowed_copy =
-            copy_text.filter(|_| desc.manifest.has_capability(Capability::Clipboard));
-        #[cfg(test)]
-        let allowed_copy = if let (Some(text), Some(sink)) =
-            (allowed_copy.as_ref(), self.test_clipboard.borrow().as_ref())
-        {
-            sink(text.clone());
-            None
-        } else {
-            allowed_copy
-        };
-        if allowed_copy.is_none() && open_uri.is_none() {
-            return;
-        }
-        later.then(move |app: &mut App, tx: &mut Tx| {
-            if let Some(text) = allowed_copy {
-                app.clipboard.write_text(&text);
-            }
-            if let Some(raw_uri) = open_uri
-                && let Some(loc) =
-                    crate::sidebar::resolve_plugin_uri(&raw_uri, app.browser.is_chooser_mode())
-            {
-                app.browser.navigate_location(loc, false);
-                crate::shell::settle(app, tx);
-                return true;
-            }
-            false
-        });
-    }
-
     fn handle_clipboard_copy(&self, text: String) {
         #[cfg(test)]
         if let Some(sink) = self.test_clipboard.borrow().as_ref().cloned() {
@@ -1354,13 +1202,17 @@ impl Drop for PluginService {
     fn drop(&mut self) {
         self.active_cancel.cancel_all();
         self.sidebar_cancel.cancel_all();
+        self.search_cancel.cancel_all();
+        self.cancel_pending_searches();
         let _ = self.worker_tx.send(WorkerCmd::Shutdown);
         let _ = self.annotator_tx.send(AnnotatorCmd::Shutdown);
         let _ = self.sidebar_tx.send(SidebarCmd::Shutdown);
+        let _ = self.search_tx.send(SearchCmd::Shutdown);
         let workers = [
             &self.worker_handle,
             &self.annotator_handle,
             &self.sidebar_handle,
+            &self.search_handle,
         ];
         shutdown::join_within(
             workers
@@ -1388,13 +1240,6 @@ fn dispatch_annotator_event(service_id: u64, event: AnnotatorEvent) {
     let service = SERVICES.with(|map| map.borrow().get(&service_id).and_then(Weak::upgrade));
     if let Some(service) = service {
         service.handle_annotator_event(event);
-    }
-}
-
-fn dispatch_sidebar_event(service_id: u64, event: SidebarEvent) {
-    let service = SERVICES.with(|map| map.borrow().get(&service_id).and_then(Weak::upgrade));
-    if let Some(service) = service {
-        service.handle_sidebar_event(event);
     }
 }
 

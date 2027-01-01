@@ -1,11 +1,18 @@
 // SPDX-License-Identifier: MIT
 
+use std::path::{Path, PathBuf};
+
 use rune::Tx;
 use strata_core::model::Location;
+use strata_plugin_ir::SearchResult;
 
 use crate::{App, filter, preview, shell};
 
 pub(super) fn open(app: &mut App, id: &str, tx: &mut Tx) {
+    if let Some(result) = app.palette.provider_found.get(id).cloned() {
+        open_provider(app, &result, tx);
+        return;
+    }
     let Some(found) = app.palette.found.get(id).cloned() else {
         return;
     };
@@ -31,6 +38,10 @@ pub(super) fn open(app: &mut App, id: &str, tx: &mut Tx) {
 }
 
 pub(super) fn reveal(app: &mut App, id: &str, tx: &mut Tx) {
+    if let Some(result) = app.palette.provider_found.get(id).cloned() {
+        reveal_provider(app, &result, tx);
+        return;
+    }
     let Some(found) = app.palette.found.get(id).cloned() else {
         return;
     };
@@ -41,6 +52,45 @@ pub(super) fn reveal(app: &mut App, id: &str, tx: &mut Tx) {
     shell::publish(app);
     preview::clear_search_target(app, tx);
     reveal_location(app, found.location(), tx);
+    shell::settle(app, tx);
+}
+
+fn result_name(result: &SearchResult) -> String {
+    Path::new(&result.path)
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| result.path.clone())
+}
+
+fn open_provider(app: &mut App, result: &SearchResult, tx: &mut Tx) {
+    if app.browser.is_chooser_mode() {
+        return;
+    }
+    let location = Location::local(PathBuf::from(&result.path));
+    shell::publish(app);
+    if result.is_directory {
+        preview::clear_search_target(app, tx);
+        app.browser.navigate(location);
+    } else {
+        let name = result_name(result);
+        if shell::preferences(app).search_open_files_directly {
+            app.browser.open_location(location.clone());
+        } else {
+            preview::show_search_file(app, location.clone(), name, tx);
+        }
+        reveal_location(app, location, tx);
+    }
+    shell::settle(app, tx);
+}
+
+fn reveal_provider(app: &mut App, result: &SearchResult, tx: &mut Tx) {
+    if app.browser.is_chooser_mode() {
+        return;
+    }
+    shell::publish(app);
+    preview::clear_search_target(app, tx);
+    reveal_location(app, Location::local(PathBuf::from(&result.path)), tx);
     shell::settle(app, tx);
 }
 

@@ -13,7 +13,7 @@ mod tests;
 
 pub use data::{Answer, PaletteItem, PaletteQuery};
 pub use intent::{By, PaletteIntent, Via};
-pub use mode::{Hint, IdleText, PaletteMode, ResultKind};
+pub use mode::{Hint, IdleText, PaletteMode, PaletteProvider, ResultKind};
 pub use model::Phase;
 pub use state::{PaletteState, Polled};
 pub use view::SearchPalette;

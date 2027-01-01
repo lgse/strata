@@ -884,6 +884,8 @@
   "Type a full path here": "Escreva um caminho completo aqui",
   "Type a path": "Escreva um caminho",
   "Type to search Home and mounted drives\nFuzzy matching · try a name or path fragment": "Escreva para pesquisar na pasta pessoal e nas unidades montadas\nCorrespondência aproximada · experimente um nome ou parte do caminho",
+  "Type to search with %{provider}": "Escreva para pesquisar com %{provider}",
+  "Results come from the %{provider} plugin": "Os resultados vêm do plugin %{provider}",
   "Unable to check folder": "Não foi possível verificar a pasta",
   "Unable to determine the selected file type": "Não foi possível determinar o tipo do ficheiro selecionado",
   "Unable to determine the trash volume because the mount table is unavailable": "Não foi possível determinar o volume do Lixo porque a tabela de montagens não está disponível",

@@ -1325,7 +1325,7 @@ after = "size"
             let tree = host.tree();
             assert!(has_label(
                 &tree,
-                "Run custom Luau plugins for file previews and folder annotations.",
+                "Run custom Luau plugins for file previews, folder annotations, sidebar sections, and search sources.",
             ));
             assert!(is_mounted(&host, "settings-plugin-row-strata.git-status"));
             assert!(has_label(&tree, "Annotations"));

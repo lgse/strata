@@ -884,6 +884,8 @@
   "Type a full path here": "Введіть тут повний шлях",
   "Type a path": "Введіть шлях",
   "Type to search Home and mounted drives\nFuzzy matching · try a name or path fragment": "Введіть текст, щоб шукати в домашній теці та на змонтованих дисках\nНечіткий пошук · спробуйте назву або частину шляху",
+  "Type to search with %{provider}": "Введіть текст, щоб шукати через %{provider}",
+  "Results come from the %{provider} plugin": "Результати надає плагін %{provider}",
   "Unable to check folder": "Не вдалося перевірити теку",
   "Unable to determine the selected file type": "Не вдалося визначити тип вибраного файлу",
   "Unable to determine the trash volume because the mount table is unavailable": "Не вдалося визначити том смітника, бо таблиця монтування недоступна",
