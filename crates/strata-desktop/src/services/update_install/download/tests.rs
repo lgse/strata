@@ -9,6 +9,7 @@ use std::{
 
 use rustls::{
     ServerConfig, ServerConnection,
+    crypto::aws_lc_rs,
     pki_types::{CertificateDer, PrivatePkcs8KeyDer},
 };
 
@@ -95,16 +96,15 @@ fn tls_response(
     stopped: mpsc::Receiver<()>,
     fragmented: bool,
 ) {
-    let cfg =
-        ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
-            .with_safe_default_protocol_versions()
-            .expect("ok")
-            .with_no_client_auth()
-            .with_single_cert(
-                vec![CertificateDer::from(CERTIFICATE)],
-                PrivatePkcs8KeyDer::from(PRIVATE_KEY).into(),
-            )
-            .expect("ok");
+    let cfg = ServerConfig::builder_with_provider(Arc::new(aws_lc_rs::default_provider()))
+        .with_safe_default_protocol_versions()
+        .expect("ok")
+        .with_no_client_auth()
+        .with_single_cert(
+            vec![CertificateDer::from(CERTIFICATE)],
+            PrivatePkcs8KeyDer::from(PRIVATE_KEY).into(),
+        )
+        .expect("ok");
     let mut conn = ServerConnection::new(Arc::new(cfg)).expect("ok");
     let (mut req, mut b) = (Vec::new(), [0]);
     {
