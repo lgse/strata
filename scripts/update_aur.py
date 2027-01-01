@@ -75,6 +75,7 @@ RUNE_OPTDEPENDS = (
     "alsa-lib: preview sound through ALSA",
     "ffmpeg: video previews",
     "ffmpegthumbnailer: video thumbnails",
+    "gvfs-dnssd: device discovery in Network, and WebDAV locations",
     "gvfs-smb: SMB network locations",
     "imagemagick: RAW image previews",
     "libpulse: preview sound through PulseAudio or PipeWire",
