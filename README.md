@@ -165,8 +165,14 @@ takes the same options, plus `udiskieUnlock.enable`:
 | Option | Default | Effect |
 | --- | --- | --- |
 | `enable` | `false` | Installs Strata. On NixOS it also turns on `services.gvfs` for network shares and `services.udisks2` for disks, unless you set them yourself. |
-| `package` | the flake's package | The package to install and to take the integration files from. |
-| `rarSupport` | `false` | Builds with the non-free UnRAR library. Your nixpkgs must allow unfree software, and Strata compiles locally. |
+| `features.online` | `true` | Compiles in-app update checks, online Extras downloads, and HTTP URL downloads in the file chooser. Disabling this drops `ureq` and `aws-lc`. |
+| `features.previews` | `true` | Compiles rich document/media previews (PDF, Office, spreadsheets, LaTeX, Mermaid, SVG, 3D models, routes, and external ffmpeg/ImageMagick/libraw helpers). Basic text, code, and raster image previews stay available when off. |
+| `features.plugins` | `true` | Compiles the embedded Luau plugin runtime (`mlua`) and bundled plugins. |
+| `features.rar` / `rarSupport` | `false` | Builds with the non-free UnRAR library. Your nixpkgs must allow unfree software, and Strata compiles locally. |
+| `package` | the flake's package | Base package to install. Defaults to `packages.<system>.default` (or `strata-minimal` when `online`, `previews`, `plugins`, and `rar` are all `false`), or builds locally for custom feature combinations. |
+| `finalPackage` *(read-only)* | wrapped `package` | Final package after wrapping `package` with default `STRATA_CONFIG` / `STRATA_THEMES_DIR` paths when `settings` or `themes` are set. |
+| `settings` | `{ }` | Declarative `settings.toml` attribute set, generated in the Nix store and passed via `STRATA_CONFIG` (no Home Manager required). |
+| `themes` | `{ }` | Declarative custom themes (`<name>.toml` attrsets or file paths/derivations), installed into a Nix store directory and passed via `STRATA_THEMES_DIR` (replaces `~/.config/strata/themes`). |
 | `fileChooserPortal.enable` | `false` | Makes Strata the file chooser of portal-aware applications. |
 | `fileChooserPortal.fallbackBackends` | `[ "*" ]` | The portal backends listed after `strata`; `*` accepts any installed one. |
 | `fileManagerService.enable` | `false` | Makes Strata answer "Open file location" as `org.freedesktop.FileManager1`. Leave it off when the desktop's own file manager should keep that name. |

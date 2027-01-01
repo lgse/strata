@@ -24,11 +24,13 @@ in
 
   config = lib.mkIf cfg.enable (
     lib.mkMerge [
-      { home.packages = [ cfg.package ]; }
+      {
+        home.packages = [ cfg.finalPackage ];
+      }
       (lib.mkIf cfg.fileChooserPortal.enable {
         xdg.portal = {
           enable = true;
-          extraPortals = [ cfg.package.fileChooserPortal ];
+          extraPortals = [ cfg.finalPackage.fileChooserPortal ];
           config.common."org.freedesktop.impl.portal.FileChooser" = [
             "strata"
           ]
@@ -36,7 +38,7 @@ in
         };
       })
       (lib.mkIf cfg.fileManagerService.enable {
-        dbus.packages = [ cfg.package.fileManagerService ];
+        dbus.packages = [ cfg.finalPackage.fileManagerService ];
       })
       (lib.mkIf cfg.defaultFileManager {
         xdg.mimeApps = {
@@ -50,7 +52,7 @@ in
           settings = {
             program_options = {
               event_hook = [
-                (lib.getExe cfg.package)
+                (lib.getExe cfg.finalPackage)
                 "--udiskie-hook"
                 "{event}"
                 "{id_usage}"

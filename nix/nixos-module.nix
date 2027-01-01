@@ -16,7 +16,7 @@ in
   config = lib.mkIf cfg.enable (
     lib.mkMerge [
       {
-        environment.systemPackages = [ cfg.package ];
+        environment.systemPackages = [ cfg.finalPackage ];
         # Network shares and the sidebar's disks need these two services.
         services.gvfs.enable = lib.mkDefault true;
         services.udisks2.enable = lib.mkDefault true;
@@ -24,7 +24,7 @@ in
       (lib.mkIf cfg.fileChooserPortal.enable {
         xdg.portal = {
           enable = true;
-          extraPortals = [ cfg.package.fileChooserPortal ];
+          extraPortals = [ cfg.finalPackage.fileChooserPortal ];
           config.common."org.freedesktop.impl.portal.FileChooser" = [
             "strata"
           ]
@@ -32,7 +32,7 @@ in
         };
       })
       (lib.mkIf cfg.fileManagerService.enable {
-        services.dbus.packages = [ cfg.package.fileManagerService ];
+        services.dbus.packages = [ cfg.finalPackage.fileManagerService ];
       })
       (lib.mkIf cfg.defaultFileManager {
         xdg.mime.defaultApplications."inode/directory" = "io.github.lgse.Strata.desktop";
