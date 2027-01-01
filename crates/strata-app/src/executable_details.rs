@@ -17,7 +17,6 @@ pub(crate) fn supports(entry: &FileEntry) -> bool {
             || is_portable_executable(Path::new(&entry.display_name)))
 }
 
-/// Only the fields the file fills in.
 pub(crate) fn rows(metadata: &ExecutableMetadata) -> Rows {
     let dll = if metadata.dll { "Yes" } else { "No" };
     [

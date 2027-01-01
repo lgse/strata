@@ -65,12 +65,10 @@ fn has_extension(path: &Path, extensions: &[&str]) -> bool {
     })
 }
 
-/// Names a Windows program, whose icon stands for it.
 pub fn is_program(path: &Path) -> bool {
     has_extension(path, &["exe"])
 }
 
-/// Names a file whose details [`ExecutableMetadata`] can describe.
 pub fn is_portable_executable(path: &Path) -> bool {
     has_extension(path, &["exe", "dll"])
 }

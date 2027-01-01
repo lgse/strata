@@ -1551,7 +1551,7 @@
   "ARCHITECTURE": "ARCHITEKTUR",
   "SUBSYSTEM": "SUBSYSTEM",
   "DLL": "DLL",
-  "BUILT": "ERSTELLT",
+  "BUILT": "KOMPILIERT",
   "Native program": "Natives Programm",
   "Graphical application": "Grafische Anwendung",
   "Console application": "Konsolenanwendung",

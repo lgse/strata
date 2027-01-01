@@ -34,7 +34,6 @@ impl Kind {
         )
     }
 
-    /// Never read from a remote location.
     pub(crate) fn local_only(self) -> bool {
         matches!(self, Self::RenderedModel | Self::Executable)
     }
