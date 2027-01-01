@@ -37,6 +37,7 @@ type Cache<T> = &'static LocalKey<ProbeCache<T>>;
 thread_local! {
     static HELD: ProbeCache<bool> = ProbeCache::default();
     static SYSTEM_MOUNTS: ProbeCache<bool> = ProbeCache::default();
+    static FSTAB_HIDDEN: ProbeCache<bool> = ProbeCache::default();
 }
 
 pub(super) fn is_exclusively_held(unix_device: &str) -> bool {
@@ -52,6 +53,22 @@ pub(super) fn is_system_mount(mount_path: &Path) -> bool {
     mount_path
         .to_str()
         .is_some_and(|path| cached(&SYSTEM_MOUNTS, path, fstab_reserves))
+}
+
+/// Whether `/etc/fstab` asks file managers to hide `mount_path` (`x-gvfs-hide`). Unknown until
+/// the background read finishes, so the row may show briefly first.
+pub(super) fn is_hidden_by_fstab(mount_path: &Path) -> bool {
+    mount_path
+        .to_str()
+        .is_some_and(|path| cached(&FSTAB_HIDDEN, path, fstab_hides))
+}
+
+fn fstab_hides(mount_path: &str) -> bool {
+    let (points, _) = gio_unix::MountPoint::mount_points();
+    points.iter().any(|point| {
+        point.mount_path() == Path::new(mount_path)
+            && super::network_mounts::fstab_hides(point.options().as_deref())
+    })
 }
 
 fn fstab_reserves(mount_path: &str) -> bool {
