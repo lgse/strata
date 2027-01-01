@@ -94,6 +94,37 @@ fn multi_root_ranking_dedup_budgets_missing_hidden_limit_and_drop() {
 }
 
 #[test]
+fn stray_gitignore_hides_files_from_filters_but_not_from_global_search() {
+    let tmp = tempfile::tempdir().expect("ok");
+    let root = tmp.path();
+    for f in [
+        "docs/needle.txt",
+        "skipped/needle.txt",
+        "repo/needle.txt",
+        "repo/dist/needle.txt",
+    ] {
+        fixture_file(root, f);
+    }
+    fs::write(root.join(".gitignore"), "*\n").expect("ok");
+    fs::write(root.join(".ignore"), "skipped/\n").expect("ok");
+    fs::create_dir(root.join("repo/.git")).expect("ok");
+    fs::write(root.join("repo/.gitignore"), "dist/\n").expect("ok");
+
+    let (s, e) = index_tree(root.to_path_buf(), false);
+    let mut found = qpaths(&s, &e, "needle.txt");
+    found.sort();
+    assert_eq!(
+        found,
+        [root.join("docs/needle.txt"), root.join("repo/needle.txt")]
+    );
+
+    for folder in [root.to_path_buf(), root.join("docs")] {
+        let (s, e) = index_filter(folder, false, true, SearchLimits::default());
+        assert!(qpaths(&s, &e, "needle.txt").is_empty());
+    }
+}
+
+#[test]
 fn scope_filters_wildcards_typos_multi_word_and_isolation() {
     let tmp = tempfile::tempdir().expect("ok");
     let root = tmp.path();
@@ -124,13 +155,15 @@ fn scope_filters_wildcards_typos_multi_word_and_isolation() {
     fs::remove_file(root.join(".ignore")).expect("ok");
     let (rec, _) = index_filter(root.to_path_buf(), false, true, SearchLimits::default());
     let (glob, _) = index_tree(root.to_path_buf(), false);
-    assert!(!Arc::ptr_eq(&rec.index, &local.index) && Arc::ptr_eq(&rec.index, &glob.index));
+    let (glob_again, _) = index_tree(root.to_path_buf(), false);
+    assert!(!Arc::ptr_eq(&rec.index, &local.index) && !Arc::ptr_eq(&rec.index, &glob.index));
+    assert!(Arc::ptr_eq(&glob.index, &glob_again.index));
     let (sr, se) = index_filter(root.join("nested"), false, true, SearchLimits::default());
     assert_eq!(
         qpaths(&sr, &se, "needle"),
         [root.join("nested/deep/needle.txt")]
     );
-    drop((local, rec, glob, sr));
+    drop((local, rec, glob, glob_again, sr));
 
     let wf = tempfile::tempdir().expect("ok");
     for f in [
