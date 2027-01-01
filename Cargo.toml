@@ -45,7 +45,7 @@ kamadak-exif = "0.6.1"
 landlock = "0.4.7"
 libc = "0.2"
 lzma-rust2 = { version = "0.27.0", default-features = false, features = ["std", "xz"] }
-mermaid-svg = "0.7.0"
+mermaid-svg = "0.8.0"
 mlua = { version = "0.11", features = ["luau", "vendored", "serialize", "send"] }
 notify = "8.2"
 office_oxide = { version = "0.1.17", default-features = false }

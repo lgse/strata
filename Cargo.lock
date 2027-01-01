@@ -1898,9 +1898,9 @@ dependencies = [
 
 [[package]]
 name = "mermaid-svg"
-version = "0.7.0"
+version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fe0e905ac75d52a4d30692373beadd4bd4e09d8ea5275a3cb8e29a5f7ab4af62"
+checksum = "385c3195b4fe882d9f2f383060c9b1cb46511dfc5e2762dc617f132f2bb13543"
 dependencies = [
  "thiserror 2.0.21",
 ]
