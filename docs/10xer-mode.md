@@ -305,6 +305,7 @@ cursor or **v** then motion → **y** / **x** → **h** / **l** / **g h** / **g 
 | **; s** | Calculate size of the selection, or the current folder |
 | **.** / **Ctrl+H** / **Ctrl+.** | Show or hide hidden files |
 | **, a** / **, m** / **, s** / **, e** | Sort by name / modified / size / type. Shift reverses. |
+| **, f** / **, h** | Turn Folders first / Hidden files last on or off |
 | **Ctrl+Z** | Undo the last file operation |
 
 Press **;**, then **1**–**9** or **0** (tenth slot) to run one of the first ten

@@ -92,6 +92,10 @@ fn complete_sort(app: &mut App, press: &KeyPress) -> bool {
         toggle_folders_first(app);
         return true;
     }
+    if press.is(SORT_BY_HIDDEN_LAST) {
+        toggle_hidden_last(app);
+        return true;
+    }
     if is_name_comparison_step(press) {
         change_name_comparison(app, press);
         return true;
@@ -108,6 +112,12 @@ fn complete_sort(app: &mut App, press: &KeyPress) -> bool {
 fn toggle_folders_first(app: &App) {
     if let Some(depth) = focused_listing_depth(app) {
         app.browser.clone().toggle_folders_first(depth);
+    }
+}
+
+fn toggle_hidden_last(app: &App) {
+    if let Some(depth) = focused_listing_depth(app) {
+        app.browser.clone().toggle_hidden_last(depth);
     }
 }
 

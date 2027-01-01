@@ -152,6 +152,7 @@ fn sort_options() -> Vec<(String, String)> {
         (bindings::SORT_BY_ALPHABETICAL, "Alphabetical"),
         (bindings::SORT_BY_CASE_SENSITIVE, "Case-sensitive names"),
         (bindings::SORT_BY_FOLDERS_FIRST, "Folders first"),
+        (bindings::SORT_BY_HIDDEN_LAST, "Hidden files last"),
     ];
     let mut rows: Vec<_> = steps
         .into_iter()
