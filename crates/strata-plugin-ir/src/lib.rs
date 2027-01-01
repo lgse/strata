@@ -49,7 +49,8 @@ pub use preview::{
 };
 pub use search::{
     MAX_SEARCH_LABEL_BYTES, MAX_SEARCH_LOCATION_BYTES, MAX_SEARCH_PATH_BYTES, MAX_SEARCH_RESULTS,
-    MAX_SEARCH_SNIPPET_BYTES, SearchResponse, SearchResult, is_control_or_bidi_char,
+    MAX_SEARCH_SNIPPET_BYTES, MAX_SEARCH_TARGET_LINE, MAX_SEARCH_TARGET_PAGE,
+    MAX_SEARCH_TARGET_TIME, SearchResponse, SearchResult, SearchTarget, is_control_or_bidi_char,
 };
 pub use sidebar::{
     MAX_ALLOWED_UNIX_HTTP_PATHS, MAX_ALLOWED_UNIX_SOCKETS, MAX_SIDEBAR_ACTION_ID_BYTES,

@@ -1267,5 +1267,7 @@
   "The server requires a client certificate, which Strata can’t provide.": "A kiszolgáló klienstanúsítványt kér, amelyet a Strata nem tud biztosítani.",
   "A secure connection couldn’t be established. Check that the server supports FTPS or HTTPS for WebDAV.": "Nem sikerült biztonságos kapcsolatot létesíteni. Ellenőrizze, hogy a kiszolgáló támogatja-e az FTPS-t, illetve WebDAV esetén a HTTPS-t.",
   "Matches Omarchy's window corners. A change here applies only to %{theme}.": "Az Omarchy ablaksarkaihoz igazodik. Az itteni módosítás csak erre a témára érvényes: %{theme}.",
-  "Overridden for %{theme}. Reset to match the theme.": "Felülbírálva ennél a témánál: %{theme}. Állítsa vissza, hogy a témához igazodjon."
+  "Overridden for %{theme}. Reset to match the theme.": "Felülbírálva ennél a témánál: %{theme}. Állítsa vissza, hogy a témához igazodjon.",
+  "page %{page}": "%{page}. oldal",
+  "line %{line}": "%{line}. sor"
 }

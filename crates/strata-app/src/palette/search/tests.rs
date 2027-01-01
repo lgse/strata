@@ -6,7 +6,7 @@ use rune::{Key, Mods};
 use strata_components::search_palette::Phase;
 use strata_desktop::settings::Preferences;
 use strata_kit::icons::IconName;
-use strata_plugin_ir::SearchResponse;
+use strata_plugin_ir::{SearchResponse, SearchTarget};
 
 use super::*;
 use crate::{
@@ -26,6 +26,7 @@ fn provider_item_shows_name_path_location_and_snippet() {
     let result = SearchResult {
         path: "/home/u/docs/report.pdf".into(),
         location: Some("page 4".into()),
+        target: None,
         snippet: Some("quarterly budget".into()),
         is_directory: false,
     };
@@ -42,6 +43,7 @@ fn provider_item_marks_folders_without_a_snippet() {
     let result = SearchResult {
         path: "/home/u/docs".into(),
         location: None,
+        target: None,
         snippet: None,
         is_directory: true,
     };
@@ -56,9 +58,58 @@ fn hit(path: &Path, location: Option<&str>) -> SearchResult {
     SearchResult {
         path: path.to_string_lossy().into_owned(),
         location: location.map(str::to_owned),
+        target: None,
         snippet: None,
         is_directory: path.is_dir(),
     }
+}
+
+#[test]
+fn provider_item_derives_the_location_text_from_target_when_location_is_missing() {
+    let cases = [
+        (
+            SearchTarget::Page { page: 4 },
+            "/home/u/docs/report.pdf  ·  page 4",
+        ),
+        (
+            SearchTarget::Line {
+                line: 120,
+                column: Some(8),
+            },
+            "/home/u/src/main.rs  ·  line 120",
+        ),
+        (
+            SearchTarget::Time { time: 754.5 },
+            "/home/u/media/talk.mkv  ·  12:34",
+        ),
+    ];
+    for (target, expected) in cases {
+        let path = expected.split("  ·  ").next().unwrap();
+        let result = SearchResult {
+            path: path.to_owned(),
+            location: None,
+            target: Some(target),
+            snippet: None,
+            is_directory: false,
+        };
+        let item = provider_item(0, &result, &Preferences::default());
+        assert_eq!(item.detail, expected, "{target:?}");
+    }
+
+    let explicit = SearchResult {
+        path: "/home/u/src/main.rs".into(),
+        location: Some("match 2".into()),
+        target: Some(SearchTarget::Line {
+            line: 120,
+            column: None,
+        }),
+        snippet: None,
+        is_directory: false,
+    };
+    assert_eq!(
+        provider_item(0, &explicit, &Preferences::default()).detail,
+        "/home/u/src/main.rs  ·  match 2"
+    );
 }
 
 fn answer(results: Vec<SearchResult>) -> SearchOutcome {
