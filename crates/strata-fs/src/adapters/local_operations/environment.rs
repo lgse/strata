@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
 
+mod external;
+
 use super::{
     deletion::local_device_is_rotational,
     fs_ops::{Entry, EntryStat, System, Watched, assert_off_main_thread},
@@ -44,6 +46,8 @@ pub(super) trait FsEnvironment: Send + Sync {
     /// udev's `ID_FS_TYPE`, when the device has a database record.
     fn device_format(&self, fd: BorrowedFd<'_>) -> Result<Option<String>, Errno>;
     fn rotational(&self, fd: BorrowedFd<'_>) -> Option<bool>;
+    /// On a USB drive, a memory card or another removable device.
+    fn external(&self, fd: BorrowedFd<'_>) -> bool;
     fn holders(&self, folder: BorrowedFd<'_>, leftovers: &[OsString]) -> Option<Holder>;
 }
 
@@ -180,6 +184,11 @@ impl FsEnvironment for System {
 
     fn rotational(&self, fd: BorrowedFd<'_>) -> Option<bool> {
         local_device_is_rotational(fd)
+    }
+
+    fn external(&self, fd: BorrowedFd<'_>) -> bool {
+        assert_off_main_thread();
+        external::device_of(self, fd).is_some_and(|device| external::is_external(&device))
     }
 
     fn holders(&self, folder: BorrowedFd<'_>, leftovers: &[OsString]) -> Option<Holder> {

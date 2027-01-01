@@ -273,7 +273,8 @@ file-chooser requests do not arm it.
 | **t 0** | Select tab 10 |
 
 The shared Ctrl-based tab shortcuts also remain available. Hold **Ctrl+Shift**
-to show square number badges; **0** identifies the tenth tab.
+to show square number badges; **0** identifies the tenth tab. With either set of
+shortcuts, a number higher than the number of open tabs selects the last tab.
 
 ## Files
 

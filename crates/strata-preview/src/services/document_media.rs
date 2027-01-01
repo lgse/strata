@@ -32,8 +32,17 @@ pub fn render(
             let (bytes, suffix) = read_image(parent, destination)?;
             (bytes, suffix, ParseOperation::DocumentImage)
         }
-        DocumentMedia::EmbeddedImage { cover, index } => {
-            return render_embedded(document_path, *cover, *index, cancellation);
+        DocumentMedia::EmbeddedImage {
+            format,
+            cover,
+            index,
+        } => {
+            let operation = if *cover {
+                ParseOperation::PreviewCover(crate::sandbox::CoverFormat::Epub)
+            } else {
+                ParseOperation::DocumentEmbeddedImage(*format)
+            };
+            return render_embedded(document_path, operation, *index, cancellation);
         }
         DocumentMedia::Math { source, display } => {
             if source.len() > MATH_INPUT_LIMIT {
@@ -74,17 +83,12 @@ pub fn render(
 
 fn render_embedded(
     document_path: Option<&Path>,
-    cover: bool,
+    operation: ParseOperation,
     index: usize,
     cancellation: &Cancellation,
 ) -> Result<Vec<u8>, String> {
     let document = document_path.ok_or("Embedded images require a local document")?;
-    let operation = if cover {
-        ParseOperation::PreviewCover(crate::sandbox::CoverFormat::Epub)
-    } else {
-        ParseOperation::DocumentEpubImage
-    };
-    let index = i32::try_from(index).map_err(|_| "EPUB image is missing".to_owned())?;
+    let index = i32::try_from(index).map_err(|_| "Embedded image is missing".to_owned())?;
     sandbox::parse(
         document,
         operation,

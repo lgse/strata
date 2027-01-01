@@ -379,6 +379,29 @@ fn reopening_the_drawer_remeasures_edited_file_sizes() {
 }
 
 #[test]
+fn a_folder_keeps_its_count_while_it_is_measured_again() {
+    hosted_tenxer(
+        "a_folder_keeps_its_count_while_it_is_measured_again",
+        |mut host| {
+            let root = fixture();
+            focus_folder(&mut host, root.path());
+            focus_entry(&mut host, "documents");
+            chord(&mut host, "b b");
+            chord(&mut host, "b l");
+            assert!(host.run_until(PATIENCE, |h| h.app().shelf.measurement.is_none()));
+            let counted = host.app().shelf.items[0].detail();
+            assert!(!counted.is_empty());
+
+            host.runtime()
+                .update(|app, _| app.shelf.invalidate_measurements());
+            let item = &host.app().shelf.items[0];
+            assert!(item.size.is_none());
+            assert_eq!(item.detail(), counted);
+        },
+    );
+}
+
+#[test]
 fn refreshing_while_open_updates_edited_file_sizes() {
     hosted_tenxer(
         "refreshing_while_open_updates_edited_file_sizes",

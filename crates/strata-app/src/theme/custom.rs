@@ -204,15 +204,52 @@ pub(crate) fn save_new_custom_theme(
     Ok(id)
 }
 
+/// Replace only the editor's fields. TOML spans preserve comments, dotted keys,
+/// inline tables and fields added by newer versions without a second TOML grammar.
+fn edit_palette(existing: &str, draft: &ThemeDraft) -> io::Result<String> {
+    use toml::de::DeTable;
+
+    let invalid = |err| io::Error::new(io::ErrorKind::InvalidData, err);
+    let doc = DeTable::parse(existing).map_err(invalid)?;
+    let palette = format_custom_theme_toml(draft);
+    let fields = DeTable::parse(&palette).map_err(invalid)?;
+    let mut edits = Vec::new();
+    let mut output = String::new();
+    for (key, value) in fields.get_ref().iter() {
+        let name: &str = key.get_ref();
+        let replacement = &palette[value.span()];
+        if let Some(old) = doc.get_ref().get(name) {
+            if old.get_ref().as_str().is_none() {
+                return Err(io::ErrorKind::InvalidData.into());
+            }
+            edits.push((old.span(), replacement));
+        } else {
+            // A root key appended after a table would become part of that table.
+            let _ = writeln!(output, "{name} = {replacement}");
+        }
+    }
+    edits.sort_by_key(|(span, _)| span.start);
+    let mut cursor = 0;
+    for (span, replacement) in edits {
+        output.push_str(&existing[cursor..span.start]);
+        output.push_str(replacement);
+        cursor = span.end;
+    }
+    output.push_str(&existing[cursor..]);
+    Ok(output)
+}
+
 /// Updates an existing custom theme file atomically off the UI thread (following user-owned symlinks).
 pub(crate) fn save_existing_custom_theme(
     id: &CustomThemeId,
     draft: &ThemeDraft,
 ) -> io::Result<String> {
-    let contents = format_custom_theme_toml(draft);
-    let directory = themes_directory();
-    fs::create_dir_all(&directory)?;
-    storage::atomic_write_config(&id.file_path(), contents.as_bytes())?;
+    let path = id.file_path();
+    let existing = fs::read_to_string(&path)?;
+    let contents = edit_palette(&existing, draft)?;
+    strata_kit::theme::parse_custom(id.as_str(), &contents)
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+    storage::atomic_write_config(&path, contents.as_bytes())?;
     Ok(id.as_str().to_owned())
 }
 

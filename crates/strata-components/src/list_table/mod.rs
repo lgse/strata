@@ -306,6 +306,16 @@ impl<S: 'static> ListTable<S> {
         )
     }
 
+    /// `part`, for the collection's `empty`, kept to the visible width while the headings scroll sideways.
+    pub fn in_view(&self, s: &S, part: El) -> El {
+        let table = (self.shared.parts)(s).table;
+        col()
+            .w(table.viewport.w)
+            .h_full()
+            .live_offset(&table.in_view.0)
+            .child(part)
+    }
+
     /// The sideways scroll's key.
     fn scroll_key(&self) -> String {
         format!("{}-scroll", self.shared.key)
@@ -452,10 +462,15 @@ impl<S: 'static> ListTable<S> {
         let unused = header.clone();
         let parts = (shared.parts)(s);
         let width = parts.table.viewport.w;
+        // With no headings or rows there are no columns to scroll across.
+        let content_width = if base.header_covered(s) {
+            width
+        } else {
+            resolved.row_width().max(width)
+        };
         let (bar, sideways_bar) = (parts.table.bar.clone(), parts.table.sideways_bar.clone());
         let sideways_look = BarLook::app(parts.look).horizontal();
-        let sideways_overflows =
-            width >= sideways_look.min_length && resolved.row_width() - width > 0.5;
+        let sideways_overflows = width >= sideways_look.min_length && content_width - width > 0.5;
         let bottom_pad = if sideways_overflows {
             sideways_look.edge + sideways_look.band()
         } else {
@@ -471,7 +486,7 @@ impl<S: 'static> ListTable<S> {
             &self.scroll_key(),
             sideways_look,
         );
-        let scroll = self.sideways_scroll(s, &shared, resolved.row_width().max(width), list);
+        let scroll = self.sideways_scroll(s, &shared, content_width, list);
         let content = col()
             .w_full()
             .h_full()
@@ -489,6 +504,7 @@ impl<S: 'static> ListTable<S> {
         let (follow_bar, follow_sideways) =
             (parts.table.bar.clone(), parts.table.sideways_bar.clone());
         let sideways_feed = parts.table.sideways_feed.clone();
+        let in_view = parts.table.in_view.0.clone();
         let followers: Vec<Box<dyn Fn(ScrollPos)>> = shared.sideways.iter().map(|f| f(s)).collect();
         let layout_shared = shared.clone();
         let inner = col().w(inner_width).h_full().min_h(0.0).instant_changes();
@@ -500,6 +516,7 @@ impl<S: 'static> ListTable<S> {
             .scroll_x()
             .on_scroll_offset(move |p: ScrollPos| {
                 sideways_feed.set(p);
+                in_view.set([p.offset[0], 0.0]);
                 follow_sideways.follow(p);
                 follow_bar.follow_across(p);
                 for f in &followers {

@@ -20,6 +20,7 @@ use crate::services::{ModelPreviewStage, model_preview::MAX_MODEL_INPUT_BYTES};
 pub mod archive;
 pub mod archive_listing;
 pub mod browser;
+pub mod executable_metadata;
 mod flatpak;
 pub mod media;
 pub mod metadata;
@@ -275,7 +276,7 @@ fn spawn_sandboxed(request: &ParseRequest<'_>, output: &PrivateOutput) -> Result
 fn renderer_timeout(operation: &ParseOperation) -> Duration {
     match operation {
         ParseOperation::DocumentImage
-        | ParseOperation::DocumentEpubImage
+        | ParseOperation::DocumentEmbeddedImage(_)
         | ParseOperation::DocumentMermaid
         | ParseOperation::DocumentMath { .. } => Duration::from_secs(3),
         _ => WALL_TIME_LIMIT,
@@ -357,9 +358,10 @@ fn renderer_failure(operation: &ParseOperation, output: &Path) -> String {
 fn output_limit(operation: &ParseOperation) -> u64 {
     match operation {
         ParseOperation::InspectImage => 32,
-        ParseOperation::MediaMetadata | ParseOperation::AudioTags | ParseOperation::RawMetadata => {
-            metadata::MAX_METADATA_BYTES
-        }
+        ParseOperation::MediaMetadata
+        | ParseOperation::AudioTags
+        | ParseOperation::RawMetadata
+        | ParseOperation::ExecutableMetadata => metadata::MAX_METADATA_BYTES,
         _ => MAX_OUTPUT_BYTES,
     }
 }
@@ -403,7 +405,7 @@ fn read_source_size(operation: &ParseOperation, output: &Path) -> Option<(u32, u
             | ParseOperation::PreviewImageAt(_)
             | ParseOperation::PreviewRaw
             | ParseOperation::DocumentImage
-            | ParseOperation::DocumentEpubImage
+            | ParseOperation::DocumentEmbeddedImage(_)
     ) {
         return None;
     }

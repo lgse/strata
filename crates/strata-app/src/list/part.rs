@@ -138,6 +138,10 @@ impl SinglePane for List {
             .icon_size(size::icon_points(&app.look, chosen))
             .build(&app.look)
     }
+
+    fn message_in_view(app: &App, message: rune::El) -> rune::El {
+        view::table(app).in_view(app, message)
+    }
 }
 
 impl Part for List {

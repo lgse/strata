@@ -297,7 +297,7 @@ pub(super) fn clear_target(app: &mut App, tx: &mut Tx) {
     app.preview.loader.focus_archive_on_ready = false;
     app.preview.loader.reset_held_retry();
     app.preview.loader.cancel();
-    app.preview.raw.clear();
+    app.preview.details.clear();
     app.preview.drawer.reset_find();
     app.preview.current = None;
     app.preview.archive_password = None;

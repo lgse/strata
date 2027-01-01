@@ -5,6 +5,7 @@
   runCommand,
   pkg-config,
   wrapGAppsNoGuiHook,
+  aws-lc,
   glib,
   fontconfig,
   gdk-pixbuf,
@@ -111,6 +112,7 @@ rustPlatform.buildRustPackage (finalAttrs: {
     wrapGAppsNoGuiHook
   ];
   buildInputs = [
+    aws-lc
     glib
     gdk-pixbuf
     gsettings-desktop-schemas

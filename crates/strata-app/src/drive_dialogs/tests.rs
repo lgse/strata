@@ -277,7 +277,7 @@ fn run_drive_dialogs(mut host: Offscreen) {
         _ => panic!("MissingTools"),
     };
     click_key(&mut host, &copy_k);
-    assert!(has_text(&host.tree(), "Install command copied"));
+    assert!(has_text(&host.tree(), "Command copied"));
     click_key(&mut host, &close_k);
     assert!(!is_open(host.app()));
 

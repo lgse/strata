@@ -69,6 +69,37 @@ fn preview_families_follow_content_magic_and_respect_operation_fences() {
             assert_eq!(got, ok, "{name}");
         }
 
+        // A program shows its icon; without one, its details stand beside the plain message.
+        let held = crate::services::file_activity::HELD_FOR_OPERATION;
+        for (name, icon, expected) in [
+            ("Setup.EXE", Ok(()), Ok(Resolved::Image)),
+            ("bare.exe", Err("no icon"), Ok(Resolved::Unsupported)),
+            ("moving.exe", Err(held), Err(held)),
+        ] {
+            let p = dir.path().join(name);
+            fs::write(&p, [b"MZ".as_slice(), BINARY_DATA].concat()).expect("w");
+            let ev = load_until_first_event(
+                provider,
+                ctx,
+                preview_request(crate::model::Location::local(&p), name),
+                move |_, op, _, _, _| {
+                    assert!(matches!(op, ParseOperation::ThumbnailExecutable));
+                    icon.map(|()| parse_output(vec![], 0, 0))
+                        .map_err(str::to_owned)
+                },
+            );
+            let got = match ev.as_slice() {
+                [PreviewEvent::Ready(preview)] => match preview.content {
+                    PreviewContent::Rasterized { .. } => Ok(Resolved::Image),
+                    PreviewContent::Unsupported => Ok(Resolved::Unsupported),
+                    ref other => panic!("{name}: {other:?}"),
+                },
+                [PreviewEvent::Failed { message, .. }] => Err(message.as_str()),
+                other => panic!("{name}: {other:?}"),
+            };
+            assert_eq!(got, expected, "{name}");
+        }
+
         // Magic bytes win over misleading extensions across text, image, RAW, media, PDF, UTF-16, and WebP.
         for (name, bytes, expected) in [
             (

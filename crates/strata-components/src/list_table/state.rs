@@ -2,6 +2,8 @@
 
 //! [`ListTableState`]: what the table keeps between frames, in the host's state.
 
+use rune::Live;
+
 use super::column::ColumnId;
 use super::layout::DropSite;
 use crate::contract::Rect;
@@ -51,6 +53,17 @@ pub struct ListTableState {
     /// The sideways scroll's bar and where it stands.
     pub(super) sideways_bar: Bar,
     pub(super) sideways_feed: ScrollFeed,
+    pub(super) in_view: InViewOffset,
+}
+
+/// Undoes the sideways scroll for [`super::ListTable::in_view`].
+#[derive(Debug)]
+pub(super) struct InViewOffset(pub(super) Live<[f32; 2]>);
+
+impl Default for InViewOffset {
+    fn default() -> Self {
+        Self(Live::new([0.0; 2]))
+    }
 }
 
 impl ListTableState {

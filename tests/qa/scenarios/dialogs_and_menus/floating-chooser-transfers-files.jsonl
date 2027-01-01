@@ -1,4 +1,4 @@
-{"scenario":"floating-chooser-transfers-files","modes":["columns"],"layout":"us","mutation":null,"known_bug":null,"variants":[{"id":"copy"},{"id":"move"}],"cost":{"columns-copy":1.7,"columns-move":1.8},"quality":{"impact":4,"coverage":3,"criticality":3,"diagnostic":3,"score":30,"note":"Copy/Move via menu, path entry and Copy here/Move here in Columns; unit tests pin transfer result and chooser lifecycle, not GUI route"}}
+{"scenario":"floating-chooser-transfers-files","modes":["columns"],"layout":"us","mutation":null,"known_bug":null,"variants":[{"id":"copy"},{"id":"move"}],"cost":{"columns-copy":1.7,"columns-move":1.8},"quality":{"impact":4,"coverage":3,"criticality":3,"diagnostic":3,"score":30,"note":"Copy/Move via menu, path entry and Copy here/Move here in Columns, with the destination's files listed but not selectable; unit tests pin transfer result and chooser lifecycle, not GUI route"}}
 {"click":{"entry":"todo.txt"},"button":3}
 {"wait":{"menu_items":{}},"message":"the context menu for 'todo.txt'"}
 {"wait":{"present":{"menu_item":"Copy to…"}},"message":"the menu item 'Copy to…'","variants":["copy"]}
@@ -14,6 +14,9 @@
 {"wait":{"field":{"of":"path","text":"$fixture/documents"}},"message":"the destination path","variants":["copy"]}
 {"key":"Return","variants":["copy"]}
 {"wait":{"present":{"role":"label","name":"documents","description":"$fixture/documents","within":{"toplevel":"Copy to"}}},"message":"the destination breadcrumb","variants":["copy"]}
+{"wait":{"state":{"target":{"role":"list item","name":"notes.txt","within":{"toplevel":"Copy to"}},"sensitive":false}},"message":"a file already in the destination to be listed as unavailable","variants":["copy"]}
+{"click":{"role":"list item","name":"notes.txt","within":{"toplevel":"Copy to"}},"variants":["copy"]}
+{"expect":{"state":{"target":{"role":"list item","name":"notes.txt","within":{"toplevel":"Copy to"}},"selected":false}},"message":"a click not to select the file","variants":["copy"]}
 {"expect":{"directory":"$root"},"variants":["copy"]}
 {"wait":{"present":{"role":"button","name":"Copy here","within":{"toplevel":"Copy to"}}},"message":"the destination action","variants":["copy"]}
 {"click":{"role":"button","name":"Copy here","within":{"toplevel":"Copy to"}},"variants":["copy"]}
@@ -31,6 +34,9 @@
 {"wait":{"field":{"of":"path","text":"$fixture/documents"}},"message":"the destination path","variants":["move"]}
 {"key":"Return","variants":["move"]}
 {"wait":{"present":{"role":"label","name":"documents","description":"$fixture/documents","within":{"toplevel":"Move to"}}},"message":"the destination breadcrumb","variants":["move"]}
+{"wait":{"state":{"target":{"role":"list item","name":"notes.txt","within":{"toplevel":"Move to"}},"sensitive":false}},"message":"a file already in the destination to be listed as unavailable","variants":["move"]}
+{"click":{"role":"list item","name":"notes.txt","within":{"toplevel":"Move to"}},"variants":["move"]}
+{"expect":{"state":{"target":{"role":"list item","name":"notes.txt","within":{"toplevel":"Move to"}},"selected":false}},"message":"a click not to select the file","variants":["move"]}
 {"expect":{"directory":"$root"},"variants":["move"]}
 {"wait":{"present":{"role":"button","name":"Move here","within":{"toplevel":"Move to"}}},"message":"the destination action","variants":["move"]}
 {"click":{"role":"button","name":"Move here","within":{"toplevel":"Move to"}},"variants":["move"]}

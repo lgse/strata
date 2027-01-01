@@ -1,46 +1,17 @@
 // SPDX-License-Identifier: MIT
 
-use std::{ffi::OsStr, fmt::Write as _, path::Path};
+use std::{collections::HashMap, ffi::OsStr, fmt::Write as _, path::Path};
 
 use docx_rs::{
     Bold, DocumentChild, Docx, Italic, Numberings, Paragraph, ParagraphChild, Run, RunChild,
     RunProperty, Table, TableCellContent, TableChild, TableRowChild, Underline,
 };
-use serde::{Deserialize, Serialize};
 
-use crate::sandbox::Cancellation;
-
-use super::document::{DOCUMENT_INPUT_LIMIT, ParsedDocument, parse_extracted_html};
+use super::rich_text::{HTML_LIMIT, RichTextData, escape};
 
 pub const DOCX_BYTE_LIMIT: u64 = 20 * 1024 * 1024;
-const HTML_LIMIT: usize = DOCUMENT_INPUT_LIMIT - 4096;
 
 mod namespaces;
-
-pub const EMBEDDED_MEDIA_LIMIT: usize = 64;
-pub const EMBEDDED_ALT_LIMIT: usize = 1024;
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum EmbeddedMediaKind {
-    Cover,
-    Image,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct EmbeddedMedia {
-    pub kind: EmbeddedMediaKind,
-    pub index: usize,
-    pub alt: String,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-pub struct RichTextData {
-    pub html: String,
-    pub truncated: bool,
-    #[serde(default)]
-    pub media: Vec<EmbeddedMedia>,
-}
 
 pub fn is_document(content_type: &str, name: &OsStr) -> bool {
     content_type == "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
@@ -48,26 +19,6 @@ pub fn is_document(content_type: &str, name: &OsStr) -> bool {
             .extension()
             .and_then(OsStr::to_str)
             .is_some_and(|extension| extension.eq_ignore_ascii_case("docx"))
-}
-
-impl RichTextData {
-    pub fn into_document(self, cancellation: &Cancellation) -> Result<ParsedDocument, String> {
-        parse_extracted_html(&self.html, self.truncated, cancellation)
-    }
-
-    pub fn from_json(bytes: &[u8]) -> Result<Self, String> {
-        let data: Self = serde_json::from_slice(bytes).map_err(|error| error.to_string())?;
-        if data.html.len() > DOCUMENT_INPUT_LIMIT
-            || data.media.len() > EMBEDDED_MEDIA_LIMIT
-            || data
-                .media
-                .iter()
-                .any(|media| media.alt.len() > EMBEDDED_ALT_LIMIT)
-        {
-            return Err("Document preview budget exceeded".into());
-        }
-        Ok(data)
-    }
 }
 
 // Called only by the resource-limited sandbox helper: reading a Word file
@@ -90,7 +41,7 @@ struct Body {
 }
 
 impl Body {
-    fn paragraph(&mut self, paragraph: &Paragraph, numberings: &Numberings) {
+    fn paragraph(&mut self, paragraph: &Paragraph, numberings: &NumberingIndex) {
         let markup = inline_markup(&paragraph.children);
         if markup.trim().is_empty() {
             return;
@@ -104,7 +55,7 @@ impl Body {
             let ordered = numbering
                 .id
                 .as_ref()
-                .is_some_and(|id| is_ordered(numberings, id.id, level));
+                .is_some_and(|id| numberings.is_ordered(id.id, level));
             self.open_lists(level + 1, ordered);
             let _ = write!(self.html, "<li>{markup}</li>");
         } else {
@@ -204,10 +155,11 @@ impl Body {
 }
 
 fn to_html(docx: &Docx) -> RichTextData {
+    let numberings = NumberingIndex::from_numberings(&docx.numberings);
     let mut body = Body::default();
     for child in &docx.document.children {
         match child {
-            DocumentChild::Paragraph(paragraph) => body.paragraph(paragraph, &docx.numberings),
+            DocumentChild::Paragraph(paragraph) => body.paragraph(paragraph, &numberings),
             DocumentChild::Table(table) => body.table(table),
             _ => {}
         }
@@ -275,24 +227,44 @@ fn underlined(property: &RunProperty) -> bool {
         .is_some_and(|underline| *underline != Underline::new("none"))
 }
 
-fn is_ordered(numberings: &Numberings, id: usize, level: usize) -> bool {
-    numberings
-        .numberings
-        .iter()
-        .find(|numbering| numbering.id == id)
-        .and_then(|numbering| {
-            numberings
-                .abstract_nums
-                .iter()
-                .find(|abstract_num| abstract_num.id == numbering.abstract_num_id)
-        })
-        .and_then(|abstract_num| {
-            abstract_num
-                .levels
-                .iter()
-                .find(|entry| entry.level == level)
-        })
-        .is_some_and(|entry| entry.format.val != "bullet")
+struct NumberingIndex {
+    by_numbering: HashMap<usize, usize>,
+    by_abstract: HashMap<usize, HashMap<usize, bool>>,
+}
+
+impl NumberingIndex {
+    fn from_numberings(numberings: &Numberings) -> Self {
+        let mut by_numbering = HashMap::new();
+        for numbering in &numberings.numberings {
+            by_numbering
+                .entry(numbering.id)
+                .or_insert(numbering.abstract_num_id);
+        }
+        let mut by_abstract = HashMap::new();
+        for abstract_num in &numberings.abstract_nums {
+            by_abstract.entry(abstract_num.id).or_insert_with(|| {
+                let mut levels = HashMap::new();
+                for entry in &abstract_num.levels {
+                    levels
+                        .entry(entry.level)
+                        .or_insert(entry.format.val != "bullet");
+                }
+                levels
+            });
+        }
+        Self {
+            by_numbering,
+            by_abstract,
+        }
+    }
+
+    fn is_ordered(&self, id: usize, level: usize) -> bool {
+        self.by_numbering
+            .get(&id)
+            .and_then(|abstract_id| self.by_abstract.get(abstract_id))
+            .and_then(|levels| levels.get(&level))
+            .is_some_and(|ordered| *ordered)
+    }
 }
 
 enum Block {
@@ -311,17 +283,6 @@ fn named_block(style: &str) -> Block {
         "subtitle" => Block::Heading(2),
         "quote" | "intensequote" => Block::Quote,
         _ => Block::Paragraph,
-    }
-}
-
-fn escape(text: &str, out: &mut String) {
-    for character in text.chars() {
-        match character {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            _ => out.push(character),
-        }
     }
 }
 

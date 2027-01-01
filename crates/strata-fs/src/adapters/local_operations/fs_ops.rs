@@ -162,6 +162,15 @@ pub(super) trait FsOps: super::environment::FsEnvironment {
     fn seek_data(&self, fd: BorrowedFd<'_>, offset: u64) -> Result<u64, Errno>;
     /// The end of the file counts as a hole.
     fn seek_hole(&self, fd: BorrowedFd<'_>, offset: u64) -> Result<u64, Errno>;
+    /// Starts writing a range out of the page cache, or with `wait` returns once it is written.
+    /// Neither commits it: only the syncs below do.
+    fn write_back(
+        &self,
+        fd: BorrowedFd<'_>,
+        offset: u64,
+        len: u64,
+        wait: bool,
+    ) -> Result<(), Errno>;
     fn sync_data(&self, fd: BorrowedFd<'_>) -> Result<(), Errno>;
     /// `syncfs`, which reports the writeback errors since `fd` was opened.
     fn sync_fs(&self, fd: BorrowedFd<'_>) -> Result<(), Errno>;
@@ -695,6 +704,32 @@ impl FsOps for System {
     fn seek_hole(&self, fd: BorrowedFd<'_>, offset: u64) -> Result<u64, Errno> {
         assert_off_main_thread();
         rustix::fs::seek(fd, SeekFrom::Hole(offset))
+    }
+
+    #[expect(unsafe_code, reason = "rustix does not wrap sync_file_range")]
+    fn write_back(
+        &self,
+        fd: BorrowedFd<'_>,
+        offset: u64,
+        len: u64,
+        wait: bool,
+    ) -> Result<(), Errno> {
+        assert_off_main_thread();
+        let range = |value: u64| libc::off64_t::try_from(value).map_err(|_| Errno::INVAL);
+        let (offset, len) = (range(offset)?, range(len)?);
+        // Only all three flags together also write pages that background writeback skipped.
+        let flags = if wait {
+            libc::SYNC_FILE_RANGE_WAIT_BEFORE
+                | libc::SYNC_FILE_RANGE_WRITE
+                | libc::SYNC_FILE_RANGE_WAIT_AFTER
+        } else {
+            libc::SYNC_FILE_RANGE_WRITE
+        };
+        // SAFETY: the call takes a borrowed, open descriptor and plain integers.
+        if unsafe { libc::sync_file_range(fd.as_raw_fd(), offset, len, flags) } == 0 {
+            return Ok(());
+        }
+        Err(Errno::from_io_error(&std::io::Error::last_os_error()).unwrap_or(Errno::IO))
     }
 
     fn sync_data(&self, fd: BorrowedFd<'_>) -> Result<(), Errno> {

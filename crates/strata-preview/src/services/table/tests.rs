@@ -70,6 +70,53 @@ fn delimited_tables_and_workbooks_parse_scale_and_enforce_budgets() {
     assert!(TableData::from_json(b"not json").is_err());
 }
 
+fn write_xlsx(path: &Path, rows: &str) {
+    use std::io::Write as _;
+    let types = r#"<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>"#;
+    let rels = r#"<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>"#;
+    let workbook_rels = r#"<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>"#;
+    let workbook = r#"<?xml version="1.0"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="S" sheetId="1" r:id="rId1"/></sheets></workbook>"#;
+    let sheet = format!(
+        r#"<?xml version="1.0"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>{rows}</sheetData></worksheet>"#
+    );
+    let mut archive = zip::ZipWriter::new(std::fs::File::create(path).expect("zip"));
+    for (name, data) in [
+        ("[Content_Types].xml", types),
+        ("_rels/.rels", rels),
+        ("xl/_rels/workbook.xml.rels", workbook_rels),
+        ("xl/workbook.xml", workbook),
+        ("xl/worksheets/sheet1.xml", &sheet),
+    ] {
+        archive
+            .start_file(name, zip::write::SimpleFileOptions::default())
+            .expect("member");
+        archive.write_all(data.as_bytes()).expect("write");
+    }
+    archive.finish().expect("finish");
+}
+
+#[test]
+fn sparse_xlsx_keeps_gaps_and_truncates_far_cells() {
+    let dir = tempfile::tempdir().expect("dir");
+    let path = dir.path().join("sparse.xlsx");
+
+    write_xlsx(
+        &path,
+        r#"<row r="2"><c r="B2"><v>1</v></c></row><row r="4"><c r="D4"><v>2</v></c><c r="C4"><v>3</v></c></row>"#,
+    );
+    let table = read_workbook(&path).expect("gaps");
+    assert!(!table.truncated);
+    assert_eq!(table.rows, [["1", "", ""], ["", "", ""], ["", "3", "2"]]);
+
+    write_xlsx(
+        &path,
+        r#"<row r="1"><c r="A1"><v>1</v></c></row><row r="100000"><c r="ALL100000"><v>2</v></c></row>"#,
+    );
+    let table = read_workbook(&path).expect("far cell");
+    assert!(table.truncated);
+    assert_eq!(table.rows[0][0], "1");
+}
+
 #[test]
 fn excel_dates_follow_the_cell_format_and_workbook_epoch() {
     for extension in ["xls", "xlsx"] {

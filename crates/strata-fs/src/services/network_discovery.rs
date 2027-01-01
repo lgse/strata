@@ -58,19 +58,27 @@ impl NetworkDiscovery {
         self.remember();
     }
 
-    pub fn message(self) -> String {
+    pub fn title(self) -> String {
         match self {
-            Self::Searched => tr(
-                "No network devices were found. Some servers don’t advertise themselves, and a firewall can hide others.",
-            ),
+            Self::Searched | Self::BackendMissing => tr("No devices found"),
+            Self::ServiceStopped => tr("Network discovery is off"),
+        }
+    }
+
+    /// Why nothing was found and what to do about it. `package` holds the missing backend. GVfs
+    /// looks for backends when it starts, hence the new login.
+    pub fn explanation(self, package: &str) -> String {
+        match self {
+            Self::Searched => {
+                tr("Some servers don’t advertise themselves, and a firewall can hide others.")
+            }
             Self::BackendMissing => rust_i18n::t!(
-                "No network devices were found. Finding devices that advertise themselves requires GVfs’s DNS-SD backend, commonly packaged as %{package} or %{alternative}.",
-                package = "gvfs-dnssd",
-                alternative = "gvfs-backends"
+                "Finding devices that advertise themselves needs a GVfs backend that isn’t installed. Install %{package}, then log out and back in.",
+                package = package
             )
             .into_owned(),
             Self::ServiceStopped => rust_i18n::t!(
-                "Network discovery is off because the Avahi service isn’t running. Start %{service}, then try again.",
+                "The Avahi service isn’t running. Start %{service}, then try again.",
                 service = "avahi-daemon"
             )
             .into_owned(),

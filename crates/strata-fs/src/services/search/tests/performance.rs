@@ -69,7 +69,19 @@ fn parallel_heap_incremental_and_ascii_scoring_match_reference() {
             insert_match(&mut inc, s, i);
         }
     }
-    assert_eq!(inc, score_index(&small, "needle", fuzzy));
+    assert_eq!(inc, score_index(&small, "needle", fuzzy.clone()));
+
+    let dup_root = Path::new("/fixture");
+    let dup = |root: &Path| SearchItem::new(root.join("needle.txt"), root, false);
+    let tied: Vec<SearchItem> = std::iter::repeat_with(|| dup(dup_root)).take(150).collect();
+    let mut inc = vec![];
+    for i in &tied {
+        if let Some(s) = fuzzy_score_normalized(i, "needle") {
+            insert_match(&mut inc, s, i);
+        }
+    }
+    assert_eq!(inc, score_index(&tied, "needle", fuzzy.clone()));
+    assert_eq!(inc.len(), RESULT_LIMIT);
 
     let root = Path::new("/fixture");
     for n in [

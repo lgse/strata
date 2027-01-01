@@ -451,6 +451,68 @@ fn plugin_sort_orders_by_rank_default_rank_text_folders_and_preserves_index_on_a
 }
 
 #[test]
+fn plugin_sort_name_tie_break_is_natural_and_case_insensitive() {
+    use crate::listing::PluginSortPlan;
+    use strata_core::model::{NameComparison, SortDirection};
+
+    let ids = Ids::default();
+    let mut c = col(&ids, &["file10.txt", "File2.txt", "file1.txt", "FILE1.txt"]);
+    let col_id = "plugin:strata.git-status:status";
+    assert!(c.set_plugin_sort(Some(PluginSortPlan {
+        column_id: col_id.to_owned(),
+        direction: SortDirection::Descending,
+        default_sort_rank: None,
+        folders_first: false,
+        name_comparison: NameComparison::default(),
+        annotation: Some(ranked_annotation(col_id, &[])),
+    })));
+    assert_eq!(
+        shown(&c),
+        vec!["FILE1.txt", "file1.txt", "File2.txt", "file10.txt"]
+    );
+
+    let names = ["file10.txt", "File2.txt", "file1.txt", "FILE1.txt"];
+    for (comparison, expected) in [
+        (
+            NameComparison {
+                natural: false,
+                case_sensitive: true,
+            },
+            vec!["FILE1.txt", "File2.txt", "file1.txt", "file10.txt"],
+        ),
+        (
+            NameComparison {
+                natural: false,
+                case_sensitive: false,
+            },
+            vec!["FILE1.txt", "file1.txt", "file10.txt", "File2.txt"],
+        ),
+    ] {
+        let mut c = col(&ids, &names);
+        assert!(c.set_plugin_sort(Some(PluginSortPlan {
+            column_id: col_id.to_owned(),
+            direction: SortDirection::Ascending,
+            default_sort_rank: None,
+            folders_first: false,
+            name_comparison: comparison,
+            annotation: Some(ranked_annotation(col_id, &[])),
+        })));
+        assert_eq!(shown(&c), expected, "{comparison:?}");
+    }
+
+    let mut c = col(&ids, &["Éclair-10.txt", "éclair-2.txt"]);
+    assert!(c.set_plugin_sort(Some(PluginSortPlan {
+        column_id: col_id.to_owned(),
+        direction: SortDirection::Ascending,
+        default_sort_rank: None,
+        folders_first: false,
+        name_comparison: NameComparison::default(),
+        annotation: Some(ranked_annotation(col_id, &[])),
+    })));
+    assert_eq!(shown(&c), vec!["éclair-2.txt", "Éclair-10.txt"]);
+}
+
+#[test]
 fn refill_file_to_folder_resorts_under_plugin_sort_folders_first() {
     use crate::listing::PluginSortPlan;
     use strata_core::model::{EntryKind as FsKind, NameComparison, SortDirection};

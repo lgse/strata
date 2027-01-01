@@ -52,4 +52,5 @@ pub const TOKENS: &[(&str, &[Token])] = &[
     ("sidebar", sidebar::TOKENS),
     ("sidebar", sidebar::CARD_TOKENS),
     ("tabs", tabs::TOKENS),
+    ("tabs", tabs::CARD_TOKENS),
 ];

@@ -179,6 +179,9 @@ fn helper_value(operation: &ParseOperation, value: i32) -> String {
         ParseOperation::ThumbnailCover(format) => format.argument().to_owned(),
         ParseOperation::PreviewCover(format) => format.argument().to_owned(),
         ParseOperation::PreviewDocument(format) => format.argument().to_owned(),
+        ParseOperation::DocumentEmbeddedImage(format) => {
+            format!("{}:{value}", format.argument())
+        }
         ParseOperation::ArchiveList { format, .. } => format.extension().to_owned(),
         _ => value.to_string(),
     }

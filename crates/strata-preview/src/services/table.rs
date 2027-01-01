@@ -2,9 +2,9 @@
 
 mod excel;
 
-use std::{ffi::OsStr, path::Path};
+use std::{ffi::OsStr, fs::File, io::BufReader, path::Path};
 
-use calamine::Reader;
+use calamine::{Data, Reader, Sheets, Xlsx, XlsxError};
 use serde::{Deserialize, Serialize};
 
 use crate::sandbox::Cancellation;
@@ -155,8 +155,8 @@ fn push_row(
     !table.truncated
 }
 
-// Called only by the resource-limited sandbox helper: obtaining a calamine range
-// may decompress and allocate the entire worksheet before output budgets apply.
+// Called only by the resource-limited sandbox helper: outside XLSX, obtaining a calamine
+// range may decompress and allocate the entire worksheet before output budgets apply.
 pub fn read_workbook(path: &Path) -> Result<TableData, String> {
     if std::fs::metadata(path).map_err(|e| e.to_string())?.len() > WORKBOOK_BYTE_LIMIT {
         return Err("Workbook is too large to preview safely".into());
@@ -168,6 +168,10 @@ pub fn read_workbook(path: &Path) -> Result<TableData, String> {
         .ok_or("Workbook has no worksheets")?
         .name
         .clone();
+    if let Sheets::Xlsx(book) = &mut workbook {
+        let cells = SparseCells::read(book, &sheet)?;
+        return Ok(cells.into_table(excel::cell_display(&mut workbook, &sheet, path)));
+    }
     let range = workbook
         .worksheet_range(&sheet)
         .map_err(|e| e.to_string())?;
@@ -186,6 +190,73 @@ pub fn read_workbook(path: &Path) -> Result<TableData, String> {
         }
     }
     Ok(table)
+}
+
+type Position = (u32, u32);
+
+/// A worksheet's filled cells in row order, read only until they exceed the preview budgets.
+struct SparseCells {
+    cells: Vec<(Position, Data)>,
+    truncated: bool,
+}
+
+impl SparseCells {
+    fn read(book: &mut Xlsx<BufReader<File>>, sheet: &str) -> Result<Self, String> {
+        let mut sparse = Self {
+            cells: Vec::new(),
+            truncated: false,
+        };
+        let mut reader = match book.worksheet_cells_reader(sheet) {
+            Ok(reader) => reader,
+            Err(XlsxError::NotAWorksheet(_)) => return Ok(sparse),
+            Err(error) => return Err(error.to_string()),
+        };
+        let mut text = 0usize;
+        while let Some(cell) = reader.next_cell().map_err(|e| e.to_string())? {
+            let value = Data::from(cell.get_value().clone());
+            match &value {
+                Data::Empty => continue,
+                Data::String(value) => text = text.saturating_add(value.len()),
+                _ => {}
+            }
+            sparse.cells.push((cell.get_position(), value));
+            if sparse.cells.len() > TABLE_VALUE_LIMIT || text > TABLE_TEXT_LIMIT {
+                sparse.truncated = true;
+                break;
+            }
+        }
+        // Stable, so a repeated position keeps its last value last.
+        sparse.cells.sort_by_key(|(position, _)| *position);
+        Ok(sparse)
+    }
+
+    fn into_table(self, mut display: impl FnMut(Position, &Data) -> String) -> TableData {
+        let mut table = TableData {
+            rows: Vec::new(),
+            truncated: false,
+        };
+        let columns = self.cells.iter().map(|((_, column), _)| *column);
+        let (Some(left), Some(right)) = (columns.clone().min(), columns.max()) else {
+            return table;
+        };
+        let (top, bottom) = (self.cells[0].0.0, self.cells[self.cells.len() - 1].0.0);
+        let mut cells = self.cells.into_iter().peekable();
+        let (mut values, mut text) = (0, 0);
+        for y in top..=bottom {
+            let row = (left..=right).map(|x| {
+                let mut shown = String::new();
+                while let Some((position, value)) = cells.next_if(|(at, _)| *at == (y, x)) {
+                    shown = display(position, &value);
+                }
+                shown
+            });
+            if !push_row(&mut table, row, &mut values, &mut text) {
+                break;
+            }
+        }
+        table.truncated |= self.truncated;
+        table
+    }
 }
 
 #[cfg(test)]

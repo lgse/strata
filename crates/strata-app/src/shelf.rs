@@ -637,6 +637,16 @@ impl Shelf {
     fn apply_listing_updates(&mut self, updates: Vec<(usize, FileEntry)>) -> bool {
         let mut changed = false;
         for (index, entry) in updates {
+            if self.items[index].folder
+                && let MetadataValue::Known(count) = entry.child_count
+            {
+                let item = &mut self.items[index];
+                if item.entry.child_count != MetadataValue::Known(count) {
+                    item.entry.child_count = MetadataValue::Known(count);
+                    changed = true;
+                }
+                continue;
+            }
             changed |= self.items[index].apply_listed_size(&entry);
         }
         if !changed {

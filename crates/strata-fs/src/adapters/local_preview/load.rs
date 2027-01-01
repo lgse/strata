@@ -19,7 +19,10 @@ use crate::{
         local_operations::{ArchiveListingStatus, decode_archive_listing},
     },
     model::{FileEntry, MetadataValue},
-    sandbox::{Cancellation, DocumentFormat, MediaPreviewBackend, ParseOperation, ParseOutput},
+    sandbox::{
+        Cancellation, DocumentFormat, MediaPreviewBackend, ParseOperation, ParseOutput,
+        executable_metadata::is_program,
+    },
     services::{
         ArchiveFormat, DocumentLayout, MediaPreviewSize, ModelFormat, ModelRender, Preview,
         PreviewContent, PreviewEvent, PreviewRequest, SandboxedMedia, content_family,
@@ -452,43 +455,23 @@ impl PreviewLoad {
         let cancellation = self.cancellation.clone();
         let backend = self.backend;
         let result = gio::spawn_blocking(move || {
-            let is_workbook = matches!(operation, ParseOperation::PreviewWorkbook);
-            let is_epub = matches!(
-                operation,
-                ParseOperation::PreviewDocument(DocumentFormat::Epub)
-            );
+            let format = match operation {
+                ParseOperation::PreviewDocument(format) => Some(format),
+                _ => None,
+            };
             let output = render(&path, operation, 0, backend, &cancellation)?;
-            if is_workbook {
+            let (document, warnings) = if let Some(format) = format {
+                crate::services::rich_text::RichTextData::from_json(&output.data)?
+                    .into_layout(format, &cancellation)?
+            } else {
                 let parsed =
                     crate::services::table::TableData::from_json(&output.data)?.into_document();
-                return layout_document(parsed.document, &cancellation).map(|document| {
-                    PreviewContent::Rendered {
-                        document,
-                        warnings: parsed.warnings,
-                    }
-                });
-            }
-            let data = crate::services::docx::RichTextData::from_json(&output.data)?;
-            if is_epub {
-                let media = data.media.clone();
-                let parsed = crate::services::epub::parse_rich_text(data, &cancellation)?;
-                return crate::services::epub::layout_rich_document(
-                    parsed.document,
-                    &media,
-                    &cancellation,
+                (
+                    layout_document(parsed.document, &cancellation)?,
+                    parsed.warnings,
                 )
-                .map(|document| PreviewContent::Rendered {
-                    document,
-                    warnings: parsed.warnings,
-                });
-            }
-            let parsed = data.into_document(&cancellation)?;
-            layout_document(parsed.document, &cancellation).map(|document| {
-                PreviewContent::Rendered {
-                    document,
-                    warnings: parsed.warnings,
-                }
-            })
+            };
+            Ok(PreviewContent::Rendered { document, warnings })
         })
         .await;
         self.abort_safe.set(true);
@@ -611,9 +594,17 @@ impl PreviewLoad {
             | PreviewContent::Rendered { .. }
             | PreviewContent::Rasterized { .. }
             | PreviewContent::SandboxedMedia { .. }
-            | PreviewContent::Archive { .. }
-            | PreviewContent::Unsupported => None,
+            | PreviewContent::Archive { .. } => None,
+            PreviewContent::Unsupported => self.program_icon_operation(),
         }
+    }
+
+    fn program_icon_operation(&self) -> Option<ParseOperation> {
+        self.entry
+            .location
+            .native_path()
+            .filter(|path| is_program(path))
+            .map(|_| ParseOperation::ThumbnailExecutable)
     }
 
     fn render_plan(&self) -> Option<RenderPlan> {
@@ -688,6 +679,18 @@ impl PreviewLoad {
                 if message == crate::services::model_preview::NO_GCODE_THUMBNAIL
                     && self.sample_is_text() == Some(true)
         )
+    }
+
+    /// A program without a usable icon keeps the plain preview beside its details.
+    fn missing_program_icon<E>(
+        rendered: &Result<Result<ParseOutput, String>, E>,
+        plan: &RenderPlan,
+    ) -> bool {
+        matches!(plan.operation, ParseOperation::ThumbnailExecutable)
+            && matches!(
+                rendered,
+                Ok(Err(message)) if message != crate::services::file_activity::HELD_FOR_OPERATION
+            )
     }
 
     fn decode_render(
@@ -788,6 +791,8 @@ impl PreviewLoad {
         self.content = if self.missing_gcode_thumbnail(&rendered, &plan) {
             let (content, truncated) = self.read_text().await?;
             PreviewContent::Text { content, truncated }
+        } else if Self::missing_program_icon(&rendered, &plan) {
+            PreviewContent::Unsupported
         } else {
             self.decode_render(rendered, &plan, &path, modified)?
         };

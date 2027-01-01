@@ -48,6 +48,7 @@ mod live_remote;
 mod merge;
 mod moves;
 mod naming;
+mod pacing;
 mod paste_links;
 mod paste_planning;
 mod paste_results;

@@ -86,10 +86,5 @@ fn namespace_normalization_preserves_aliases_blocks_scoped_rebinding_and_enforce
         normalize_package_with_limit(&bytes, 22).expect("ok"),
     ))
     .expect("z");
-    let mut bin = Vec::new();
-    out.by_name("media/image.bin")
-        .expect("b")
-        .read_to_end(&mut bin)
-        .expect("r");
-    assert_eq!(bin, [0, 255, 1, 128]);
+    assert!(out.by_name("media/image.bin").is_err());
 }

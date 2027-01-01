@@ -14,7 +14,7 @@ mod tool;
 #[cfg(test)]
 mod tests;
 
-pub use action::{EntryIcon, Focus, RESERVED, StrataDialog, Tone};
+pub use action::{EntryIcon, Focus, RESERVED, StrataDialog, Tone, icon_tile};
 pub use chrome::Chrome;
 pub use footer_button::{
     ICON_BUTTON_WIDTH, confirm_button, icon_button, outline_button, outline_button_with_icon,

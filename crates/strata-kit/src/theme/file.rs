@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 
 use super::catalog::{DEFAULT_ID, UNKNOWN_ID_FALLBACK, bundled};
-use super::colors::{Source, Theme, ThemeError, parse_document, read_snow, read_table};
+use super::colors::{Source, Theme, ThemeError, parse_document, read_theme};
 
 #[cfg(test)]
 mod tests;
@@ -9,14 +9,7 @@ mod tests;
 /// The custom theme in `src`, the contents of the file `<id>.toml`.
 pub fn parse_custom(id: &str, src: &str) -> Result<Theme, ThemeError> {
     let doc = parse_document(src)?;
-    let (name, colors) = read_table(src, doc.get_ref())?;
-    Ok(Theme {
-        id: id.to_owned(),
-        name,
-        colors,
-        source: Source::Custom,
-        snow: read_snow(src, doc.get_ref())?,
-    })
+    read_theme(id, Source::Custom, src, doc.get_ref())
 }
 
 #[derive(Clone, Debug)]

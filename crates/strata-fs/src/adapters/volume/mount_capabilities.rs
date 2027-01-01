@@ -46,6 +46,8 @@ pub(crate) struct MountCapabilities {
     pub strictness: Strictness,
     pub symlinks: Option<bool>,
     pub max_file_size: Option<u64>,
+    /// Behind a network or a removable device, where the page cache hides how far a write got.
+    pub slow_writeback: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

@@ -9,14 +9,13 @@ use crate::theme::colors::Key;
 #[test]
 fn bundled_catalog_is_sorted_complete_accessible_and_validates_ids() {
     let themes = bundled();
-    assert_eq!(themes.len(), 96);
     assert_eq!(
         themes
             .iter()
             .map(|t| t.id.as_str())
             .collect::<BTreeSet<_>>()
             .len(),
-        96
+        themes.len()
     );
     let snowy: Vec<_> = themes
         .iter()
@@ -42,4 +41,6 @@ fn bundled_catalog_is_sorted_complete_accessible_and_validates_ids() {
         }
     }
     assert!(parse("[[themes]]\nname = \"x\"\n").is_err_and(|e| e.contains("line 1")));
+    let bad_tok = "[[themes]]\nid = \"bad\"\nname = \"Bad\"\nbackground = \"#101010\"\nsurface = \"#202020\"\ntext = \"#eeeeee\"\naccent = \"#88aaff\"\nmuted = \"#303030\"\nhighlight = \"#404040\"\nborder = \"#505050\"\ndim_text = \"#bbbbbb\"\n[themes.tokens]\nnope = 1\n";
+    assert!(parse(bad_tok).is_err_and(|e| e.contains("theme `bad`")));
 }

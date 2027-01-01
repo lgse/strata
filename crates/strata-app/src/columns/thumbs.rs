@@ -204,6 +204,11 @@ fn parts(app: &mut App) -> (&mut Viewer, &mut ThumbnailStore) {
     (&mut app.columns.thumbs.viewer, app.window.thumbnails_mut())
 }
 
+pub(crate) fn drop_thumbs(app: &mut App) {
+    app.columns.thumbs.columns.clear();
+    crate::thumbnails::drop_viewer(app, parts);
+}
+
 pub(super) fn poll(app: &mut App, clock: f64, tx: &mut Tx) -> bool {
     let open = app.columns.open();
     let step = app.columns.thumbs.step(&app.look, size::chosen(app));

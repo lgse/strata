@@ -1,7 +1,5 @@
-# Copied verbatim below this header from lgse/strata `data/themes/catalog.toml` at
-# 35ee677ab0a633d5d49055464f2946fcf4995ae7 (MIT, Copyright (c) 2026 LGSE Ltd.; the Base16
-# palettes are derived from Tinted Theming's schemes, MIT: see LICENSE-Tinted-Theming.txt
-# and README.md here). Refresh it from Strata, never by hand.
+# Original catalog imported from lgse/strata at 35ee677ab0a633d5d49055464f2946fcf4995ae7.
+# See README.md for licensing and update instructions.
 
 # Bundled Strata theme catalog.
 # Imported Tinted Base16 palettes use this semantic mapping:
@@ -11,7 +9,7 @@
 
 # Syntax: 0E keywords, 0B strings, 09 constants, 0A types, 0C preprocessor.
 # Catppuccin uses catppuccin-mocha; Tokyo Night uses tokyo-night-dark.
-# Azure Glow and Omarchy Light use original curated syntax palettes.
+# Original Strata themes have their own curated syntax palettes.
 
 [[themes]]
 id = "0x96f"
@@ -1131,6 +1129,48 @@ syntax_type = "#c4b28a"
 syntax_preprocessor = "#8ea4a2"
 
 [[themes]]
+id = "letterpress"
+name = "Letterpress"
+background = "#11141c"
+surface = "#1c212e"
+text = "#e3e9f6"
+accent = "#a6baff"
+danger = "#ff8996"
+muted = "#293043"
+highlight = "#34405b"
+border = "#39435a"
+dim_text = "#a3aec6"
+syntax_keyword = "#bfa8ff"
+syntax_string = "#93d7b4"
+syntax_constant = "#f3c58b"
+syntax_type = "#85cde9"
+syntax_preprocessor = "#cba6df"
+tokens.layout = "framed"
+tokens.pane.card.elevation = 1
+tokens.tabs.underline.height = 2
+
+[[themes]]
+id = "letterpress-light"
+name = "Letterpress Light"
+background = "#e9edf6"
+surface = "#fdfdff"
+text = "#232c41"
+accent = "#465bb2"
+danger = "#b72d4e"
+muted = "#dfe5f2"
+highlight = "#d3ddf8"
+border = "#bec8df"
+dim_text = "#54627d"
+syntax_keyword = "#6446a5"
+syntax_string = "#23644a"
+syntax_constant = "#894e16"
+syntax_type = "#166080"
+syntax_preprocessor = "#854779"
+tokens.layout = "framed"
+tokens.pane.card.elevation = 1
+tokens.tabs.underline.height = 2
+
+[[themes]]
 id = "material-darker"
 name = "Material Darker"
 background = "#212121"
@@ -1273,6 +1313,44 @@ syntax_string = "#005523"
 syntax_constant = "#8b4513"
 syntax_type = "#6b5300"
 syntax_preprocessor = "#007373"
+
+[[themes]]
+id = "noctalia"
+name = "Noctalia"
+background = "#120f18"
+surface = "#1c1724"
+text = "#e6e1e9"
+accent = "#c7a1d8"
+danger = "#f28b96"
+muted = "#2b2332"
+highlight = "#382c44"
+border = "#4a3e57"
+dim_text = "#aba0b6"
+syntax_keyword = "#c7a1d8"
+syntax_string = "#a8d8b9"
+syntax_constant = "#e8b49a"
+syntax_type = "#9ec5e8"
+syntax_preprocessor = "#e0b7c9"
+tokens.layout = "framed"
+
+[[themes]]
+id = "noctalia-light"
+name = "Noctalia Light"
+background = "#efe8f4"
+surface = "#fcf8ff"
+text = "#1d1b20"
+accent = "#734c88"
+danger = "#ba1a1a"
+muted = "#e7e0eb"
+highlight = "#dfd2eb"
+border = "#c4b7cf"
+dim_text = "#564f5e"
+syntax_keyword = "#734c88"
+syntax_string = "#2f6f4e"
+syntax_constant = "#a6542b"
+syntax_type = "#326295"
+syntax_preprocessor = "#98456c"
+tokens.layout = "framed"
 
 [[themes]]
 id = "nord"
@@ -1615,6 +1693,48 @@ syntax_string = "#67b11d"
 syntax_constant = "#ffa500"
 syntax_type = "#b1951d"
 syntax_preprocessor = "#2d9574"
+
+[[themes]]
+id = "tidal"
+name = "Tidal"
+background = "#071924"
+surface = "#102b36"
+text = "#dcf6f3"
+accent = "#5be2c4"
+danger = "#ff928b"
+muted = "#1b3c49"
+highlight = "#204f58"
+border = "#33616c"
+dim_text = "#99bac3"
+syntax_keyword = "#98baff"
+syntax_string = "#84dfbf"
+syntax_constant = "#f6be83"
+syntax_type = "#72d8ef"
+syntax_preprocessor = "#f4a8cd"
+tokens.layout = "floating"
+tokens.tabs.card.border = "alpha(@color.bg_accent, 0.45)"
+tokens.sidebar.selected.fill = "alpha(@color.bg_accent, 0.14)"
+
+[[themes]]
+id = "tidal-light"
+name = "Tidal Light"
+background = "#d8edea"
+surface = "#f5fffc"
+text = "#113b41"
+accent = "#006e67"
+danger = "#b72b46"
+muted = "#d3ebe8"
+highlight = "#b3ded6"
+border = "#93bdbb"
+dim_text = "#436367"
+syntax_keyword = "#344caa"
+syntax_string = "#00634c"
+syntax_constant = "#9f461e"
+syntax_type = "#076589"
+syntax_preprocessor = "#923d68"
+tokens.layout = "floating"
+tokens.tabs.card.border = "alpha(@color.bg_accent, 0.45)"
+tokens.sidebar.selected.fill = "alpha(@color.bg_accent, 0.14)"
 
 [[themes]]
 id = "tokyo-night"

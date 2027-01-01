@@ -54,6 +54,8 @@ mod drive_dialogs;
 mod drive_ops;
 mod drop_dialog;
 mod error_dialog;
+mod executable_details;
+mod file_details;
 mod file_providers;
 mod filter;
 mod footer;
@@ -67,6 +69,7 @@ mod menus;
 mod missing_tools;
 mod motion;
 mod mount_prompts;
+mod network_page;
 mod new_item;
 mod new_window;
 mod open_failed;
@@ -122,6 +125,7 @@ slots::parts! {
     customize: customize::Customize,
     compress: compress::Compress,
     connect_server: connect_server::ConnectServer,
+    discovery: network_page::discovery::Discovery,
     undo: undo::Undo,
     new_item: new_item::NewItem,
     trash: trash::Trash,

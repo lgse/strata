@@ -11,15 +11,11 @@ use quick_xml::{
 };
 use zip::ZipArchive;
 
-use crate::sandbox::Cancellation;
-
 use super::{
-    document::{
-        DOCUMENT_INPUT_LIMIT, Document, DocumentBlock, DocumentLayout, DocumentMedia,
-        DocumentUnitKind, ParsedDocument, has_web_scheme, layout_document, parse_extracted_html,
-    },
-    docx::{
-        EMBEDDED_ALT_LIMIT, EMBEDDED_MEDIA_LIMIT, EmbeddedMedia, EmbeddedMediaKind, RichTextData,
+    document::has_web_scheme,
+    rich_text::{
+        EMBEDDED_MEDIA_LIMIT, EmbeddedMedia, EmbeddedMediaKind, HTML_LIMIT, RichTextData, escape,
+        escape_attribute, push_media,
     },
 };
 use crate::sandbox_helper::archive_cover::{
@@ -28,7 +24,6 @@ use crate::sandbox_helper::archive_cover::{
 
 pub const EPUB_BYTE_LIMIT: u64 = 20 * 1024 * 1024;
 const XML_LIMIT: u64 = 64 * 1024 * 1024;
-const HTML_LIMIT: usize = DOCUMENT_INPUT_LIMIT - 4096;
 const METADATA_LIMIT: usize = 4096;
 
 /// Markup elements the rendered parser treats as accepting inline text.
@@ -313,79 +308,6 @@ fn supported_image(href: &str, media: Option<&str>) -> bool {
     )
 }
 
-fn media_marker(position: usize) -> String {
-    format!("\u{e000}strata-epub-media-{position}\u{e001}")
-}
-
-fn media_position(markup: &str) -> Option<usize> {
-    markup
-        .strip_prefix('\u{e000}')
-        .and_then(|text| text.strip_prefix("strata-epub-media-"))
-        .and_then(|text| text.strip_suffix('\u{e001}'))
-        .and_then(|index| index.parse().ok())
-}
-
-pub fn parse_rich_text(
-    data: RichTextData,
-    cancellation: &Cancellation,
-) -> Result<ParsedDocument, String> {
-    let media = data.media;
-    let mut parsed = parse_extracted_html(&data.html, data.truncated, cancellation)?;
-    for block in &mut parsed.document.blocks {
-        let (markup, depth) = match block {
-            DocumentBlock::Paragraph(markup) => (&*markup, None),
-            DocumentBlock::ListItem { markup, depth, .. }
-            | DocumentBlock::ListChild { markup, depth, .. } => (&*markup, Some(*depth)),
-            _ => continue,
-        };
-        let Some(position) = media_position(markup) else {
-            continue;
-        };
-        let Some(embedded) = media.get(position) else {
-            continue;
-        };
-        *block = DocumentBlock::Image {
-            destination: position.to_string(),
-            alt: embedded.alt.clone(),
-            list_depth: depth,
-        };
-    }
-    Ok(parsed)
-}
-
-pub fn layout_rich_document(
-    document: Document,
-    media: &[EmbeddedMedia],
-    cancellation: &Cancellation,
-) -> Result<DocumentLayout, String> {
-    let mut layout = layout_document(document, cancellation)?;
-    for unit in &mut layout.units {
-        let DocumentUnitKind::Media {
-            source: DocumentMedia::Image(destination),
-            list_depth,
-        } = &unit.kind
-        else {
-            continue;
-        };
-        let list_depth = *list_depth;
-        let Some(embedded) = destination
-            .parse::<usize>()
-            .ok()
-            .and_then(|position| media.get(position))
-        else {
-            continue;
-        };
-        unit.kind = DocumentUnitKind::Media {
-            source: DocumentMedia::EmbeddedImage {
-                cover: embedded.kind == EmbeddedMediaKind::Cover,
-                index: embedded.index,
-            },
-            list_depth,
-        };
-    }
-    Ok(layout)
-}
-
 /// Extracts one manifest image inside the helper for the document-media renderer.
 pub fn read_image(path: &Path, index: usize) -> Result<(Vec<u8>, String), String> {
     let Book {
@@ -419,11 +341,29 @@ struct Body {
     html: String,
     media: Vec<EmbeddedMedia>,
     open: Vec<&'static str>,
+    open_counts: HashMap<&'static str, usize>,
     skipped: usize,
     truncated: bool,
 }
 
 impl Body {
+    fn push_open(&mut self, tag: &'static str) {
+        self.open.push(tag);
+        *self.open_counts.entry(tag).or_default() += 1;
+    }
+
+    fn pop_open(&mut self) -> Option<&'static str> {
+        let tag = self.open.pop()?;
+        if let Some(count) = self.open_counts.get_mut(tag) {
+            *count -= 1;
+        }
+        Some(tag)
+    }
+
+    fn has_open(&self, tag: &'static str) -> bool {
+        self.open_counts.get(tag).is_some_and(|count| *count > 0)
+    }
+
     fn chapter(&mut self, xhtml: &[u8], base: &str, images: &HashMap<String, usize>) {
         let before = self.html.len();
         if before > 0 {
@@ -486,7 +426,7 @@ impl Body {
                     self.html.push_str("<a href=\"");
                     escape_attribute(&href, &mut self.html);
                     self.html.push_str("\">");
-                    self.open.push("a");
+                    self.push_open("a");
                 }
             }
             _ if is_boundary(name) => self.boundary(),
@@ -496,7 +436,7 @@ impl Body {
                         self.boundary();
                     }
                     let _ = write!(self.html, "<{tag}>");
-                    self.open.push(tag);
+                    self.push_open(tag);
                 }
             }
         }
@@ -514,11 +454,14 @@ impl Body {
         let Some(tag) = mirrored(name) else {
             return;
         };
+        if !self.has_open(tag) {
+            return;
+        }
         let Some(position) = self.open.iter().rposition(|open| *open == tag) else {
             return;
         };
         while self.open.len() > position {
-            let Some(tag) = self.open.pop() else {
+            let Some(tag) = self.pop_open() else {
                 break;
             };
             let _ = write!(self.html, "</{tag}>");
@@ -529,10 +472,9 @@ impl Body {
         // The rendered parser flattens table cells, quotes and links to text,
         // where an image marker would show as literal text.
         if self.truncated
-            || self
-                .open
+            || ["td", "th", "blockquote", "a"]
                 .iter()
-                .any(|tag| matches!(*tag, "td" | "th" | "blockquote" | "a"))
+                .any(|tag| self.has_open(tag))
         {
             return;
         }
@@ -553,35 +495,21 @@ impl Body {
     }
 
     fn push_media(&mut self, kind: EmbeddedMediaKind, index: usize, alt: &str) {
-        let position = self.media.len();
-        if position >= EMBEDDED_MEDIA_LIMIT {
-            return;
-        }
-        let marker = media_marker(position);
-        let cost = marker.len() + "<p></p>".len();
-        if self.html.len() + cost > HTML_LIMIT {
-            self.truncated = true;
+        if self.media.len() >= EMBEDDED_MEDIA_LIMIT {
             return;
         }
         self.boundary();
-        self.html.push_str("<p>");
-        self.html.push_str(&marker);
-        self.html.push_str("</p>");
-        let mut end = alt.len().min(EMBEDDED_ALT_LIMIT);
-        while !alt.is_char_boundary(end) {
-            end -= 1;
-        }
-        self.media.push(EmbeddedMedia {
-            kind,
-            index,
-            alt: alt[..end].to_owned(),
-        });
+        self.truncated |= !push_media(
+            &mut self.html,
+            &mut self.media,
+            EmbeddedMedia::new(kind, index, alt),
+        );
     }
 
     /// Ends a paragraph the way HTML closes `p` before a block-level element.
     fn boundary(&mut self) {
         if self.open.last() == Some(&"p") {
-            self.open.pop();
+            let _ = self.pop_open();
             self.html.push_str("</p>");
         }
     }
@@ -597,7 +525,7 @@ impl Body {
             return;
         }
         if text.bytes().all(|byte| byte.is_ascii_whitespace()) {
-            if self.open.contains(&"pre") {
+            if self.has_open("pre") {
                 escape(text, &mut self.html);
             } else if !self.open.is_empty() {
                 self.html.push(' ');
@@ -611,7 +539,7 @@ impl Body {
         {
             self.boundary();
             self.html.push_str("<p>");
-            self.open.push("p");
+            self.push_open("p");
         }
         // Unlike ODT's pending-buffer parser, text appends directly: cap each
         // event at the remaining budget so output always fits the JSON limit.
@@ -636,7 +564,7 @@ impl Body {
     }
 
     fn close_all(&mut self) {
-        while let Some(tag) = self.open.pop() {
+        while let Some(tag) = self.pop_open() {
             let _ = write!(self.html, "</{tag}>");
         }
     }
@@ -757,29 +685,6 @@ fn named_entity(name: &str) -> Option<&'static str> {
         "hellip" => Some("…"),
         _ => None,
     })
-}
-
-fn escape(text: &str, out: &mut String) {
-    for character in text.chars() {
-        match character {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            _ => out.push(character),
-        }
-    }
-}
-
-fn escape_attribute(value: &str, out: &mut String) {
-    for character in value.chars() {
-        match character {
-            '"' => out.push_str("&quot;"),
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            _ => out.push(character),
-        }
-    }
 }
 
 #[cfg(test)]

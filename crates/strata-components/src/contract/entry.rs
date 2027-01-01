@@ -225,6 +225,13 @@ pub trait EntrySource {
     /// Where the entry `id` is now, or `None` if it's gone.
     fn index_of(&self, id: EntryId) -> Option<usize>;
 
+    /// Whether the entry at `index` can be picked. One that can't is drawn dimmed, and a click or
+    /// an arrow key puts only the cursor on it. Ranges, marquees and Select All don't ask: a host
+    /// that lists such entries turns multiple selection off.
+    fn is_selectable(&self, _index: usize) -> bool {
+        true
+    }
+
     /// The display fields of the entry at `index`, which is below [`EntrySource::len`].
     fn entry(&self, index: usize) -> Entry<'_>;
 }

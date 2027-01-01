@@ -70,6 +70,8 @@ fn non_native_eligibility_classification_and_camera_pool() {
         ("smb://nas/p.png", None, Some(G), ft(G, Kind::Image)),
         ("smb://nas/p.png", None, None, None),
         ("sftp://h/m.stl", None, Some(G), None),
+        ("sftp://h/setup.exe", None, Some(G), None),
+        ("gphoto2://cam/setup.exe", None, Some(G), None),
     ] {
         let dir = uri.ends_with('/');
         let name = uri
