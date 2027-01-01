@@ -149,6 +149,7 @@
   "Append photos as the device lists them; not necessarily chronological. Selecting this reloads the library.": "Añadir las fotos en el orden en que las muestra el dispositivo, que no tiene por qué ser cronológico. Al seleccionar esta opción se vuelve a cargar la biblioteca.",
   "Applications": "Aplicaciones",
   "Apply / cancel it": "Aplicar / cancelar",
+  "Archive has too many items to extract": "El archivo comprimido contiene demasiados elementos para extraerlos",
   "Archive declared size (%{claimed}) exceeds the free space at the destination (%{available})": "El tamaño declarado del archivo comprimido (%{claimed}) supera el espacio libre en el destino (%{available})",
   "Archive destination must be a local path": "El destino del archivo comprimido debe ser una ruta local",
   "Archive entry has no file name": "El elemento del archivo comprimido no tiene nombre de archivo",

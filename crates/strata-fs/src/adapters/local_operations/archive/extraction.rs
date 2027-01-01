@@ -28,7 +28,6 @@ use super::{
         creation_failed, hard_link_failed, names_archive_root, process_umask,
         sanitized_archive_path, symlink_failed,
     },
-    listing::{ARCHIVE_TOO_LARGE_MESSAGE, MAX_ARCHIVE_ENTRIES},
 };
 
 #[cfg(test)]
@@ -36,6 +35,10 @@ mod tests;
 
 /// Linux `PATH_MAX` less its terminating NUL; longer symlink targets are refused.
 pub(super) const MAX_SYMLINK_TARGET_BYTES: u64 = 4095;
+
+/// Bounds the per-member state a session keeps. Far above the preview's entry limit, which
+/// ordinary source trees and backups exceed.
+const MAX_EXTRACTED_MEMBERS: usize = 1_000_000;
 
 pub(super) enum MemberContent<'a> {
     Directory,
@@ -377,8 +380,10 @@ impl<'a> ExtractionSession<'a> {
             self.skip_member();
             return Ok(());
         };
-        if self.member_count >= MAX_ARCHIVE_ENTRIES {
-            return Err(archive_failed(crate::i18n::tr(ARCHIVE_TOO_LARGE_MESSAGE)));
+        if self.member_count >= MAX_EXTRACTED_MEMBERS {
+            return Err(archive_failed(rust_i18n::t!(
+                "Archive has too many items to extract"
+            )));
         }
         self.member_count += 1;
         let name = name.as_ref().to_string_lossy();

@@ -149,6 +149,7 @@
   "Append photos as the device lists them; not necessarily chronological. Selecting this reloads the library.": "デバイスに表示される順序で写真を追加します（時系列順とは限りません）。選択するとライブラリを再読み込みします。",
   "Applications": "アプリケーション",
   "Apply / cancel it": "適用 / キャンセル",
+  "Archive has too many items to extract": "アーカイブの項目が多すぎて展開できません",
   "Archive declared size (%{claimed}) exceeds the free space at the destination (%{available})": "アーカイブの宣言サイズ（%{claimed}）が展開先の空き容量（%{available}）を超えています",
   "Archive destination must be a local path": "アーカイブの保存先はローカルパスである必要があります",
   "Archive entry has no file name": "アーカイブ内の項目にファイル名がありません",

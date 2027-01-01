@@ -149,6 +149,7 @@
   "Append photos as the device lists them; not necessarily chronological. Selecting this reloads the library.": "Dodawaj zdjęcia w kolejności zwracanej przez urządzenie, niekoniecznie chronologicznie. Wybranie tej opcji spowoduje ponowne wczytanie biblioteki.",
   "Applications": "Aplikacje",
   "Apply / cancel it": "Zastosuj / anuluj",
+  "Archive has too many items to extract": "Archiwum zawiera zbyt wiele elementów, aby je wypakować",
   "Archive declared size (%{claimed}) exceeds the free space at the destination (%{available})": "Zadeklarowany rozmiar archiwum (%{claimed}) przekracza wolne miejsce w miejscu docelowym (%{available})",
   "Archive destination must be a local path": "Miejsce docelowe archiwum musi być ścieżką lokalną",
   "Archive entry has no file name": "Wpis archiwum nie ma nazwy pliku",

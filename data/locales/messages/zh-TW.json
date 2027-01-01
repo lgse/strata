@@ -148,6 +148,7 @@
   "Append photos as the device lists them; not necessarily chronological. Selecting this reloads the library.": "依照裝置列出的順序附加相片；不一定按時間順序。選取此項會重新載入媒體庫。",
   "Applications": "應用程式",
   "Apply / cancel it": "套用 / 取消",
+  "Archive has too many items to extract": "封存檔中的項目過多，無法解壓縮",
   "Archive declared size (%{claimed}) exceeds the free space at the destination (%{available})": "封存檔宣告大小（%{claimed}）超過目的地可用空間（%{available}）",
   "Archive destination must be a local path": "封存目的地必須為本機路徑",
   "Archive entry has no file name": "封存項目沒有檔案名稱",
