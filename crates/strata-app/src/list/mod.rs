@@ -22,7 +22,7 @@ mod columns;
 pub(crate) mod dates;
 mod part;
 pub(crate) mod size;
-mod thumbs;
+pub(crate) mod thumbs;
 pub(crate) mod view;
 
 pub(crate) use columns::cell_texts;

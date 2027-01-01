@@ -1077,6 +1077,7 @@ pub(crate) fn show_view(app: &mut App, mode: &str, tx: &mut Tx) -> bool {
     app.window.here.parts = parts;
     app.window.here.shown.follow(parts);
     app.window.shown.follow(parts);
+    crate::thumbnails::drop_nonshown(app);
     // What the view showed last before it was switched away is stale: it is not remembered.
     app.window.here.restore.set_replaying(true);
     rebuild(app, view, tx);
