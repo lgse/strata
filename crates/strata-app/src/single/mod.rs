@@ -33,6 +33,7 @@ use crate::{
     filter,
     listing::{Column, Load, Words},
     menus::{self, Request},
+    network_page,
     pane::{Applied, Pane},
     pane_header, rename, shell,
     slots::{At, Editing, Listener, RenameStart, Rows, Setup, Worn},
@@ -471,6 +472,21 @@ pub(crate) fn group<V: SinglePane>(app: &App, component: El, actions: Option<El>
         )
     }) {
         group = group.child(col().w_full().fill(view_fill(&app.look)).child(notices));
+    }
+    let shown = pane::<V>(app).listing().zip(pane::<V>(app).depth());
+    if let Some(servers) = shown
+        .filter(|_| !app.filter.pane.shows())
+        .and_then(|(listing, depth)| network_page::panel(app, listing.location(), depth))
+    {
+        group = group.child(
+            col()
+                .key(format!("{}-servers", V::KEY))
+                .w_full()
+                .shrink()
+                .min_h(0.0)
+                .fill(view_fill(&app.look))
+                .child(servers),
+        );
     }
     // What is left under the header: the component fills its parent's height.
     group.child(body::<V>(app).child(component))

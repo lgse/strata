@@ -20,7 +20,9 @@ use strata_components::{
 use strata_core::i18n::tr;
 
 use super::{intents, size};
-use crate::{App, commands, filter, pane_header, rename, shell, surface, tenxer::highlight};
+use crate::{
+    App, commands, filter, network_page, pane_header, rename, shell, surface, tenxer::highlight,
+};
 
 /// The view's words, translated once: the language changes only on restart.
 pub(super) struct Labels(ColumnsLabels);
@@ -161,10 +163,17 @@ fn header_band(app: &App, depth: usize) -> Option<El> {
             },
         )
     });
+    let network = app
+        .columns
+        .listings
+        .columns
+        .get(depth)
+        .and_then(|listing| network_page::panel(app, listing.location(), depth));
     let mut bands = Vec::new();
     bands.extend(filter);
     bands.extend(partial);
     bands.extend(notices);
+    bands.extend(network);
     match bands.len() {
         0 => None,
         1 => bands.pop(),

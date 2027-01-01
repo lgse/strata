@@ -644,6 +644,8 @@
   "Refusing to extract through the symbolic link “%{path}”": "Rozbalení přes symbolický odkaz „%{path}“ bylo odmítnuto",
   "Remote preview exceeds the %{limit} download limit": "Vzdálený náhled přesahuje limit stahování %{limit}",
   "Remove %{name}": "Odebrat %{name}",
+  "Disconnect %{name}": "Odpojit %{name}",
+  "%{folder} on %{server}": "%{folder} na %{server}",
   "Remove %{name} from recent servers": "Odebrat %{name} z nedávných serverů",
   "Remove exclusion %{item}": "Odebrat výjimku %{item}",
   "Rename the focused item": "Přejmenovat označenou položku",

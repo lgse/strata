@@ -69,6 +69,7 @@ mod menus;
 mod missing_tools;
 mod motion;
 mod mount_prompts;
+mod network_page;
 mod new_item;
 mod new_window;
 mod open_failed;

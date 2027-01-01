@@ -191,7 +191,7 @@ impl FileSource for StallingMount {
     }
 }
 
-fn shape_for(mode: &str) -> Shape {
+pub(crate) fn shape_for(mode: &str) -> Shape {
     match mode {
         "columns" => Shape {
             described: "Columns view",
@@ -233,7 +233,7 @@ fn wait_loaded(host: &mut Offscreen, depth: usize) {
     }));
     idle(host);
 }
-fn switch_mode(host: &mut Offscreen, mode: &'static str) {
+pub(crate) fn switch_mode(host: &mut Offscreen, mode: &'static str) {
     host.runtime().update(move |a, tx| {
         let _ = shell::show_view(a, mode, tx);
     });

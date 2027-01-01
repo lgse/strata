@@ -12,7 +12,7 @@ use super::{
     Form, focus_address, idle_form, recent, submit,
     view::{FIELDS_GAP, dialog_key},
 };
-use crate::{App, buttons, shell};
+use crate::{App, buttons};
 
 const MAX_HEIGHT: f32 = 168.0;
 const ICON: f32 = 16.0;
@@ -34,25 +34,11 @@ pub(super) fn clear_key(generation: u64) -> String {
     format!("{}-clear-recent", dialog_key(generation))
 }
 
-pub(super) fn show(app: &App, generation: u64) {
-    let later = shell::window_later(app).downgrade();
-    glib::MainContext::default().spawn_local(async move {
-        let Ok(servers) = recent::load().await else {
-            return;
-        };
-        let Some(later) = later.upgrade() else {
-            return;
-        };
-        later.then(move |app: &mut App, _: &mut Tx| {
-            let form = app.connect_server.form.as_mut();
-            let Some(form) = form.filter(|form| form.generation == generation) else {
-                return false;
-            };
-            form.recent = servers;
-            true
-        });
-        crate::host::queues::wake_pending();
-    });
+pub(super) fn follow(app: &mut App) {
+    let state = &mut app.connect_server;
+    if let Some(form) = state.form.as_mut().filter(|_| state.open) {
+        form.recent = recent::known().to_vec();
+    }
 }
 
 pub(super) fn connect(app: &mut App, server: &Location, tx: &mut Tx) {

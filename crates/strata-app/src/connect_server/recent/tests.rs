@@ -132,3 +132,32 @@ fn unusable_files_read_as_empty_and_hand_written_entries_are_checked() {
         assert_eq!(addresses(&path), expected, "{contents}");
     }
 }
+
+#[test]
+fn an_address_is_matched_to_its_mount() {
+    for (address, mount, same) in [
+        (
+            "smb://nas.example/media/films",
+            "smb://NAS.example/media/",
+            true,
+        ),
+        (
+            "smb://ann@nas.example/media",
+            "smb://nas.example/media/",
+            true,
+        ),
+        (
+            "smb://ann@nas.example/media",
+            "smb://bob@nas.example/media/",
+            false,
+        ),
+        ("smb://nas.example/media", "smb://nas.example/music/", false),
+        ("sftp://nas.example/srv", "sftp://nas.example:2222/", false),
+        ("sftp://nas.example/", "ftp://nas.example/", false),
+        ("sftp://nas.example/a@b", "sftp://nas.example/", true),
+        ("/home", "sftp://nas.example/", false),
+    ] {
+        let (address, mount) = (Location::uri(address), Location::uri(mount));
+        assert_eq!(same_mount(&address, &mount), same, "{address:?} {mount:?}");
+    }
+}

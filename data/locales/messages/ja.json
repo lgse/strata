@@ -644,6 +644,8 @@
   "Refusing to extract through the symbolic link “%{path}”": "シンボリックリンク「%{path}」を経由する展開を拒否しました",
   "Remote preview exceeds the %{limit} download limit": "リモートのプレビューがダウンロード上限の %{limit} を超えています",
   "Remove %{name}": "%{name} を削除",
+  "Disconnect %{name}": "%{name} を切断",
+  "%{folder} on %{server}": "%{server} の %{folder}",
   "Remove %{name} from recent servers": "%{name} を最近使用したサーバーから削除",
   "Remove exclusion %{item}": "除外対象 %{item} を削除",
   "Rename the focused item": "フォーカス中の項目の名前を変更",

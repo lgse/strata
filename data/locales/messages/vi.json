@@ -644,6 +644,8 @@
   "Refusing to extract through the symbolic link “%{path}”": "Đã từ chối giải nén qua liên kết tượng trưng “%{path}”",
   "Remote preview exceeds the %{limit} download limit": "Bản xem trước từ xa vượt quá giới hạn tải xuống %{limit}",
   "Remove %{name}": "Gỡ bỏ %{name}",
+  "Disconnect %{name}": "Ngắt kết nối %{name}",
+  "%{folder} on %{server}": "%{folder} trên %{server}",
   "Remove %{name} from recent servers": "Gỡ bỏ %{name} khỏi máy chủ gần đây",
   "Remove exclusion %{item}": "Xóa mục loại trừ %{item}",
   "Rename the focused item": "Đổi tên mục đang được chọn",

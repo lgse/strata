@@ -13,7 +13,7 @@ use strata_core::model::Location;
 use strata_fs::{
     adapters::{bookmarks, gio_file_for_location, location_for_file},
     app::BrowserEvent,
-    services::LocationValidationError,
+    services::{LocationValidationError, is_network_root},
 };
 
 use crate::{
@@ -49,6 +49,7 @@ pub(super) struct Form {
     pub(super) connecting: bool,
     pub(super) error: Option<String>,
     pub(super) attempt: u64,
+    /// The list as it was while the dialog was open, so it keeps still as the dialog closes.
     pub(super) recent: Vec<Location>,
     pending: Option<Pending>,
 }
@@ -62,7 +63,7 @@ impl Form {
             connecting: false,
             error: None,
             attempt: 0,
-            recent: Vec::new(),
+            recent: recent::known().to_vec(),
             pending: None,
         }
     }
@@ -104,6 +105,9 @@ impl Part for ConnectServer {
     fn listen(_: &Setup<'_>) -> Option<Listener<App>> {
         Some(Box::new(|event, browser, heard| match event {
             BrowserEvent::ColumnAdded { depth: 0, location } => {
+                if is_network_root(location) {
+                    recent::refresh();
+                }
                 let location = location.clone();
                 let revealed = browser.preview_revealed_location();
                 heard.then(move |app, tx| settle_column(app, &location, revealed.as_ref(), tx));
@@ -197,10 +201,9 @@ fn connect_to_server(app: &mut App, _: &Call<'_>, _: &mut Tx) -> Outcome {
     cancel_waiting(app);
     let state = &mut app.connect_server;
     state.opened += 1;
-    let generation = state.opened;
-    state.form = Some(Form::new(generation));
+    state.form = Some(Form::new(state.opened));
     state.open = true;
-    recent_list::show(app, generation);
+    recent::refresh();
     Outcome::Ran
 }
 

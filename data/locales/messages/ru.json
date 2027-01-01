@@ -644,6 +644,8 @@
   "Refusing to extract through the symbolic link “%{path}”": "Отклонено извлечение через символическую ссылку «%{path}»",
   "Remote preview exceeds the %{limit} download limit": "Удалённый предпросмотр превышает ограничение на загрузку в %{limit}",
   "Remove %{name}": "Удалить %{name}",
+  "Disconnect %{name}": "Отключиться от %{name}",
+  "%{folder} on %{server}": "%{folder} на %{server}",
   "Remove %{name} from recent servers": "Удалить %{name} из недавних серверов",
   "Remove exclusion %{item}": "Удалить исключение %{item}",
   "Rename the focused item": "Переименовать элемент в фокусе",

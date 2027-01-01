@@ -1292,6 +1292,7 @@
   "Names in this location can’t start with a space": "此位置中的名稱不能以空格開頭",
   "Connect to a share or remote server": "連線至分享資料夾或遠端伺服器",
   "Connect to server": "連線至伺服器",
+  "Connected": "已連線",
   "Connect to server…": "連線至伺服器…",
   "It was kept, as it may have changed since it was copied": "已保留，因為自複製以來可能已變更",
   "Server address": "伺服器位址",

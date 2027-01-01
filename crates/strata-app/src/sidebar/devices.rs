@@ -151,6 +151,15 @@ fn test_listing(
     None
 }
 
+/// A network share that is mounted now.
+pub(crate) struct NetworkShare {
+    pub(crate) id: String,
+    pub(crate) root: Location,
+    pub(crate) can_disconnect: bool,
+    /// It is being disconnected.
+    pub(crate) pending: bool,
+}
+
 /// What DEVICES shows, and what runs on its devices.
 #[derive(Default)]
 pub(super) struct Devices {
@@ -187,6 +196,20 @@ impl Devices {
                 }
                 let root = seen.root.as_ref()?.clone();
                 Some((seen.id.clone(), root))
+            })
+            .collect()
+    }
+
+    pub(super) fn network_shares(&self) -> Vec<NetworkShare> {
+        let shares = self.seen.iter().flatten().filter(|seen| seen.network);
+        shares
+            .filter_map(|seen| {
+                Some(NetworkShare {
+                    id: seen.id.clone(),
+                    root: seen.root.clone()?,
+                    can_disconnect: seen.can_disconnect,
+                    pending: release::is_pending(&seen.ids),
+                })
             })
             .collect()
     }
@@ -844,4 +867,37 @@ pub(super) fn seed_menu_devices_for_test(app: &mut App, items: Vec<(&str, Device
         })
         .collect();
     seed_for_test(app, vec![seen]);
+}
+
+/// Lists mounted network shares, and notes the ones asked to disconnect in `events`.
+#[cfg(test)]
+pub(super) fn seed_shares_for_test(
+    app: &mut App,
+    roots: &[&str],
+    events: &Rc<std::cell::RefCell<Vec<(String, &'static str)>>>,
+) {
+    let items = roots.iter().map(|root| {
+        let info = DeviceMenuInfo {
+            id: (*root).to_owned(),
+            root: Some(Location::uri(*root)),
+            lock: None,
+            release: None,
+            can_mount: false,
+            can_format: false,
+            can_label: false,
+            can_hide: false,
+            has_properties: false,
+            network: true,
+            can_disconnect: true,
+            pending: false,
+        };
+        (*root, info)
+    });
+    seed_menu_devices_for_test(app, items.collect());
+    for seen in app.sidebar.devices.seen.iter_mut().flatten() {
+        seen.source = Source::SyntheticObserved {
+            tag: seen.id.clone(),
+            events: Rc::clone(events),
+        };
+    }
 }

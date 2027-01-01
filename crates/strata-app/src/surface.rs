@@ -14,7 +14,7 @@ use strata_kit::{icons::IconName, look::Look};
 use crate::{
     App, buttons,
     listing::{Column, Load},
-    location, shell,
+    location, network_page, shell,
 };
 
 pub(crate) const GRACE: Duration = Duration::from_millis(150);
@@ -176,39 +176,56 @@ fn unreadable(message: &str) -> String {
     .into_owned()
 }
 
-/// The page of an empty or failed listing. `depth` is the column that Retry reads again.
-pub(crate) fn drawn(app: &App, surface: &Surface, status: &Status<'_>, depth: Option<usize>) -> El {
-    let look = &app.look;
+/// An empty Network folder's reason sits under the servers listed there, when there are any.
+fn sits_under_servers(app: &App, status: &Status<'_>, depth: Option<usize>) -> bool {
+    let Some(depth) = depth.filter(|_| matches!(status, Status::Undiscovered(_))) else {
+        return false;
+    };
+    let location = app.browser.location_at(depth);
+    location.is_some_and(|location| network_page::shows(app, &location, depth))
+}
+
+fn message(look: &Look, page: Page, status: &Status<'_>, under_servers: bool) -> El {
     let c = &look.kit.c;
-    let column = surface.page == Page::Column;
+    let column = page == Page::Column;
     let colour = match (status, column) {
         (Status::Failed(_), _) => c.text_accent,
         (_, true) => c.text_muted,
         (_, false) => c.text_base,
     };
     let reason = matches!(status, Status::Undiscovered(_));
-    let justify = if column || reason {
-        Align::Center
-    } else {
-        Align::Start
+    let justify = match under_servers {
+        false if column || reason => Align::Center,
+        _ => Align::Start,
     };
-    let mut message = text(status.description().into_owned())
+    let message = text(status.description().into_owned())
         .font(form::font(look, MESSAGE_EM))
         .color(colour)
         .align(justify)
         .wrap();
     if reason {
-        message = message.max_w(REASON_WIDTH);
+        message.max_w(REASON_WIDTH)
+    } else {
+        message
     }
-    let page = col()
-        .w_full()
-        .h_full()
-        .padding(if column { COLUMN_PAD } else { 0.0 })
-        .gap(PAGE_GAP)
-        .items_center()
-        .justify_center()
-        .child(message);
-    let retries = reason || matches!(status, Status::Failed(_));
+}
+
+/// The page of an empty or failed listing. `depth` is the column that Retry reads again.
+pub(crate) fn drawn(app: &App, surface: &Surface, status: &Status<'_>, depth: Option<usize>) -> El {
+    let look = &app.look;
+    let under_servers = sits_under_servers(app, status, depth);
+    let page = col().w_full().gap(PAGE_GAP);
+    let page = if under_servers {
+        page.px(network_page::text_inset(look)).items_start()
+    } else {
+        let pad = match surface.page {
+            Page::Column => COLUMN_PAD,
+            Page::Pane => 0.0,
+        };
+        page.h_full().padding(pad).items_center().justify_center()
+    };
+    let page = page.child(message(look, surface.page, status, under_servers));
+    let retries = matches!(status, Status::Undiscovered(_) | Status::Failed(_));
     let Some(depth) = depth.filter(|_| retries) else {
         return page;
     };
@@ -380,4 +397,4 @@ fn open_as_administrator(app: &mut App, depth: usize, tx: &mut Tx) {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

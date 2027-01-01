@@ -644,6 +644,8 @@
   "Refusing to extract through the symbolic link “%{path}”": "“%{path}” sembolik bağı üzerinden ayıklama reddedildi",
   "Remote preview exceeds the %{limit} download limit": "Uzak önizleme %{limit} indirme sınırını aşıyor",
   "Remove %{name}": "Kaldır: %{name}",
+  "Disconnect %{name}": "Bağlantıyı kes: %{name}",
+  "%{folder} on %{server}": "%{server} üzerindeki %{folder}",
   "Remove %{name} from recent servers": "Son kullanılan sunuculardan kaldır: %{name}",
   "Remove exclusion %{item}": "%{item} öğesini listeden kaldır",
   "Rename the focused item": "Odaktaki öğeyi yeniden adlandır",

@@ -644,6 +644,8 @@
   "Refusing to extract through the symbolic link “%{path}”": "已拒绝通过符号链接“%{path}”解压",
   "Remote preview exceeds the %{limit} download limit": "远程预览超出 %{limit} 下载上限",
   "Remove %{name}": "移除 %{name}",
+  "Disconnect %{name}": "断开与 %{name} 的连接",
+  "%{folder} on %{server}": "%{server} 上的 %{folder}",
   "Remove %{name} from recent servers": "从最近使用的服务器中移除 %{name}",
   "Remove exclusion %{item}": "移除排除项 %{item}",
   "Rename the focused item": "重命名当前项目",
