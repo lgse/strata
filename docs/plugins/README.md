@@ -21,7 +21,7 @@ A plugin declares one or more `kinds` in its `manifest.toml`:
 - **Sidebar sections (`"sidebar"`, `api_version >= 3`):**
   - Collapsible sidebar lists with navigable URIs (`sftp://`, `smb://`, `file://`, and more), status badges, context-menu actions, optional periodic polling, and mounted network share deduplication.
 - **Search providers (`"search"`, `api_version >= 4`):**
-  - Adds a source to Ctrl+K that queries an external tool over a local Unix socket (via `capabilities = ["unix_http"]` and `[unix_http]`). The plugin runs only when the user searches with that source selected, never in the background; results may include an optional in-file location and snippet.
+  - Adds a source to Ctrl+K that queries an external tool over a local Unix socket (via `capabilities = ["unix_http"]` and `[unix_http]`). The plugin runs only when the user searches with that source selected, never in the background; results may include an optional display location, a machine-readable target (page, line/column, or media time) opened in the preview, and a snippet.
 
 ### Plugins vs. Custom actions vs. Integrations
 

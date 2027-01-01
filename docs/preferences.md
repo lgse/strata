@@ -590,10 +590,43 @@ a folder name or absolute directory path and press **Enter** or **Add**, or use
 exclusions, with a remove button for each. Folder names match case-insensitively
 anywhere in the tree; directory paths are
 case-sensitive and exclude only that subtree. `~/` expands to home. Folder names
-are literal, not glob patterns. Built-in tool/cache exclusions remain in effect.
+are literal, not glob patterns. [Ignore files and built-in
+exclusions](#ignore-files-in-search) remain in effect.
 Rules are stored as `search_exclusions`; invalid saved rules are ignored. Root,
 the entire home directory, relative paths, and paths containing `..` are rejected.
 Changes apply the next time global search opens, across all windows.
+
+## Ignore files in search
+
+Searches skip what your ignore files list, so build output and dependencies stay
+out of the results and do not use up the [search limits](#search-limits). There is
+no setting for this.
+
+| Search | `.ignore` | `.gitignore` and Git's exclude files |
+|---|---|---|
+| Global search (**Ctrl+K**) | In every folder | Inside Git repositories only, so a stray `~/.gitignore` does not hide your home folder unless home is itself a repository |
+| Pane filters with **Include subfolders** on, 10xer **s**, and 10xer folder pickers | In every folder | In every folder |
+| Pane filters with **Include subfolders** off, and 10xer **f** | Not used | Not used |
+
+Git's exclude files are `.git/info/exclude` and the file named by
+`core.excludesFile`. Rules in a parent folder also apply to the folders below it. A
+filter with **Include subfolders** on therefore finds nothing in a folder whose
+parent ignores everything, such as `bin` in a Python virtual environment with `*`
+in its `.gitignore`. To find those files, open their folder and turn **Include
+subfolders** off, or press **f** in 10xer mode.
+
+Ignore files are read from local folders and mounted shares, not from GVfs network
+locations.
+
+Searches that go into subfolders also always skip these generated folders:
+
+- `node_modules`, `target`, `.venv`, `__pycache__`, and `.cache`
+- `.cargo/registry`, `.cargo/git`, and `.rustup/downloads`
+- `.gradle/caches`, `.gradle/wrapper/dists`, and `.m2/repository`
+- `.npm/_cacache`, `.bun/install/cache`, and `go/pkg/mod`
+
+To skip more folders in global search, add them to
+[Global search exclusions](#global-search-exclusions).
 
 ## Search limits
 

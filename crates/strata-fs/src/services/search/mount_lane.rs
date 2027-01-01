@@ -13,7 +13,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-use super::{SearchExclusions, link_target_kind, native_kind, walk::directory_walker};
+use super::{
+    SearchExclusions, link_target_kind, native_kind,
+    walk::{WalkFilters, directory_walker},
+};
 use crate::{
     adapters::mount_lanes,
     model::{EntryKind, MetadataValue},
@@ -127,7 +130,7 @@ pub(super) struct RemoteSliceInput {
     pub(super) overrides: ignore::overrides::Override,
     pub(super) boundaries: Arc<HashSet<PathBuf>>,
     pub(super) exclusions: SearchExclusions,
-    pub(super) show_hidden: bool,
+    pub(super) filters: WalkFilters,
     pub(super) skipped_entries: usize,
     pub(super) batch_limit: usize,
     pub(super) stopped: Arc<AtomicBool>,
@@ -334,7 +337,7 @@ fn read_remote_slice(job: WorkerJob) -> (mpsc::SyncSender<RemoteSliceOutput>, Re
         &input.path,
         &input.overrides,
         input.boundaries,
-        input.show_hidden,
+        input.filters,
     )
     .peekable();
     let mut entries = Vec::new();

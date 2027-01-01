@@ -3,7 +3,7 @@
 use mlua::{Table, Value};
 use strata_plugin_ir::{
     MAX_SEARCH_LOCATION_BYTES, MAX_SEARCH_PATH_BYTES, MAX_SEARCH_RESULTS, MAX_SEARCH_SNIPPET_BYTES,
-    SearchResponse, SearchResult, is_control_or_bidi_char,
+    SearchResponse, SearchResult, SearchTarget, is_control_or_bidi_char,
 };
 
 use crate::error::LuauError;
@@ -70,11 +70,13 @@ fn parse_result(table: &Table, path: &str) -> Result<SearchResult, LuauError> {
         ));
     }
     let location = parse_location(table, path)?;
+    let target = parse_target(table, path)?;
     let snippet = parse_snippet(table, path)?;
     let is_directory = opt_bool(table, "is_directory", path)?.unwrap_or(false);
     Ok(SearchResult {
         path: raw_path,
         location,
+        target,
         snippet,
         is_directory,
     })
@@ -105,6 +107,97 @@ fn parse_location(table: &Table, path: &str) -> Result<Option<String>, LuauError
         ));
     }
     Ok(Some(raw))
+}
+
+fn parse_target(table: &Table, path: &str) -> Result<Option<SearchTarget>, LuauError> {
+    let field_path = format!("{path}.target");
+    let raw = raw_get(table, "target", path)?;
+    let Value::Table(target) = raw else {
+        if matches!(raw, Value::Nil) {
+            return Ok(None);
+        }
+        return Err(lower_err(
+            &field_path,
+            format!("expected table, got {}", raw.type_name()),
+        ));
+    };
+    let mut page = None;
+    let mut line = None;
+    let mut column = None;
+    let mut time = None;
+    for pair in target.pairs::<Value, Value>() {
+        let (key, value) = pair.map_err(|e| lower_err(&field_path, e.to_string()))?;
+        let Value::String(key) = key else {
+            return Err(lower_err(
+                &field_path,
+                "search target keys must be page, line, column, or time",
+            ));
+        };
+        let key = key
+            .to_str()
+            .map_err(|e| lower_err(&field_path, e.to_string()))?;
+        let value_path = format!("{field_path}.{key}");
+        match key.as_ref() {
+            "page" => page = Some(parse_target_integer(value, &value_path)?),
+            "line" => line = Some(parse_target_integer(value, &value_path)?),
+            "column" => column = Some(parse_target_integer(value, &value_path)?),
+            "time" => {
+                let seconds = match value {
+                    Value::Integer(i) => i as f64,
+                    Value::Number(n) => n,
+                    other => {
+                        return Err(lower_err(
+                            &value_path,
+                            format!("expected number, got {}", other.type_name()),
+                        ));
+                    }
+                };
+                time = Some(
+                    SearchTarget::time(seconds)
+                        .map_err(|message| lower_err(&value_path, message))?,
+                );
+            }
+            _ => {
+                return Err(lower_err(
+                    &field_path,
+                    format!("unknown search target key '{key}'"),
+                ));
+            }
+        }
+    }
+    match (page, line, column, time) {
+        (Some(page), None, None, None) => SearchTarget::page(page)
+            .map(Some)
+            .map_err(|message| lower_err(&format!("{field_path}.page"), message)),
+        (None, Some(line), column, None) => SearchTarget::line(line, column)
+            .map(Some)
+            .map_err(|message| lower_err(&field_path, message)),
+        (None, None, None, Some(time)) => Ok(Some(time)),
+        _ => Err(lower_err(
+            &field_path,
+            "search target must contain exactly one of page, line, or time (column only with line)",
+        )),
+    }
+}
+
+fn parse_target_integer(value: Value, path: &str) -> Result<u32, LuauError> {
+    match value {
+        Value::Integer(i) => u32::try_from(i)
+            .map_err(|_| lower_err(path, format!("expected positive integer, got {i}"))),
+        Value::Number(n)
+            if n.is_finite() && n.fract() == 0.0 && n >= 0.0 && n <= f64::from(u32::MAX) =>
+        {
+            Ok(n as u32)
+        }
+        Value::Number(n) => Err(lower_err(
+            path,
+            format!("expected positive integer, got {n}"),
+        )),
+        other => Err(lower_err(
+            path,
+            format!("expected positive integer, got {}", other.type_name()),
+        )),
+    }
 }
 
 fn parse_snippet(table: &Table, path: &str) -> Result<Option<String>, LuauError> {

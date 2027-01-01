@@ -3,6 +3,7 @@
 use mlua::{Lua, Value};
 use strata_plugin_ir::{
     MAX_SEARCH_LOCATION_BYTES, MAX_SEARCH_PATH_BYTES, MAX_SEARCH_RESULTS, MAX_SEARCH_SNIPPET_BYTES,
+    SearchTarget,
 };
 
 use super::parse_search_response;
@@ -219,4 +220,118 @@ fn strips_control_and_bidi_chars_except_newline_and_tab_from_snippet() {
         .expect("parse")
         .expect("some response");
     assert_eq!(resp.results[0].snippet, None);
+}
+
+#[test]
+fn parses_valid_targets_and_rejects_invalid_ones() {
+    let lua = Lua::new();
+    let valid = [
+        (
+            "page minimum",
+            "target = { page = 1 }",
+            SearchTarget::Page { page: 1 },
+        ),
+        (
+            "page maximum",
+            "target = { page = 100000 }",
+            SearchTarget::Page { page: 100_000 },
+        ),
+        (
+            "line minimum",
+            "target = { line = 1 }",
+            SearchTarget::Line {
+                line: 1,
+                column: None,
+            },
+        ),
+        (
+            "line with column",
+            "target = { line = 120, column = 8 }",
+            SearchTarget::Line {
+                line: 120,
+                column: Some(8),
+            },
+        ),
+        (
+            "line maximum",
+            "target = { line = 10000000, column = 1 }",
+            SearchTarget::Line {
+                line: 10_000_000,
+                column: Some(1),
+            },
+        ),
+        (
+            "time zero",
+            "target = { time = 0 }",
+            SearchTarget::Time { time: 0.0 },
+        ),
+        (
+            "fractional time",
+            "target = { time = 754.5 }",
+            SearchTarget::Time { time: 754.5 },
+        ),
+        (
+            "time maximum",
+            "target = { time = 10000000 }",
+            SearchTarget::Time { time: 10_000_000.0 },
+        ),
+    ];
+    for (label, target, expected) in valid {
+        let source = format!(r#"return {{ results = {{ {{ path = "/ok", {target} }} }} }}"#);
+        let val: Value = lua.load(&source).eval().expect("eval");
+        let resp = parse_search_response(&val)
+            .unwrap_or_else(|error| panic!("case '{label}' must parse: {error}"))
+            .expect("some response");
+        assert_eq!(resp.results[0].target, Some(expected), "{label}");
+    }
+
+    let invalid = [
+        ("non-table target", "target = 4"),
+        ("string target", r#"target = "page 4""#),
+        ("empty target", "target = {}"),
+        ("page zero", "target = { page = 0 }"),
+        ("page negative", "target = { page = -1 }"),
+        ("page too large", "target = { page = 100001 }"),
+        ("page fractional", "target = { page = 1.5 }"),
+        ("page string", r#"target = { page = "4" }"#),
+        ("page boolean", "target = { page = true }"),
+        ("column without line", "target = { column = 4 }"),
+        ("page with column", "target = { page = 4, column = 1 }"),
+        ("page and line", "target = { page = 4, line = 1 }"),
+        ("line and time", "target = { line = 1, time = 2 }"),
+        ("page and time", "target = { page = 1, time = 2 }"),
+        ("unknown key", "target = { page = 4, extra = 1 }"),
+        ("numeric key", "target = { [1] = 4 }"),
+        ("line zero", "target = { line = 0 }"),
+        ("line negative", "target = { line = -1 }"),
+        ("line too large", "target = { line = 10000001 }"),
+        ("line fractional", "target = { line = 1.5 }"),
+        ("line string", r#"target = { line = "1" }"#),
+        ("column zero", "target = { line = 1, column = 0 }"),
+        ("column negative", "target = { line = 1, column = -1 }"),
+        ("column fractional", "target = { line = 1, column = 1.5 }"),
+        (
+            "column too large",
+            "target = { line = 1, column = 10000001 }",
+        ),
+        ("column string", r#"target = { line = 1, column = "1" }"#),
+        ("time negative", "target = { time = -0.1 }"),
+        ("time too large", "target = { time = 10000000.1 }"),
+        ("time string", r#"target = { time = "12:34" }"#),
+        ("time boolean", "target = { time = true }"),
+        ("time infinite", "target = { time = math.huge }"),
+        ("time NaN", "target = { time = 0 / 0 }"),
+        ("time with column", "target = { time = 1, column = 1 }"),
+    ];
+    for (label, target) in invalid {
+        let source = format!(r#"return {{ results = {{ {{ path = "/ok", {target} }} }} }}"#);
+        let val: Value = lua.load(&source).eval().expect("eval");
+        let err = parse_search_response(&val)
+            .err()
+            .unwrap_or_else(|| panic!("case '{label}' must be rejected"));
+        assert!(
+            matches!(err, crate::error::LuauError::ViewNodeLowering { .. }),
+            "expected lowering error for '{label}', got: {err}"
+        );
+    }
 }

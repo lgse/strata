@@ -2,8 +2,9 @@
 
 use std::{fs, io::Write, path::Path};
 
-use strata_components::code_view::CodeState;
+use strata_components::{code_view::CodeState, preview_drawer::PreviewTarget};
 use strata_core::model::Location;
+use strata_fs::services::LOG_POLL_INTERVAL;
 
 use super::{super::load::TEXT_BYTE_LIMIT, *};
 use crate::{host::offscreen::Offscreen, test_support::hosted};
@@ -95,6 +96,52 @@ fn a_followed_log_that_outgrows_the_limit_says_so() {
                 code(h).is_some_and(|c| c.text().ends_with("newest\n") && c.at_end())
             });
             assert!(says_limited(&mut h));
+        },
+    );
+}
+
+#[test]
+fn a_search_result_line_in_a_log_stays_in_place_of_the_end() {
+    hosted(
+        MODULE,
+        "a_search_result_line_in_a_log_stays_in_place_of_the_end",
+        |mut h| {
+            let short: String = (1..=400).map(|i| format!("line {i}\n")).collect();
+            let pad = "x".repeat(1000);
+            let long: String = (1..=1500).map(|i| format!("line {i} {pad}\n")).collect();
+            assert!(long.len() > TEXT_BYTE_LIMIT);
+            let dir = listed_with(&mut h, &[("short.log", &short), ("long.log", &long)]);
+            disable_auto_preview(&mut h);
+            for (name, line_200) in [
+                ("short.log", "line 200".to_owned()),
+                ("long.log", format!("line 200 {pad}")),
+            ] {
+                let log = dir.path().join(name);
+                let location = Location::local(&log);
+                upd(&mut h, move |a, tx| {
+                    let target = Some(PreviewTarget::Line {
+                        line: 200,
+                        column: None,
+                    });
+                    super::super::show_search_file_at(a, location, name.into(), target, tx);
+                });
+                wait_until(&mut h, |h| follows(h) && code(h).is_some());
+
+                append(&log, "newest\n");
+                let start = std::time::Instant::now();
+                h.run_until(3 * LOG_POLL_INTERVAL, |_| {
+                    start.elapsed() > 2 * LOG_POLL_INTERVAL
+                });
+                assert_eq!(h.runtime().selected_text(), Some(line_200), "{name}");
+                assert!(!code(&h).unwrap().at_end(), "{name}");
+
+                upd(&mut h, |a, tx| {
+                    a.preview.viewer.scroll_code_edge(true, tx);
+                });
+                wait_until(&mut h, |h| {
+                    code(h).is_some_and(|c| c.text().ends_with("newest\n") && c.at_end())
+                });
+            }
         },
     );
 }

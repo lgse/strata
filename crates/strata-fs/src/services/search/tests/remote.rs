@@ -96,7 +96,7 @@ fn cancelled_uri_walk_publishes_nothing() {
     walk::build_index(
         &index,
         vec![root],
-        false,
+        walk::WalkFilters::default(),
         TraversalBudget::standard(),
         SearchExclusions::default(),
     );

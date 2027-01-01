@@ -15,7 +15,7 @@ use super::page_nav::PageNav;
 use super::queue::{Held, Landed, Queue, Want};
 use super::selection::{Selection, Unit};
 use super::zoom::{self, GAP, LIMITS, SETTLE};
-use crate::preview_drawer::{FindStatus, HostedPreview};
+use crate::preview_drawer::{FindStatus, HostedPreview, PreviewTarget};
 use crate::scroll::{Bar, ScrollFeed};
 
 /// What a primary drag is doing.
@@ -1022,6 +1022,18 @@ impl HostedPreview for PdfState {
         self.reveal = None;
         let want = self.want();
         self.queue.reconcile(&self.doc, &want);
+    }
+
+    fn jump_to(&mut self, target: PreviewTarget, tx: &mut Tx) -> bool {
+        match target {
+            PreviewTarget::Page(page) => {
+                let page = usize::try_from(page)
+                    .unwrap_or(usize::MAX)
+                    .saturating_sub(1);
+                self.jump_to_page(page, tx)
+            }
+            PreviewTarget::Line { .. } | PreviewTarget::Time(_) => false,
+        }
     }
 
     fn busy(&self) -> Option<&str> {

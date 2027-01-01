@@ -13,7 +13,7 @@ use super::{
     refresh::{RefreshMode, RefreshTarget, request_refresh},
     scoring::{SearchScorer, fuzzy_score_normalized},
     session::start_search_session,
-    walk::build_index,
+    walk::{GitignoreScope, WalkFilters, build_index},
 };
 
 pub fn index_tree(root: PathBuf, show_hidden: bool) -> (SearchHandle, Receiver<SearchEvent>) {
@@ -86,7 +86,11 @@ pub(super) fn index_trees_with_scheduler_budget_and_exclusions(
     exclusions: SearchExclusions,
 ) -> (SearchHandle, Receiver<SearchEvent>) {
     let index = Arc::new(SharedIndex::new());
-    build_index(&index, roots, show_hidden, budget, exclusions);
+    let filters = WalkFilters {
+        show_hidden,
+        gitignore: GitignoreScope::Repositories,
+    };
+    build_index(&index, roots, filters, budget, exclusions);
     start_search_session(index, SearchScorer::Name(fuzzy_score_normalized))
 }
 
@@ -120,6 +124,7 @@ pub(super) fn request_index_refresh(
         hidden,
         recursive,
         exclusions,
+        gitignore: GitignoreScope::default(),
     };
     request_refresh(index, target, mode);
 }
