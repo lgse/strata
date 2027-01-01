@@ -1,4 +1,4 @@
-{"scenario":"tenxer-l-enters-preview","modes":["columns"],"prefs":{"tenxer_mode":true,"type_to_search":false,"single_click_previews":false},"layout":"us","mutation":null,"known_bug":null,"tree":{"long.txt":[{"repeat":"document line {}\n","from":0,"to":399}],"notes.txt":"the quick brown fox\n","package.deb":"!<arch>\n","empty":{}},"variants":[{"id":"list","modes":["list"]},{"id":"columns","modes":["columns"]}],"cost":{"list-list":1.2,"columns-columns":1.2},"quality":{"impact":3,"coverage":4,"criticality":3,"diagnostic":3,"score":38,"note":"10xer l opens and re-enters preview focus; only scenario for Nothing-to-preview hint; copy tail repeats preview-source-text-copies"},"host":"session"}
+{"scenario":"tenxer-l-enters-preview","modes":["columns"],"prefs":{"tenxer_mode":true,"type_to_search":false,"single_click_previews":false},"layout":"us","mutation":null,"known_bug":null,"tree":{"long.txt":[{"repeat":"document line {}\n","from":0,"to":399}],"notes.txt":"the quick brown fox\n","empty":{}},"setup":[{"fs":{"path":"broken-link","symlink":"missing"}}],"variants":[{"id":"list","modes":["list"]},{"id":"columns","modes":["columns"]}],"cost":{"list-list":1.2,"columns-columns":1.2},"quality":{"impact":3,"coverage":4,"criticality":3,"diagnostic":3,"score":38,"note":"10xer l opens and re-enters preview focus; only scenario for Nothing-to-preview hint; copy tail repeats preview-source-text-copies"},"host":"session"}
 {"note":"directory","as":"root_directory"}
 {"select_with_keyboard":"long.txt"}
 {"note":"entries","as":"names"}
@@ -35,11 +35,11 @@
 {"key":"i"}
 {"wait":{"preview":null},"message":"i to close the focused preview"}
 {"wait":{"focused":"long.txt"},"message":"keyboard focus to reach 'long.txt'"}
-{"select_with_keyboard":"package.deb"}
+{"select_with_keyboard":"broken-link"}
 {"key":"l"}
-{"wait":{"present":{"named":"Nothing to preview","within":{"window":true}}},"message":"the unpreviewable file hint"}
+{"wait":{"present":{"named":"Nothing to preview","within":{"window":true}}},"message":"the broken link hint"}
 {"expect":{"preview":null}}
-{"expect":{"focused":"package.deb"}}
+{"expect":{"focused":"broken-link"}}
 {"select_with_keyboard":"long.txt"}
 {"key":"l"}
 {"wait":{"preview":"document line 0"},"message":"l to reopen the preview"}

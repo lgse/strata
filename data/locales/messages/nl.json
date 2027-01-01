@@ -644,6 +644,9 @@
   "Refusing to extract through the symbolic link “%{path}”": "Uitpakken via symbolische koppeling ‘%{path}’ geweigerd",
   "Remote preview exceeds the %{limit} download limit": "Het externe voorbeeld overschrijdt de downloadlimiet van %{limit}",
   "Remove %{name}": "%{name} verwijderen",
+  "Disconnect %{name}": "Verbinding met %{name} verbreken",
+  "%{folder} on %{server}": "%{folder} op %{server}",
+  "Remove %{name} from recent servers": "%{name} uit recente servers verwijderen",
   "Remove exclusion %{item}": "Uitsluiting %{item} verwijderen",
   "Rename the focused item": "Het gemarkeerde item hernoemen",
   "Rename the focused item in the footer": "Het gemarkeerde item in de onderbalk hernoemen",
@@ -737,8 +740,8 @@
   "That attempt wasn’t accepted. Try again.": "Deze poging is niet geaccepteerd. Probeer het opnieuw.",
   "The %{scheme}:// backend isn't installed on this system, so %{scheme}:// locations can't be opened. Install the matching GVfs backend from your distribution, then try again.": "De backend voor %{scheme}:// is niet op dit systeem geïnstalleerd, dus %{scheme}://-locaties kunnen niet worden geopend. Installeer de juiste GVfs-backend uit je distributie en probeer het opnieuw.",
   "The %{scheme}:// backend isn't installed. Install your distribution's GVfs %{scheme} backend, commonly packaged as %{package} or %{alternative}, then try again.": "De backend voor %{scheme}:// is niet geïnstalleerd. Installeer de GVfs-backend %{scheme} van je distributie, meestal in het pakket %{package} of %{alternative}, en probeer het opnieuw.",
-  "No network devices were found. Finding devices that advertise themselves requires GVfs’s DNS-SD backend, commonly packaged as %{package} or %{alternative}.": "Geen netwerkapparaten gevonden. Om apparaten te vinden die zichzelf bekendmaken, is de DNS-SD-backend van GVfs nodig, meestal in het pakket %{package} of %{alternative}.",
-  "Network discovery is off because the Avahi service isn’t running. Start %{service}, then try again.": "Netwerkdetectie is uitgeschakeld omdat de Avahi-service niet actief is. Start %{service} en probeer het opnieuw.",
+  "Finding devices that advertise themselves needs a GVfs backend that isn’t installed. Install %{package}, then log out and back in.": "Om apparaten te vinden die zichzelf bekendmaken, is een GVfs-backend nodig die niet is geïnstalleerd. Installeer %{package} en meld je daarna af en weer aan.",
+  "The Avahi service isn’t running. Start %{service}, then try again.": "De Avahi-service is niet actief. Start %{service} en probeer het opnieuw.",
   "Network discovery isn’t available because GVfs’s network backend isn’t installed or running. It is commonly packaged as %{package} or %{alternative}.": "Netwerkdetectie is niet beschikbaar omdat de netwerkbackend van GVfs niet is geïnstalleerd of niet actief is. Deze zit meestal in het pakket %{package} of %{alternative}.",
   "Press %{keys} to enter an address instead.": "Druk op %{keys} om in plaats daarvan een adres in te voeren.",
   "The %{scheme}:// scheme isn't supported. Use an absolute local path or one of: smb://, sftp://, ftp://, ftps://, dav://, davs://, admin://, or recent:///.": "Het schema %{scheme}:// wordt niet ondersteund. Gebruik een absoluut lokaal pad of een van deze: smb://, sftp://, ftp://, ftps://, dav://, davs://, admin:// of recent:///.",
@@ -881,6 +884,8 @@
   "Type a full path here": "Typ hier een volledig pad",
   "Type a path": "Typ een pad",
   "Type to search Home and mounted drives\nFuzzy matching · try a name or path fragment": "Typ om in je persoonlijke map en gekoppelde schijven te zoeken\nZoekt bij benadering · probeer een naam of deel van een pad",
+  "Type to search with %{provider}": "Typ om te zoeken met %{provider}",
+  "Results come from the %{provider} plugin": "De resultaten komen van de plug-in %{provider}",
   "Unable to check folder": "Kan map niet controleren",
   "Unable to determine the selected file type": "Kan het type van het geselecteerde bestand niet bepalen",
   "Unable to determine the trash volume because the mount table is unavailable": "Kan het volume van de prullenbak niet bepalen omdat de koppeltabel niet beschikbaar is",
@@ -1262,5 +1267,7 @@
   "The server requires a client certificate, which Strata can’t provide.": "De server vereist een clientcertificaat, en dat kan Strata niet leveren.",
   "A secure connection couldn’t be established. Check that the server supports FTPS or HTTPS for WebDAV.": "Er kon geen beveiligde verbinding worden gemaakt. Controleer of de server FTPS ondersteunt, of HTTPS voor WebDAV.",
   "Matches Omarchy's window corners. A change here applies only to %{theme}.": "Komt overeen met de vensterhoeken van Omarchy. Een wijziging hier geldt alleen voor %{theme}.",
-  "Overridden for %{theme}. Reset to match the theme.": "Aangepast voor %{theme}. Herstel om het thema te volgen."
+  "Overridden for %{theme}. Reset to match the theme.": "Aangepast voor %{theme}. Herstel om het thema te volgen.",
+  "page %{page}": "pagina %{page}",
+  "line %{line}": "regel %{line}"
 }

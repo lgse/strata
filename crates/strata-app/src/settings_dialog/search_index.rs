@@ -23,8 +23,7 @@ mod tests;
 
 pub(super) const CUSTOM_ACTIONS: &str = "custom-actions";
 pub(super) const KEYBOARD_SHORTCUTS: &str = "keyboard-shortcuts";
-const PLUGINS_ENABLE_DESCRIPTION: &str =
-    "Run custom Luau plugins for file previews and folder annotations.";
+const PLUGINS_ENABLE_DESCRIPTION: &str = "Run custom Luau plugins for file previews, folder annotations, sidebar sections, and search sources.";
 
 struct TargetDef {
     id: &'static str,
@@ -108,6 +107,13 @@ const TARGETS: &[TargetDef] = &[
         "browsing keyboard navigation focus sidebar toolbar",
     ),
     row!(
+        "touchpad-scroll-speed",
+        "general",
+        "browsing",
+        "Touchpad scroll speed",
+        "browsing touchpad trackpad scroll scrolling speed sensitivity two finger gesture fast slow",
+    ),
+    row!(
         "columns-sizes",
         "general",
         "browsing",
@@ -162,6 +168,13 @@ const TARGETS: &[TargetDef] = &[
         "browsing",
         "Default sort",
         "browsing sort order name size modified type ascending descending",
+    ),
+    row!(
+        "hidden-last",
+        "general",
+        "browsing",
+        "Hidden files last",
+        "browsing sort order hidden files dotfiles bottom end after visible",
     ),
     row!(
         "forget-folder-views",
@@ -968,6 +981,7 @@ fn build_plugin_row(locale: &str, desc: &PluginDescriptor, shown_name: &str) -> 
     append_plugin_preview_keywords(&mut plugin_row, desc);
     append_plugin_annotation_keywords(&mut plugin_row, locale, desc);
     append_plugin_sidebar_keywords(&mut plugin_row, locale, desc);
+    append_plugin_search_keywords(&mut plugin_row, locale, desc);
     append_plugin_capability_keywords(&mut plugin_row, locale, desc);
     plugin_row
 }
@@ -986,6 +1000,9 @@ fn append_plugin_kind_keywords(row: &mut IndexRow, locale: &str, desc: &PluginDe
     }
     if desc.manifest.has_kind(PluginKind::Sidebar) {
         push_localized_keyword(&mut row.keywords, locale, &PluginText::strata(), "Sidebar");
+    }
+    if desc.manifest.has_kind(PluginKind::Search) {
+        push_localized_keyword(&mut row.keywords, locale, &PluginText::strata(), "Search");
     }
 }
 
@@ -1028,6 +1045,14 @@ fn append_plugin_sidebar_keywords(row: &mut IndexRow, locale: &str, desc: &Plugi
         push_localized_keyword(&mut row.keywords, locale, text, &sec.title);
         push_keyword(&mut row.keywords, &sec.id);
     }
+}
+
+fn append_plugin_search_keywords(row: &mut IndexRow, locale: &str, desc: &PluginDescriptor) {
+    let Some(search) = &desc.manifest.search else {
+        return;
+    };
+    let text = &PluginText::of(desc);
+    push_localized_keyword(&mut row.keywords, locale, text, &search.label);
 }
 
 fn append_plugin_capability_keywords(row: &mut IndexRow, locale: &str, desc: &PluginDescriptor) {

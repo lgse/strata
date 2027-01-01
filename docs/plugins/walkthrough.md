@@ -64,7 +64,7 @@ override_builtin = true
 
 A few details worth noticing right away:
 
-- **`api_version = 3`** targets Strata's current plugin API (`1..=3`). Always declare it explicitly.
+- **`api_version = 3`** names the plugin API this plugin is written for. Strata accepts `1` to `4`; each version adds plugin kinds and capabilities (search plugins need `4`). Always declare it explicitly.
 - **`capabilities = []`** requests no extra host permissions. Reading the currently previewed file via `strata.file.*` is always allowed automatically and scoped strictly to that single file.
 - **`override_builtin = true`** tells Strata to run this plugin *before* its built-in previewer (because Strata already previews `.csv` and `.tsv` natively). For custom formats Strata does not recognize natively, leave `override_builtin = false` (the default) so your plugin runs only when the built-in previewer returns `Unsupported`. Users can always override this toggle per plugin in **Settings → Plugins**, or click **Show built-in preview** if a pre-builtin plugin errors.
 
@@ -753,9 +753,9 @@ Save both files and try your upgraded plugin in Strata:
 
 ---
 
-## Step 6: Beyond previews — Annotations & Sidebar plugins
+## Step 6: Beyond previews — Annotations, Sidebar & Search plugins
 
-Preview plugins are only one of three plugin kinds. Both directory annotations and sidebar sections use the exact same folder layout, `manifest.toml`, `[[settings_schema]]`, and auto-reload loop. Like every plugin you add, each one runs only after you turn it on in **Settings → Plugins**.
+Preview plugins are only one of four plugin kinds. Directory annotations, sidebar sections, and search providers use the exact same folder layout, `manifest.toml`, `[[settings_schema]]`, and auto-reload loop. Like every plugin you add, each one runs only after you turn it on in **Settings → Plugins**.
 
 ### Recipe A: Directory annotations plugin (`api_version >= 2`)
 

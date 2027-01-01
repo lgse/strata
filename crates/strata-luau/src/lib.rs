@@ -25,6 +25,8 @@ pub mod scope_watcher;
 #[path = "scope_watcher_stub.rs"]
 pub mod scope_watcher;
 #[cfg(feature = "luau")]
+pub mod search_parse;
+#[cfg(feature = "luau")]
 pub mod sidebar_parse;
 mod types;
 #[cfg(feature = "luau")]
@@ -51,13 +53,15 @@ pub use json_decode::{MAX_JSON_DEPTH, MAX_JSON_INPUT_BYTES, MAX_JSON_VALUES};
 pub use runtime::{
     ANNOTATE_INTERRUPT_BUDGET, ANNOTATE_WALL_CLOCK_BUDGET, MEMORY_LIMIT_BYTES,
     OPEN_INTERRUPT_BUDGET, PluginCandidate, PluginLoadOptions, PluginManager,
-    RENDER_INTERRUPT_BUDGET, SIDEBAR_INTERRUPT_BUDGET, SIDEBAR_WALL_CLOCK_BUDGET, check_plugin_dir,
-    check_plugin_load,
+    RENDER_INTERRUPT_BUDGET, SEARCH_INTERRUPT_BUDGET, SEARCH_WALL_CLOCK_BUDGET,
+    SIDEBAR_INTERRUPT_BUDGET, SIDEBAR_WALL_CLOCK_BUDGET, check_plugin_dir, check_plugin_load,
 };
 pub use scope_watcher::{
     DEFAULT_MAX_RECURSIVE_DIRS, DEFAULT_SCOPE_DEBOUNCE, MAX_WATCHED_SCOPE_ROOTS, ScopeWatchSpec,
     ScopeWatcher,
 };
+#[cfg(feature = "luau")]
+pub use search_parse::parse_search_response;
 #[cfg(feature = "luau")]
 pub use sidebar_parse::{parse_sidebar_action_result, parse_sidebar_snapshot};
 #[cfg(feature = "luau")]

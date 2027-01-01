@@ -1,0 +1,7 @@
+{"scenario":"plugin-hex-fallback","modes":["list"],"prefs":{"single_click_previews":true,"plugins_enabled":true},"tree":{"notes.txt":"plain words\n"},"setup":[{"fs":{"path":"package.deb","truncate":4096}},{"fs":{"path":"unknown.xyz","truncate":4096}},{"plugin":{"enable":"strata.hex-inspector"}}]}
+{"click":{"entry":"package.deb"}}
+{"wait":{"preview":"00000000"},"message":"a known type without a previewer to show its bytes"}
+{"click":{"entry":"notes.txt"}}
+{"wait":{"preview":"plain words"},"message":"a text file to keep the built-in preview"}
+{"click":{"entry":"unknown.xyz"}}
+{"wait":{"preview":"00000000"},"message":"an unknown type to show its bytes"}

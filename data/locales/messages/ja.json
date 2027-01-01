@@ -644,6 +644,9 @@
   "Refusing to extract through the symbolic link “%{path}”": "シンボリックリンク「%{path}」を経由する展開を拒否しました",
   "Remote preview exceeds the %{limit} download limit": "リモートのプレビューがダウンロード上限の %{limit} を超えています",
   "Remove %{name}": "%{name} を削除",
+  "Disconnect %{name}": "%{name} を切断",
+  "%{folder} on %{server}": "%{server} の %{folder}",
+  "Remove %{name} from recent servers": "%{name} を最近使用したサーバーから削除",
   "Remove exclusion %{item}": "除外対象 %{item} を削除",
   "Rename the focused item": "フォーカス中の項目の名前を変更",
   "Rename the focused item in the footer": "フッターでフォーカス中の項目の名前を変更",
@@ -737,8 +740,8 @@
   "That attempt wasn’t accepted. Try again.": "認証されませんでした。もう一度お試しください。",
   "The %{scheme}:// backend isn't installed on this system, so %{scheme}:// locations can't be opened. Install the matching GVfs backend from your distribution, then try again.": "このシステムには %{scheme}:// のバックエンドがインストールされていないため、%{scheme}:// の場所を開けません。ディストリビューションの対応する GVfs バックエンドをインストールしてから、もう一度お試しください。",
   "The %{scheme}:// backend isn't installed. Install your distribution's GVfs %{scheme} backend, commonly packaged as %{package} or %{alternative}, then try again.": "%{scheme}:// のバックエンドがインストールされていません。ディストリビューションの GVfs %{scheme} バックエンド（通常は %{package} または %{alternative} パッケージ）をインストールしてから、もう一度お試しください。",
-  "No network devices were found. Finding devices that advertise themselves requires GVfs’s DNS-SD backend, commonly packaged as %{package} or %{alternative}.": "ネットワークデバイスが見つかりませんでした。自身を通知するデバイスを見つけるには、GVfs の DNS-SD バックエンド（通常は %{package} または %{alternative} パッケージ）が必要です。",
-  "Network discovery is off because the Avahi service isn’t running. Start %{service}, then try again.": "Avahi サービスが実行されていないため、ネットワークの検出は無効です。%{service} を起動してから、もう一度お試しください。",
+  "Finding devices that advertise themselves needs a GVfs backend that isn’t installed. Install %{package}, then log out and back in.": "自身を通知するデバイスを見つけるには GVfs のバックエンドが必要ですが、インストールされていません。%{package} をインストールし、一度ログアウトしてから再ログインしてください。",
+  "The Avahi service isn’t running. Start %{service}, then try again.": "Avahi サービスが実行されていません。%{service} を起動してから、もう一度お試しください。",
   "Network discovery isn’t available because GVfs’s network backend isn’t installed or running. It is commonly packaged as %{package} or %{alternative}.": "GVfs のネットワークバックエンドがインストールされていないか実行されていないため、ネットワークの検出を利用できません。通常は %{package} または %{alternative} パッケージで提供されます。",
   "Press %{keys} to enter an address instead.": "代わりにアドレスを入力するには、%{keys} を押してください。",
   "The %{scheme}:// scheme isn't supported. Use an absolute local path or one of: smb://, sftp://, ftp://, ftps://, dav://, davs://, admin://, or recent:///.": "%{scheme}:// スキームには対応していません。ローカルの絶対パスか、smb://、sftp://、ftp://、ftps://、dav://、davs://、admin://、recent:/// のいずれかを使用してください。",
@@ -881,6 +884,8 @@
   "Type a full path here": "ここに完全なパスを入力してください",
   "Type a path": "パスを入力",
   "Type to search Home and mounted drives\nFuzzy matching · try a name or path fragment": "入力してホームとマウント済みドライブを検索\nあいまい一致 · 名前またはパスの一部を入力",
+  "Type to search with %{provider}": "入力して %{provider} で検索",
+  "Results come from the %{provider} plugin": "結果は %{provider} プラグインから取得されます",
   "Unable to check folder": "フォルダーを確認できません",
   "Unable to determine the selected file type": "選択したファイルの形式を判別できません",
   "Unable to determine the trash volume because the mount table is unavailable": "マウントテーブルを利用できないため、ゴミ箱のボリュームを特定できません",
@@ -1262,5 +1267,7 @@
   "The server requires a client certificate, which Strata can’t provide.": "サーバーがクライアント証明書を要求していますが、Strata は提供できません。",
   "A secure connection couldn’t be established. Check that the server supports FTPS or HTTPS for WebDAV.": "安全な接続を確立できませんでした。サーバーが FTPS、または WebDAV の場合は HTTPS に対応しているか確認してください。",
   "Matches Omarchy's window corners. A change here applies only to %{theme}.": "Omarchy のウィンドウの角に合わせています。ここでの変更は %{theme} にのみ適用されます。",
-  "Overridden for %{theme}. Reset to match the theme.": "%{theme} 用に上書きされています。リセットするとテーマに合わせます。"
+  "Overridden for %{theme}. Reset to match the theme.": "%{theme} 用に上書きされています。リセットするとテーマに合わせます。",
+  "page %{page}": "%{page} ページ",
+  "line %{line}": "%{line} 行"
 }

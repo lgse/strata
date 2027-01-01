@@ -555,8 +555,10 @@ fn search_palette_thumbnails_preferences_scroll_cancellation_and_worn_race() {
 #[test]
 fn mode_redacts_remote_credentials_and_names_the_remote_scope() {
     crate::startup::install_key_library().expect("key library");
-    let roots = [std::path::PathBuf::from("smb://alice:secret@nas/Shared")];
-    let mode = super::search::mode(&roots, false);
+    let snapshot = super::search::Snapshot::with_roots(vec![std::path::PathBuf::from(
+        "smb://alice:secret@nas/Shared",
+    )]);
+    let mode = super::search::mode(&snapshot, false, "");
     let description = mode.description.expect("description");
     assert!(description.contains("smb://nas/Shared"), "{description}");
     assert!(!description.contains("secret"), "{description}");
@@ -568,8 +570,9 @@ fn mode_redacts_remote_credentials_and_names_the_remote_scope() {
 #[test]
 fn mode_lists_local_roots_with_the_gvfs_note() {
     crate::startup::install_key_library().expect("key library");
-    let roots = [std::path::PathBuf::from("/home/alice")];
-    let mode = super::search::mode(&roots, false);
+    let snapshot =
+        super::search::Snapshot::with_roots(vec![std::path::PathBuf::from("/home/alice")]);
+    let mode = super::search::mode(&snapshot, false, "");
     let description = mode.description.expect("description");
     assert!(description.contains("/home/alice"), "{description}");
     assert!(

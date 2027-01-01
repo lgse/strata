@@ -19,6 +19,8 @@ pub struct PaletteItem {
     pub detail: String,
     /// Byte ranges of `detail` the query matched.
     pub detail_matched: Vec<Range<usize>>,
+    /// An optional third line, such as a search provider's match snippet.
+    pub snippet: Option<String>,
     /// The row's icon, drawn under the thumbnail while one loads.
     pub icon: IconName,
     pub icon_key: Option<String>,
@@ -39,6 +41,7 @@ impl PaletteItem {
             matched: Vec::new(),
             detail: detail.into(),
             detail_matched: Vec::new(),
+            snippet: None,
             icon: IconName::File,
             icon_key: None,
             glyph: None,
@@ -57,6 +60,11 @@ impl PaletteItem {
     /// The same result with `ranges` of its detail matched.
     pub fn detail_matched(mut self, ranges: impl IntoIterator<Item = Range<usize>>) -> Self {
         self.detail_matched = ranges.into_iter().collect();
+        self
+    }
+
+    pub fn snippet(mut self, snippet: impl Into<String>) -> Self {
+        self.snippet = Some(snippet.into());
         self
     }
 

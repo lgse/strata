@@ -13,6 +13,8 @@ pub const ANNOTATE_INTERRUPT_BUDGET: Duration = Duration::from_millis(500);
 pub const ANNOTATE_WALL_CLOCK_BUDGET: Duration = Duration::from_millis(10_000);
 pub const SIDEBAR_INTERRUPT_BUDGET: Duration = Duration::from_millis(500);
 pub const SIDEBAR_WALL_CLOCK_BUDGET: Duration = Duration::from_millis(8_000);
+pub const SEARCH_INTERRUPT_BUDGET: Duration = Duration::from_millis(500);
+pub const SEARCH_WALL_CLOCK_BUDGET: Duration = Duration::from_millis(8_000);
 
 pub const DEFAULT_SCOPE_DEBOUNCE: Duration = Duration::from_millis(150);
 /// Hard upper bound on simultaneously watched scope roots (LRU-evicted beyond this).

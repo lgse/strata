@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: MIT
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Component, Path};
 use std::sync::{Arc, Mutex};
 
 use mlua::{Lua, LuaSerdeExt, SerializeOptions, Table, Value};
 use serde::Serialize;
 use strata_plugin_ir::{
-    CURRENT_PLUGIN_API_VERSION, Capability, ExtraMessages, PluginSource, PreviewFileInfo,
-    validate_unix_http_host,
+    CURRENT_PLUGIN_API_VERSION, Capability, ExtraMessages, MAX_UNIX_HTTP_QUERY_PAIRS, PluginSource,
+    PreviewFileInfo, encode_unix_http_query, validate_unix_http_host,
 };
 
 use crate::error::{HostError, HostResult};
@@ -639,6 +639,41 @@ fn parse_unix_http_timeout(spec: &Table) -> mlua::Result<u64> {
     Ok(raw.clamp(MIN_UNIX_HTTP_TIMEOUT_MS, MAX_UNIX_HTTP_TIMEOUT_MS))
 }
 
+/// Reads the optional `query` table of string keys to string values, rejecting it here when the
+/// host would, so the error names the Luau call.
+fn parse_unix_http_query(spec: &Table) -> mlua::Result<BTreeMap<String, String>> {
+    let bad = |reason: String| mlua::Error::RuntimeError(format!("strata.unix_http.get: {reason}"));
+    let table = match spec.get::<Value>("query")? {
+        Value::Nil => return Ok(BTreeMap::new()),
+        Value::Table(table) => table,
+        other => {
+            return Err(bad(format!(
+                "query must be a table of string keys to string values, got {}",
+                other.type_name()
+            )));
+        }
+    };
+    let mut query = BTreeMap::new();
+    for pair in table.pairs::<Value, Value>() {
+        let (key, value) = pair?;
+        let (Value::String(key), Value::String(value)) = (&key, &value) else {
+            return Err(bad(format!(
+                "query entries must map strings to strings, got {} = {}",
+                key.type_name(),
+                value.type_name()
+            )));
+        };
+        if query.len() == MAX_UNIX_HTTP_QUERY_PAIRS {
+            return Err(bad(format!(
+                "query may have at most {MAX_UNIX_HTTP_QUERY_PAIRS} parameters"
+            )));
+        }
+        query.insert(key.to_str()?.to_owned(), value.to_str()?.to_owned());
+    }
+    encode_unix_http_query(&query).map_err(bad)?;
+    Ok(query)
+}
+
 fn build_unix_http_table(lua: &Lua, ctx: &ApiContext) -> mlua::Result<Table> {
     let tbl = lua.create_table()?;
     let c = ctx.clone();
@@ -657,6 +692,7 @@ fn build_unix_http_table(lua: &Lua, ctx: &ApiContext) -> mlua::Result<Table> {
                 )));
             }
 
+            let query = parse_unix_http_query(&spec)?;
             let mut timeout_ms = parse_unix_http_timeout(&spec)?;
             c.check_wall_clock()?;
             if let Some(remaining) = c.interrupt_budget.remaining_wall_clock() {
@@ -676,6 +712,7 @@ fn build_unix_http_table(lua: &Lua, ctx: &ApiContext) -> mlua::Result<Table> {
             let req = UnixHttpGetRequest {
                 socket,
                 path,
+                query,
                 host,
                 timeout_ms: Some(timeout_ms),
             };

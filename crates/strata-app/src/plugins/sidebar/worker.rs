@@ -9,9 +9,8 @@
 
 use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
-use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -19,125 +18,55 @@ use strata_desktop::settings::plugins::PluginsConfig;
 use strata_luau::{LuauError, PluginManager, SIDEBAR_INTERRUPT_BUDGET, SIDEBAR_WALL_CLOCK_BUDGET};
 use strata_plugin_ir::{
     Capability, MAX_SIDEBAR_REFRESH_INTERVAL_MS, MIN_SIDEBAR_REFRESH_INTERVAL_MS, PluginDescriptor,
-    PluginHealth, PluginKind, PluginManifest, PluginSource, SidebarActionCtx, SidebarRefreshCtx,
+    PluginHealth, PluginKind, PluginSource, SidebarActionCtx, SidebarRefreshCtx,
     SidebarRefreshTrigger, SidebarSnapshot,
 };
 use strata_preview::sandbox::Cancellation;
 
 use crate::plugins::bridge::{StrataHostBridge, UnixHttpPolicyContext};
+use crate::plugins::cancel::{JobCancel, JobGuard, JobKey};
 use crate::plugins::worker::load_options_from_config;
+use crate::plugins::workers::{manifest_exists_for_kind, reports_changes_as};
 use crate::plugins::{DescriptorStore, PluginChange};
 
 const FOCUS_COOLDOWN: Duration = Duration::from_secs(10);
 const IDLE_POLL_INTERVAL: Duration = Duration::from_millis(250);
 
 /// Shared cancellation handle allowing the UI thread to abort in-flight sidebar plugin hooks
-/// immediately on disable, reload, window close, or shutdown.
-pub(crate) struct SidebarCancel {
-    state: Mutex<SidebarCancelState>,
+/// immediately on disable, reload, window close, or shutdown. Its gate counts open windows.
+pub(crate) type SidebarCancel = JobCancel<SidebarJob, usize>;
+
+pub(crate) struct SidebarJob {
+    plugin_id: String,
+    requires_window: bool,
 }
 
-struct SidebarCancelState {
-    globally_enabled: bool,
-    active_windows: usize,
-    running: Option<(String, bool, Arc<AtomicBool>)>,
+impl JobKey for SidebarJob {
+    fn plugin_id(&self) -> &str {
+        &self.plugin_id
+    }
 }
 
 impl SidebarCancel {
-    pub(crate) fn new(globally_enabled: bool) -> Self {
-        Self {
-            state: Mutex::new(SidebarCancelState {
-                globally_enabled,
-                active_windows: 0,
-                running: None,
-            }),
-        }
-    }
-
-    pub(crate) fn set_globally_enabled(&self, enabled: bool) {
-        let mut guard = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-        guard.globally_enabled = enabled;
-        if !enabled && let Some((_, _, ref flag)) = guard.running {
-            flag.store(true, Ordering::Release);
-        }
-    }
-
     pub(crate) fn set_active_windows(&self, count: usize) {
-        let mut guard = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-        guard.active_windows = count;
-        if count == 0
-            && let Some((_, requires_window, ref flag)) = guard.running
-            && requires_window
-        {
-            flag.store(true, Ordering::Release);
-        }
+        self.update_gate(|active_windows, running| {
+            *active_windows = count;
+            count == 0 && running.is_some_and(|job| job.requires_window)
+        });
     }
 
-    pub(crate) fn cancel_plugin(&self, plugin_id: &str) {
-        let guard = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some((ref active_id, _, ref flag)) = guard.running
-            && active_id == plugin_id
-        {
-            flag.store(true, Ordering::Release);
-        }
-    }
-
-    pub(crate) fn cancel_running(&self) {
-        let guard = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some((_, _, ref flag)) = guard.running {
-            flag.store(true, Ordering::Release);
-        }
-    }
-
-    pub(crate) fn cancel_all(&self) {
-        let mut guard = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-        guard.globally_enabled = false;
-        if let Some((_, _, ref flag)) = guard.running {
-            flag.store(true, Ordering::Release);
-        }
-    }
-
-    fn begin_job(
+    fn begin_refresh(
         self: &Arc<Self>,
         plugin_id: &str,
         requires_window: bool,
-    ) -> Option<SidebarJobGuard> {
-        let mut guard = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-        if !guard.globally_enabled || (requires_window && guard.active_windows == 0) {
-            return None;
-        }
-        let flag = Arc::new(AtomicBool::new(false));
-        guard.running = Some((plugin_id.to_owned(), requires_window, Arc::clone(&flag)));
-        Some(SidebarJobGuard {
-            cancel: Arc::clone(self),
-            flag,
+    ) -> Option<JobGuard<SidebarJob, usize>> {
+        let job = SidebarJob {
+            plugin_id: plugin_id.to_owned(),
+            requires_window,
+        };
+        self.begin_job(job, |active_windows, job| {
+            !job.requires_window || *active_windows > 0
         })
-    }
-}
-
-struct SidebarJobGuard {
-    cancel: Arc<SidebarCancel>,
-    flag: Arc<AtomicBool>,
-}
-
-impl SidebarJobGuard {
-    fn flag(&self) -> Arc<AtomicBool> {
-        Arc::clone(&self.flag)
-    }
-
-    fn is_cancelled(&self) -> bool {
-        self.flag.load(Ordering::Acquire)
-    }
-}
-
-impl Drop for SidebarJobGuard {
-    fn drop(&mut self) {
-        let mut guard = self
-            .cancel
-            .state
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        guard.running = None;
     }
 }
 
@@ -608,7 +537,7 @@ impl SidebarWorker {
                 );
             }
             Err(LuauError::PluginNotFound(_)) => {
-                if manifest_exists_for_sidebar(&self.roots, plugin_id) {
+                if manifest_exists_for_kind(&self.roots, plugin_id, PluginKind::Sidebar) {
                     self.rediscover_all();
                     let sidebar_only = self.is_sidebar_only_plugin(plugin_id);
                     self.emit_control_change(
@@ -757,7 +686,7 @@ impl SidebarWorker {
         if !self.globally_enabled || !self.is_plugin_active(&req.plugin_id) {
             return;
         }
-        let Some(job_guard) = self.cancel.begin_job(&req.plugin_id, false) else {
+        let Some(job_guard) = self.cancel.begin_refresh(&req.plugin_id, false) else {
             return;
         };
         let ctx = SidebarActionCtx {
@@ -821,7 +750,10 @@ impl SidebarWorker {
         if !self.globally_enabled || !self.is_plugin_active(&job.plugin_id) {
             return;
         }
-        let Some(job_guard) = self.cancel.begin_job(&job.plugin_id, job.requires_window) else {
+        let Some(job_guard) = self
+            .cancel
+            .begin_refresh(&job.plugin_id, job.requires_window)
+        else {
             return;
         };
         let ctx = SidebarRefreshCtx {
@@ -1005,13 +937,10 @@ impl SidebarWorker {
         })
     }
 
-    /// Single-owner `PluginChange` rule: sidebar worker emits `PluginChange` ONLY when the
-    /// plugin declares neither `Preview` nor `Annotations`.
     fn is_sidebar_only_plugin(&self, plugin_id: &str) -> bool {
-        self.manager.descriptor(plugin_id).is_some_and(|d| {
-            !d.manifest.has_kind(PluginKind::Preview)
-                && !d.manifest.has_kind(PluginKind::Annotations)
-        })
+        self.manager
+            .descriptor(plugin_id)
+            .is_some_and(|d| reports_changes_as(&d.manifest, PluginKind::Sidebar))
     }
 
     fn emit_control_change(
@@ -1024,8 +953,7 @@ impl SidebarWorker {
             .manager
             .descriptor(plugin_id)
             .map_or(fallback_sidebar_only, |d| {
-                !d.manifest.has_kind(PluginKind::Preview)
-                    && !d.manifest.has_kind(PluginKind::Annotations)
+                reports_changes_as(&d.manifest, PluginKind::Sidebar)
             });
         if sidebar_only {
             self.emit(SidebarEvent::Change(change));
@@ -1033,25 +961,4 @@ impl SidebarWorker {
             self.emit(SidebarEvent::Wake);
         }
     }
-}
-
-fn manifest_exists_for_sidebar(roots: &[(PathBuf, PluginSource)], plugin_id: &str) -> bool {
-    for (root, _) in roots {
-        let Ok(entries) = std::fs::read_dir(root) else {
-            continue;
-        };
-        for entry in entries.flatten() {
-            let manifest_path = entry.path().join("manifest.toml");
-            let Ok(content) = std::fs::read_to_string(&manifest_path) else {
-                continue;
-            };
-            if let Ok(manifest) = PluginManifest::from_toml_str(&content)
-                && manifest.id == plugin_id
-                && manifest.has_kind(PluginKind::Sidebar)
-            {
-                return true;
-            }
-        }
-    }
-    false
 }

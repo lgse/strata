@@ -644,6 +644,9 @@
   "Refusing to extract through the symbolic link “%{path}”": "Entpacken über den symbolischen Link „%{path}“ abgelehnt",
   "Remote preview exceeds the %{limit} download limit": "Die Vorschau der entfernten Datei überschreitet das Download-Limit von %{limit}",
   "Remove %{name}": "%{name} entfernen",
+  "Disconnect %{name}": "%{name} trennen",
+  "%{folder} on %{server}": "%{folder} auf %{server}",
+  "Remove %{name} from recent servers": "%{name} aus den zuletzt verwendeten Servern entfernen",
   "Remove exclusion %{item}": "Ausschluss %{item} entfernen",
   "Rename the focused item": "Fokussiertes Element umbenennen",
   "Rename the focused item in the footer": "Fokussiertes Element in der Fußzeile umbenennen",
@@ -737,8 +740,8 @@
   "That attempt wasn’t accepted. Try again.": "Dieser Versuch wurde nicht akzeptiert. Versuchen Sie es erneut.",
   "The %{scheme}:// backend isn't installed on this system, so %{scheme}:// locations can't be opened. Install the matching GVfs backend from your distribution, then try again.": "Das Backend für %{scheme}:// ist auf diesem System nicht installiert, daher können %{scheme}://-Speicherorte nicht geöffnet werden. Installieren Sie das passende GVfs-Backend Ihrer Distribution und versuchen Sie es dann erneut.",
   "The %{scheme}:// backend isn't installed. Install your distribution's GVfs %{scheme} backend, commonly packaged as %{package} or %{alternative}, then try again.": "Das Backend für %{scheme}:// ist nicht installiert. Installieren Sie das GVfs-Backend für %{scheme} Ihrer Distribution, meist als Paket %{package} oder %{alternative}, und versuchen Sie es dann erneut.",
-  "No network devices were found. Finding devices that advertise themselves requires GVfs’s DNS-SD backend, commonly packaged as %{package} or %{alternative}.": "Keine Netzwerkgeräte gefunden. Um Geräte zu finden, die sich selbst bekannt machen, wird das DNS-SD-Backend von GVfs benötigt, meist als Paket %{package} oder %{alternative} verfügbar.",
-  "Network discovery is off because the Avahi service isn’t running. Start %{service}, then try again.": "Die Netzwerkerkennung ist inaktiv, weil der Avahi-Dienst nicht läuft. Starten Sie %{service} und versuchen Sie es dann erneut.",
+  "Finding devices that advertise themselves needs a GVfs backend that isn’t installed. Install %{package}, then log out and back in.": "Um Geräte zu finden, die sich selbst bekannt machen, wird ein GVfs-Backend benötigt, das nicht installiert ist. Installieren Sie %{package} und melden Sie sich dann ab und wieder an.",
+  "The Avahi service isn’t running. Start %{service}, then try again.": "Der Avahi-Dienst läuft nicht. Starten Sie %{service} und versuchen Sie es dann erneut.",
   "Network discovery isn’t available because GVfs’s network backend isn’t installed or running. It is commonly packaged as %{package} or %{alternative}.": "Die Netzwerkerkennung ist nicht verfügbar, weil das Netzwerk-Backend von GVfs nicht installiert ist oder nicht läuft. Es ist meist als Paket %{package} oder %{alternative} verfügbar.",
   "Press %{keys} to enter an address instead.": "Drücken Sie %{keys}, um stattdessen eine Adresse einzugeben.",
   "The %{scheme}:// scheme isn't supported. Use an absolute local path or one of: smb://, sftp://, ftp://, ftps://, dav://, davs://, admin://, or recent:///.": "Das Schema %{scheme}:// wird nicht unterstützt. Verwenden Sie einen absoluten lokalen Pfad oder eines der folgenden Schemas: smb://, sftp://, ftp://, ftps://, dav://, davs://, admin:// oder recent:///.",
@@ -881,6 +884,8 @@
   "Type a full path here": "Hier einen vollständigen Pfad eingeben",
   "Type a path": "Pfad eingeben",
   "Type to search Home and mounted drives\nFuzzy matching · try a name or path fragment": "Tippen, um den persönlichen Ordner und eingehängte Laufwerke zu durchsuchen\nUnscharfe Suche · versuchen Sie einen Namen oder einen Teil des Pfads",
+  "Type to search with %{provider}": "Tippen, um mit %{provider} zu suchen",
+  "Results come from the %{provider} plugin": "Die Ergebnisse stammen vom Plugin %{provider}",
   "Unable to check folder": "Ordner konnte nicht geprüft werden",
   "Unable to determine the selected file type": "Der Typ der ausgewählten Datei kann nicht ermittelt werden",
   "Unable to determine the trash volume because the mount table is unavailable": "Das Papierkorb-Laufwerk kann nicht ermittelt werden, da die Einhängetabelle nicht verfügbar ist",
@@ -1262,5 +1267,7 @@
   "The server requires a client certificate, which Strata can’t provide.": "Der Server verlangt ein Client-Zertifikat, das Strata nicht bereitstellen kann.",
   "A secure connection couldn’t be established. Check that the server supports FTPS or HTTPS for WebDAV.": "Es konnte keine sichere Verbindung hergestellt werden. Prüfen Sie, ob der Server FTPS bzw. HTTPS für WebDAV unterstützt.",
   "Matches Omarchy's window corners. A change here applies only to %{theme}.": "Entspricht den Fensterecken von Omarchy. Eine Änderung hier gilt nur für %{theme}.",
-  "Overridden for %{theme}. Reset to match the theme.": "Für %{theme} überschrieben. Zurücksetzen, um dem Theme zu folgen."
+  "Overridden for %{theme}. Reset to match the theme.": "Für %{theme} überschrieben. Zurücksetzen, um dem Theme zu folgen.",
+  "page %{page}": "Seite %{page}",
+  "line %{line}": "Zeile %{line}"
 }

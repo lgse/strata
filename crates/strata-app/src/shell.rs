@@ -12,7 +12,9 @@ use strata_components::contract::EntryId;
 use strata_components::header::WindowChrome;
 use strata_components::thumbnails::{Settings, ThumbnailStore};
 use strata_core::model::Location;
-use strata_desktop::settings::{TrashedCustomizations, sort_preferences, trashed::TrashedValues};
+use strata_desktop::settings::{
+    TouchpadScrollSpeed, TrashedCustomizations, sort_preferences, trashed::TrashedValues,
+};
 use strata_fs::{
     adapters::{LocalFileSource, LocalOperationProvider, RecentRemovalState},
     app::{Browser, BrowserEvent, FreshnessInput},
@@ -107,6 +109,7 @@ pub(crate) struct Window {
     backdrop_blur_supported: Cell<bool>,
     /// Last `WindowBackdrop` requested from Rune for this window.
     requested_backdrop: Cell<WindowBackdrop>,
+    applied_touchpad_speed: Option<TouchpadScrollSpeed>,
     /// Native window handle bound in `on_window`, used when blur support changes asynchronously.
     window_handle: Option<WindowHandle>,
     #[cfg(test)]
@@ -696,8 +699,12 @@ pub(crate) fn worn(app: &App) -> &Rc<Worn> {
 
 pub(crate) fn refresh_worn(app: &mut App) {
     let next = app.window.worn.version().wrapping_add(1);
-    app.window.worn =
-        Worn::from_preferences(app.window.settings.preferences(), &app.window.ids, next);
+    app.window.worn = Worn::from_preferences(
+        app.window.settings.preferences(),
+        &app.window.ids,
+        next,
+        app.browser.selects_files(),
+    );
     let parts = app.window.here.parts;
     for part in parts.active() {
         (part.customized)(app);
@@ -851,7 +858,7 @@ impl FirstTab {
     ) -> Self {
         let later = events.later();
         let ids = Ids::default();
-        let worn = Worn::from_preferences(saved, &ids, 0);
+        let worn = Worn::from_preferences(saved, &ids, 0, browser.selects_files());
         debug_assert_eq!(Registry::check(parts, commands::own()), Ok(()));
         let registry = Registry::new(parts, &saved.browser_mode);
         let (key, tabs) = Tabs::first();
@@ -944,6 +951,7 @@ impl Window {
             chrome: Cell::new(WindowChrome::default()),
             backdrop_blur_supported: Cell::new(false),
             requested_backdrop: Cell::new(WindowBackdrop::None),
+            applied_touchpad_speed: None,
             window_handle: None,
             #[cfg(test)]
             close_requested: false,
@@ -1280,6 +1288,7 @@ pub(crate) fn publish(app: &mut App) {
 pub(crate) fn settle(app: &mut App, tx: &mut Tx) -> bool {
     publish(app);
     let changed = apply_queued(app, tx);
+    preferences::sync_touchpad_scroll_speed(app, tx);
     publish(app);
     sync_freshness_hold(app);
     view_modes::follow(app, tx) || changed

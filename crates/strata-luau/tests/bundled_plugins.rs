@@ -531,19 +531,19 @@ fn discovers_and_validates_all_bundled_plugins() {
 
     assert_eq!(
         active_mgr.matching_plugins(&file_info("inter.ttf", "font/ttf", 1024)),
-        vec!["strata.font-preview"]
+        vec!["strata.font-preview", "strata.hex-inspector"]
     );
     assert_eq!(
         active_mgr.matching_plugins(&file_info("site.crt", "application/pkix-cert", 512)),
-        vec!["strata.cert-preview"]
+        vec!["strata.cert-preview", "strata.hex-inspector"]
     );
     assert_eq!(
-        active_mgr.matching_plugins(&file_info("firmware.bin", "application/octet-stream", 4096)),
+        active_mgr.matching_plugins(&file_info("unknown.xyz", "application/octet-stream", 4096)),
         vec!["strata.hex-inspector"]
     );
     assert_eq!(
         active_mgr.matching_plugins(&file_info("app.sqlite3", "application/vnd.sqlite3", 8192)),
-        vec!["strata.sqlite-preview"]
+        vec!["strata.sqlite-preview", "strata.hex-inspector"]
     );
 }
 

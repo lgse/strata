@@ -644,6 +644,9 @@
   "Refusing to extract through the symbolic link “%{path}”": "已拒绝通过符号链接“%{path}”解压",
   "Remote preview exceeds the %{limit} download limit": "远程预览超出 %{limit} 下载上限",
   "Remove %{name}": "移除 %{name}",
+  "Disconnect %{name}": "断开与 %{name} 的连接",
+  "%{folder} on %{server}": "%{server} 上的 %{folder}",
+  "Remove %{name} from recent servers": "从最近使用的服务器中移除 %{name}",
   "Remove exclusion %{item}": "移除排除项 %{item}",
   "Rename the focused item": "重命名当前项目",
   "Rename the focused item in the footer": "在底栏中重命名当前项目",
@@ -737,8 +740,8 @@
   "That attempt wasn’t accepted. Try again.": "验证未通过。请重试。",
   "The %{scheme}:// backend isn't installed on this system, so %{scheme}:// locations can't be opened. Install the matching GVfs backend from your distribution, then try again.": "此系统未安装 %{scheme}:// 后端，因此无法打开 %{scheme}:// 位置。请从发行版安装对应的 GVfs 后端，然后重试。",
   "The %{scheme}:// backend isn't installed. Install your distribution's GVfs %{scheme} backend, commonly packaged as %{package} or %{alternative}, then try again.": "未安装 %{scheme}:// 后端。请安装发行版提供的 GVfs %{scheme} 后端（软件包名通常为 %{package} 或 %{alternative}），然后重试。",
-  "No network devices were found. Finding devices that advertise themselves requires GVfs’s DNS-SD backend, commonly packaged as %{package} or %{alternative}.": "未找到网络设备。要查找会广播自身的设备，需要 GVfs 的 DNS-SD 后端（软件包名通常为 %{package} 或 %{alternative}）。",
-  "Network discovery is off because the Avahi service isn’t running. Start %{service}, then try again.": "Avahi 服务未运行，网络发现已关闭。请启动 %{service}，然后重试。",
+  "Finding devices that advertise themselves needs a GVfs backend that isn’t installed. Install %{package}, then log out and back in.": "要查找会广播自身的设备，需要尚未安装的 GVfs 后端。请安装 %{package}，然后注销并重新登录。",
+  "The Avahi service isn’t running. Start %{service}, then try again.": "Avahi 服务未运行。请启动 %{service}，然后重试。",
   "Network discovery isn’t available because GVfs’s network backend isn’t installed or running. It is commonly packaged as %{package} or %{alternative}.": "GVfs 的网络后端未安装或未运行，无法使用网络发现。软件包名通常为 %{package} 或 %{alternative}。",
   "Press %{keys} to enter an address instead.": "也可以按 %{keys} 直接输入地址。",
   "The %{scheme}:// scheme isn't supported. Use an absolute local path or one of: smb://, sftp://, ftp://, ftps://, dav://, davs://, admin://, or recent:///.": "不支持 %{scheme}:// 协议。请使用本地绝对路径，或以下协议之一：smb://、sftp://、ftp://、ftps://、dav://、davs://、admin://、recent:///。",
@@ -881,6 +884,8 @@
   "Type a full path here": "请在此处输入完整路径",
   "Type a path": "输入路径",
   "Type to search Home and mounted drives\nFuzzy matching · try a name or path fragment": "输入以搜索主文件夹和已挂载的驱动器\n模糊匹配 · 可输入名称或部分路径",
+  "Type to search with %{provider}": "输入以使用 %{provider} 搜索",
+  "Results come from the %{provider} plugin": "结果来自 %{provider} 插件",
   "Unable to check folder": "无法检查文件夹",
   "Unable to determine the selected file type": "无法确定所选文件的类型",
   "Unable to determine the trash volume because the mount table is unavailable": "挂载表不可用，无法确定回收站所在的卷",
@@ -1262,5 +1267,7 @@
   "The server requires a client certificate, which Strata can’t provide.": "服务器要求提供客户端证书，但 Strata 无法提供。",
   "A secure connection couldn’t be established. Check that the server supports FTPS or HTTPS for WebDAV.": "无法建立安全连接。请检查服务器是否支持 FTPS，或 WebDAV 所需的 HTTPS。",
   "Matches Omarchy's window corners. A change here applies only to %{theme}.": "与 Omarchy 的窗口圆角一致。此处的更改仅适用于 %{theme}。",
-  "Overridden for %{theme}. Reset to match the theme.": "已为 %{theme} 单独设置。重置即可与主题保持一致。"
+  "Overridden for %{theme}. Reset to match the theme.": "已为 %{theme} 单独设置。重置即可与主题保持一致。",
+  "page %{page}": "第 %{page} 页",
+  "line %{line}": "第 %{line} 行"
 }

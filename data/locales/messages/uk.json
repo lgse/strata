@@ -644,6 +644,9 @@
   "Refusing to extract through the symbolic link “%{path}”": "Відхилено розпакування через символічне посилання «%{path}»",
   "Remote preview exceeds the %{limit} download limit": "Віддалений перегляд перевищує обмеження завантаження %{limit}",
   "Remove %{name}": "Вилучити %{name}",
+  "Disconnect %{name}": "Від'єднатися від %{name}",
+  "%{folder} on %{server}": "%{folder} на %{server}",
+  "Remove %{name} from recent servers": "Вилучити %{name} з нещодавніх серверів",
   "Remove exclusion %{item}": "Прибрати виняток %{item}",
   "Rename the focused item": "Перейменувати елемент у фокусі",
   "Rename the focused item in the footer": "Перейменувати елемент у фокусі на нижній панелі",
@@ -737,8 +740,8 @@
   "That attempt wasn’t accepted. Try again.": "Цю спробу не прийнято. Спробуйте ще раз.",
   "The %{scheme}:// backend isn't installed on this system, so %{scheme}:// locations can't be opened. Install the matching GVfs backend from your distribution, then try again.": "У цій системі не встановлено модуль %{scheme}://, тому розташування %{scheme}:// не можна відкрити. Встановіть відповідний модуль GVfs зі свого дистрибутива та спробуйте ще раз.",
   "The %{scheme}:// backend isn't installed. Install your distribution's GVfs %{scheme} backend, commonly packaged as %{package} or %{alternative}, then try again.": "Модуль %{scheme}:// не встановлено. Встановіть модуль GVfs %{scheme} зі свого дистрибутива (зазвичай пакунок %{package} або %{alternative}) та спробуйте ще раз.",
-  "No network devices were found. Finding devices that advertise themselves requires GVfs’s DNS-SD backend, commonly packaged as %{package} or %{alternative}.": "Мережевих пристроїв не знайдено. Щоб знаходити пристрої, які оголошують про себе, потрібен модуль DNS-SD для GVfs (зазвичай пакунок %{package} або %{alternative}).",
-  "Network discovery is off because the Avahi service isn’t running. Start %{service}, then try again.": "Виявлення мережі вимкнено, бо службу Avahi не запущено. Запустіть %{service} і спробуйте ще раз.",
+  "Finding devices that advertise themselves needs a GVfs backend that isn’t installed. Install %{package}, then log out and back in.": "Щоб знаходити пристрої, які оголошують про себе, потрібен модуль GVfs, який не встановлено. Установіть %{package}, а потім вийдіть із сеансу та ввійдіть знову.",
+  "The Avahi service isn’t running. Start %{service}, then try again.": "Службу Avahi не запущено. Запустіть %{service} і спробуйте ще раз.",
   "Network discovery isn’t available because GVfs’s network backend isn’t installed or running. It is commonly packaged as %{package} or %{alternative}.": "Виявлення мережі недоступне, бо мережевий модуль GVfs не встановлено або не запущено. Зазвичай він входить до пакунка %{package} або %{alternative}.",
   "Press %{keys} to enter an address instead.": "Натисніть %{keys}, щоб натомість ввести адресу.",
   "The %{scheme}:// scheme isn't supported. Use an absolute local path or one of: smb://, sftp://, ftp://, ftps://, dav://, davs://, admin://, or recent:///.": "Схема %{scheme}:// не підтримується. Використовуйте абсолютний локальний шлях або одну з цих: smb://, sftp://, ftp://, ftps://, dav://, davs://, admin:// чи recent:///.",
@@ -881,6 +884,8 @@
   "Type a full path here": "Введіть тут повний шлях",
   "Type a path": "Введіть шлях",
   "Type to search Home and mounted drives\nFuzzy matching · try a name or path fragment": "Введіть текст, щоб шукати в домашній теці та на змонтованих дисках\nНечіткий пошук · спробуйте назву або частину шляху",
+  "Type to search with %{provider}": "Введіть текст, щоб шукати через %{provider}",
+  "Results come from the %{provider} plugin": "Результати надає плагін %{provider}",
   "Unable to check folder": "Не вдалося перевірити теку",
   "Unable to determine the selected file type": "Не вдалося визначити тип вибраного файлу",
   "Unable to determine the trash volume because the mount table is unavailable": "Не вдалося визначити том смітника, бо таблиця монтування недоступна",
@@ -1262,5 +1267,7 @@
   "The server requires a client certificate, which Strata can’t provide.": "Сервер вимагає сертифікат клієнта, який Strata не може надати.",
   "A secure connection couldn’t be established. Check that the server supports FTPS or HTTPS for WebDAV.": "Не вдалося встановити захищене з'єднання. Перевірте, чи підтримує сервер FTPS або HTTPS для WebDAV.",
   "Matches Omarchy's window corners. A change here applies only to %{theme}.": "Відповідає кутам вікон Omarchy. Зміна тут застосовується лише до теми %{theme}.",
-  "Overridden for %{theme}. Reset to match the theme.": "Перевизначено для теми %{theme}. Скиньте, щоб значення відповідало темі."
+  "Overridden for %{theme}. Reset to match the theme.": "Перевизначено для теми %{theme}. Скиньте, щоб значення відповідало темі.",
+  "page %{page}": "сторінка %{page}",
+  "line %{line}": "рядок %{line}"
 }

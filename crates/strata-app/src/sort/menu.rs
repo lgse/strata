@@ -22,6 +22,7 @@ const NATURAL: &str = "sort-natural";
 const ALPHABETICAL: &str = "sort-alphabetical";
 const CASE_SENSITIVE: &str = "sort-case-sensitive";
 const FOLDERS_FIRST: &str = "sort-folders-first";
+const HIDDEN_LAST: &str = "sort-hidden-last";
 const MAKE_DEFAULT: &str = "sort-make-default";
 const RESET: &str = "sort-reset";
 
@@ -107,7 +108,7 @@ impl Shown {
             )
     }
 
-    fn folders_live(&self) -> bool {
+    fn sections_live(&self) -> bool {
         !self.is_recent
             && (self.active_plugin_column.is_some() || self.prefs.sort_key != SortKey::Recency)
     }
@@ -131,8 +132,8 @@ impl Shown {
                 Cow::Borrowed(CASE_SENSITIVE),
             ]);
         }
-        if self.folders_live() {
-            stops.push(Cow::Borrowed(FOLDERS_FIRST));
+        if self.sections_live() {
+            stops.extend([Cow::Borrowed(FOLDERS_FIRST), Cow::Borrowed(HIDDEN_LAST)]);
         }
         stops.extend(self.make_default.then_some(Cow::Borrowed(MAKE_DEFAULT)));
         stops.extend(self.reset.then_some(Cow::Borrowed(RESET)));
@@ -187,18 +188,7 @@ pub(super) fn build(app: &App, frame: &mut Frame<'_, App>) {
         .child(heading(look, &labels.name_order))
         .children(name_rows(app, &shown))
         .child(separator(look))
-        .child(option(
-            look,
-            Row {
-                key: Cow::Borrowed(FOLDERS_FIRST),
-                role: "menuitemcheckbox",
-                name: labels.folders_first.clone(),
-                description: None,
-                checked: prefs.folders_first,
-                sensitive: shown.folders_live(),
-                press: Rc::new(folders_first),
-            },
-        ));
+        .children(section_rows(app, &shown));
     if shown.make_default || shown.reset {
         body = body
             .child(separator(look))
@@ -308,6 +298,39 @@ fn name_rows(app: &App, shown: &Shown) -> Vec<El> {
                         tx,
                     );
                 },
+            ),
+        ),
+    ]
+}
+
+fn section_rows(app: &App, shown: &Shown) -> Vec<El> {
+    let labels = &app.sort.labels;
+    let row = |key: &'static str, name: &str, checked, press: fn(&mut App, &mut Tx)| Row {
+        key: Cow::Borrowed(key),
+        role: "menuitemcheckbox",
+        name: name.to_owned(),
+        description: None,
+        checked,
+        sensitive: shown.sections_live(),
+        press: Rc::new(press),
+    };
+    vec![
+        option(
+            &app.look,
+            row(
+                FOLDERS_FIRST,
+                &labels.folders_first,
+                shown.prefs.folders_first,
+                folders_first,
+            ),
+        ),
+        option(
+            &app.look,
+            row(
+                HIDDEN_LAST,
+                &labels.hidden_last,
+                shown.prefs.hidden_last,
+                hidden_last,
             ),
         ),
     ]
@@ -472,6 +495,13 @@ fn names(app: &mut App, change: fn(&mut NameComparison), tx: &mut Tx) {
 fn folders_first(app: &mut App, tx: &mut Tx) {
     if let Some(depth) = depth(app) {
         app.browser.clone().toggle_folders_first(depth);
+        plugin::sync_all(app, false, tx);
+    }
+}
+
+fn hidden_last(app: &mut App, tx: &mut Tx) {
+    if let Some(depth) = depth(app) {
+        app.browser.clone().toggle_hidden_last(depth);
         plugin::sync_all(app, false, tx);
     }
 }

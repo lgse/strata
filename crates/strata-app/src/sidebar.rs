@@ -44,8 +44,8 @@ mod trash;
 pub(crate) mod update_notice;
 mod width;
 
-pub(crate) use devices::SystemMountEntry;
 pub(crate) use devices::unlock_argument;
+pub(crate) use devices::{NetworkShare, SystemMountEntry};
 pub(crate) use drops::spring_open;
 pub(crate) use keys::restore_focus;
 pub(crate) use menu::open_focused as open_focused_context_menu;
@@ -349,6 +349,23 @@ pub(crate) fn redress_devices(app: &mut App) {
     if app.sidebar.started {
         devices::redress(app, None);
     }
+}
+
+pub(crate) fn network_shares(app: &App) -> Vec<NetworkShare> {
+    app.sidebar.devices.network_shares()
+}
+
+#[cfg(test)]
+pub(crate) fn seed_shares_for_test(
+    app: &mut App,
+    roots: &[&str],
+    events: &std::rc::Rc<std::cell::RefCell<Vec<(String, &'static str)>>>,
+) {
+    devices::seed_shares_for_test(app, roots, events);
+}
+
+pub(crate) fn disconnect_share(app: &mut App, id: &str, tx: &mut Tx) {
+    devices::disconnect(app, id, tx);
 }
 
 /// Rebuilds the active tab's sidebar rows when sidebar settings changed while it is shown.

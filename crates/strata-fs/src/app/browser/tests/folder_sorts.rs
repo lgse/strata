@@ -238,6 +238,10 @@ fn resync_races_folders_first_global_defaults_remote_resort_and_unsorted() {
         })
     });
     assert!(!browser.preferences().folders_first);
+    browser.toggle_hidden_last(1);
+    wait_settled(&browser, || {
+        (0..2).all(|d| browser.column_preferences(d).is_some_and(|p| p.hidden_last))
+    });
     browser.set_sort(0, SortKey::Type, desc);
     wait_settled(&browser, || {
         sorting(&browser, 0) == Some((SortKey::Type, desc))

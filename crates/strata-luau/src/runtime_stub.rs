@@ -10,13 +10,15 @@ use std::{
 use strata_plugin_ir::{
     DirectoryAnnotateCtx, DirectoryAnnotation, PanelCtx, PanelPreview, PluginDescriptor,
     PluginFindStatus, PluginKeyEvent, PluginKind, PluginPreviewOutput, PluginSource, PreviewCtx,
-    PreviewFileInfo, SidebarActionCtx, SidebarActionResult, SidebarRefreshCtx, SidebarSnapshot,
+    PreviewFileInfo, SearchResponse, SidebarActionCtx, SidebarActionResult, SidebarRefreshCtx,
+    SidebarSnapshot,
 };
 
 pub use crate::types::{
     ANNOTATE_INTERRUPT_BUDGET, ANNOTATE_WALL_CLOCK_BUDGET, MEMORY_LIMIT_BYTES,
     OPEN_INTERRUPT_BUDGET, PluginCandidate, PluginLoadOptions, RENDER_INTERRUPT_BUDGET,
-    SIDEBAR_INTERRUPT_BUDGET, SIDEBAR_WALL_CLOCK_BUDGET,
+    SEARCH_INTERRUPT_BUDGET, SEARCH_WALL_CLOCK_BUDGET, SIDEBAR_INTERRUPT_BUDGET,
+    SIDEBAR_WALL_CLOCK_BUDGET,
 };
 use crate::{error::LuauError, host_bridge::PluginHostBridge};
 
@@ -55,6 +57,16 @@ impl PluginManager {
 
     #[must_use]
     pub fn with_sidebar_wall_clock_budget(self, _budget: Duration) -> Self {
+        self
+    }
+
+    #[must_use]
+    pub fn with_search_budget(self, _budget: Duration) -> Self {
+        self
+    }
+
+    #[must_use]
+    pub fn with_search_wall_clock_budget(self, _budget: Duration) -> Self {
         self
     }
 
@@ -210,6 +222,15 @@ impl PluginManager {
         _ctx: &SidebarRefreshCtx,
         _cancel: Arc<AtomicBool>,
     ) -> Result<Option<SidebarSnapshot>, LuauError> {
+        Ok(None)
+    }
+
+    pub fn search(
+        &mut self,
+        _id: &str,
+        _query: &str,
+        _cancel: Arc<AtomicBool>,
+    ) -> Result<Option<SearchResponse>, LuauError> {
         Ok(None)
     }
 

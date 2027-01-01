@@ -12,7 +12,9 @@ pub mod listing;
 pub mod manifest;
 pub mod messages;
 pub mod preview;
+pub mod search;
 pub mod sidebar;
+pub mod unix_http_query;
 pub mod view_node;
 
 pub use annotations::{
@@ -33,9 +35,9 @@ pub use manifest::{
     AnnotationMatcher, AnnotationsManifest, CURRENT_PLUGIN_API_VERSION, Capability, ColumnAlign,
     ColumnDeclaration, ColumnSortDir, EnumOption, MAX_SCHEMA_DEPTH,
     MIN_SUPPORTED_PLUGIN_API_VERSION, ManifestError, PluginKind, PluginManifest, PluginSource,
-    PreviewMatcher, ProcessPolicy, ProcessScope, SettingFieldKind, SettingFieldSchema,
-    SidebarManifest, SidebarSectionDeclaration, UnixHttpPolicy, validate_unix_http_host,
-    validate_unix_http_path, validate_unix_http_socket_path,
+    PreviewMatcher, ProcessPolicy, ProcessScope, SearchManifest, SettingFieldKind,
+    SettingFieldSchema, SidebarManifest, SidebarSectionDeclaration, UnixHttpPolicy,
+    validate_unix_http_host, validate_unix_http_path, validate_unix_http_socket_path,
 };
 pub use messages::{
     ExtraMessages, LOCALES_DIR, MAX_LOCALE_FILE_BYTES, MAX_LOCALE_FILES, locale_of_file,
@@ -44,6 +46,11 @@ pub use preview::{
     InfoEntry, PanelCtx, PanelPreview, PluginFindStatus, PluginKeyEvent, PluginPreviewOutput,
     PreviewBadge, PreviewCtx, PreviewFileInfo, PreviewViewportCtx, SimpleAction, SimpleImage,
     SimplePreview,
+};
+pub use search::{
+    MAX_SEARCH_LABEL_BYTES, MAX_SEARCH_LOCATION_BYTES, MAX_SEARCH_PATH_BYTES, MAX_SEARCH_RESULTS,
+    MAX_SEARCH_SNIPPET_BYTES, MAX_SEARCH_TARGET_LINE, MAX_SEARCH_TARGET_PAGE,
+    MAX_SEARCH_TARGET_TIME, SearchResponse, SearchResult, SearchTarget, is_control_or_bidi_char,
 };
 pub use sidebar::{
     MAX_ALLOWED_UNIX_HTTP_PATHS, MAX_ALLOWED_UNIX_SOCKETS, MAX_SIDEBAR_ACTION_ID_BYTES,
@@ -58,6 +65,10 @@ pub use sidebar::{
     SidebarBadge, SidebarItem, SidebarItemAction, SidebarRefreshCtx, SidebarRefreshTrigger,
     SidebarSectionUpdate, SidebarSnapshot, is_valid_sidebar_action_id, is_valid_sidebar_item_id,
     validate_plugin_navigation_uri,
+};
+pub use unix_http_query::{
+    MAX_UNIX_HTTP_QUERY_ENCODED_BYTES, MAX_UNIX_HTTP_QUERY_KEY_BYTES, MAX_UNIX_HTTP_QUERY_PAIRS,
+    MAX_UNIX_HTTP_QUERY_VALUE_BYTES, encode_unix_http_query,
 };
 pub use view_node::{
     ActionBinding, ActionRef, Align, BadgeTone, ButtonVariant, CanvasOp, CanvasPoint, ChoiceOption,

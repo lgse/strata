@@ -644,6 +644,9 @@
   "Refusing to extract through the symbolic link “%{path}”": "심볼릭 링크 “%{path}”을(를) 거치는 압축 풀기를 거부했습니다",
   "Remote preview exceeds the %{limit} download limit": "원격 미리 보기가 다운로드 한도 %{limit}을(를) 초과합니다",
   "Remove %{name}": "%{name} 제거",
+  "Disconnect %{name}": "%{name} 연결 해제",
+  "%{folder} on %{server}": "%{server}의 %{folder}",
+  "Remove %{name} from recent servers": "최근 서버에서 %{name} 제거",
   "Remove exclusion %{item}": "제외 항목 %{item} 제거",
   "Rename the focused item": "포커스된 항목 이름 바꾸기",
   "Rename the focused item in the footer": "바닥글에서 포커스된 항목 이름 바꾸기",
@@ -737,8 +740,8 @@
   "That attempt wasn’t accepted. Try again.": "인증되지 않았습니다. 다시 시도하세요.",
   "The %{scheme}:// backend isn't installed on this system, so %{scheme}:// locations can't be opened. Install the matching GVfs backend from your distribution, then try again.": "이 시스템에 %{scheme}:// 백엔드가 설치되어 있지 않아 %{scheme}:// 위치를 열 수 없습니다. 배포판에서 해당 GVfs 백엔드를 설치한 후 다시 시도하세요.",
   "The %{scheme}:// backend isn't installed. Install your distribution's GVfs %{scheme} backend, commonly packaged as %{package} or %{alternative}, then try again.": "%{scheme}:// 백엔드가 설치되어 있지 않습니다. 배포판의 GVfs %{scheme} 백엔드(보통 %{package} 또는 %{alternative} 패키지)를 설치한 후 다시 시도하세요.",
-  "No network devices were found. Finding devices that advertise themselves requires GVfs’s DNS-SD backend, commonly packaged as %{package} or %{alternative}.": "네트워크 장치를 찾을 수 없습니다. 자신을 알리는 장치를 찾으려면 GVfs DNS-SD 백엔드(보통 %{package} 또는 %{alternative} 패키지)가 필요합니다.",
-  "Network discovery is off because the Avahi service isn’t running. Start %{service}, then try again.": "Avahi 서비스가 실행 중이 아니어서 네트워크 검색이 꺼져 있습니다. %{service} 서비스를 시작한 후 다시 시도하세요.",
+  "Finding devices that advertise themselves needs a GVfs backend that isn’t installed. Install %{package}, then log out and back in.": "자신을 알리는 장치를 찾으려면 GVfs 백엔드가 필요하지만 설치되어 있지 않습니다. %{package} 패키지를 설치한 다음 로그아웃했다가 다시 로그인하세요.",
+  "The Avahi service isn’t running. Start %{service}, then try again.": "Avahi 서비스가 실행 중이 아닙니다. %{service} 서비스를 시작한 후 다시 시도하세요.",
   "Network discovery isn’t available because GVfs’s network backend isn’t installed or running. It is commonly packaged as %{package} or %{alternative}.": "GVfs 네트워크 백엔드가 설치되어 있지 않거나 실행 중이 아니어서 네트워크 검색을 사용할 수 없습니다. 보통 %{package} 또는 %{alternative} 패키지로 제공됩니다.",
   "Press %{keys} to enter an address instead.": "대신 주소를 입력하려면 %{keys} 키를 누르세요.",
   "The %{scheme}:// scheme isn't supported. Use an absolute local path or one of: smb://, sftp://, ftp://, ftps://, dav://, davs://, admin://, or recent:///.": "%{scheme}:// 스킴은 지원되지 않습니다. 로컬 절대 경로나 smb://, sftp://, ftp://, ftps://, dav://, davs://, admin://, recent:/// 중 하나를 사용하세요.",
@@ -881,6 +884,8 @@
   "Type a full path here": "여기에 전체 경로를 입력하세요",
   "Type a path": "경로 입력",
   "Type to search Home and mounted drives\nFuzzy matching · try a name or path fragment": "입력하여 홈 및 마운트된 드라이브 검색\n유사 일치 · 이름 또는 경로 일부를 입력하세요",
+  "Type to search with %{provider}": "입력하여 %{provider}(으)로 검색",
+  "Results come from the %{provider} plugin": "결과는 %{provider} 플러그인에서 제공됩니다",
   "Unable to check folder": "폴더를 확인할 수 없습니다",
   "Unable to determine the selected file type": "선택한 파일의 형식을 확인할 수 없습니다",
   "Unable to determine the trash volume because the mount table is unavailable": "마운트 테이블을 사용할 수 없어 휴지통 볼륨을 확인할 수 없습니다",
@@ -1262,5 +1267,7 @@
   "The server requires a client certificate, which Strata can’t provide.": "서버에 클라이언트 인증서가 필요하지만 Strata는 제공할 수 없습니다.",
   "A secure connection couldn’t be established. Check that the server supports FTPS or HTTPS for WebDAV.": "보안 연결을 설정할 수 없습니다. 서버가 FTPS 또는 WebDAV용 HTTPS를 지원하는지 확인하세요.",
   "Matches Omarchy's window corners. A change here applies only to %{theme}.": "Omarchy의 창 모서리에 맞춥니다. 여기서 변경하면 %{theme}에만 적용됩니다.",
-  "Overridden for %{theme}. Reset to match the theme.": "%{theme}에 대해 재정의되었습니다. 테마에 맞추려면 초기화하세요."
+  "Overridden for %{theme}. Reset to match the theme.": "%{theme}에 대해 재정의되었습니다. 테마에 맞추려면 초기화하세요.",
+  "page %{page}": "%{page} 페이지",
+  "line %{line}": "%{line}번 줄"
 }

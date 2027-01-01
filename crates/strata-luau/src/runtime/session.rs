@@ -8,14 +8,15 @@ use std::time::{Duration, Instant};
 use mlua::{Function, Lua, Table, Value};
 use strata_plugin_ir::{
     DirectoryAnnotateCtx, DirectoryAnnotation, PanelCtx, PanelPreview, PluginFindStatus,
-    PluginKeyEvent, PluginPreviewOutput, PreviewCtx, PreviewFileInfo, SidebarActionCtx,
-    SidebarActionResult, SidebarRefreshCtx, SidebarSnapshot,
+    PluginKeyEvent, PluginPreviewOutput, PreviewCtx, PreviewFileInfo, SearchResponse,
+    SidebarActionCtx, SidebarActionResult, SidebarRefreshCtx, SidebarSnapshot,
 };
 
 use crate::annotate_parse::parse_directory_annotation;
 use crate::api::to_lua_value;
 use crate::runtime::budget::{AbortReason, InterruptBudget, InterruptGuard};
 use crate::runtime::sandbox::{MODULE_KEY, SESSION_STATE_KEY, VmFailure, classify_lua_error};
+use crate::search_parse::parse_search_response;
 use crate::sidebar_parse::{parse_sidebar_action_result, parse_sidebar_snapshot};
 use crate::view_parse::{parse_panel_output, parse_simple_preview};
 
@@ -508,6 +509,49 @@ pub(crate) fn invoke_sidebar_items(
             message: e.to_string(),
             traceback: String::new(),
         })?;
+    Ok((parsed, started.elapsed().as_micros() as u64))
+}
+
+pub(crate) struct SearchInvocation<'a> {
+    pub budget_tracker: &'a Arc<InterruptBudget>,
+    pub cpu_budget: Duration,
+    pub wall_clock_budget: Duration,
+    pub query: &'a str,
+    pub cancel: Arc<AtomicBool>,
+}
+
+pub(crate) fn invoke_search(
+    lua: &Lua,
+    req: SearchInvocation<'_>,
+) -> Result<(Option<SearchResponse>, u64), VmFailure> {
+    let started = Instant::now();
+    let module: Table = lua
+        .named_registry_value(MODULE_KEY)
+        .map_err(|e| classify_lua_error(&e, AbortReason::None, req.cpu_budget))?;
+    let search_fn: Function = hook(&module, "search")
+        .map_err(|e| classify_lua_error(&e, AbortReason::None, req.cpu_budget))?
+        .ok_or_else(|| VmFailure::Runtime {
+            message: "plugin declares kind \"search\" but defines no M.search".to_owned(),
+            traceback: String::new(),
+        })?;
+
+    let guard = InterruptGuard::new_with_wall_clock(
+        lua,
+        req.budget_tracker,
+        req.cpu_budget,
+        Some(req.wall_clock_budget),
+        Some(req.cancel),
+    );
+    let ret: Value = search_fn
+        .call(req.query)
+        .map_err(|e| classify_lua_error(&e, guard.abort_reason(), req.cpu_budget))?;
+    check_guard(&guard, req.cpu_budget)?;
+    drop(guard);
+
+    let parsed = parse_search_response(&ret).map_err(|e| VmFailure::Runtime {
+        message: e.to_string(),
+        traceback: String::new(),
+    })?;
     Ok((parsed, started.elapsed().as_micros() as u64))
 }
 

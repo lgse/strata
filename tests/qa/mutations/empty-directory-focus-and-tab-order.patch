@@ -1,10 +1,10 @@
 diff --git a/crates/strata-app/src/surface.rs b/crates/strata-app/src/surface.rs
 --- a/crates/strata-app/src/surface.rs
 +++ b/crates/strata-app/src/surface.rs
-@@ -149,7 +149,7 @@
-             _ if network => Some(Status::Undiscovered(location::labels::with_address_hint(
-                 &NetworkDiscovery::last().message(),
-             ))),
+@@ -147,7 +147,7 @@
+             _ if reading(listing) && announced => Some(Status::Loading(&self.loading)),
+             _ if reading(listing) => Some(Status::Pending),
+             _ if network => Some(Status::Undiscovered(discovery::described())),
 -            _ => Some(Status::Empty(&self.empty)),
 +            _ => Some(Status::Empty(&self.loading)),
          }

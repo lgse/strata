@@ -843,6 +843,7 @@ fn sample_descriptor(
             process: None,
             sidebar: None,
             unix_http: None,
+            search: None,
             defaults: serde_json::Map::new(),
             settings_schema: Vec::new(),
         },
@@ -928,6 +929,7 @@ fn dual_worker_descriptor_merge_prioritizes_errors_and_merges_metrics() {
         &[preview_only, preview_dual],
         &[ann_dual_err, ann_only],
         &[sidebar_dual, sidebar_only],
+        &[],
     );
     let ids: Vec<&str> = merged.iter().map(|d| d.manifest.id.as_str()).collect();
     assert_eq!(

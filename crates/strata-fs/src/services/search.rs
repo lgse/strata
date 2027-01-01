@@ -535,9 +535,9 @@ use test_support::{
     index_trees_with_budget_and_exclusions, index_trees_with_scheduler_budget,
     index_trees_with_scheduler_budget_and_exclusions, request_index_refresh,
 };
+use walk::{GitignoreScope, append_index_items, build_root_overrides};
 #[cfg(test)]
 use walk::{PathAdmission, admit_path};
-use walk::{append_index_items, build_root_overrides};
 
 /// Indexes are shared by sessions that walk the same roots the same way.
 #[derive(Clone, PartialEq)]
@@ -645,13 +645,16 @@ pub fn index_folder_paths(
     )
 }
 
+/// Global search. It reaches every folder below its roots, so a stray `.gitignore` outside
+/// any repository must not hide them.
 pub fn index_trees_with_exclusions(
     roots: Vec<PathBuf>,
     show_hidden: bool,
     exclusions: Vec<String>,
     limits: SearchLimits,
 ) -> (SearchHandle, Receiver<SearchEvent>) {
-    let target = RefreshTarget::new(roots, show_hidden, true, &exclusions);
+    let target = RefreshTarget::new(roots, show_hidden, true, &exclusions)
+        .with_gitignore(GitignoreScope::Repositories);
     open_index(target, limits, SearchScorer::Name(fuzzy_score_normalized))
 }
 

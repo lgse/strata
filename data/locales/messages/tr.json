@@ -644,6 +644,9 @@
   "Refusing to extract through the symbolic link “%{path}”": "“%{path}” sembolik bağı üzerinden ayıklama reddedildi",
   "Remote preview exceeds the %{limit} download limit": "Uzak önizleme %{limit} indirme sınırını aşıyor",
   "Remove %{name}": "Kaldır: %{name}",
+  "Disconnect %{name}": "Bağlantıyı kes: %{name}",
+  "%{folder} on %{server}": "%{server} üzerindeki %{folder}",
+  "Remove %{name} from recent servers": "Son kullanılan sunuculardan kaldır: %{name}",
   "Remove exclusion %{item}": "%{item} öğesini listeden kaldır",
   "Rename the focused item": "Odaktaki öğeyi yeniden adlandır",
   "Rename the focused item in the footer": "Odaktaki öğeyi alt çubukta yeniden adlandır",
@@ -737,8 +740,8 @@
   "That attempt wasn’t accepted. Try again.": "Bu deneme kabul edilmedi. Yeniden deneyin.",
   "The %{scheme}:// backend isn't installed on this system, so %{scheme}:// locations can't be opened. Install the matching GVfs backend from your distribution, then try again.": "Bu sistemde %{scheme}:// arka ucu kurulu değil; bu yüzden %{scheme}:// konumları açılamıyor. Dağıtımınızdan uygun GVfs arka ucunu kurun, ardından yeniden deneyin.",
   "The %{scheme}:// backend isn't installed. Install your distribution's GVfs %{scheme} backend, commonly packaged as %{package} or %{alternative}, then try again.": "%{scheme}:// arka ucu kurulu değil. Dağıtımınızın GVfs %{scheme} arka ucunu kurun (genellikle %{package} ya da %{alternative} olarak paketlenir), ardından yeniden deneyin.",
-  "No network devices were found. Finding devices that advertise themselves requires GVfs’s DNS-SD backend, commonly packaged as %{package} or %{alternative}.": "Ağ aygıtı bulunamadı. Kendilerini duyuran aygıtları bulmak için GVfs’nin DNS-SD arka ucu gerekir (genellikle %{package} ya da %{alternative} olarak paketlenir).",
-  "Network discovery is off because the Avahi service isn’t running. Start %{service}, then try again.": "Avahi hizmeti çalışmadığı için ağ keşfi kapalı. %{service} hizmetini başlatın, ardından yeniden deneyin.",
+  "Finding devices that advertise themselves needs a GVfs backend that isn’t installed. Install %{package}, then log out and back in.": "Kendilerini duyuran aygıtları bulmak için kurulu olmayan bir GVfs arka ucu gerekir. %{package} paketini kurun, ardından oturumu kapatıp yeniden açın.",
+  "The Avahi service isn’t running. Start %{service}, then try again.": "Avahi hizmeti çalışmıyor. %{service} hizmetini başlatın, ardından yeniden deneyin.",
   "Network discovery isn’t available because GVfs’s network backend isn’t installed or running. It is commonly packaged as %{package} or %{alternative}.": "GVfs’nin ağ arka ucu kurulu olmadığı veya çalışmadığı için ağ keşfi kullanılamıyor. Genellikle %{package} ya da %{alternative} olarak paketlenir.",
   "Press %{keys} to enter an address instead.": "Bunun yerine bir adres girmek için %{keys} tuşlarına basın.",
   "The %{scheme}:// scheme isn't supported. Use an absolute local path or one of: smb://, sftp://, ftp://, ftps://, dav://, davs://, admin://, or recent:///.": "%{scheme}:// şeması desteklenmiyor. Mutlak bir yerel yol ya da şunlardan birini kullanın: smb://, sftp://, ftp://, ftps://, dav://, davs://, admin:// veya recent:///.",
@@ -881,6 +884,8 @@
   "Type a full path here": "Buraya tam bir yol yazın",
   "Type a path": "Yol yazın",
   "Type to search Home and mounted drives\nFuzzy matching · try a name or path fragment": "Ev klasöründe ve bağlı sürücülerde aramak için yazın\nYaklaşık eşleşme · bir ad ya da yol parçası deneyin",
+  "Type to search with %{provider}": "%{provider} ile aramak için yazın",
+  "Results come from the %{provider} plugin": "Sonuçlar %{provider} eklentisinden gelir",
   "Unable to check folder": "Klasör denetlenemiyor",
   "Unable to determine the selected file type": "Seçili dosyanın türü belirlenemiyor",
   "Unable to determine the trash volume because the mount table is unavailable": "Bağlama tablosu kullanılamadığından Çöp Kutusu birimi belirlenemiyor",
@@ -1262,5 +1267,7 @@
   "The server requires a client certificate, which Strata can’t provide.": "Sunucu, Strata'nın sağlayamadığı bir istemci sertifikası gerektiriyor.",
   "A secure connection couldn’t be established. Check that the server supports FTPS or HTTPS for WebDAV.": "Güvenli bir bağlantı kurulamadı. Sunucunun FTPS'yi veya WebDAV için HTTPS'yi desteklediğini denetleyin.",
   "Matches Omarchy's window corners. A change here applies only to %{theme}.": "Omarchy pencere köşeleriyle eşleşir. Buradaki değişiklik yalnızca %{theme} için geçerlidir.",
-  "Overridden for %{theme}. Reset to match the theme.": "%{theme} için geçersiz kılındı. Temayla eşleşmesi için sıfırlayın."
+  "Overridden for %{theme}. Reset to match the theme.": "%{theme} için geçersiz kılındı. Temayla eşleşmesi için sıfırlayın.",
+  "page %{page}": "sayfa %{page}",
+  "line %{line}": "satır %{line}"
 }

@@ -385,6 +385,7 @@ impl Browser {
         };
         self.apply_column_preferences(depth, SortOrigin::Followed, move |preferences| {
             preferences.folders_first = target.folders_first;
+            preferences.hidden_last = target.hidden_last;
             preferences.set_sort_options(target.sort_options());
         });
     }

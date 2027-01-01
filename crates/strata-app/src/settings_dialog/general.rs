@@ -4,14 +4,17 @@ use crate::settings_dialog::fonts;
 use std::rc::Rc;
 
 use rune::{Cursor, El, TextStyle, Tx, col, icon, row, text};
-use strata_components::controls::number_field::{NumberField, NumberFieldState};
+use strata_components::controls::{
+    number_field::NumberField,
+    slider::{Range, Snap},
+};
 use strata_core::{
     i18n::{Language, tr},
     model::{SortDirection, SortKey},
 };
 use strata_desktop::settings::{
-    Preferences, SEARCH_ENTRY_LIMIT_CHOICES, SEARCH_TIME_LIMIT_CHOICES, UnitSystem,
-    folder_views::known_view_mode, sort_preferences,
+    Preferences, SEARCH_ENTRY_LIMIT_CHOICES, SEARCH_TIME_LIMIT_CHOICES, TouchpadScrollSpeed,
+    UnitSystem, folder_views::known_view_mode, sort_preferences,
 };
 use strata_kit::{icons::IconName, look::Look};
 
@@ -23,7 +26,9 @@ use super::{
         section_description, section_heading, segmented_toggles, segmented_toggles_named,
         switch_row,
     },
-    general_more, step_aside,
+    general_more,
+    slider_field::{SliderField, SliderFieldState, slider_field_access},
+    step_aside,
 };
 use crate::{
     App, buttons, folder_views, shell,
@@ -261,10 +266,61 @@ fn browsing_section(ctx: PageCtx<'_>, menu_layer: &mut Vec<El>) -> Option<El> {
         ),
         simple(3),
         simple(4),
+        touchpad_scroll_speed_row(ctx),
     ];
     rows.extend(columns_and_hints_rows(ctx));
     rows.extend(folder_view_rows(ctx, menu_layer));
     group_card(&app.look, rows)
+}
+
+pub(super) fn touchpad_scroll_speed_state(prefs: &Preferences) -> SliderFieldState {
+    let range = Range::new(
+        f64::from(TouchpadScrollSpeed::MIN),
+        f64::from(TouchpadScrollSpeed::MAX),
+        f64::from(TouchpadScrollSpeed::STEP),
+    );
+    SliderFieldState::new(
+        f64::from(prefs.touchpad_scroll_speed.percent()),
+        range.page(50.0),
+        "%",
+    )
+}
+
+pub(super) fn touchpad_scroll_speed_field() -> SliderField {
+    SliderField::new(
+        "settings-touchpad-scroll-speed",
+        "Touchpad scroll speed",
+        slider_field_access!(settings_dialog.touchpad_scroll_speed),
+        apply_touchpad_scroll_speed,
+    )
+    .snaps(vec![Snap::at(f64::from(
+        TouchpadScrollSpeed::DEFAULT.percent(),
+    ))])
+}
+
+fn touchpad_scroll_speed_row(ctx: PageCtx<'_>) -> Option<El> {
+    let control = touchpad_scroll_speed_field().build(ctx.app, ctx.layout.compact_content);
+    option_row(
+        ctx,
+        RowSpec::new(
+            "touchpad-scroll-speed",
+            "Touchpad scroll speed",
+            "How far the view moves when you scroll with two fingers. Mouse wheels keep their own speed.",
+        ),
+        control,
+    )
+}
+
+fn apply_touchpad_scroll_speed(app: &mut App, value: f64, _: &mut Tx) {
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "slider range is clamped 50..=500"
+    )]
+    let speed = TouchpadScrollSpeed::new(value.round().max(0.0) as u32);
+    if shell::preferences(app).touchpad_scroll_speed != speed {
+        shell::saved(app).change(|s| s.touchpad_scroll_speed = speed);
+    }
 }
 
 fn columns_and_hints_rows(ctx: PageCtx<'_>) -> Vec<Option<El>> {
@@ -389,6 +445,7 @@ fn folder_view_rows(ctx: PageCtx<'_>, menu_layer: &mut Vec<El>) -> Vec<Option<El
             ),
             sort_controls,
         ),
+        hidden_last_row(ctx),
         option_row(
             ctx,
             RowSpec::new(
@@ -399,6 +456,23 @@ fn folder_view_rows(ctx: PageCtx<'_>, menu_layer: &mut Vec<El>) -> Vec<Option<El
             buttons::on_return("settings-forget-folder-views", clear),
         ),
     ]
+}
+
+fn hidden_last_row(ctx: PageCtx<'_>) -> Option<El> {
+    switch_row(
+        ctx,
+        RowSpec::new(
+            "hidden-last",
+            "Hidden files last",
+            "When hidden files are shown, list them after everything else.",
+        ),
+        shell::preferences(ctx.app).hidden_last,
+        |app, on, _| {
+            shell::saved(app).change(|s| s.hidden_last = on);
+            let sort = sort_preferences(shell::preferences(app));
+            shell::sync_default_preferences(app, sort);
+        },
+    )
 }
 
 fn default_view_menu(ctx: PageCtx<'_>, menu_layer: &mut Vec<El>) -> El {
@@ -1173,15 +1247,18 @@ fn click_pair_control(app: &App, key: &str, a11y_prefix: &str, (current, write):
     segmented_toggles_named(&app.look, key, None, choices)
 }
 
-pub(super) fn sync_general_fields(
-    workers: &mut NumberFieldState,
-    video_start: &mut NumberFieldState,
-    prefs: &Preferences,
-) {
+pub(super) fn sync_general_fields(state: &mut super::SettingsDialog, prefs: &Preferences) {
+    let super::SettingsDialog {
+        workers,
+        video_start,
+        touchpad_scroll_speed,
+        ..
+    } = state;
     if !workers.edit().focused && !workers.held() {
         workers.set_value(prefs.thumbnail_workers as f64);
     }
     if !video_start.edit().focused && !video_start.held() {
         video_start.set_value(f64::from(prefs.preview_video_start));
     }
+    touchpad_scroll_speed.sync(f64::from(prefs.touchpad_scroll_speed.percent()));
 }

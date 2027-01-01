@@ -18,19 +18,21 @@ use strata_desktop::settings::plugins::{
     restore_missing_bundled_plugins,
 };
 use strata_luau::ThemeInfo;
-use strata_plugin_ir::PluginSource;
+use strata_plugin_ir::{PluginKind, PluginManifest, PluginSource};
 
 #[cfg(test)]
 use super::PluginService;
 use super::annotations::{ActiveJobCancel, AnnotatorCmd, AnnotatorInit, spawn_annotator};
 use super::bridge::{StrataHostBridge, TimerRegistry};
 use super::descriptors::DescriptorStore;
-use super::sidebar::{SidebarCancel, SidebarCmd, SidebarInit, spawn_sidebar_worker};
-use super::worker::{WorkerCmd, WorkerInit, spawn_worker};
-use super::{
-    dispatch_annotator_event, dispatch_clipboard_copy, dispatch_sidebar_event,
-    dispatch_worker_event,
+use super::search::{
+    SearchCancel, SearchCmd, SearchInit, dispatch_search_event, spawn_search_worker,
 };
+use super::sidebar::{
+    SidebarCancel, SidebarCmd, SidebarInit, dispatch_sidebar_event, spawn_sidebar_worker,
+};
+use super::worker::{WorkerCmd, WorkerInit, spawn_worker};
+use super::{dispatch_annotator_event, dispatch_clipboard_copy, dispatch_worker_event};
 
 #[cfg(test)]
 mod tests;
@@ -74,6 +76,38 @@ impl ServicePaths {
     }
 }
 
+/// Whether a plugin folder under `roots` declares `plugin_id` with `kind`, for a reload of a
+/// plugin the worker has not loaded yet.
+pub(super) fn manifest_exists_for_kind(
+    roots: &[(PathBuf, PluginSource)],
+    plugin_id: &str,
+    kind: PluginKind,
+) -> bool {
+    roots
+        .iter()
+        .filter_map(|(root, _)| std::fs::read_dir(root).ok())
+        .flat_map(|entries| entries.flatten())
+        .filter_map(|entry| std::fs::read_to_string(entry.path().join("manifest.toml")).ok())
+        .filter_map(|content| PluginManifest::from_toml_str(&content).ok())
+        .any(|manifest| manifest.id == plugin_id && manifest.has_kind(kind))
+}
+
+/// Single-owner `PluginChange` rule: of the workers that load a plugin, only the first in this
+/// order reports its changes, so a plugin of several kinds is announced once.
+const CHANGE_OWNER_ORDER: [PluginKind; 4] = [
+    PluginKind::Preview,
+    PluginKind::Annotations,
+    PluginKind::Sidebar,
+    PluginKind::Search,
+];
+
+pub(super) fn reports_changes_as(manifest: &PluginManifest, kind: PluginKind) -> bool {
+    CHANGE_OWNER_ORDER
+        .iter()
+        .take_while(|earlier| **earlier != kind)
+        .all(|earlier| !manifest.has_kind(*earlier))
+}
+
 pub(super) struct Start<'a> {
     pub(super) service_id: u64,
     pub(super) paths: &'a ServicePaths,
@@ -88,37 +122,46 @@ pub(super) struct ServiceWorkers {
     pub(super) descriptors: Arc<DescriptorStore>,
     pub(super) active_cancel: Arc<ActiveJobCancel>,
     pub(super) sidebar_cancel: Arc<SidebarCancel>,
+    pub(super) search_cancel: Arc<SearchCancel>,
     pub(super) worker_tx: Sender<WorkerCmd>,
     pub(super) worker_handle: Option<JoinHandle<()>>,
     pub(super) annotator_tx: Sender<AnnotatorCmd>,
     pub(super) annotator_handle: Option<JoinHandle<()>>,
     pub(super) sidebar_tx: Sender<SidebarCmd>,
     pub(super) sidebar_handle: Option<JoinHandle<()>>,
+    pub(super) search_tx: Sender<SearchCmd>,
+    pub(super) search_handle: Option<JoinHandle<()>>,
 }
 
 pub(super) fn spawn(start: &Start<'_>) -> ServiceWorkers {
     let descriptors = Arc::new(DescriptorStore::empty());
     let active_cancel = Arc::new(ActiveJobCancel::new(start.globally_enabled));
     let sidebar_cancel = Arc::new(SidebarCancel::new(start.globally_enabled));
+    let search_cancel = Arc::new(SearchCancel::new(start.globally_enabled));
     if !cfg!(feature = "plugins") {
         descriptors.update_preview(Vec::new());
         descriptors.update_annotations(Vec::new());
         descriptors.update_sidebar(Vec::new());
+        descriptors.update_search(Vec::new());
         return ServiceWorkers {
             descriptors,
             active_cancel,
             sidebar_cancel,
+            search_cancel,
             worker_tx: std::sync::mpsc::channel().0,
             worker_handle: None,
             annotator_tx: std::sync::mpsc::channel().0,
             annotator_handle: None,
             sidebar_tx: std::sync::mpsc::channel().0,
             sidebar_handle: None,
+            search_tx: std::sync::mpsc::channel().0,
+            search_handle: None,
         };
     }
     let (worker_tx, worker_handle) = spawn_preview(start, &descriptors);
     let (annotator_tx, annotator_handle) = spawn_annotations(start, &descriptors, &active_cancel);
     let (sidebar_tx, sidebar_handle) = spawn_sidebar(start, &descriptors, &sidebar_cancel);
+    let (search_tx, search_handle) = spawn_search(start, &descriptors, &search_cancel);
     // A worker that could not start never publishes, and the list would wait for it for good.
     if worker_handle.is_none() {
         descriptors.update_preview(Vec::new());
@@ -129,16 +172,22 @@ pub(super) fn spawn(start: &Start<'_>) -> ServiceWorkers {
     if sidebar_handle.is_none() {
         descriptors.update_sidebar(Vec::new());
     }
+    if search_handle.is_none() {
+        descriptors.update_search(Vec::new());
+    }
     ServiceWorkers {
         descriptors,
         active_cancel,
         sidebar_cancel,
+        search_cancel,
         worker_tx,
         worker_handle,
         annotator_tx,
         annotator_handle,
         sidebar_tx,
         sidebar_handle,
+        search_tx,
+        search_handle,
     }
 }
 
@@ -225,6 +274,27 @@ fn spawn_sidebar(
         deliver: Arc::new(|target_id, event| {
             glib::MainContext::default().invoke(move || {
                 dispatch_sidebar_event(target_id, event);
+            });
+        }),
+    })
+}
+
+fn spawn_search(
+    start: &Start<'_>,
+    descriptors: &Arc<DescriptorStore>,
+    cancel: &Arc<SearchCancel>,
+) -> (Sender<SearchCmd>, Option<JoinHandle<()>>) {
+    spawn_search_worker(SearchInit {
+        service_id: start.service_id,
+        bridge: background_bridge(start),
+        descriptors: Arc::clone(descriptors),
+        cancel: Arc::clone(cancel),
+        roots: start.paths.roots(),
+        config: start.config.clone(),
+        globally_enabled: start.globally_enabled,
+        deliver: Arc::new(|target_id, event| {
+            glib::MainContext::default().invoke(move || {
+                dispatch_search_event(target_id, event);
             });
         }),
     })
@@ -317,7 +387,10 @@ impl PluginService {
             self.annotator_tx
                 .send(AnnotatorCmd::Barrier(reply.clone()))
                 .is_ok(),
-            self.sidebar_tx.send(SidebarCmd::Barrier(reply)).is_ok(),
+            self.sidebar_tx
+                .send(SidebarCmd::Barrier(reply.clone()))
+                .is_ok(),
+            self.search_tx.send(SearchCmd::Barrier(reply)).is_ok(),
         ];
         for _ in asked.into_iter().filter(|sent| *sent) {
             done.recv_timeout(crate::test_support::PATIENCE)

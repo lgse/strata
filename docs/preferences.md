@@ -76,6 +76,7 @@ not from another control that might be midway through synchronization.
 | Cross-device drag and drop | Drop dispatch reads the current Copy, Move, or Ask strategy; unresolved volume lookups follow the same cross-device policy. |
 | Default sort key/direction | The sort for folders without their own; see [Per-folder sort and thumbnail size](#per-folder-sort-and-thumbnail-size). Set under **Settings → General → Browsing → Default sort**; open columns that follow the default re-sort live in every window. With per-folder settings off, an explicit field sort updates the default instead and existing columns keep their own sort. Camera Photos libraries open in column-local Device order (see below). |
 | Folders first | Application-wide: toggling it in any pane's sort menu re-sorts every open column in every window and applies to new columns. Recent keeps its fixed order. |
+| Hidden files last | Off by default and application-wide, like Folders first. While hidden files are shown, it lists them after every other entry under any sort field, in either direction, and under plugin column sorts; Folders first then applies within the visible and the hidden entries. In a List grouped by type they come last inside their own group. Every open column in every window re-sorts live, and the portal chooser follows it. Recent and camera device order ignore it. Set in the sort menu or under **Settings → General → Browsing**. |
 | Remember sort and icon size per folder | On by default. Browsers and the portal chooser bind at construction, before Settings opens, and resolve each column's folder sort and the Icons or List folder's size live. Off restores the last-sort-wins defaults; saved folder values stay stored but unused. See [Per-folder sort and thumbnail size](#per-folder-sort-and-thumbnail-size). |
 | Keep encrypted volumes' data on the volume | On by default. Read when settings load, before any window or Settings opens, and live across windows: thumbnails, folder history and per-folder settings for files on a volume encrypted apart from the home directory (including gocryptfs, CryFS, securefs, EncFS and eCryptfs mounts) are kept on that volume and dropped from memory when it locks, and its tabs and opened files are left out of the saved session and the desktop's recent files. Off treats such a volume like any other folder. Saved as `encrypted_volume_data_on_volume`; set under **Settings → General → Privacy**. See [Encrypted volumes](#encrypted-volumes). |
 | Remember view per folder | Off by default, so Columns, Icons or List applies to every folder and window. On, choosing a view saves it for that folder only, and a folder takes its own view when it is opened. Turning it off returns every window to the default view; saved views stay stored but unused. See [Per-folder view](#per-folder-view). |
@@ -90,6 +91,7 @@ not from another control that might be midway through synchronization.
 | Reduced motion | Read before any window is constructed and live across windows; animations, transitions, and effects read the current reduced-motion state and disable nonessential motion immediately when enabled. |
 | Corner roundness | `corner_roundness` stores a percent of `strata-kit`'s corner radii (0–200). When omitted from `settings.toml`, it defaults to `0` (square corners) on Omarchy and `60` elsewhere; any explicitly saved value is preserved. While following Omarchy, it applies only when Hyprland's corner radius can't be read and the theme has no entry in `[omarchy_corner_roundness]`; see [Omarchy corners](#omarchy-corners). Applied to `strata-kit::Look` before Settings opens and live across windows, dialogs, menus, and rebuilt views. Set under **Settings → Appearance → Shape**. |
 | Scrollbars (expand on hover, expanded width) | `scrollbar_expand_on_hover` (default `true`) and `scrollbar_hover_width` (6–24 px, default 8) widen hovered or dragged scrollbars inward from the viewport edge (using the expanded width as the hover target) without shrinking bars that are already wider. Applied to `strata-kit::Look` via `scroll.bar.hover_width` before Settings opens and live across windows, dialogs, menus, and rebuilt views. Set under **Settings → Appearance → Scrollbars**. |
+| Touchpad scroll speed | `touchpad_scroll_speed` stores a percent (50–500, default 100) of the distance Rune scrolls for a touchpad gesture. Each window passes it to its Rune runtime on its first poll, before Settings opens, and again when it changes in any window; portal choosers read it when they open. It scales every precise touchpad delta, including flicks, sideways scrolling, and Ctrl+scroll zoom; mouse wheel notches, touchscreens, and pinch gestures are unaffected. Set under **Settings → General → Browsing**. |
 | Transparency effects | `TransparencyPreferences` under **Settings → Appearance → Transparency** controls surface transparency (`enabled`, background transparency, raised surface transparency, frosted glass backdrop blur, and unfocused window multiplier) live without restarting the window, while keeping foreground text, icons, thumbnails, selection fills, and media at full opacity. |
 | Interface font | `interface_font` stores a font family name; absent means the bundled JetBrains Mono. Applied to Rune's text system before Settings opens and live across windows, dialogs, menus, and rebuilt views while keeping explicit monospace for text, source, and command previews. Independent of text size. Choose it, or Default to restore the bundled font, under **Settings → Appearance → Text**; the picker lists installed families and filters them as you type. A family that has glyphs for only some ASCII letters, such as a logo font, would drop letters out of every word: the picker leaves it out, and a saved one is ignored in favor of the bundled font. |
 | Font weight | `interface_font_weight` stores a CSS weight: 300 (Light), 400 (Regular, the default), 500 (Medium), 600 (Semibold), or 700 (Bold); other numbers snap to the nearest of these. Moves every interface text style by the same step from Regular, so headings and emphasis stay heavier than body text; the monospace text of file previews keeps its weight. Text drawn at a fixed emphasis weight, such as the pane header title and the current breadcrumb, also keeps it. Applied before Settings opens and live across windows, with any interface font. Choose it under **Settings → Appearance → Text**. |
@@ -129,7 +131,7 @@ not from another control that might be midway through synchronization.
 | Recent Send-to destinations | `send_to_recent_destinations` stores up to three relative directory paths per stable removable-device ID. The selection menu lists those that a check on the device's lane last found inside its current canonical root, checks again each time it opens, and activation checks again; no Settings control is exposed. |
 | Restore open tabs | Plain launches reopen the previous tabs in strip order with the previously active tab selected, when the Startup toggle is on (the default). Explicit folder arguments, reveal requests, and unlock flows bypass restore. Toggle it under General → Startup; the toggle binds live across Settings windows. |
 | Window buttons (minimize, maximize, close) | Every window header binds at construction and updates live. When no choice is saved, all three buttons are hidden on recognized tiling sessions (Hyprland, Sway, i3 and niri) and shown on other desktops, including KDE, GNOME and unknown sessions. Detection matches complete, case-insensitive names in the colon-separated `XDG_CURRENT_DESKTOP`; any recognized tiler takes precedence in a mixed list. Missing or unrecognized desktop names keep the controls visible. Each explicitly saved choice, whether visible or hidden, is unchanged. The maximize button also restores a maximized window. |
-| Enable plugins | `plugins_enabled` (on by default) gates Luau plugins of every kind (previews, directory annotations and sidebar sections) across all browser windows and the portal file chooser. Bound at startup before Settings opens and synchronized live across windows via **Settings → Plugins**: turning it off immediately stops dispatching preview plugins, removes plugin annotations and sidebar sections, and reloads any open plugin preview through the built-in previewer; turning it back on re-evaluates matching plugins live. |
+| Enable plugins | `plugins_enabled` (on by default) gates Luau plugins of every kind (previews, directory annotations, sidebar sections and search providers) across all browser windows and the portal file chooser. Bound at startup before Settings opens and synchronized live across windows via **Settings → Plugins**: turning it off immediately stops dispatching preview plugins, removes plugin annotations, sidebar sections and search providers, and reloads any open plugin preview through the built-in previewer; turning it back on re-evaluates matching plugins live. |
 | Install plugin updates automatically | `install_plugin_updates` (off by default) lets an update check install updates of [community plugins](plugins/README.md#community-plugins) that ask for no new permissions, unless you edited the plugin or went back from that version. Read when a check starts; turning it on starts one. It has no effect on integrations, or while **Check for updates automatically** is off except for **Check now**. |
 | Terminal (`terminal`, `terminal_custom_command`) | `terminal` is `"auto"` (the default), `"custom"`, or the program name of a known terminal command; `terminal_custom_command` is read only for `"custom"`. Every launch — Open terminal, shell scripts, install and update commands — resolves it when the launch is asked for, so a change applies live in every window without opening Settings. Auto shell-parses `$TERMINAL` first; without it, resolution probes `xdg-terminal-exec`, Debian's `x-terminal-emulator` alternative, then konsole, gnome-terminal, xfce4-terminal, kitty, ghostty, alacritty, foot, wezterm, tilix, terminator, xterm and st, using the first executable found on `PATH`, else a "No terminal emulator was found" error. An unlisted program inherits the working directory and runs commands behind `-e`; a listed one keeps its own flags. A non-auto choice resolves before `$TERMINAL`, parsed the same way: an empty custom command falls back to auto resolution, while a choice whose program cannot be launched fails with an error naming that terminal and never silently opens a different one. The dropdown under General → Terminal offers Auto, the detected installed terminals, and a custom command line. |
 
@@ -183,7 +185,7 @@ sliders remember the size for the folder they show, separately for each view. Fo
 the default sort and default size; values are exact per folder and are not
 inherited by subfolders. A value equal to the default is not stored, so the folder
 follows later default changes. Every open column, tab, and window showing the same
-folder updates live. Density, hidden files, grouping, folders first,
+folder updates live. Density, hidden files, grouping, folders first, hidden files last,
 List column widths, and the Columns thumbnail size stay application-wide.
 
 The sort menu lists Name, Size, Modified, Type, Extension and Created. Its **Name
@@ -589,10 +591,43 @@ a folder name or absolute directory path and press **Enter** or **Add**, or use
 exclusions, with a remove button for each. Folder names match case-insensitively
 anywhere in the tree; directory paths are
 case-sensitive and exclude only that subtree. `~/` expands to home. Folder names
-are literal, not glob patterns. Built-in tool/cache exclusions remain in effect.
+are literal, not glob patterns. [Ignore files and built-in
+exclusions](#ignore-files-in-search) remain in effect.
 Rules are stored as `search_exclusions`; invalid saved rules are ignored. Root,
 the entire home directory, relative paths, and paths containing `..` are rejected.
 Changes apply the next time global search opens, across all windows.
+
+## Ignore files in search
+
+Searches skip what your ignore files list, so build output and dependencies stay
+out of the results and do not use up the [search limits](#search-limits). There is
+no setting for this.
+
+| Search | `.ignore` | `.gitignore` and Git's exclude files |
+|---|---|---|
+| Global search (**Ctrl+K**) | In every folder | Inside Git repositories only, so a stray `~/.gitignore` does not hide your home folder unless home is itself a repository |
+| Pane filters with **Include subfolders** on, 10xer **s**, and 10xer folder pickers | In every folder | In every folder |
+| Pane filters with **Include subfolders** off, and 10xer **f** | Not used | Not used |
+
+Git's exclude files are `.git/info/exclude` and the file named by
+`core.excludesFile`. Rules in a parent folder also apply to the folders below it. A
+filter with **Include subfolders** on therefore finds nothing in a folder whose
+parent ignores everything, such as `bin` in a Python virtual environment with `*`
+in its `.gitignore`. To find those files, open their folder and turn **Include
+subfolders** off, or press **f** in 10xer mode.
+
+Ignore files are read from local folders and mounted shares, not from GVfs network
+locations.
+
+Searches that go into subfolders also always skip these generated folders:
+
+- `node_modules`, `target`, `.venv`, `__pycache__`, and `.cache`
+- `.cargo/registry`, `.cargo/git`, and `.rustup/downloads`
+- `.gradle/caches`, `.gradle/wrapper/dists`, and `.m2/repository`
+- `.npm/_cacache`, `.bun/install/cache`, and `go/pkg/mod`
+
+To skip more folders in global search, add them to
+[Global search exclusions](#global-search-exclusions).
 
 ## Search limits
 

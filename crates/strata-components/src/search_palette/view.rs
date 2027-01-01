@@ -12,8 +12,10 @@ use rune_kit::{Spinner, TableStyle};
 use strata_kit::density::{PALETTE_LINE_GAP, PALETTE_RULE, PALETTE_THUMB};
 use strata_kit::icons::IconName;
 use strata_kit::look::Look;
+use strata_kit::typography::line_of;
 
 use super::data::PaletteItem;
+use super::field::FieldKeys;
 use super::intent::{PaletteIntent, Via};
 use super::mode::{PaletteMode, ResultKind};
 use super::model::Phase;
@@ -23,7 +25,7 @@ use super::{
     RESULTS_HEIGHT, ROW_GAP, STATUS_PAD_X, STATUS_PAD_Y, field, option_key, results_key,
 };
 use crate::contract::{Entry, EntryId, EntryKind, MatchedText, OwnedGlyph, Point};
-use crate::dialog::DialogShell;
+use crate::dialog::{DialogShell, PANEL_RADIUS};
 use crate::scroll::{BarLook, overlay};
 use crate::thumbnails::{Step, ThumbnailStore, badge_size, entry_glyph, picture, symlink_emblem};
 
@@ -51,8 +53,7 @@ pub(super) struct Ctx<S> {
     pub key: String,
     pub access: fn(&mut S) -> &mut PaletteState,
     pub emit: Emit<S>,
-    pub new_tab: Rc<[Chord]>,
-    pub reveal: Rc<[Chord]>,
+    pub keys: Rc<FieldKeys>,
     /// Whether a middle click opens a result ([`SearchPalette::middle_click_opens`]).
     pub middle_opens: bool,
     /// Whether secondary presses on the field emit [`PaletteIntent::FieldMenu`].
@@ -63,8 +64,7 @@ pub struct SearchPalette<S> {
     key: String,
     get: fn(&S) -> &PaletteState,
     access: fn(&mut S) -> &mut PaletteState,
-    new_tab: Vec<Chord>,
-    reveal: Vec<Chord>,
+    keys: FieldKeys,
     thumbs: Option<Thumbs<S>>,
     on_visible: Option<Visible<S>>,
     return_focus_on_open: Option<String>,
@@ -84,8 +84,7 @@ impl<S: 'static> SearchPalette<S> {
             key: key.into(),
             get,
             access,
-            new_tab: vec![Chord::parse("mod+enter").expect("a chord")],
-            reveal: vec![Chord::parse("alt+enter").expect("a chord")],
+            keys: FieldKeys::default(),
             thumbs: None,
             on_visible: None,
             return_focus_on_open: None,
@@ -97,7 +96,15 @@ impl<S: 'static> SearchPalette<S> {
     }
 
     pub fn new_tab_keys(mut self, chords: Vec<Chord>) -> Self {
-        self.new_tab = chords;
+        self.keys.new_tab = chords;
+        self
+    }
+
+    /// The keys that step to the next and the previous search source (Tab and Shift+Tab by
+    /// default), while the mode offers more than one.
+    pub fn source_keys(mut self, next: Vec<Chord>, previous: Vec<Chord>) -> Self {
+        self.keys.next_source = next;
+        self.keys.previous_source = previous;
         self
     }
 
@@ -156,8 +163,7 @@ impl<S: 'static> SearchPalette<S> {
             key: self.key.clone(),
             access: self.access,
             emit: self.emit.clone(),
-            new_tab: self.new_tab.into(),
-            reveal: self.reveal.into(),
+            keys: Rc::new(self.keys),
             middle_opens: self.middle_opens,
             field_menu: self.field_menu,
         };
@@ -171,6 +177,7 @@ impl<S: 'static> SearchPalette<S> {
                 route(&emit, s, polled, tx);
             })
             .open(true)
+            .border_layout(true)
             .width(PANEL_WIDTH)
             .reduced_motion(self.reduced_motion);
         if let Some(mode) = mode {
@@ -228,22 +235,65 @@ fn bar<S: 'static>(
                 .a11y_hidden(),
         )
         .child(combobox);
+    if mode.has_provider_choices() {
+        bar = bar.child(source_switcher(cx, look, mode));
+    }
     if state.busy() {
-        bar = bar.child(
-            el().key(format!("{}-busy", cx.key))
-                .role("progressbar")
-                .label(mode.busy.clone())
-                // The wrapper carries the name; the spinner itself says nothing more.
-                .child(
-                    Spinner::new()
-                        .size(look.icon_size.md)
-                        .color(k.c.icon_accent)
-                        .build(k)
-                        .a11y_hidden(),
-                ),
-        );
+        bar = bar.child(busy_spinner(cx, look, mode));
     }
     col().w_full().child(bar).child(rule(k.c.border_base))
+}
+
+/// The button that steps to the next search source, naming the active one as its value.
+fn source_switcher<S: 'static>(cx: &Ctx<S>, look: &Look, mode: &PaletteMode) -> El {
+    let k = &look.kit;
+    let (access, emit) = (cx.access, cx.emit.clone());
+    let label = mode
+        .active_provider()
+        .map_or_else(String::new, |provider| provider.label.clone());
+    row()
+        .key(format!("{}-provider", cx.key))
+        .role("button")
+        .label(mode.provider_label.clone())
+        .a11y_value(label.clone())
+        .h(look.frame.control)
+        .px(look.space.sm)
+        .gap(look.space.xs)
+        .items_center()
+        .fill(k.c.surface_weak)
+        .hover(k.c.hover)
+        .preserve_focus_on_press(true)
+        .on_background_press(move |s: &mut S, tx: &mut Tx| {
+            let polled = access(s).cycle_provider(1);
+            route(&emit, s, polled, tx);
+        })
+        .child(
+            text(label)
+                .font(k.ty.small)
+                .color(k.c.text_muted)
+                .truncate()
+                .a11y_hidden(),
+        )
+        .child(
+            icon(look.icon(IconName::ChevronDown), HINT_ICON)
+                .color(k.c.icon_accent)
+                .a11y_hidden(),
+        )
+}
+
+fn busy_spinner<S>(cx: &Ctx<S>, look: &Look, mode: &PaletteMode) -> El {
+    let k = &look.kit;
+    el().key(format!("{}-busy", cx.key))
+        .role("progressbar")
+        .label(mode.busy.clone())
+        // The wrapper carries the name; the spinner itself says nothing more.
+        .child(
+            Spinner::new()
+                .size(look.icon_size.md)
+                .color(k.c.icon_accent)
+                .build(k)
+                .a11y_hidden(),
+        )
 }
 
 /// A 1 pt rule across the panel.
@@ -327,11 +377,17 @@ fn results<S: 'static>(
     } = list;
     let rows_key = format!("{}-rows", cx.key);
     let viewport_key = results_key(&cx.key);
+    let row_h = if mode.snippets {
+        look.row.palette + PALETTE_LINE_GAP + line_of(look.kit.ty.small)
+    } else {
+        look.row.palette
+    };
     let shared = Rc::new(Rows {
         key: cx.key.clone(),
         look: look.clone(),
         look_key: look_key(look),
         kind: mode.kind,
+        row_h,
         get,
         access: cx.access,
         thumbs: thumbs.filter(|_| mode.kind == ResultKind::Files),
@@ -344,7 +400,7 @@ fn results<S: 'static>(
         .growth(GrowthSpec::default())
         .virtual_rows(
             state.items().len(),
-            look.row.palette,
+            row_h,
             move |s: &S, i| option_key(&key_rows.key, &(key_rows.get)(s).items()[i].id).into(),
             move |s: &S, i| build_rows.row(s, i),
         )
@@ -386,6 +442,7 @@ struct Rows<S> {
     look: Look,
     look_key: u64,
     kind: ResultKind,
+    row_h: f32,
     get: fn(&S) -> &PaletteState,
     access: fn(&mut S) -> &mut PaletteState,
     thumbs: Option<Thumbs<S>>,
@@ -543,21 +600,29 @@ fn row_content<S>(
         .color(path_color)
         .build(k)
         .truncate_middle();
+    let mut lines = col()
+        .grow(1.0)
+        .min_w(0.0)
+        .gap(PALETTE_LINE_GAP)
+        .child(name)
+        .child(path);
+    if let Some(snippet) = &item.snippet {
+        lines = lines.child(
+            text(snippet.clone())
+                .font(k.ty.small)
+                .color(path_color)
+                .truncate()
+                .a11y_hidden(),
+        );
+    }
     let mut content = row()
         .w_full()
-        .h(look.row.palette - PALETTE_RULE)
+        .h(rows.row_h - PALETTE_RULE)
         .px(PAD_X)
         .gap(ROW_GAP)
         .items_center()
         .child(row_picture(rows, item, thumb))
-        .child(
-            col()
-                .grow(1.0)
-                .min_w(0.0)
-                .gap(PALETTE_LINE_GAP)
-                .child(name)
-                .child(path),
-        );
+        .child(lines);
     if active {
         let selected = TableStyle::from_kit(k).selected;
         content = content.fill(selected).outline(1.0, -1.0, k.c.border_focus);
@@ -593,13 +658,17 @@ fn result_row<S: 'static>(
         .on_secondary_press(move |s, p, tx| menu_box(s, p, tx))
         .child(row_content(rows, item, active, thumb))
         .child(rule(k.c.border_muted));
-    col()
+    let mut option = col()
         .role("option")
         // Strata names a row by its full path.
-        .label(item.detail.clone())
+        .label(item.detail.clone());
+    if let Some(snippet) = &item.snippet {
+        option = option.description(snippet.clone());
+    }
+    option
         .focus_selected(active)
         .w_full()
-        .h(look.row.palette)
+        .h(rows.row_h)
         .preserve_focus_on_press(true)
         // Secondary press stays on the inner pointer box so `active_descendant` does not steal
         // `Menu` / `Shift+F10` from the focused search field's text-editing menu.
@@ -622,6 +691,8 @@ pub(super) fn escape(id: &str) -> String {
 /// The footer: the key hints, then the partial-results notice at its end.
 fn footer<S: 'static>(cx: &Ctx<S>, look: &Look, state: &PaletteState, mode: &PaletteMode) -> El {
     let k = &look.kit;
+    // The panel does not clip, so the footer's fill follows the inside of its border.
+    let corner = (look.round(PANEL_RADIUS) - 1.0).max(0.0);
     let mut hints = row()
         .key(format!("{}-footer", cx.key))
         .w_full()
@@ -631,6 +702,7 @@ fn footer<S: 'static>(cx: &Ctx<S>, look: &Look, state: &PaletteState, mode: &Pal
         .gaps(look.space.sm, FOOTER_GAP)
         .items_center()
         .flex_wrap()
+        .corners([0.0, 0.0, corner, corner])
         .fill(k.c.surface_weak);
     for hint in &mode.hints {
         // Under flex-wrap, each hint wraps onto its own line at natural width before shrinking;
@@ -687,6 +759,7 @@ fn hash_item(item: &PaletteItem, h: &mut impl Hasher) {
     item.matched.hash(h);
     item.detail.hash(h);
     item.detail_matched.hash(h);
+    item.snippet.hash(h);
     item.icon.hash(h);
     item.icon_key.hash(h);
     item.glyph.hash(h);

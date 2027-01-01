@@ -644,6 +644,9 @@
   "Refusing to extract through the symbolic link “%{path}”": "Extraction à travers le lien symbolique « %{path} » refusée",
   "Remote preview exceeds the %{limit} download limit": "L’aperçu distant dépasse la limite de téléchargement de %{limit}",
   "Remove %{name}": "Supprimer %{name}",
+  "Disconnect %{name}": "Déconnecter %{name}",
+  "%{folder} on %{server}": "%{folder} sur %{server}",
+  "Remove %{name} from recent servers": "Retirer %{name} des serveurs récents",
   "Remove exclusion %{item}": "Retirer l’exclusion %{item}",
   "Rename the focused item": "Renommer l’élément actif",
   "Rename the focused item in the footer": "Renommer l’élément actif dans le pied de page",
@@ -737,8 +740,8 @@
   "That attempt wasn’t accepted. Try again.": "Cette tentative n’a pas été acceptée. Réessayez.",
   "The %{scheme}:// backend isn't installed on this system, so %{scheme}:// locations can't be opened. Install the matching GVfs backend from your distribution, then try again.": "Le module %{scheme}:// n’est pas installé sur ce système ; les emplacements %{scheme}:// ne peuvent donc pas être ouverts. Installez le module GVfs correspondant de votre distribution, puis réessayez.",
   "The %{scheme}:// backend isn't installed. Install your distribution's GVfs %{scheme} backend, commonly packaged as %{package} or %{alternative}, then try again.": "Le module %{scheme}:// n’est pas installé. Installez le module GVfs %{scheme} de votre distribution, généralement fourni par le paquet %{package} ou %{alternative}, puis réessayez.",
-  "No network devices were found. Finding devices that advertise themselves requires GVfs’s DNS-SD backend, commonly packaged as %{package} or %{alternative}.": "Aucun appareil réseau trouvé. Pour trouver les appareils qui s’annoncent, il faut le module DNS-SD de GVfs, généralement fourni par le paquet %{package} ou %{alternative}.",
-  "Network discovery is off because the Avahi service isn’t running. Start %{service}, then try again.": "La découverte du réseau est inactive, car le service Avahi n’est pas en cours d’exécution. Démarrez %{service}, puis réessayez.",
+  "Finding devices that advertise themselves needs a GVfs backend that isn’t installed. Install %{package}, then log out and back in.": "Pour trouver les appareils qui s’annoncent, il faut un module GVfs qui n’est pas installé. Installez %{package}, puis déconnectez-vous et reconnectez-vous.",
+  "The Avahi service isn’t running. Start %{service}, then try again.": "Le service Avahi n’est pas en cours d’exécution. Démarrez %{service}, puis réessayez.",
   "Network discovery isn’t available because GVfs’s network backend isn’t installed or running. It is commonly packaged as %{package} or %{alternative}.": "La découverte du réseau n’est pas disponible, car le module réseau de GVfs n’est pas installé ou n’est pas en cours d’exécution. Il est généralement fourni par le paquet %{package} ou %{alternative}.",
   "Press %{keys} to enter an address instead.": "Appuyez sur %{keys} pour saisir plutôt une adresse.",
   "The %{scheme}:// scheme isn't supported. Use an absolute local path or one of: smb://, sftp://, ftp://, ftps://, dav://, davs://, admin://, or recent:///.": "Le schéma %{scheme}:// n’est pas pris en charge. Utilisez un chemin local absolu ou l’un des schémas suivants : smb://, sftp://, ftp://, ftps://, dav://, davs://, admin:// ou recent:///.",
@@ -881,6 +884,8 @@
   "Type a full path here": "Saisissez un chemin complet ici",
   "Type a path": "Saisir un chemin",
   "Type to search Home and mounted drives\nFuzzy matching · try a name or path fragment": "Saisissez du texte pour rechercher dans le dossier personnel et les lecteurs montés\nCorrespondance approximative · essayez un nom ou un fragment de chemin",
+  "Type to search with %{provider}": "Saisissez du texte pour rechercher avec %{provider}",
+  "Results come from the %{provider} plugin": "Les résultats proviennent du greffon %{provider}",
   "Unable to check folder": "Impossible de vérifier le dossier",
   "Unable to determine the selected file type": "Impossible de déterminer le type du fichier sélectionné",
   "Unable to determine the trash volume because the mount table is unavailable": "Impossible de déterminer le volume de la corbeille, car la table de montage n’est pas disponible",
@@ -1262,5 +1267,7 @@
   "The server requires a client certificate, which Strata can’t provide.": "Le serveur exige un certificat client, que Strata ne peut pas fournir.",
   "A secure connection couldn’t be established. Check that the server supports FTPS or HTTPS for WebDAV.": "Impossible d’établir une connexion sécurisée. Vérifiez que le serveur prend en charge FTPS, ou HTTPS pour WebDAV.",
   "Matches Omarchy's window corners. A change here applies only to %{theme}.": "Correspond aux coins des fenêtres d’Omarchy. Une modification ici ne s’applique qu’à %{theme}.",
-  "Overridden for %{theme}. Reset to match the theme.": "Personnalisé pour %{theme}. Réinitialisez pour suivre le thème."
+  "Overridden for %{theme}. Reset to match the theme.": "Personnalisé pour %{theme}. Réinitialisez pour suivre le thème.",
+  "page %{page}": "page %{page}",
+  "line %{line}": "ligne %{line}"
 }

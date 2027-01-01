@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::io::{Read, Write};
 use std::os::unix::fs::symlink;
@@ -11,7 +12,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use strata_luau::{HostError, PluginHostBridge, ThemeInfo, UnixHttpGetRequest};
-use strata_plugin_ir::MAX_UNIX_HTTP_BODY_BYTES;
+use strata_plugin_ir::{MAX_UNIX_HTTP_BODY_BYTES, MAX_UNIX_HTTP_QUERY_VALUE_BYTES};
 use strata_preview::sandbox::Cancellation;
 
 use super::{MAX_UNIX_HTTP_HEADER_BYTES, execute_get};
@@ -66,6 +67,7 @@ fn request_for(socket: &Path, path: &str) -> UnixHttpGetRequest {
     UnixHttpGetRequest {
         socket: socket.to_string_lossy().into_owned(),
         path: path.to_owned(),
+        query: BTreeMap::new(),
         host: Some("local-daemon.sock".to_owned()),
         timeout_ms: Some(1_000),
     }
@@ -272,6 +274,60 @@ fn rejects_leaf_symlink_and_regular_file_and_reports_not_found() {
         matches!(err, HostError::NotFound(_)),
         "expected NotFound for missing socket, got {err:?}"
     );
+}
+
+#[test]
+fn query_is_percent_encoded_after_the_exact_path_match() {
+    let (_dir, sock, server) =
+        spawn_single_response_server(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n[]".to_vec());
+    let policy = policy_for(&sock, "/v0/search");
+    let mut req = request_for(&sock, "/v0/search");
+    req.query = BTreeMap::from([
+        ("q".to_owned(), "a b&c=d/é".to_owned()),
+        ("limit".to_owned(), "20".to_owned()),
+    ]);
+
+    let resp = execute_get(Some(&policy), &req, &Cancellation::default()).expect("HTTP 200");
+    assert_eq!(resp.body, "[]");
+    let received = server.join().expect("server thread");
+    assert!(
+        received.starts_with("GET /v0/search?limit=20&q=a%20b%26c%3Dd%2F%C3%A9 HTTP/1.1\r\n"),
+        "{received}"
+    );
+
+    let rejected = [
+        ("raw query in path", "/v0/search?q=x", BTreeMap::new()),
+        ("percent in path", "/v0/search%3Fq", BTreeMap::new()),
+        (
+            "oversized value",
+            "/v0/search",
+            BTreeMap::from([(
+                "q".to_owned(),
+                "x".repeat(MAX_UNIX_HTTP_QUERY_VALUE_BYTES + 1),
+            )]),
+        ),
+        (
+            "CRLF in value",
+            "/v0/search",
+            BTreeMap::from([("q".to_owned(), "x\r\nHost: evil".to_owned())]),
+        ),
+    ];
+    for (label, path, query) in rejected {
+        let req = UnixHttpGetRequest {
+            query,
+            ..request_for(&sock, path)
+        };
+        let err = execute_get(Some(&policy), &req, &Cancellation::default()).unwrap_err();
+        assert!(
+            matches!(err, HostError::InvalidArgument(_)),
+            "{label}: {err:?}"
+        );
+    }
+
+    let mut sub_path = request_for(&sock, "/v0/search/all");
+    sub_path.query = BTreeMap::from([("q".to_owned(), "x".to_owned())]);
+    let err = execute_get(Some(&policy), &sub_path, &Cancellation::default()).unwrap_err();
+    assert!(matches!(err, HostError::Denied(_)), "{err:?}");
 }
 
 #[test]

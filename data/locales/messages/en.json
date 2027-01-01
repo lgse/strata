@@ -644,6 +644,9 @@
   "Refusing to extract through the symbolic link “%{path}”": "Refusing to extract through the symbolic link “%{path}”",
   "Remote preview exceeds the %{limit} download limit": "Remote preview exceeds the %{limit} download limit",
   "Remove %{name}": "Remove %{name}",
+  "Disconnect %{name}": "Disconnect %{name}",
+  "%{folder} on %{server}": "%{folder} on %{server}",
+  "Remove %{name} from recent servers": "Remove %{name} from recent servers",
   "Remove exclusion %{item}": "Remove exclusion %{item}",
   "Rename the focused item": "Rename the focused item",
   "Rename the focused item in the footer": "Rename the focused item in the footer",
@@ -737,8 +740,8 @@
   "That attempt wasn’t accepted. Try again.": "That attempt wasn’t accepted. Try again.",
   "The %{scheme}:// backend isn't installed on this system, so %{scheme}:// locations can't be opened. Install the matching GVfs backend from your distribution, then try again.": "The %{scheme}:// backend isn't installed on this system, so %{scheme}:// locations can't be opened. Install the matching GVfs backend from your distribution, then try again.",
   "The %{scheme}:// backend isn't installed. Install your distribution's GVfs %{scheme} backend, commonly packaged as %{package} or %{alternative}, then try again.": "The %{scheme}:// backend isn't installed. Install your distribution's GVfs %{scheme} backend, commonly packaged as %{package} or %{alternative}, then try again.",
-  "No network devices were found. Finding devices that advertise themselves requires GVfs’s DNS-SD backend, commonly packaged as %{package} or %{alternative}.": "No network devices were found. Finding devices that advertise themselves requires GVfs’s DNS-SD backend, commonly packaged as %{package} or %{alternative}.",
-  "Network discovery is off because the Avahi service isn’t running. Start %{service}, then try again.": "Network discovery is off because the Avahi service isn’t running. Start %{service}, then try again.",
+  "Finding devices that advertise themselves needs a GVfs backend that isn’t installed. Install %{package}, then log out and back in.": "Finding devices that advertise themselves needs a GVfs backend that isn’t installed. Install %{package}, then log out and back in.",
+  "The Avahi service isn’t running. Start %{service}, then try again.": "The Avahi service isn’t running. Start %{service}, then try again.",
   "Network discovery isn’t available because GVfs’s network backend isn’t installed or running. It is commonly packaged as %{package} or %{alternative}.": "Network discovery isn’t available because GVfs’s network backend isn’t installed or running. It is commonly packaged as %{package} or %{alternative}.",
   "Press %{keys} to enter an address instead.": "Press %{keys} to enter an address instead.",
   "The %{scheme}:// scheme isn't supported. Use an absolute local path or one of: smb://, sftp://, ftp://, ftps://, dav://, davs://, admin://, or recent:///.": "The %{scheme}:// scheme isn't supported. Use an absolute local path or one of: smb://, sftp://, ftp://, ftps://, dav://, davs://, admin://, or recent:///.",
@@ -881,6 +884,8 @@
   "Type a full path here": "Type a full path here",
   "Type a path": "Type a path",
   "Type to search Home and mounted drives\nFuzzy matching · try a name or path fragment": "Type to search Home and mounted drives\nFuzzy matching · try a name or path fragment",
+  "Type to search with %{provider}": "Type to search with %{provider}",
+  "Results come from the %{provider} plugin": "Results come from the %{provider} plugin",
   "Unable to check folder": "Unable to check folder",
   "Unable to determine the selected file type": "Unable to determine the selected file type",
   "Unable to determine the trash volume because the mount table is unavailable": "Unable to determine the trash volume because the mount table is unavailable",
@@ -1262,5 +1267,7 @@
   "The server requires a client certificate, which Strata can’t provide.": "The server requires a client certificate, which Strata can’t provide.",
   "A secure connection couldn’t be established. Check that the server supports FTPS or HTTPS for WebDAV.": "A secure connection couldn’t be established. Check that the server supports FTPS or HTTPS for WebDAV.",
   "Matches Omarchy's window corners. A change here applies only to %{theme}.": "Matches Omarchy's window corners. A change here applies only to %{theme}.",
-  "Overridden for %{theme}. Reset to match the theme.": "Overridden for %{theme}. Reset to match the theme."
+  "Overridden for %{theme}. Reset to match the theme.": "Overridden for %{theme}. Reset to match the theme.",
+  "page %{page}": "page %{page}",
+  "line %{line}": "line %{line}"
 }

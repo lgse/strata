@@ -14,7 +14,7 @@ use strata_fs::{
     services::LocationValidationError,
 };
 
-use super::view;
+use super::{recent, view};
 use crate::{
     App,
     host::offscreen::Offscreen,
@@ -27,6 +27,8 @@ use crate::{
         view::idle,
     },
 };
+
+mod recent_list;
 
 const MODULE: &str = "connect_server::tests";
 type Supplied = (Option<String>, Option<String>, gio::PasswordSave);

@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
 
+use std::fmt;
+
 use strata_components::location_bar::LocationLabels;
 use strata_core::i18n::tr;
 use strata_desktop::keys::{
@@ -43,12 +45,35 @@ pub(crate) fn with_keys(message: &str, keyless: Option<&str>, keys: Keys) -> Str
     rust_i18n::t!(message, keys = label).into_owned()
 }
 
-/// `message`, then the shortcut for the address bar, which works without network discovery.
-pub(crate) fn with_address_hint(message: &str) -> String {
-    let keys = keys::label(&Keys::One(LOCATION.shown()));
-    if keys.is_empty() {
-        return message.to_owned();
+/// The shortcut for the address bar, which works without network discovery, and the words
+/// around it.
+pub(crate) struct AddressHint {
+    pub(crate) before: String,
+    pub(crate) keys: String,
+    pub(crate) after: String,
+}
+
+impl fmt::Display for AddressHint {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}{}{}", self.before, self.keys, self.after)
     }
-    let hint = rust_i18n::t!("Press %{keys} to enter an address instead.", keys = keys);
-    format!("{message}\n{hint}")
+}
+
+pub(crate) fn address_hint() -> Option<AddressHint> {
+    const KEYS: &str = "\u{0}";
+    let keys = keys::label(&Keys::One(LOCATION.shown()));
+    let hint = rust_i18n::t!("Press %{keys} to enter an address instead.", keys = KEYS);
+    let (before, after) = hint.split_once(KEYS).filter(|_| !keys.is_empty())?;
+    Some(AddressHint {
+        before: before.to_owned(),
+        keys,
+        after: after.to_owned(),
+    })
+}
+
+pub(crate) fn with_address_hint(message: &str) -> String {
+    match address_hint() {
+        Some(hint) => format!("{message}\n{hint}"),
+        None => message.to_owned(),
+    }
 }

@@ -37,7 +37,7 @@ use crate::{
 
 mod actions;
 mod appearance_page;
-mod controls;
+pub(crate) mod controls;
 mod date_pattern;
 mod desktop_integration;
 mod diagnostics;
@@ -256,6 +256,7 @@ pub(crate) struct SettingsDialog {
     text_size: NumberFieldState,
     roundness: NumberFieldState,
     scrollbar_hover_width: slider_field::SliderFieldState,
+    touchpad_scroll_speed: slider_field::SliderFieldState,
     transparency: transparency_section::TransparencySliders,
     theme_query: TextEdit,
     theme_filter: appearance_page::ThemeFilter,
@@ -293,6 +294,7 @@ struct InitialFields {
     text_size: NumberFieldState,
     roundness: NumberFieldState,
     scrollbar_hover_width: slider_field::SliderFieldState,
+    touchpad_scroll_speed: slider_field::SliderFieldState,
 }
 
 impl InitialFields {
@@ -328,6 +330,7 @@ impl InitialFields {
                 .page(4.0),
                 " px",
             ),
+            touchpad_scroll_speed: general::touchpad_scroll_speed_state(prefs),
         }
     }
 }
@@ -363,6 +366,7 @@ impl SettingsDialog {
             text_size: fields.text_size,
             roundness: fields.roundness,
             scrollbar_hover_width: fields.scrollbar_hover_width,
+            touchpad_scroll_speed: fields.touchpad_scroll_speed,
             transparency: transparency_section::TransparencySliders::new(),
             theme_query: TextEdit::default(),
             theme_filter: appearance_page::ThemeFilter::All,
@@ -463,6 +467,7 @@ impl SettingsDialog {
         self.text_size.hold(held);
         self.roundness.hold(held);
         self.scrollbar_hover_width.hold(held);
+        self.touchpad_scroll_speed.hold(held);
         self.transparency.hold(held);
         self.theme_editor.hold_fields(held);
         self.plugins.hold_fields(held);
@@ -478,6 +483,7 @@ impl SettingsDialog {
         .iter()
         .any(|field| field.edit().focused)
             || self.scrollbar_hover_width.focused()
+            || self.touchpad_scroll_speed.focused()
             || self.transparency.has_focused_field()
     }
 
@@ -569,7 +575,7 @@ pub(crate) fn open_settings_tx(app: &mut App, tx: &mut Tx) {
     let transparency = shell::transparency(app);
     let (roundness, _) = shell::themes(app).corner_roundness(&prefs);
     let state = &mut app.settings_dialog;
-    general::sync_general_fields(&mut state.workers, &mut state.video_start, &prefs);
+    general::sync_general_fields(state, &prefs);
     appearance_page::sync_appearance_fields(state, &prefs, roundness);
     terminal_section::sync_field(&mut state.terminal, &prefs);
     state.transparency.sync(transparency);
@@ -746,6 +752,7 @@ impl Part for SettingsDialog {
         app.settings_dialog.hold_number_fields(hold_fields);
         changed |= general_more::workers_field().poll(app, tx);
         changed |= general::video_start_field().poll(app, tx);
+        changed |= general::touchpad_scroll_speed_field().poll(app, tx);
         changed |= appearance_page::text_size_field().poll(app, tx);
         changed |= appearance_page::roundness_field().poll(app, tx);
         changed |= appearance_page::scrollbar_hover_width_field().poll(app, tx);
@@ -767,7 +774,7 @@ impl Part for SettingsDialog {
         let transparency = shell::transparency(app);
         let (roundness, _) = shell::themes(app).corner_roundness(&prefs);
         let state = &mut app.settings_dialog;
-        general::sync_general_fields(&mut state.workers, &mut state.video_start, &prefs);
+        general::sync_general_fields(state, &prefs);
         appearance_page::sync_appearance_fields(state, &prefs, roundness);
         terminal_section::sync_field(&mut state.terminal, &prefs);
         state.date_pattern.sync(&prefs.custom_date_format);

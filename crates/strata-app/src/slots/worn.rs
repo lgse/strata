@@ -83,6 +83,7 @@ struct WornItem {
 pub(crate) struct Worn {
     version: u64,
     stl_thumbnails: bool,
+    unselectable_files: bool,
     by_id: HashMap<EntryId, WornItem>,
 }
 
@@ -91,7 +92,12 @@ impl Worn {
         Rc::new(Self::default())
     }
 
-    pub(crate) fn from_preferences(settings: &Preferences, ids: &Ids, version: u64) -> Rc<Self> {
+    pub(crate) fn from_preferences(
+        settings: &Preferences,
+        ids: &Ids,
+        version: u64,
+        selects_files: bool,
+    ) -> Rc<Self> {
         let mut by_id: HashMap<EntryId, WornItem> = HashMap::new();
         for (path, raw) in &settings.folder_colors {
             let Some(color) = FolderColorValue::parse(raw).and_then(|value| color_of(&value))
@@ -111,6 +117,7 @@ impl Worn {
         Rc::new(Self {
             version,
             stl_thumbnails: settings.stl_thumbnails,
+            unselectable_files: !selects_files,
             by_id,
         })
     }
@@ -121,6 +128,10 @@ impl Worn {
 
     pub(crate) fn stl_thumbnails(&self) -> bool {
         self.stl_thumbnails
+    }
+
+    pub(crate) fn unselectable_files(&self) -> bool {
+        self.unselectable_files
     }
 
     pub(crate) fn get(&self, id: EntryId) -> Option<(Option<Color>, Option<EntryGlyph<'_>>)> {

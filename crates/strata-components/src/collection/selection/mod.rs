@@ -305,7 +305,8 @@ impl Selection {
 
     // Pointer and keyboard.
 
-    /// Selects only the entry at `index`, and moves the cursor and the anchor to it.
+    /// Selects only the entry at `index`, and moves the cursor and the anchor to it. Nothing stays
+    /// selected when that entry isn't selectable ([`EntrySource::is_selectable`]).
     pub fn select_only<S: EntrySource + ?Sized>(&mut self, source: &S, index: usize) -> Changed {
         self.pick(source, index, false)
     }
@@ -360,8 +361,14 @@ impl Selection {
         };
         self.ended_band = false;
         self.gesture = Gesture::None;
+        let selectable = source.is_selectable(index);
+        let picked = if selectable {
+            self.members.set_single(source, id)
+        } else {
+            self.members.clear()
+        };
         let mut changed = Changed {
-            selection: self.members.set_single(source, id) | self.set_provisional(provisional),
+            selection: picked | self.set_provisional(provisional && selectable),
             ..Changed::NONE
         };
         changed |= self.place_cursor(id, index);

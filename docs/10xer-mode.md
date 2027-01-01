@@ -94,8 +94,9 @@ Pressing **i** again, or **Esc**, closes the popover. **Esc** does not close a
 Miller column. **i** on a file opens the preview drawer if it is closed and
 closes it if it is open; keys stay in the listing, so **j** / **k** keep moving
 the cursor and the preview follows it. Use **l** / **→** (List and Columns) or
-**J** / **K** to read it. An unpreviewable file flashes `Nothing to preview`. In
-an empty folder **i** does nothing.
+**J** / **K** to read it. Every local file has a preview, if only its details; a
+broken link, or a remote file Strata cannot read in place, flashes
+`Nothing to preview`. In an empty folder **i** does nothing.
 
 In **List** and **Columns**, **l** / **→** on a previewable file opens the
 preview if it is closed and moves keys into that pane. A further **l** / **→**

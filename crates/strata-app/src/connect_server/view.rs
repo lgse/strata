@@ -11,13 +11,13 @@ use strata_components::{
 use strata_core::i18n::tr;
 use strata_kit::{icons::IconName, look::Look};
 
-use super::{Form, cancel, clear_error, submit, toggle_pin};
+use super::{Form, cancel, clear_error, recent_list, submit, toggle_pin};
 use crate::App;
 
 /// `.action-dialog.wide`'s 520 px and the panel's border.
 const WIDE_WIDTH: f32 = 522.0;
 /// `.authentication-fields`' spacing.
-const FIELDS_GAP: f32 = 5.0;
+pub(super) const FIELDS_GAP: f32 = 5.0;
 
 /// URI example placeholder, never translated (`network_location.rs`).
 const ADDRESS_EXAMPLE: &str = "smb://server/share";
@@ -51,6 +51,8 @@ pub(super) fn build_dialog(app: &App, form: &Form, open: bool, layer: &mut Vec<E
         .loading(form.connecting.then(|| tr("Connecting…")))
         .child(address_section(look, form))
         .child(pin_checkbox(look, form))
+        .children(recent_list::section(look, form))
+        .flex_body(true)
         .secondary(tr("Cancel"), cancel)
         .primary_enabled(!form.connecting)
         .primary_tx(tr("Connect"), submit)

@@ -678,6 +678,11 @@ pub trait FileSource {
         true
     }
 
+    /// Whether the files it lists can be selected, rather than shown for reference beside folders.
+    fn selects_files(&self) -> bool {
+        true
+    }
+
     fn confined_to(&self) -> Option<&Path> {
         None
     }
