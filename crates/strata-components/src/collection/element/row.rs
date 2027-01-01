@@ -65,6 +65,9 @@ pub struct RowState {
     pub drop_target: bool,
     /// Its rename editor is open.
     pub renaming: bool,
+    /// Listed but not selectable (`EntrySource::is_selectable`): drawn faded
+    /// (`collection.dimmed.opacity`) and announced as unavailable.
+    pub unavailable: bool,
     /// The host's marks.
     pub marks: RowMarks,
 }
@@ -498,6 +501,7 @@ fn build_item<S: 'static>(cfg: &Rc<Config<S>>, frame: &Frame, s: &S, index: usiz
         cursor_shown: cursor && frame.cursor_shown,
         drop_target: frame.drop == Some(DropOver::Row(id)),
         renaming: cfg.rename.is_some() && !cfg.read_only && frame.renaming == Some(id),
+        unavailable: !src.is_selectable(index),
         marks: cfg
             .marks
             .as_ref()
@@ -766,6 +770,9 @@ fn finish_item<S: 'static>(
     if frame.per_line > 1 || frame.grouped {
         outer = outer.position_in_set(rcx.index + 1, frame.len);
     }
+    if rcx.state.unavailable {
+        outer = outer.aria_disabled(true);
+    }
     if let Some(description) = cfg.describe.as_ref().and_then(|d| (d.build)(s, rcx)) {
         outer = outer.description(description);
     }
@@ -854,10 +861,11 @@ pub(super) fn header_body(style: &GroupStyle, h: f32, label: El) -> El {
     el
 }
 
-/// Effective dimming opacity for a row's content, combining hidden-entry and annotation dimming
-/// without multiplying them together.
+/// Effective dimming opacity for a row's content, combining hidden-entry dimming with annotation
+/// or unavailable dimming without multiplying them together.
 pub fn entry_dim_opacity(rcx: &RowCx<'_>) -> f32 {
-    match (rcx.entry.hidden, rcx.state.marks.dimmed) {
+    let dimmed = rcx.state.marks.dimmed || rcx.state.unavailable;
+    match (rcx.entry.hidden, dimmed) {
         (false, false) => 1.0,
         (true, false) => tokens::hidden_opacity(rcx.look),
         (false, true) => tokens::dimmed_opacity(rcx.look),

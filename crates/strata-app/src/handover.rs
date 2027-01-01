@@ -99,7 +99,14 @@ pub(crate) fn adopt(column: &Column, collection: &mut CollectionState, marks: &M
     let loading = *column.load() == Load::Loading;
     let listed = |id: &EntryId| loading || column.index_of(*id).is_some();
     let cursor = marks.cursor.filter(listed);
-    let selected: Vec<EntryId> = marks.selected.iter().copied().filter(listed).collect();
+    let mut selected: Vec<EntryId> = marks.selected.iter().copied().filter(listed).collect();
+    let marked = selected.len();
+    selected.retain(|id| {
+        column
+            .index_of(*id)
+            .is_none_or(|index| column.is_selectable(index))
+    });
+    let refused = selected.len() < marked;
     let provisional = marks.provisional && cursor.is_some_and(|id| selected == [id]);
     let selection = &mut collection.selection;
     let anchor = marks.anchor.filter(listed);
@@ -118,6 +125,10 @@ pub(crate) fn adopt(column: &Column, collection: &mut CollectionState, marks: &M
             scroll: None,
         });
         collection.note_selection(column);
+    }
+    if refused {
+        // The browser still selects an entry the view refused, until it is handed the view's own.
+        return Held::default();
     }
     Held::of(collection)
 }

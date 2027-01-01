@@ -489,7 +489,7 @@ fn a_transfer_opens_on_the_remote_folder_and_chooses_one_there() {
                 h.app()
                     .browser()
                     .column_entry_counts(0)
-                    .is_some_and(|c| c.total == 1)
+                    .is_some_and(|c| c.total == 2)
             }));
             chooser.runtime().update(|a, _| {
                 a.browser.commit_selection();

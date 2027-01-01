@@ -696,8 +696,12 @@ pub(crate) fn worn(app: &App) -> &Rc<Worn> {
 
 pub(crate) fn refresh_worn(app: &mut App) {
     let next = app.window.worn.version().wrapping_add(1);
-    app.window.worn =
-        Worn::from_preferences(app.window.settings.preferences(), &app.window.ids, next);
+    app.window.worn = Worn::from_preferences(
+        app.window.settings.preferences(),
+        &app.window.ids,
+        next,
+        app.browser.selects_files(),
+    );
     let parts = app.window.here.parts;
     for part in parts.active() {
         (part.customized)(app);
@@ -851,7 +855,7 @@ impl FirstTab {
     ) -> Self {
         let later = events.later();
         let ids = Ids::default();
-        let worn = Worn::from_preferences(saved, &ids, 0);
+        let worn = Worn::from_preferences(saved, &ids, 0, browser.selects_files());
         debug_assert_eq!(Registry::check(parts, commands::own()), Ok(()));
         let registry = Registry::new(parts, &saved.browser_mode);
         let (key, tabs) = Tabs::first();
