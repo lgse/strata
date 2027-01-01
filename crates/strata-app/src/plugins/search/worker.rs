@@ -441,7 +441,9 @@ impl SearchWorker {
                 self.emit(SearchEvent::Change(PluginChange::HealthChanged {
                     plugin_id: job.plugin_id.clone(),
                 }));
-                SearchOutcome::Failed(err.to_string())
+                // The traceback below the first line is in Settings, with the plugin's health.
+                let message = err.to_string();
+                SearchOutcome::Failed(message.lines().next().unwrap_or_default().to_owned())
             }
         }
     }

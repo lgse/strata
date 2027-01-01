@@ -105,7 +105,6 @@ fn sources(snapshot: &Snapshot) -> Vec<PaletteProvider> {
     providers
 }
 
-/// The field's description: where the search looks.
 fn scope_description(remote: Option<&Location>, locations: &[String]) -> String {
     match remote {
         // `display_path` redacts credentials.
@@ -151,7 +150,6 @@ fn provider_idle_text(provider: &str) -> IdleText {
     }
 }
 
-/// The keys that step through the search sources, from the active keymap.
 pub(super) fn source_keys(app: &App) -> (Vec<Chord>, Vec<Chord>) {
     let _ = shell::live_keys(app);
     let map = Map::active();
@@ -230,7 +228,7 @@ impl Snapshot {
             providers: if chooser {
                 Vec::new()
             } else {
-                plugins.search_providers()
+                plugins.search_providers("")
             },
             providers_read: (plugins.ui_revision(), plugins.globally_enabled()),
         }
@@ -305,7 +303,6 @@ pub(super) fn providers_changed(app: &mut App, tx: &mut Tx) -> bool {
     true
 }
 
-/// Whether `id` is the built-in search or a provider the snapshot lists.
 fn offered(app: &App, id: &str) -> bool {
     id.is_empty() || app.palette.search.providers.iter().any(|p| p.id == id)
 }
@@ -322,7 +319,7 @@ fn reload_providers(app: &mut App) -> bool {
         return false;
     }
     snapshot.providers_read = read;
-    let providers = plugins.search_providers();
+    let providers = plugins.search_providers(&app.palette.provider);
     if snapshot.providers == providers {
         return false;
     }

@@ -103,7 +103,7 @@ return M
 
             let cfg_path = tmp.path().join("plugins.toml");
             let svc = PluginService::new_for_test(user_dir, Vec::new(), cfg_path, false);
-            let providers = svc.search_providers();
+            let providers = svc.search_providers("");
             assert_eq!(providers.len(), 1);
             assert_eq!(providers[0].id, "acme.search");
             assert_eq!(providers[0].label, "Test Docs");
@@ -176,6 +176,14 @@ return M
                 ),
                 "an invalid result must surface as a failure"
             );
+            let listed = |selected: &str| svc.search_providers(selected).len();
+            assert_eq!(
+                (listed(""), listed("acme.search")),
+                (0, 1),
+                "only the palette showing the failure keeps the provider"
+            );
+            svc.set_enabled("acme.search", false);
+            assert_eq!(listed("acme.search"), 0, "a provider turned off leaves");
         },
     );
 }
