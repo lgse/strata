@@ -750,6 +750,7 @@ pub(super) fn apply_pending_target(app: &mut App, tx: &mut Tx) -> bool {
     };
     let changed = app.preview.viewer.jump_to(target, tx);
     if changed {
+        super::log_follow::open_at(app, target);
         tx.wake_after(Duration::ZERO);
     }
     changed

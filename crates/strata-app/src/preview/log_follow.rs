@@ -5,7 +5,10 @@
 use std::{cell::Cell, io::ErrorKind, path::PathBuf, rc::Rc};
 
 use rune::Tx;
-use strata_components::code_view::CodeState;
+use strata_components::{
+    code_view::CodeState,
+    preview_drawer::{HostedPreview, PreviewTarget},
+};
 use strata_core::{file_activity::is_refusal, i18n::tr, model::FileEntry};
 use strata_fs::services::{LOG_POLL_INTERVAL, LogCursor, LogStep, is_log_name};
 
@@ -22,6 +25,15 @@ pub(super) struct LogFollow {
     gap: bool,
     /// Tells the reading task to report quiet polls too, so held lines show without a write.
     holding: Rc<Cell<bool>>,
+    opening: Opening,
+}
+
+/// Where the first window leaves the reader.
+enum Opening {
+    AtEnd,
+    /// A search result asked for this place before the first window arrived.
+    At(PreviewTarget),
+    Done,
 }
 
 impl Drop for LogFollow {
@@ -50,7 +62,17 @@ pub(super) fn start(app: &mut App, entry: &FileEntry) {
         held: String::new(),
         gap: false,
         holding,
+        opening: Opening::AtEnd,
     });
+}
+
+/// Keeps the place a search result jumped to when the first window arrives.
+pub(super) fn open_at(app: &mut App, target: PreviewTarget) {
+    if let Some(follow) = &mut app.preview.loader.log_follow
+        && !matches!(follow.opening, Opening::Done)
+    {
+        follow.opening = Opening::At(target);
+    }
 }
 
 fn spawn(
@@ -111,6 +133,20 @@ fn apply(app: &mut App, generation: u64, step: LogStep, tx: &mut Tx) -> bool {
         LogStep::Unchanged => {}
         LogStep::Appended(text) => follow.held.push_str(&text),
         LogStep::Restarted(window) => {
+            let opening = std::mem::replace(&mut follow.opening, Opening::Done);
+            if let Opening::At(target) = opening {
+                if window.clipped {
+                    // The target counts lines from the start of the file, which this window
+                    // lacks, so keep the text shown until the reader reaches the end.
+                    follow.held = window.text;
+                    follow.gap = true;
+                    follow.holding.set(true);
+                    return false;
+                }
+                code.set_text(window.text);
+                code.jump_to(target, tx);
+                return true;
+            }
             follow.held.clear();
             follow.gap = false;
             follow.holding.set(false);
