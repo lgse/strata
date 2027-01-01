@@ -25,7 +25,7 @@ use super::{
     RESULTS_HEIGHT, ROW_GAP, STATUS_PAD_X, STATUS_PAD_Y, field, option_key, results_key,
 };
 use crate::contract::{Entry, EntryId, EntryKind, MatchedText, OwnedGlyph, Point};
-use crate::dialog::DialogShell;
+use crate::dialog::{DialogShell, PANEL_RADIUS};
 use crate::scroll::{BarLook, overlay};
 use crate::thumbnails::{Step, ThumbnailStore, badge_size, entry_glyph, picture, symlink_emblem};
 
@@ -177,6 +177,7 @@ impl<S: 'static> SearchPalette<S> {
                 route(&emit, s, polled, tx);
             })
             .open(true)
+            .border_layout(true)
             .width(PANEL_WIDTH)
             .reduced_motion(self.reduced_motion);
         if let Some(mode) = mode {
@@ -691,6 +692,8 @@ pub(super) fn escape(id: &str) -> String {
 /// The footer: the key hints, then the partial-results notice at its end.
 fn footer<S: 'static>(cx: &Ctx<S>, look: &Look, state: &PaletteState, mode: &PaletteMode) -> El {
     let k = &look.kit;
+    // The panel does not clip, so the footer's fill follows the inside of its border.
+    let corner = (look.round(PANEL_RADIUS) - 1.0).max(0.0);
     let mut hints = row()
         .key(format!("{}-footer", cx.key))
         .w_full()
@@ -700,6 +703,7 @@ fn footer<S: 'static>(cx: &Ctx<S>, look: &Look, state: &PaletteState, mode: &Pal
         .gaps(look.space.sm, FOOTER_GAP)
         .items_center()
         .flex_wrap()
+        .corners([0.0, 0.0, corner, corner])
         .fill(k.c.surface_weak);
     for hint in &mode.hints {
         // Under flex-wrap, each hint wraps onto its own line at natural width before shrinking;
