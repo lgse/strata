@@ -130,7 +130,7 @@ pub struct Entry<'a> {
     pub icon: &'a str,
     /// The thumbnail key, if the entry can have a thumbnail.
     pub thumbnail: Option<ThumbKey>,
-    /// The file-type category for optional category icon colours.
+    /// Picks the icon's colour while category colours are on.
     pub icon_category: Option<FileCategory>,
     /// A custom icon or emoji worn over `Entry::icon`.
     pub glyph: Option<EntryGlyph<'a>>,
@@ -180,12 +180,6 @@ impl<'a> Entry<'a> {
     /// The same entry, with thumbnail key `key`.
     pub const fn thumbnail(mut self, key: ThumbKey) -> Self {
         self.thumbnail = Some(key);
-        self
-    }
-
-    /// The same entry, coloured by `category` when category colours are enabled.
-    pub const fn icon_category(mut self, category: FileCategory) -> Self {
-        self.icon_category = Some(category);
         self
     }
 
@@ -266,7 +260,7 @@ pub struct ListEntry {
     pub icon: String,
     /// The thumbnail key, if any.
     pub thumbnail: Option<ThumbKey>,
-    /// The file-type category for optional category icon colours.
+    /// Picks the icon's colour while category colours are on.
     pub icon_category: Option<FileCategory>,
     /// A custom icon or emoji, if any; see [`Entry::glyph`].
     pub glyph: Option<OwnedGlyph>,
@@ -295,12 +289,6 @@ impl ListEntry {
             color: None,
             hidden: false,
         }
-    }
-
-    /// The same entry, coloured by `category` when category colours are enabled.
-    pub fn icon_category(mut self, category: FileCategory) -> Self {
-        self.icon_category = Some(category);
-        self
     }
 
     /// The same entry, coloured by `category` when `Some`.

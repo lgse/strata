@@ -375,11 +375,6 @@ impl EntryIcon {
         }
     }
 
-    pub fn icon_category(mut self, category: strata_kit::icons::FileCategory) -> Self {
-        self.icon_category = Some(category);
-        self
-    }
-
     pub fn maybe_icon_category(
         mut self,
         category: Option<strata_kit::icons::FileCategory>,

@@ -24,7 +24,7 @@ pub struct PaletteItem {
     /// The row's icon, drawn under the thumbnail while one loads.
     pub icon: IconName,
     pub icon_key: Option<String>,
-    /// The file-type category for optional category icon colours.
+    /// Picks the icon's colour while category colours are on.
     pub icon_category: Option<FileCategory>,
     /// A custom icon or emoji worn over `icon` / `icon_key`.
     pub glyph: Option<OwnedGlyph>,

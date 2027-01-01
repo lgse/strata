@@ -100,6 +100,8 @@ The sidebar's rows have tokens to match:
 | `sidebar.rail.padding` | Length around the collapsed sidebar's rows | `sidebar.card.padding` |
 | `sidebar.rail.row_radius` | Length, for the collapsed sidebar's rows | `sidebar.row.radius` |
 
+While **File icon colors** is set to **Category colors**, file icons take `category.icon.documents`, `.code`, `.spreadsheets`, `.archives`, `.images`, `.audio` and `.video`. Each defaults to a fixed hue, lighter in dark themes and darker in light ones.
+
 Two strips inside the pane have a fill and a line of their own. By default they paint `color.bg_deep` over the pane's card, which darkens its top when that color is translucent:
 
 | Token | Value | Default |
