@@ -579,7 +579,7 @@ xdg-mime query default inode/directory
 
 The final command should print `io.github.lgse.Strata.desktop`. The desktop entry's filename matches the `io.github.lgse.Strata` application ID that Strata's windows report, so desktop shells match a running window to this entry and draw its `Icon` value. Log out and back in if a shell caches launcher icons.
 
-The entry also advertises the archive types Strata extracts: ZIP, 7z, RAR, TAR, gzip, bzip2, xz and zstd, including their compressed TAR variants. To make Strata open those archives from other applications too, set them as defaults:
+The entry also advertises the archive types Strata extracts: ZIP, 7z, RAR, TAR, gzip, bzip2, xz and zstd, including their compressed TAR variants. Your desktop may pick Strata for an archive type that has no default application yet. To make Strata open those archives from other applications in any case, set it as their default:
 
 ```bash
 for mime in application/zip application/x-7z-compressed application/vnd.rar \
