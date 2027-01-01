@@ -15,6 +15,7 @@ use crate::{App, shell, slots::Later};
 mod crypto;
 mod listing;
 mod lock;
+mod network_mounts;
 mod order;
 mod probes;
 mod release;
@@ -348,9 +349,10 @@ pub(super) fn display_name(label_id: Option<&str>, name: &str, labels: &Labels) 
 
 fn place_row(seen: &Seen) -> Option<places::Row> {
     let navigation = match seen.source {
-        Source::Volume(_) | Source::PasswordDrive(_) | Source::SystemMount { .. } => {
-            Navigation::Direct
-        }
+        Source::Volume(_)
+        | Source::PasswordDrive(_)
+        | Source::SystemMount { .. }
+        | Source::NativeNetwork => Navigation::Direct,
         Source::Mount(_) => Navigation::Validate,
         #[cfg(test)]
         Source::Synthetic | Source::SyntheticObserved { .. } => Navigation::Direct,
@@ -504,7 +506,7 @@ pub(super) fn mount(app: &mut App, id: &str) {
     match source {
         Source::Volume(volume) => unlock::mount_volume(app, id.to_owned(), volume),
         Source::PasswordDrive(drive) => unlock::start_password_drive(app, id.to_owned(), drive),
-        Source::Mount(_) | Source::SystemMount { .. } => {}
+        Source::Mount(_) | Source::SystemMount { .. } | Source::NativeNetwork => {}
         #[cfg(test)]
         Source::Synthetic => {}
         #[cfg(test)]
@@ -534,7 +536,7 @@ pub(super) fn lock(app: &mut App, id: &str) {
         Source::Mount(mount) => {
             lock::lock_encrypted_mount(app, id.to_owned(), &mount, label_id.as_deref());
         }
-        Source::PasswordDrive(_) | Source::SystemMount { .. } => {}
+        Source::PasswordDrive(_) | Source::SystemMount { .. } | Source::NativeNetwork => {}
         #[cfg(test)]
         Source::Synthetic => {}
         #[cfg(test)]
@@ -554,7 +556,7 @@ pub(super) fn release(app: &mut App, id: &str, tx: &mut Tx) {
         Source::PasswordDrive(drive) => lock::eject_password_drive(app, drive, tx),
         Source::Volume(volume) => release_volume(app, volume, &seen, tx),
         Source::Mount(mount) => release_mount(app, mount, &seen, tx),
-        Source::SystemMount { .. } => {}
+        Source::SystemMount { .. } | Source::NativeNetwork => {}
         #[cfg(test)]
         Source::Synthetic => {}
         #[cfg(test)]
@@ -730,7 +732,7 @@ fn drive_target_for(seen: &Seen) -> Option<crate::drive_dialogs::DriveTarget> {
             eligible_format: false,
             volume: None,
         }),
-        Source::PasswordDrive(_) => None,
+        Source::PasswordDrive(_) | Source::NativeNetwork => None,
         #[cfg(test)]
         Source::Synthetic | Source::SyntheticObserved { .. } => {
             let mount_root = seen
@@ -779,7 +781,10 @@ pub(super) fn disconnect(app: &mut App, id: &str, tx: &mut Tx) {
                 tx,
             );
         }
-        Source::Volume(_) | Source::PasswordDrive(_) | Source::SystemMount { .. } => {}
+        Source::Volume(_)
+        | Source::PasswordDrive(_)
+        | Source::SystemMount { .. }
+        | Source::NativeNetwork => {}
         #[cfg(test)]
         Source::Synthetic => {}
         #[cfg(test)]

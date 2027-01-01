@@ -108,7 +108,7 @@ impl MountTable {
     }
 
     /// The mount each point shows: the last one mounted there.
-    fn active_by_point(&self) -> HashMap<&Path, &MountEntry> {
+    pub(super) fn active_by_point(&self) -> HashMap<&Path, &MountEntry> {
         self.entries
             .iter()
             .map(|entry| (entry.site.point.as_path(), entry))
@@ -154,13 +154,14 @@ fn is_local_block_source(source: &Path) -> bool {
     !name.starts_with("loop") && !name.starts_with("zram")
 }
 
-fn is_ignored_system_subpath(mount_point: &Path) -> bool {
+pub(super) fn is_ignored_system_subpath(mount_point: &Path) -> bool {
     const IGNORED: &[&str] = &[
         "/snap",
         "/var/snap",
         "/run/credentials",
         "/var/lib/docker",
         "/var/lib/containers",
+        "/var/lib/kubelet",
     ];
     IGNORED
         .iter()
@@ -184,6 +185,6 @@ fn mount_point_order_key(path: &Path) -> (bool, usize, usize, &Path) {
     )
 }
 
-fn mount_point_order(left: &Path, right: &Path) -> std::cmp::Ordering {
+pub(super) fn mount_point_order(left: &Path, right: &Path) -> std::cmp::Ordering {
     mount_point_order_key(left).cmp(&mount_point_order_key(right))
 }
