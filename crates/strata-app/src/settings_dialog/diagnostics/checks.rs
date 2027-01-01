@@ -125,7 +125,11 @@ pub(super) const GROUPS: [(Group, &[CheckId]); 4] = [
 ];
 
 pub(super) fn check_enabled(id: CheckId, updater_enabled: bool) -> bool {
-    updater_enabled || id != CheckId::UpdateServer
+    match id {
+        CheckId::UpdateServer => updater_enabled,
+        CheckId::PdfThumbnails => cfg!(feature = "previews"),
+        _ => true,
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]

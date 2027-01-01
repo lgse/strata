@@ -2011,5 +2011,13 @@
   "Remove encrypted volumes' thumbnails from the system disk": "Miniaturen van versleutelde volumes van de systeemschijf verwijderen",
   "settings_keywords.encrypted-volume-data": "privacy versleuteld volume luks miniaturen mapgeschiedenis cache vergrendelen",
   "settings_keywords.encrypted-volume-thumbnails": "privacy versleuteld volume luks miniaturen cache verwijderen opschonen systeemschijf",
-  "Category colors": "Categoriekleuren"
+  "Category colors": "Categoriekleuren",
+  "Open previews in": "Voorbeelden openen in",
+  "Show previews beside the files in the current window.": "Toon voorbeelden naast de bestanden in het huidige venster.",
+  "Use Quick preview to open a window. It follows your selection until you close it.": "Gebruik Snel voorbeeld om een venster te openen. Het volgt je selectie totdat je het sluit.",
+  "Panel": "Paneel",
+  "Window": "Venster",
+  "Available when previews open in the panel.": "Beschikbaar wanneer voorbeelden in het paneel worden geopend.",
+  "No preview available.": "Geen voorbeeld beschikbaar.",
+  "settings_keywords.preview-destination": "bladeren voorbeeld paneel apart zwevend venster"
 }

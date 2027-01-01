@@ -2011,5 +2011,13 @@
   "Remove encrypted volumes' thumbnails from the system disk": "Remover do disco do sistema as miniaturas dos volumes encriptados",
   "settings_keywords.encrypted-volume-data": "privacidade encriptado volume luks miniaturas histórico de pastas cache bloquear",
   "settings_keywords.encrypted-volume-thumbnails": "privacidade encriptado volume luks miniaturas cache remover limpar disco do sistema",
-  "Category colors": "Cores por categoria"
+  "Category colors": "Cores por categoria",
+  "Open previews in": "Abrir antevisões em",
+  "Show previews beside the files in the current window.": "Mostrar antevisões ao lado dos ficheiros na janela atual.",
+  "Use Quick preview to open a window. It follows your selection until you close it.": "Use Antevisão rápida para abrir uma janela. Acompanha a sua seleção até a fechar.",
+  "Panel": "Painel",
+  "Window": "Janela",
+  "Available when previews open in the panel.": "Disponível quando as antevisões abrem no painel.",
+  "No preview available.": "Nenhuma antevisão disponível.",
+  "settings_keywords.preview-destination": "navegação antevisão painel janela separada flutuante"
 }

@@ -844,7 +844,7 @@ impl MediaViewer {
         true
     }
 
-    fn handoff_position(&self) -> Option<Duration> {
+    pub(super) fn handoff_position(&self) -> Option<Duration> {
         let stream = self.stream.as_ref()?;
         let duration = stream.duration_us().map(Duration::from_micros);
         let position = self.pending_seek.unwrap_or_else(|| stream.position());

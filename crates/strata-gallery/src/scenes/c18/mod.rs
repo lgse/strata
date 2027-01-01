@@ -377,6 +377,7 @@ fn chords(map: &str) -> ChordMap<Act> {
                     sort("l", "Alphabetical", false),
                     sort("c", "Case-sensitive names", false),
                     sort("f", "Folders first", false),
+                    sort("h", "Hidden files last", false),
                     ChordOption::mention("Shift", "Reverse"),
                 ],
             }

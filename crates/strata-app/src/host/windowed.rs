@@ -69,7 +69,7 @@ fn unused() -> App {
     unreachable!("the window's state comes from App::init")
 }
 
-pub(super) fn pump(app: &mut App, tx: &mut Tx) -> bool {
+pub(crate) fn pump(app: &mut App, tx: &mut Tx) -> bool {
     note_window_presented(tx);
     shell::publish(app);
     if !held_for_paint(tx) {
@@ -140,6 +140,7 @@ fn poll(app: &mut App, clock: f64, tx: &mut Tx) -> bool {
     let pumped = pumped | finish_pending_ready(app, tx);
     let polled = shell::poll(app, clock, tx) | pumped;
     super::floating::open_requested(app);
+    super::preview_window::sync(app);
     polled
 }
 
@@ -158,7 +159,7 @@ fn notify() {
 }
 
 /// The browser window `id`'s handle, while it is open.
-pub(super) fn handle_of(id: u64) -> Option<AppHandle<App>> {
+pub(crate) fn handle_of(id: u64) -> Option<AppHandle<App>> {
     let windows = WINDOWS
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -423,6 +424,7 @@ fn detach_window(app: &mut App) -> bool {
     let id = shell::window_id(app);
     super::queues::forget(id);
     super::floating::close_with_browser(id);
+    super::preview_window::close_with_browser(id);
     folder_views::flush_at_exit(app);
     crate::dnd::detach(app);
     crate::clipboard::detach(app);
@@ -618,6 +620,7 @@ fn run_initial(
     UI.with(|cell| cell.set(ui))
         .map_err(|_| "the windows are already running on this thread".to_owned())?;
     super::floating::bind(ui);
+    super::preview_window::bind(ui);
     let app = extend(window(launch)).on_display_close(shut_down);
     let glib = GlibLoop::start(glib::MainContext::default(), notify)
         .map_err(|error| format!("unable to start the GLib loop: {error}"))?;

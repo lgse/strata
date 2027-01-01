@@ -157,7 +157,10 @@ fn groups(app: &App) -> bool {
 
 /// The popover's controls, in order: the disabled Group row is none.
 fn stops(app: &App) -> Vec<&'static str> {
-    let mut stops = vec![SHOW_COLUMNS, SHOW_ICONS, SHOW_LIST, PREVIEW_PANEL];
+    let mut stops = vec![SHOW_COLUMNS, SHOW_ICONS, SHOW_LIST];
+    if !crate::preview::uses_window(app) {
+        stops.push(PREVIEW_PANEL);
+    }
     stops.extend(FRAME.keys);
     stops.extend(CONTENT.keys);
     stops.extend([SMALLER, RESET, LARGER]);
@@ -190,7 +193,7 @@ pub(super) fn build(app: &App, frame: &mut Frame<'_, App>) {
         .gap(look.space.xxs)
         .child(heading(look, &state.labels.view))
         .children(view_rows(app))
-        .child(preview_row(app))
+        .children((!crate::preview::uses_window(app)).then(|| preview_row(app)))
         .child(separator(look))
         .child(heading(look, &state.labels.density))
         .child(density::sliders(app))

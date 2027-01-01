@@ -150,6 +150,12 @@ pub enum DocumentFormat {
 
 impl DocumentFormat {
     pub fn for_file(content_type: &str, name: &std::ffi::OsStr) -> Option<Self> {
+        #[cfg(not(feature = "previews"))]
+        {
+            let _ = (content_type, name);
+            None
+        }
+        #[cfg(feature = "previews")]
         if crate::services::docx::is_document(content_type, name) {
             Some(Self::Docx)
         } else if crate::services::odt::is_document(content_type, name) {
@@ -189,6 +195,12 @@ impl DocumentFormat {
     }
 
     fn input_size_limit(self) -> u64 {
+        #[cfg(not(feature = "previews"))]
+        {
+            let _ = self;
+            0
+        }
+        #[cfg(feature = "previews")]
         match self {
             Self::Docx => crate::services::docx::DOCX_BYTE_LIMIT,
             Self::Odt => crate::services::odt::ODT_BYTE_LIMIT,

@@ -316,6 +316,7 @@ def run_vendor_filterer(
         "vendor-filterer",
         "--offline",
         "--no-default-features",
+        "--features=online,previews,plugins",
         "--keep-dep-kinds=no-dev",
         *platforms,
         "vendor",
@@ -404,7 +405,15 @@ def crate_licenses(source: pathlib.Path) -> list[str]:
     config.parent.mkdir(exist_ok=True)
     config.write_text(vendor_config(git_config))
     summary = run(
-        ["cargo2rpm", "--path", "Cargo.toml", "license-summary", "--no-default-features"],
+        [
+            "cargo2rpm",
+            "--path",
+            "Cargo.toml",
+            "license-summary",
+            "--no-default-features",
+            "--features",
+            "online,previews,plugins",
+        ],
         cwd=source,
     )
     return parse_license_summary(summary)

@@ -2011,5 +2011,13 @@
   "Remove encrypted volumes' thumbnails from the system disk": "Supprimer du disque système les miniatures des volumes chiffrés",
   "settings_keywords.encrypted-volume-data": "confidentialité vie privée chiffré volume luks miniatures historique des dossiers cache verrouiller",
   "settings_keywords.encrypted-volume-thumbnails": "confidentialité vie privée chiffré volume luks miniatures cache supprimer nettoyer disque système",
-  "Category colors": "Couleurs par catégorie"
+  "Category colors": "Couleurs par catégorie",
+  "Open previews in": "Ouvrir les aperçus dans",
+  "Show previews beside the files in the current window.": "Afficher les aperçus à côté des fichiers dans la fenêtre actuelle.",
+  "Use Quick preview to open a window. It follows your selection until you close it.": "Utilisez Aperçu rapide pour ouvrir une fenêtre. Elle suit votre sélection jusqu’à sa fermeture.",
+  "Panel": "Panneau",
+  "Window": "Fenêtre",
+  "Available when previews open in the panel.": "Disponible lorsque les aperçus s’ouvrent dans le panneau.",
+  "No preview available.": "Aucun aperçu disponible.",
+  "settings_keywords.preview-destination": "navigation aperçu panneau fenêtre séparée flottante"
 }

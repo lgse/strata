@@ -9,12 +9,16 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
+#[cfg(test)]
+use super::DocumentBlock;
 use super::update_install::{
-    InstallRequest, UPDATE_MANIFEST_ASSETS, UpdateMethod, aur_repository_version,
-    omarchy_repository_version, package_repository_version,
+    UPDATE_MANIFEST_ASSETS, aur_repository_version, omarchy_repository_version,
+    package_repository_version,
 };
+use super::update_types::{InstallRequest, RELEASES_URL, UpdateMethod};
+pub use super::update_types::{ReleaseChoice, ReleaseMetadata, ReleaseNotes, UpdateCheck};
 use super::{
-    DocumentBlock, InstallSource, ManagedInstall, Provider,
+    InstallSource, ManagedInstall, Provider,
     network_error::NetworkError,
     parse_markdown,
     release_channel::{
@@ -27,7 +31,6 @@ mod flake;
 
 const API_ROOT: &str = "https://api.github.com/repos/lgse/strata/releases";
 const COMMITS_ROOT: &str = "https://api.github.com/repos/lgse/strata/commits";
-const RELEASES_URL: &str = "https://github.com/lgse/strata/releases";
 /// GitHub does not count requests to this endpoint against the API rate limit.
 const CONNECTION_TEST_URL: &str = "https://api.github.com/rate_limit";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
@@ -38,60 +41,6 @@ const PREVIEW_PAGE_SIZE: u32 = 30;
 const RELEASE_LIST_PAGE_SIZE: u32 = 100;
 /// Keeps one menu open well inside GitHub's unauthenticated rate limit.
 const RELEASE_LIST_MAX_PAGES: u32 = 5;
-
-impl BuildKind {
-    /// The build kind's name in the app language, for display.
-    pub fn localized_label(self) -> String {
-        crate::i18n::tr(match self {
-            BuildKind::Stable => "Stable",
-            BuildKind::Nightly => "build_kind.nightly",
-            BuildKind::Alpha => "Alpha",
-            BuildKind::Beta => "Beta",
-            BuildKind::Rc => "Release candidate",
-        })
-    }
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ReleaseMetadata {
-    /// The full, prerelease-bearing version for display, e.g. `0.5.0-rc.1`.
-    pub version: String,
-    pub url: String,
-    pub notes: String,
-    pub note_blocks: Vec<DocumentBlock>,
-    pub kind: BuildKind,
-    /// The exact tag as published on GitHub, e.g. `v0.5.0-rc.1`.
-    pub tag: String,
-    pub published_at: Option<String>,
-    pub commit: Option<String>,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-#[expect(
-    clippy::large_enum_variant,
-    reason = "one result per background check, not stored in bulk"
-)]
-pub enum UpdateCheck {
-    UpToDate,
-    Available {
-        release: ReleaseMetadata,
-        install: InstallRequest,
-    },
-    Failed(String),
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ReleaseChoice {
-    pub release: ReleaseMetadata,
-    pub install: InstallRequest,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum ReleaseNotes {
-    Found(ReleaseMetadata),
-    Unavailable { url: String },
-    Failed { message: String, url: String },
-}
 
 #[derive(Deserialize)]
 struct ReleaseResponse {

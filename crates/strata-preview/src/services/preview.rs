@@ -611,6 +611,12 @@ pub fn supports_remote_video(name: &OsStr) -> bool {
 
 /// Remote G-code keeps the text preview: its thumbnail is read from the file in place.
 pub fn model_format(entry: &FileEntry) -> Option<super::ModelFormat> {
+    #[cfg(not(feature = "previews"))]
+    {
+        let _ = entry;
+        None
+    }
+    #[cfg(feature = "previews")]
     super::ModelFormat::for_name(&entry.native_name).filter(|format| {
         *format != super::ModelFormat::Gcode || entry.location.native_path().is_some()
     })
@@ -650,14 +656,16 @@ pub fn is_non_executable_extensionless_dotfile(name: &OsStr, unix_mode: Option<u
 }
 
 pub fn content_family(content_type: &str) -> PreviewContent {
+    #[cfg(feature = "previews")]
     if content_type == "application/pdf" {
-        PreviewContent::Pdf {
+        return PreviewContent::Pdf {
             png: Vec::new(),
             page: 0,
             pages: 0,
             text_layer: None,
-        }
-    } else if content_type == "image/gif" {
+        };
+    }
+    if content_type == "image/gif" {
         PreviewContent::Media
     } else if content_type.starts_with("image/") {
         PreviewContent::Image

@@ -2011,5 +2011,13 @@
   "Remove encrypted volumes' thumbnails from the system disk": "Odebrat miniatury šifrovaných svazků ze systémového disku",
   "settings_keywords.encrypted-volume-data": "soukromí šifrovaný svazek luks miniatury historie složek mezipaměť zamknout",
   "settings_keywords.encrypted-volume-thumbnails": "soukromí šifrovaný svazek luks miniatury mezipaměť odebrat vyčistit systémový disk",
-  "Category colors": "Barvy kategorií"
+  "Category colors": "Barvy kategorií",
+  "Open previews in": "Otevírat náhledy v",
+  "Show previews beside the files in the current window.": "Zobrazovat náhledy vedle souborů v aktuálním okně.",
+  "Use Quick preview to open a window. It follows your selection until you close it.": "Otevřete okno pomocí Rychlého náhledu. Sleduje váš výběr, dokud jej nezavřete.",
+  "Panel": "Panelu",
+  "Window": "Okně",
+  "Available when previews open in the panel.": "Dostupné, když se náhledy otevírají v panelu.",
+  "No preview available.": "Náhled není k dispozici.",
+  "settings_keywords.preview-destination": "procházení náhled panel samostatné plovoucí okno"
 }

@@ -2011,5 +2011,13 @@
   "Remove encrypted volumes' thumbnails from the system disk": "Şifreli birimlerin küçük resimlerini sistem diskinden kaldır",
   "settings_keywords.encrypted-volume-data": "gizlilik şifreli birim luks küçük resimler klasör geçmişi önbellek kilitle",
   "settings_keywords.encrypted-volume-thumbnails": "gizlilik şifreli birim luks küçük resimler önbellek kaldır temizle sistem diski",
-  "Category colors": "Kategori renkleri"
+  "Category colors": "Kategori renkleri",
+  "Open previews in": "Önizlemeleri şurada aç",
+  "Show previews beside the files in the current window.": "Önizlemeleri geçerli penceredeki dosyaların yanında gösterir.",
+  "Use Quick preview to open a window. It follows your selection until you close it.": "Bir pencere açmak için Hızlı önizleme kullanın. Kapatana kadar seçiminizi takip eder.",
+  "Panel": "Panel",
+  "Window": "Pencere",
+  "Available when previews open in the panel.": "Önizlemeler panelde açıldığında kullanılabilir.",
+  "No preview available.": "Önizleme yok.",
+  "settings_keywords.preview-destination": "gezinme önizleme panel ayrı yüzen pencere"
 }

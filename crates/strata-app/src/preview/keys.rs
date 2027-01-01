@@ -2,6 +2,7 @@
 
 use rune::{KeyEvent, Tx};
 use strata_components::contract::EntryId;
+use strata_components::preview_drawer::HostedPreview;
 use strata_core::model::FileEntry;
 use strata_desktop::keys::{
     Active, Binding, Key as DesktopKey, KeyPress, Map, Matcher, Modifiers,
@@ -11,7 +12,7 @@ use strata_desktop::keys::{
     },
 };
 
-use super::{ContentFocus, archive, session};
+use super::{ContentFocus, archive, session, viewer::Viewer, window};
 use crate::{
     App,
     commands::{Action, Call, Keys, On, Outcome, Reads, Situation, Stage},
@@ -61,11 +62,27 @@ pub(super) const COMMANDS: &[Action<App>] = &[
     super::transport::PREVIOUS,
     super::transport::NEXT,
     Action::new("preview-panel", toggle_panel),
+    Action::new("preview-window-find", open_standalone_find)
+        .command(FIND_IN_PREVIEW)
+        .keys(&[
+            Keys::at(
+                Stage::DirectCommands,
+                &[FIND_IN_PREVIEW.in_map(Map::Default)],
+            )
+            .when(can_open_standalone_find),
+            Keys::at(
+                Stage::DirectCommands,
+                &[FIND_IN_PREVIEW.in_map(Map::Tenxer)],
+            )
+            .when(can_open_standalone_tenxer_find),
+        ]),
     Action::new("preview-close", close_from_preview)
         .command(PREVIEW)
         .keys(&[
             Keys::at(Stage::DirectCommands, &[PREVIEW.in_map(Map::Tenxer)])
                 .when(in_tenxer_preview_outside_find),
+            Keys::at(Stage::DirectCommands, &[PREVIEW.in_map(Map::Tenxer)])
+                .when(in_standalone_tenxer_close),
             Keys::at(
                 Stage::FilterAndLocationCommands,
                 &[PREVIEW.in_map(Map::Default)],
@@ -76,6 +93,8 @@ pub(super) const COMMANDS: &[Action<App>] = &[
                 &[PREVIEW.in_map(Map::Default)],
             )
             .when(on_archive_tree),
+            Keys::at(Stage::ItemNavigation, &[PREVIEW.in_map(Map::Default)])
+                .when(in_standalone_default_close),
         ]),
     Action::new("preview", space_preview)
         .command(PREVIEW)
@@ -105,7 +124,12 @@ pub(super) const COMMANDS: &[Action<App>] = &[
         Keys {
             stage: Stage::PreviewNavigation,
             reads: Reads::Press(opens_archive_key),
-            when: opens_archive_in_columns,
+            when: opens_archive_in_columns_panel,
+        },
+        Keys {
+            stage: Stage::PreviewNavigation,
+            reads: Reads::Press(opens_archive_right_key),
+            when: opens_archive_in_columns_window,
         },
         Keys {
             stage: Stage::PreviewNavigation,
@@ -177,6 +201,10 @@ fn opens_archive_key(press: &KeyPress) -> bool {
     press.is(RIGHT) || press.is(SPACE)
 }
 
+fn opens_archive_right_key(press: &KeyPress) -> bool {
+    press.is(RIGHT)
+}
+
 fn opens_archive_enter_key(press: &KeyPress) -> bool {
     press.is(ENTER)
 }
@@ -200,8 +228,40 @@ fn opens_archive_in_columns(app: &App, at: &Situation) -> bool {
             .is_some_and(|entry| archive::is_previewable_archive(&entry))
 }
 
+fn opens_archive_in_columns_panel(app: &App, at: &Situation) -> bool {
+    !window::uses_window(app) && opens_archive_in_columns(app, at)
+}
+
+fn opens_archive_in_columns_window(app: &App, at: &Situation) -> bool {
+    window::uses_window(app) && opens_archive_in_columns(app, at)
+}
+
 fn opens_archive_on_enter_in_columns(app: &App, at: &Situation) -> bool {
     !app.browser.is_chooser_mode() && opens_archive_in_columns(app, at)
+}
+
+fn can_open_standalone_find(app: &App, at: &Situation) -> bool {
+    app.is_preview_window()
+        && !shell::preferences(app).tenxer_mode
+        && super::is_searchable(app)
+        && !at.text()
+}
+
+fn can_open_standalone_tenxer_find(app: &App, at: &Situation) -> bool {
+    app.is_preview_window()
+        && shell::preferences(app).tenxer_mode
+        && super::is_searchable(app)
+        && !at.text()
+}
+
+fn open_standalone_find(app: &mut App, _: &Call<'_>, tx: &mut Tx) -> Outcome {
+    app.preview.drawer.open_find_bar(tx);
+    let query = app.preview.drawer.find_query().to_owned();
+    if !query.is_empty() {
+        app.preview.viewer.find(&query);
+        tx.wake_after(std::time::Duration::ZERO);
+    }
+    Outcome::Ran
 }
 
 fn in_preview_outside_find(app: &App, at: &Situation) -> bool {
@@ -232,6 +292,18 @@ fn in_tenxer_preview_outside_find(app: &App, at: &Situation) -> bool {
     shell::preferences(app).tenxer_mode && in_preview_outside_find(app, at)
 }
 
+fn in_standalone_tenxer_close(app: &App, at: &Situation) -> bool {
+    app.is_preview_window() && shell::preferences(app).tenxer_mode && !at.text()
+}
+
+fn in_standalone_default_close(app: &App, at: &Situation) -> bool {
+    app.is_preview_window()
+        && !shell::preferences(app).tenxer_mode
+        && !at.text()
+        && !matches!(app.preview.viewer, Viewer::Media(_) | Viewer::Route(_))
+        && !super::is_control_focus(at)
+}
+
 fn on_preview_grip(app: &App, at: &Situation) -> bool {
     app.preview.enabled && at.within("preview-grip")
 }
@@ -253,16 +325,31 @@ fn in_listing_for_preview(_: &App, at: &Situation) -> bool {
 }
 
 pub(super) fn media_keys_reach(app: &App, at: &Situation) -> bool {
+    if app.is_preview_window() {
+        return !at.text();
+    }
+    if window::uses_window(app) {
+        return window::is_transport_for(shell::window_id(app))
+            && !at.text()
+            && !at.within("sidebar")
+            && !at.in_top_bar();
+    }
     let showing = app.preview.drawer.is_open() && !app.preview.drawer.is_suspended();
     showing && !at.text() && !at.within("sidebar") && !at.in_top_bar()
 }
 
 fn can_enter_preview(app: &App, at: &Situation) -> bool {
-    if !at.in_view()
-        || session::browsing_icons(app)
-        || !app.preview.drawer.is_open()
-        || app.preview.drawer.is_suspended()
-    {
+    if !at.in_view() || session::browsing_icons(app) {
+        return false;
+    }
+    if window::uses_window(app) {
+        if !window::is_open_for(shell::window_id(app)) {
+            return false;
+        }
+        let (_, entry) = session::selected_entry(app);
+        return entry.is_some_and(|entry| !entry.is_directory());
+    }
+    if !app.preview.drawer.is_open() || app.preview.drawer.is_suspended() {
         return false;
     }
     if app.preview.viewer.is_empty() && !app.preview.loader.is_active() {
@@ -273,7 +360,8 @@ fn can_enter_preview(app: &App, at: &Situation) -> bool {
 }
 
 fn divider_focusable(app: &App, _: &Situation) -> bool {
-    app.preview.drawer.is_open()
+    !app.is_preview_window()
+        && app.preview.drawer.is_open()
         && !app.preview.drawer.is_suspended()
         && (!app.preview.viewer.is_empty() || app.preview.reserves_empty_preview(app))
 }
@@ -291,6 +379,10 @@ fn toggle_panel(app: &mut App, _: &Call<'_>, tx: &mut Tx) -> Outcome {
 }
 
 fn close_from_preview(app: &mut App, _: &Call<'_>, tx: &mut Tx) -> Outcome {
+    if app.is_preview_window() {
+        window::close_self(app, true, tx);
+        return Outcome::Ran;
+    }
     session::close(app, tx);
     if let Some(view) = shell::view_focus(app) {
         tx.focus(view, true);
@@ -318,10 +410,18 @@ fn space_preview(app: &mut App, call: &Call<'_>, tx: &mut Tx) -> Outcome {
     Outcome::Ran
 }
 
+fn close_active_preview(app: &mut App, tx: &mut Tx) {
+    if window::uses_window(app) {
+        window::close_for_browser(shell::window_id(app));
+    } else {
+        session::close(app, tx);
+    }
+}
+
 fn toggle_filtered_from_space(app: &mut App, plain_space: bool, tx: &mut Tx) -> Outcome {
     let Some(target) = filter::targets::focused_or_selected(app) else {
-        if app.preview.enabled {
-            session::close(app, tx);
+        if super::is_open(app) {
+            close_active_preview(app, tx);
         }
         return Outcome::Ran;
     };
@@ -330,16 +430,16 @@ fn toggle_filtered_from_space(app: &mut App, plain_space: bool, tx: &mut Tx) -> 
 
 fn toggle_focused_from_space(app: &mut App, plain_space: bool, tx: &mut Tx) {
     let Some((depth, pos, entry)) = app.browser.focused_item() else {
-        if app.preview.enabled {
-            session::close(app, tx);
+        if super::is_open(app) {
+            close_active_preview(app, tx);
         }
         return;
     };
     if entry.is_directory() {
         if plain_space {
             enter_folder_from_space(app, depth, pos, tx);
-        } else if app.preview.enabled {
-            session::close(app, tx);
+        } else if super::is_open(app) {
+            close_active_preview(app, tx);
         }
         return;
     }
@@ -352,10 +452,10 @@ fn toggle_file_from_space(
     plain_space: bool,
     tx: &mut Tx,
 ) {
-    if !app.preview.enabled && crate::remote_status::refuse(app, Some(depth), &[]) {
+    if !super::is_open(app) && crate::remote_status::refuse(app, Some(depth), &[]) {
         return;
     }
-    if plain_space && !app.preview.enabled {
+    if !window::uses_window(app) && plain_space && !app.preview.enabled {
         app.preview.loader.focus_archive_on_ready = true;
     }
     session::toggle(app, Some(entry), Some(depth), tx);
@@ -366,8 +466,10 @@ fn preview_context_row(app: &mut App, depth: usize, id: EntryId, tx: &mut Tx) ->
     if crate::remote_status::refuse(app, Some(depth), &[]) {
         return Outcome::Ran;
     }
-    // Quick preview takes the slot back from the shelf; a click's or a reveal's preview does not.
-    session::uncover(app, tx);
+    // Quick preview takes the slot back from the shelf in Panel mode; Window mode uses its own window.
+    if !window::uses_window(app) {
+        session::uncover(app, tx);
+    }
     if let Some(entry) = filter::targets::at(app, depth, id) {
         app.browser.request_preview(entry);
     } else if let Some(view) = shell::shown_view(app)
@@ -399,8 +501,8 @@ fn preview_or_enter_filtered(
             }
             app.browser.navigate(entry.location);
             shell::settle(app, tx);
-        } else if app.preview.enabled {
-            session::close(app, tx);
+        } else if super::is_open(app) {
+            close_active_preview(app, tx);
         }
     } else {
         toggle_file_from_space(app, (depth, entry), plain_space, tx);
@@ -436,6 +538,11 @@ fn open_archive_in_columns(app: &mut App, call: &Call<'_>, tx: &mut Tx) -> Outco
 }
 
 pub(super) fn enter_entry(app: &mut App, entry: FileEntry, depth: Option<usize>, tx: &mut Tx) {
+    if window::uses_window(app) {
+        let target = window::classify_entry(Some(entry), depth);
+        window::open_or_update(app, target, true, tx);
+        return;
+    }
     // Entering a file shows it whatever the slot held: the shelf's drawer gives the slot up.
     let _ = session::uncover(app, tx);
     app.preview.loader.focus_archive_on_ready = true;
@@ -443,7 +550,7 @@ pub(super) fn enter_entry(app: &mut App, entry: FileEntry, depth: Option<usize>,
     let _ = focus_loaded_or_pending(app, tx);
 }
 
-fn focus_loaded_or_pending(app: &mut App, tx: &mut Tx) -> bool {
+pub(super) fn focus_loaded_or_pending(app: &mut App, tx: &mut Tx) -> bool {
     if app.preview.viewer.focus_into(tx) {
         super::arm_focus_handoff(app, tx);
         return true;
@@ -482,6 +589,13 @@ fn enter_preview(app: &mut App, call: &Call<'_>, tx: &mut Tx) -> Outcome {
         && is_plain_letter_with_type_to_search(app, press)
     {
         return Outcome::Declined;
+    }
+    if window::uses_window(app) {
+        return if window::focus_for_browser(app, tx) {
+            Outcome::Ran
+        } else {
+            Outcome::Declined
+        };
     }
     if focus_loaded_or_pending(app, tx) {
         Outcome::Ran

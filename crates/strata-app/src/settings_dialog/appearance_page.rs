@@ -342,6 +342,7 @@ fn theme_library_section(ctx: PageCtx<'_>, menu_layer: &mut Vec<El>) -> Option<E
     let look = &app.look;
     let cards = build_catalog_cards(app, (filter, &query), (&effective_id, follows_omarchy));
     let radius = look.round(10.0);
+    let themes_locked = follows_omarchy || strata_core::storage::is_themes_dir_read_only();
     let catalog = col()
         .w_full()
         .min_w(0.0)
@@ -351,8 +352,8 @@ fn theme_library_section(ctx: PageCtx<'_>, menu_layer: &mut Vec<El>) -> Option<E
         .border(1.0, panel_border(look))
         .border_layout()
         .child(theme_catalog_scroller(app, cards))
-        .child(theme_editor::library_footer(ctx, follows_omarchy))
-        .children(theme_editor::editor(ctx, follows_omarchy, menu_layer));
+        .child(theme_editor::library_footer(ctx, themes_locked))
+        .children(theme_editor::editor(ctx, themes_locked, menu_layer));
     let top = if ctx.layout.compact_content {
         24.0
     } else {
@@ -479,7 +480,11 @@ fn custom_theme_row(app: &App, theme: &Theme, (selected, disabled): (bool, bool)
             row()
                 .pr(14.0)
                 .items_center()
-                .child(theme_editor::custom_card_actions(look, theme, disabled)),
+                .child(theme_editor::custom_card_actions(
+                    look,
+                    theme,
+                    disabled || strata_core::storage::is_themes_dir_read_only(),
+                )),
         )
 }
 

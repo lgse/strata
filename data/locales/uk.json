@@ -2011,5 +2011,13 @@
   "Remove encrypted volumes' thumbnails from the system disk": "Вилучити мініатюри зашифрованих томів із системного диска",
   "settings_keywords.encrypted-volume-data": "конфіденційність приватність зашифрований том luks мініатюри історія тек кеш блокування",
   "settings_keywords.encrypted-volume-thumbnails": "конфіденційність приватність зашифрований том luks мініатюри кеш вилучити очистити системний диск",
-  "Category colors": "Кольори категорій"
+  "Category colors": "Кольори категорій",
+  "Open previews in": "Відкривати перегляд у",
+  "Show previews beside the files in the current window.": "Показувати перегляд поруч із файлами в поточному вікні.",
+  "Use Quick preview to open a window. It follows your selection until you close it.": "Відкрийте вікно через Швидкий перегляд. Воно стежить за вибором, доки ви його не закриєте.",
+  "Panel": "Панелі",
+  "Window": "Вікні",
+  "Available when previews open in the panel.": "Доступно, коли перегляд відкривається в панелі.",
+  "No preview available.": "Перегляд недоступний.",
+  "settings_keywords.preview-destination": "навігація перегляд панель окреме плаваюче вікно"
 }

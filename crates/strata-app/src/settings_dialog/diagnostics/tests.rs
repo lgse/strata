@@ -13,7 +13,7 @@ use rune::{Key, Mods};
 use serde_json::Value;
 use strata_core::i18n::tr;
 use strata_desktop::{
-    build_info::{disable_updater_for_test, displayed_version},
+    build_info::{disable_updater_for_test, displayed_version, updater_enabled},
     services::package_manager::PackageManager::{Apt, Dnf, Pacman, Zypper},
 };
 use strata_fs::services::network_error::NetworkError;
@@ -50,6 +50,14 @@ fn find_by_key<'a>(tree: &'a Value, key: &str) -> Option<&'a Value> {
 
 fn names(list: &[&str]) -> HashSet<String> {
     list.iter().map(|s| (*s).to_owned()).collect()
+}
+
+fn enabled_count(updater: bool) -> usize {
+    GROUPS
+        .iter()
+        .flat_map(|(_, ids)| ids.iter())
+        .filter(|id| checks::check_enabled(**id, updater))
+        .count()
 }
 
 #[test]
@@ -111,10 +119,12 @@ fn run_populates_rows_copies_report_reruns_and_cancels_on_close() {
             assert!(host.run_until(PATIENCE, |h| !h.app().settings_dialog.diagnostics.running));
             idle(&mut host);
 
-            let total: usize = GROUPS.iter().map(|(_, ids)| ids.len()).sum();
+            let total = enabled_count(updater_enabled());
             let diag = &host.app().settings_dialog.diagnostics;
             assert!(
                 diag.results.len() == total
+                    && diag.results.contains_key(&CheckId::PdfThumbnails)
+                        == cfg!(feature = "previews")
                     && diag.can_copy()
                     && diag
                         .environment
@@ -216,11 +226,10 @@ fn diagnostics_omits_update_server_when_updater_is_disabled() {
             assert!(host.run_until(PATIENCE, |h| !h.app().settings_dialog.diagnostics.running));
             idle(&mut host);
 
-            let total: usize = GROUPS.iter().map(|(_, ids)| ids.len()).sum();
+            let total = enabled_count(false);
             let diag = &host.app().settings_dialog.diagnostics;
             assert!(
-                diag.results.len() == total - 1
-                    && !diag.results.contains_key(&CheckId::UpdateServer)
+                diag.results.len() == total && !diag.results.contains_key(&CheckId::UpdateServer)
             );
             let t = host.tree();
             assert!(
@@ -238,23 +247,28 @@ fn diagnostics_omits_update_server_when_updater_is_disabled() {
 fn sample_documents_render_through_the_preview_helper() {
     let samples = Samples::create().unwrap();
     let out = tempfile::tempdir().unwrap();
-    for (op, input) in [
-        ("thumbnail-image", &samples.image),
-        ("thumbnail-pdf", &samples.pdf),
+    for (op, input, expect_ok) in [
+        ("thumbnail-image", &samples.image, true),
+        ("thumbnail-pdf", &samples.pdf, cfg!(feature = "previews")),
     ] {
         let result = out.path().join(format!("{op}.png"));
-        strata_preview::sandbox_helper::run(&[
+        let outcome = strata_preview::sandbox_helper::run(&[
             op.into(),
             input.display().to_string(),
             result.display().to_string(),
             "256".into(),
             "software".into(),
-        ])
-        .unwrap_or_else(|e| panic!("{op}: {e}"));
-        assert!(
-            sandbox::png_dimensions(&std::fs::read(&result).unwrap()).is_some(),
-            "{op}"
-        );
+        ]);
+        if expect_ok {
+            outcome.unwrap_or_else(|e| panic!("{op}: {e}"));
+            assert!(
+                sandbox::png_dimensions(&std::fs::read(&result).unwrap()).is_some(),
+                "{op}"
+            );
+        } else {
+            let error = outcome.expect_err("PDF thumbnails must be disabled without previews");
+            assert!(error.contains("disabled"), "{op}: {error}");
+        }
     }
 }
 

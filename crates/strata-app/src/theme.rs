@@ -643,7 +643,7 @@ impl ThemeEngine {
 }
 
 pub(crate) fn themes_directory() -> PathBuf {
-    storage::config_directory().join("themes")
+    storage::themes_dir_override().unwrap_or_else(|| storage::config_directory().join("themes"))
 }
 
 fn paired_theme_id(id: &str, dark: bool) -> &str {

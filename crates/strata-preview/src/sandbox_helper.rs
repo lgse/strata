@@ -23,16 +23,19 @@ mod executable;
 mod image_conversion;
 mod isobmff;
 mod media;
+#[cfg(feature = "previews")]
 mod model;
 mod operations;
+#[cfg(feature = "previews")]
 mod pdf;
 mod process;
 mod raster;
 mod raw_metadata;
+#[cfg(feature = "previews")]
 mod route;
 
 pub use browser::browser_render;
-#[cfg(test)]
+#[cfg(all(test, feature = "previews"))]
 use pdf::{extract_text_with_duration_limit, extract_text_with_limit};
 pub use process::run_command_with_timeout;
 use process::{bounded_output, bounded_output_with_timeout, read_limited, stop_child};
@@ -201,6 +204,7 @@ fn write_media_metadata(input: &Path, output: &Path) -> Result<(), String> {
     fs::write(output, read_media_metadata(input)?).map_err(|error| error.to_string())
 }
 
+#[cfg(feature = "previews")]
 fn svg_source(input: &Path) -> Option<String> {
     let mut file = fs::File::open(input).ok()?;
     let mut bytes = Vec::new();
@@ -225,6 +229,7 @@ fn svg_source(input: &Path) -> Option<String> {
     String::from_utf8(bytes).ok()
 }
 
+#[cfg(feature = "previews")]
 fn is_svg_head(head: &[u8]) -> bool {
     let head = head.strip_prefix(b"\xef\xbb\xbf").unwrap_or(head);
     let Some(first) = head.iter().position(|byte| !byte.is_ascii_whitespace()) else {
@@ -249,6 +254,7 @@ fn video_stream_metadata(width: i32, height: i32) -> serde_json::Result<Vec<u8>>
 }
 
 fn read_media_metadata(input: &Path) -> Result<Vec<u8>, String> {
+    #[cfg(feature = "previews")]
     if let Some(source) = svg_source(input)
         && let Some((width, height)) = document_media::svg_dimensions(&source)
     {

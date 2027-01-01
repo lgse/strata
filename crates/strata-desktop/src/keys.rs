@@ -41,7 +41,7 @@ pub const SHORTCUT_MODIFIERS: Modifiers = Modifiers::CONTROL_MASK
     .union(Modifiers::SHIFT_MASK)
     .union(Modifiers::SUPER_MASK);
 
-pub const DIRECT_IN_DEFAULT: [Command; 28] = [
+pub const DIRECT_IN_DEFAULT: [Command; 29] = [
     bindings::OPEN_WITH,
     bindings::MOVE_TO,
     bindings::COPY_TO,
@@ -62,6 +62,7 @@ pub const DIRECT_IN_DEFAULT: [Command; 28] = [
     bindings::SORT_BY_ALPHABETICAL,
     bindings::SORT_BY_CASE_SENSITIVE,
     bindings::SORT_BY_FOLDERS_FIRST,
+    bindings::SORT_BY_HIDDEN_LAST,
     bindings::COPY_AS_PATH,
     bindings::COPY_AS_NAME,
     bindings::INVERT_SELECTION,

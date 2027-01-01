@@ -149,6 +149,10 @@ pub(super) fn in_preview(
     if keeps_preview_key(app, press, at) {
         return Some(Outcome::Declined);
     }
+    if app.is_preview_window() && !preview::is_control_focus(at) && press.is(LEFT.or_alternates()) {
+        preview::return_to_files_now(app, tx);
+        return Some(Outcome::Ran);
+    }
     if reaches_listing(app, press) {
         return Some(handoff_to_listing(app, input, tx));
     }
@@ -253,6 +257,9 @@ fn keeps_preview_key(app: &App, press: &KeyPress, at: &Situation) -> bool {
 }
 
 fn reaches_listing(app: &App, press: &KeyPress) -> bool {
+    if app.is_preview_window() {
+        return false;
+    }
     if preview::is_searchable(app) && press.is(FIND_IN_PREVIEW) {
         return false;
     }
@@ -264,7 +271,7 @@ fn reaches_listing(app: &App, press: &KeyPress) -> bool {
 
 /// The shelf's `b`: it arms in the preview's body, and a control hands it to the listing.
 fn shelf_chord(app: &App, press: &KeyPress) -> bool {
-    press.is(SHELF) && !app.chooser.is_active()
+    !app.is_preview_window() && press.is(SHELF) && !app.chooser.is_active()
 }
 
 fn handoff_to_listing(app: &mut App, input: Input<'_>, tx: &mut Tx) -> Outcome {
@@ -346,7 +353,7 @@ pub(super) fn complete_top(app: &mut App, press: &KeyPress, tx: &mut Tx) -> bool
         preview::to_top(app, tx);
         return true;
     }
-    if !go::is_target(app, press) {
+    if app.is_preview_window() || !go::is_target(app, press) {
         return false;
     }
     preview::return_to_files_now(app, tx);

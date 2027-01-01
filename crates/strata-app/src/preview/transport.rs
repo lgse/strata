@@ -59,8 +59,10 @@ pub(super) const PREVIOUS: Action<App> =
 pub(super) const NEXT: Action<App> = media_key!("preview-media-next", MEDIA_NEXT, next);
 
 fn plays_here(app: &App, at: &Situation) -> bool {
-    matches!(app.preview.viewer, Viewer::Route(_) | Viewer::Media(_))
-        && keys::media_keys_reach(app, at)
+    let has_media = matches!(app.preview.viewer, Viewer::Route(_) | Viewer::Media(_))
+        || (super::uses_window(app)
+            && super::window::is_transport_for(crate::shell::window_id(app)));
+    has_media && keys::media_keys_reach(app, at)
 }
 
 fn play_pause(app: &mut App, _: &Call<'_>, tx: &mut Tx) -> Outcome {
@@ -121,6 +123,13 @@ fn next(app: &mut App, _: &Call<'_>, tx: &mut Tx) -> Outcome {
 }
 
 fn run(app: &mut App, asked: Asked, tx: &mut Tx) -> Outcome {
+    if super::uses_window(app) {
+        return if super::window::media_command_for_browser(app, asked.media, asked.route) {
+            Outcome::Ran
+        } else {
+            Outcome::Declined
+        };
+    }
     let taken = match &app.preview.viewer {
         Viewer::Route(_) => asked
             .route

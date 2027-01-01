@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: MIT
 
-use std::{ffi::OsString, os::unix::ffi::OsStringExt, process::ExitCode};
+use std::{ffi::OsString, os::unix::ffi::OsStringExt, path::PathBuf, process::ExitCode};
 
 use strata_core::model::Location;
 use strata_fs::adapters::RevealRequest;
 use strata_platform::single_instance::{Activation, Event, Reveal, RevealMethod};
 
 use super::{
-    Command, gvfs, is_browser_worker, is_preview_helper, parse, run, setup, take_initial_asked,
+    Command, extract_path_overrides, gvfs, is_browser_worker, is_preview_helper, parse, run, setup,
+    take_initial_asked,
 };
 use crate::application::{self, Asked, Opening};
 
@@ -199,4 +200,60 @@ fn workers_udiskie_gvfs_portal_refresh_and_activation_tokens() {
             }
         ]
     );
+}
+
+#[test]
+fn extract_path_overrides_strips_config_and_themes_dir_flags() {
+    let args = vec![
+        OsString::from("strata"),
+        OsString::from("--config"),
+        OsString::from("/nix/store/cfg/settings.toml"),
+        OsString::from("--themes-dir=/nix/store/themes"),
+        OsString::from("--version"),
+    ];
+    let parsed = extract_path_overrides(args).expect("valid flags");
+    assert_eq!(
+        parsed.remaining,
+        [OsString::from("strata"), OsString::from("--version")]
+    );
+    assert_eq!(
+        parsed.config_path,
+        Some(PathBuf::from("/nix/store/cfg/settings.toml"))
+    );
+    assert_eq!(parsed.themes_dir, Some(PathBuf::from("/nix/store/themes")));
+}
+
+#[test]
+fn extract_path_overrides_handles_double_dash_non_utf8_and_missing_values() {
+    let non_utf8_flag = OsString::from_vec(b"--config=/tmp/\xff/settings.toml".to_vec());
+    let args = vec![
+        OsString::from("strata"),
+        non_utf8_flag,
+        OsString::from("--"),
+        OsString::from("--themes-dir"),
+        OsString::from("/literal/path"),
+    ];
+    let parsed = extract_path_overrides(args).expect("valid flags");
+    assert_eq!(
+        parsed.remaining,
+        [
+            OsString::from("strata"),
+            OsString::from("--"),
+            OsString::from("--themes-dir"),
+            OsString::from("/literal/path"),
+        ]
+    );
+    assert_eq!(
+        parsed.config_path,
+        Some(PathBuf::from(OsString::from_vec(
+            b"/tmp/\xff/settings.toml".to_vec()
+        )))
+    );
+    assert_eq!(parsed.themes_dir, None);
+
+    let missing = vec![OsString::from("strata"), OsString::from("--config")];
+    assert!(extract_path_overrides(missing).is_err());
+
+    let empty = vec![OsString::from("strata"), OsString::from("--themes-dir=")];
+    assert!(extract_path_overrides(empty).is_err());
 }

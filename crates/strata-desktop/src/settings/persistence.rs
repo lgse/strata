@@ -291,7 +291,8 @@ fn salvage_array(
     kept
 }
 pub fn settings_path() -> PathBuf {
-    crate::storage::config_directory().join("settings.toml")
+    crate::storage::config_path_override()
+        .unwrap_or_else(|| crate::storage::config_directory().join("settings.toml"))
 }
 
 pub fn read_loaded_preferences() -> (Preferences, Option<io::Error>, BTreeSet<String>) {

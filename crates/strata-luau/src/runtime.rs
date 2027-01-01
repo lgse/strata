@@ -47,30 +47,10 @@ use session::{
     invoke_search, invoke_sidebar_items, set_active_file,
 };
 
-pub const MEMORY_LIMIT_BYTES: usize = 32 * 1024 * 1024;
-pub const RENDER_INTERRUPT_BUDGET: Duration = Duration::from_millis(50);
-pub const OPEN_INTERRUPT_BUDGET: Duration = Duration::from_millis(2_000);
-
-#[derive(Debug, Clone, Default)]
-pub struct PluginLoadOptions {
-    /// The stored choice. Without one a bundled plugin follows `manifest.default_enabled` and a
-    /// user plugin stays off.
-    pub enabled: Option<bool>,
-    /// What the user allowed when they turned a user plugin on: it stays off while its manifest
-    /// asks for a permission missing here. `None` takes the manifest as it is, for a caller
-    /// that turns a plugin on itself.
-    pub granted: Option<BTreeSet<String>>,
-    /// Explicit `override_builtin` toggle (when `None`, falls back to manifest setting).
-    pub override_builtin: Option<bool>,
-    pub config_overrides: serde_json::Map<String, serde_json::Value>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PluginCandidate {
-    pub id: String,
-    pub override_builtin: bool,
-    pub priority: i32,
-}
+pub use crate::types::{
+    MEMORY_LIMIT_BYTES, OPEN_INTERRUPT_BUDGET, PluginCandidate, PluginLoadOptions,
+    RENDER_INTERRUPT_BUDGET,
+};
 
 struct PluginInstance {
     manifest: PluginManifest,

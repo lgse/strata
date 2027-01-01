@@ -41,8 +41,11 @@ pub(in crate::settings_dialog) fn automatic_row(ctx: PageCtx<'_>) -> Option<El> 
     )
 }
 
-/// Downloads the list.
-pub(in crate::settings_dialog) fn load_button(app: &App) -> El {
+/// Downloads the list, or `None` when online features are compiled out.
+pub(in crate::settings_dialog) fn load_button(app: &App) -> Option<El> {
+    if !cfg!(feature = "online") {
+        return None;
+    }
     let state = &app.settings_dialog.extras;
     let (icon, label) = match state.browse {
         Browse::Closed => (IconName::Globe, "Load list"),
@@ -50,7 +53,7 @@ pub(in crate::settings_dialog) fn load_button(app: &App) -> El {
         Browse::Open => (IconName::Refresh, "Reload list"),
         Browse::Failed(_) => (IconName::Refresh, "Try again"),
     };
-    icon_label_button(
+    Some(icon_label_button(
         &app.look,
         IconLabelButton {
             key: BROWSE_KEY.to_owned(),
@@ -60,7 +63,7 @@ pub(in crate::settings_dialog) fn load_button(app: &App) -> El {
             disabled: state.browse == Browse::Loading,
             on_press: Rc::new(browse),
         },
-    )
+    ))
 }
 
 /// Installs every update of `page` that needs no decision; nothing when there is none.
@@ -83,6 +86,9 @@ pub(in crate::settings_dialog) fn update_all(app: &App, page: Page) -> Option<El
 /// Why the list below may not be the whole or the newest one: the download failed, or the user
 /// told Strata not to ask GitHub unasked.
 pub(in crate::settings_dialog) fn list_notice(app: &App) -> Option<El> {
+    if !cfg!(feature = "online") {
+        return None;
+    }
     let state = &app.settings_dialog.extras;
     let saved = state.index.is_some();
     let (message, error) = match &state.browse {

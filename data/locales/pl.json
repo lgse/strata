@@ -2011,5 +2011,13 @@
   "Remove encrypted volumes' thumbnails from the system disk": "Usuń miniatury zaszyfrowanych woluminów z dysku systemowego",
   "settings_keywords.encrypted-volume-data": "prywatność zaszyfrowany wolumin luks miniatury historia folderów pamięć podręczna blokada",
   "settings_keywords.encrypted-volume-thumbnails": "prywatność zaszyfrowany wolumin luks miniatury pamięć podręczna usuń wyczyść dysk systemowy",
-  "Category colors": "Kolory kategorii"
+  "Category colors": "Kolory kategorii",
+  "Open previews in": "Otwieraj podglądy w",
+  "Show previews beside the files in the current window.": "Wyświetlaj podglądy obok plików w bieżącym oknie.",
+  "Use Quick preview to open a window. It follows your selection until you close it.": "Użyj Szybkiego podglądu, aby otworzyć okno. Podąża za zaznaczeniem aż do zamknięcia.",
+  "Panel": "Panelu",
+  "Window": "Oknie",
+  "Available when previews open in the panel.": "Dostępne, gdy podglądy otwierają się w panelu.",
+  "No preview available.": "Brak dostępnego podglądu.",
+  "settings_keywords.preview-destination": "przeglądanie podgląd panel osobne pływające okno"
 }

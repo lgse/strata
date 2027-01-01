@@ -33,6 +33,7 @@ mod prompts;
 mod tests;
 mod verbs;
 
+pub(crate) use chords::complete_sort;
 pub(crate) use prompts::{
     PromptKind, finish_filter_descent, has_pending_filter_descent, open_shelf_transfer,
 };
@@ -152,6 +153,7 @@ fn sort_options() -> Vec<(String, String)> {
         (bindings::SORT_BY_ALPHABETICAL, "Alphabetical"),
         (bindings::SORT_BY_CASE_SENSITIVE, "Case-sensitive names"),
         (bindings::SORT_BY_FOLDERS_FIRST, "Folders first"),
+        (bindings::SORT_BY_HIDDEN_LAST, "Hidden files last"),
     ];
     let mut rows: Vec<_> = steps
         .into_iter()
@@ -282,7 +284,14 @@ pub(crate) fn cancel_chord(app: &mut App) -> bool {
 
 /// Arms `kind` with its default catalog options.
 pub(crate) fn arm_default_chord(app: &mut App, kind: ChordKind) {
-    let options = kind.options(app.browser.is_chooser_mode());
+    let options = if app.is_preview_window() && kind == ChordKind::PreviewTop {
+        vec![(
+            key_catalog::label(&Keys::One(bindings::GO_FIRST.shown())),
+            tr("Top"),
+        )]
+    } else {
+        kind.options(app.browser.is_chooser_mode())
+    };
     arm_chord(app, kind, options);
 }
 
@@ -291,7 +300,10 @@ pub(crate) fn arm_chord(app: &mut App, kind: ChordKind, rows: Vec<(String, Strin
     if kind != ChordKind::BookmarkGo && std::mem::replace(&mut app.tenxer.bookmark_pending, false) {
         app.tenxer.bookmark_revision = app.tenxer.bookmark_revision.wrapping_add(1);
     }
-    crate::sidebar::show_keycaps(app, matches!(kind, ChordKind::Go | ChordKind::PreviewTop));
+    crate::sidebar::show_keycaps(
+        app,
+        !app.is_preview_window() && matches!(kind, ChordKind::Go | ChordKind::PreviewTop),
+    );
     let options = rows
         .into_iter()
         .filter(|(cap, _)| !cap.is_empty())

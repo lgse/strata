@@ -2011,5 +2011,13 @@
   "Remove encrypted volumes' thumbnails from the system disk": "Remove encrypted volumes' thumbnails from the system disk",
   "settings_keywords.encrypted-volume-data": "privacy encrypted volume luks thumbnails folder history cache lock",
   "settings_keywords.encrypted-volume-thumbnails": "privacy encrypted volume luks thumbnails cache remove clean system disk",
-  "Category colors": "Category colors"
+  "Category colors": "Category colors",
+  "Open previews in": "Open previews in",
+  "Show previews beside the files in the current window.": "Show previews beside the files in the current window.",
+  "Use Quick preview to open a window. It follows your selection until you close it.": "Use Quick preview to open a window. It follows your selection until you close it.",
+  "Panel": "Panel",
+  "Window": "Window",
+  "Available when previews open in the panel.": "Available when previews open in the panel.",
+  "No preview available.": "No preview available.",
+  "settings_keywords.preview-destination": "browsing preview panel separate floating quickview"
 }

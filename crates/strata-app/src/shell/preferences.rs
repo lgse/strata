@@ -183,7 +183,7 @@ pub(crate) fn sync_live_preferences(app: &mut App, tx: &mut Tx) {
     if app.list.is_relative_dates() {
         tx.wake_after(Duration::ZERO);
     }
-    if crate::preview::sync_preferences(app) || properties || plugins_toggled {
+    if crate::preview::sync_preferences(app, tx) || properties || plugins_toggled {
         tx.wake_after(Duration::ZERO);
     }
 }
@@ -207,6 +207,9 @@ pub(crate) fn follow_another_window(app: &mut App, tx: &mut Tx) -> bool {
     super::live_keys(app);
     follow_look_tx(app, tx);
     sync_live_preferences(app, tx);
+    if app.is_preview_window() {
+        return true;
+    }
     let saved = preferences(app).clone();
     crate::thumbnails::set_worker_limit(saved.thumbnail_workers);
     let _ = app

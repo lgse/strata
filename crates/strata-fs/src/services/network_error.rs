@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-#[cfg(test)]
+#[cfg(all(test, feature = "online"))]
 mod tests;
 
 use serde::{Deserialize, Serialize};
@@ -24,6 +24,7 @@ pub enum NetworkError {
 }
 
 impl NetworkError {
+    #[cfg(feature = "online")]
     pub fn from_ureq(error: &ureq::Error) -> Self {
         let reason = |message: &str| Self::Reason {
             message: message.to_owned(),
@@ -48,6 +49,7 @@ impl NetworkError {
 
     /// Reading a ureq body yields `io::Error`s that may wrap a `ureq::Error`.
     pub fn from_io(error: &std::io::Error) -> Self {
+        #[cfg(feature = "online")]
         if let Some(inner) = error
             .get_ref()
             .and_then(|inner| inner.downcast_ref::<ureq::Error>())

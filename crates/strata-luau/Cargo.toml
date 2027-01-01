@@ -12,9 +12,13 @@ publish = false
 [lints]
 workspace = true
 
+[features]
+default = ["luau"]
+luau = ["dep:mlua", "dep:notify"]
+
 [dependencies]
-mlua.workspace = true
-notify.workspace = true
+mlua = { workspace = true, optional = true }
+notify = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true
 strata-plugin-ir.workspace = true

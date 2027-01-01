@@ -39,28 +39,44 @@ fn delimited_tables_and_workbooks_parse_scale_and_enforce_budgets() {
     tok.cancel();
     assert!(parse_delimited("a,b\n1,2", b',', &tok).is_err());
 
-    for ext in ["xls", "xlsx", "ods"] {
-        let p = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
-            "../../tests/fixtures/spreadsheets/any_sheets.{ext}"
-        ));
-        let t = read_workbook(&p).expect("wb");
-        assert!(
-            t.rows.len() == 5 && !t.truncated && t.rows[0] == ["1", "2"] && t.rows[1] == ["3", "4"]
-        );
-        assert!(
-            t.rows[2] == ["5", "6"] && t.rows[3] == ["", ""] && t.rows[4][0].contains("4 sheets")
-        );
-    }
+    #[cfg(feature = "previews")]
+    {
+        for ext in ["xls", "xlsx", "ods"] {
+            let p = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
+                "../../tests/fixtures/spreadsheets/any_sheets.{ext}"
+            ));
+            let t = read_workbook(&p).expect("wb");
+            assert!(
+                t.rows.len() == 5
+                    && !t.truncated
+                    && t.rows[0] == ["1", "2"]
+                    && t.rows[1] == ["3", "4"]
+            );
+            assert!(
+                t.rows[2] == ["5", "6"]
+                    && t.rows[3] == ["", ""]
+                    && t.rows[4][0].contains("4 sheets")
+            );
+        }
 
-    let dir = tempfile::tempdir().expect("dir");
-    let bad = dir.path().join("book.xlsx");
-    std::fs::write(&bad, "not a workbook").expect("w");
-    assert!(read_workbook(&bad).is_err());
-    std::fs::File::create(&bad)
-        .expect("s")
-        .set_len(WORKBOOK_BYTE_LIMIT + 1)
-        .expect("l");
-    assert!(read_workbook(&bad).expect_err("big").contains("too large"));
+        let dir = tempfile::tempdir().expect("dir");
+        let bad = dir.path().join("book.xlsx");
+        std::fs::write(&bad, "not a workbook").expect("w");
+        assert!(read_workbook(&bad).is_err());
+        std::fs::File::create(&bad)
+            .expect("s")
+            .set_len(WORKBOOK_BYTE_LIMIT + 1)
+            .expect("l");
+        assert!(read_workbook(&bad).expect_err("big").contains("too large"));
+    }
+    #[cfg(not(feature = "previews"))]
+    {
+        assert!(!is_workbook(
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            OsStr::new("sheet.xlsx")
+        ));
+        assert!(read_workbook(Path::new("/missing/sheet.xlsx")).is_err());
+    }
 
     let over = TableData {
         rows: vec![vec!["x".into(); TABLE_COLUMN_LIMIT + 1]],
@@ -70,6 +86,7 @@ fn delimited_tables_and_workbooks_parse_scale_and_enforce_budgets() {
     assert!(TableData::from_json(b"not json").is_err());
 }
 
+#[cfg(feature = "previews")]
 fn write_xlsx(path: &Path, rows: &str) {
     use std::io::Write as _;
     let types = r#"<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>"#;
@@ -95,6 +112,7 @@ fn write_xlsx(path: &Path, rows: &str) {
     archive.finish().expect("finish");
 }
 
+#[cfg(feature = "previews")]
 #[test]
 fn sparse_xlsx_keeps_gaps_and_truncates_far_cells() {
     let dir = tempfile::tempdir().expect("dir");
@@ -117,6 +135,7 @@ fn sparse_xlsx_keeps_gaps_and_truncates_far_cells() {
     assert_eq!(table.rows[0][0], "1");
 }
 
+#[cfg(feature = "previews")]
 #[test]
 fn excel_dates_follow_the_cell_format_and_workbook_epoch() {
     for extension in ["xls", "xlsx"] {
