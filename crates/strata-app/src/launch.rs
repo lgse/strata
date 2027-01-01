@@ -6,11 +6,10 @@ mod check;
 mod gvfs;
 mod setup;
 
-#[cfg(any(test, feature = "qa", feature = "rune-tooling"))]
-use std::ffi::OsStr;
 use std::{
     env,
-    ffi::OsString,
+    ffi::{OsStr, OsString},
+    os::unix::ffi::OsStringExt,
     path::PathBuf,
     process::ExitCode,
     time::{Duration, Instant},
@@ -35,7 +34,9 @@ use crate::{
     startup,
 };
 
-const USAGE: &str = "usage: strata [PATH...|--unlock-volume DEVICE|--portal|--version]";
+const USAGE: &str = "usage: strata [--config FILE] [--themes-dir DIR] [PATH...|--unlock-volume DEVICE|--portal|--version]";
+const CONFIG_FLAG: &str = "--config";
+const THEMES_DIR_FLAG: &str = "--themes-dir";
 /// How D-Bus activation starts the process: no window until the call that started it arrives.
 const SERVICE: &str = "--gapplication-service";
 const SERVICE_IDLE: Duration = Duration::from_secs(10);
@@ -362,6 +363,76 @@ fn preview_helper(arguments: &[OsString]) -> ExitCode {
     }
 }
 
+struct ParsedPathOverrides {
+    remaining: Vec<OsString>,
+    config_path: Option<PathBuf>,
+    themes_dir: Option<PathBuf>,
+}
+
+/// Byte-safe: matches `--flag=<bytes>` on raw `OsStr` bytes so non-UTF-8 paths are parsed as
+/// flag values rather than falling through as positional arguments.
+fn strip_inline_path_flag(argument: &OsStr, flag: &str) -> Result<Option<PathBuf>, String> {
+    let Some(rest) = argument
+        .as_encoded_bytes()
+        .strip_prefix(flag.as_bytes())
+        .and_then(|rest| rest.strip_prefix(b"="))
+    else {
+        return Ok(None);
+    };
+    if rest.is_empty() {
+        return Err(format!("missing path after {flag}"));
+    }
+    Ok(Some(PathBuf::from(OsString::from_vec(rest.to_vec()))))
+}
+
+fn take_path_value(
+    iter: &mut impl Iterator<Item = OsString>,
+    flag: &str,
+) -> Result<PathBuf, String> {
+    iter.next()
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .ok_or_else(|| format!("missing path after {flag}"))
+}
+
+/// Strips `--config <FILE>` and `--themes-dir <DIR>` (and `=VALUE` forms) before `--`,
+/// returning the remaining argv and parsed overrides.
+fn extract_path_overrides(arguments: Vec<OsString>) -> Result<ParsedPathOverrides, String> {
+    let mut iter = arguments.into_iter();
+    let mut remaining = Vec::new();
+    if let Some(program) = iter.next() {
+        remaining.push(program);
+    }
+    let mut config_path = None;
+    let mut themes_dir = None;
+    let mut options_ended = false;
+    while let Some(argument) = iter.next() {
+        if !options_ended {
+            if argument == "--" {
+                options_ended = true;
+            } else if argument == CONFIG_FLAG {
+                config_path = Some(take_path_value(&mut iter, CONFIG_FLAG)?);
+                continue;
+            } else if argument == THEMES_DIR_FLAG {
+                themes_dir = Some(take_path_value(&mut iter, THEMES_DIR_FLAG)?);
+                continue;
+            } else if let Some(path) = strip_inline_path_flag(&argument, CONFIG_FLAG)? {
+                config_path = Some(path);
+                continue;
+            } else if let Some(path) = strip_inline_path_flag(&argument, THEMES_DIR_FLAG)? {
+                themes_dir = Some(path);
+                continue;
+            }
+        }
+        remaining.push(argument);
+    }
+    Ok(ParsedPathOverrides {
+        remaining,
+        config_path,
+        themes_dir,
+    })
+}
+
 pub fn run(arguments: impl IntoIterator<Item = OsString>) -> ExitCode {
     let arguments: Vec<OsString> = arguments.into_iter().collect();
     // Before anything else starts: a worker sets up no logging, settings or window.
@@ -371,6 +442,21 @@ pub fn run(arguments: impl IntoIterator<Item = OsString>) -> ExitCode {
     if is_preview_helper(&arguments) {
         return preview_helper(&arguments[2..]);
     }
+    let parsed = match extract_path_overrides(arguments) {
+        Ok(parsed) => parsed,
+        Err(error) => {
+            eprintln!("strata: {error}\n{USAGE}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let arguments = parsed.remaining;
+    if let Some(path) = parsed.config_path {
+        strata_core::storage::set_config_path_override(path);
+    }
+    if let Some(dir) = parsed.themes_dir {
+        strata_core::storage::set_themes_dir_override(dir);
+    }
+    strata_core::storage::resolve_env_path_overrides();
     if let Some(code) = setup::run(&arguments) {
         return code;
     }

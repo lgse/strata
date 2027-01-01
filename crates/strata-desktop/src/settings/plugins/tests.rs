@@ -474,12 +474,9 @@ fn sidebar_sections_roundtrip_fallback_and_salvage_malformed_fields() {
 
 #[test]
 fn paths_and_bundled_discovery_order() {
-    let settings_parent = settings_path()
-        .parent()
-        .expect("settings parent")
-        .to_path_buf();
-    assert_eq!(plugins_dir(), settings_parent.join("plugins"));
-    assert_eq!(plugins_config_path(), settings_parent.join("plugins.toml"));
+    let user_config = crate::storage::config_directory();
+    assert_eq!(plugins_dir(), user_config.join("plugins"));
+    assert_eq!(plugins_config_path(), user_config.join("plugins.toml"));
 
     let temp = tempfile::tempdir().expect("tempdir");
     let workspace_plugins = temp.path().join("repo/data/plugins");

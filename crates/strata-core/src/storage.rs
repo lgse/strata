@@ -1,17 +1,22 @@
 // SPDX-License-Identifier: MIT
 
 use std::{
-    fmt,
+    env, fmt,
     fs::{self, File, OpenOptions},
     io::{self, Write},
     os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
-    sync::atomic::{AtomicU64, Ordering},
+    sync::{
+        OnceLock,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 
 pub mod writer;
 
 static NEXT_TEMP_FILE: AtomicU64 = AtomicU64::new(0);
+static CONFIG_PATH_OVERRIDE: OnceLock<PathBuf> = OnceLock::new();
+static THEMES_DIR_OVERRIDE: OnceLock<PathBuf> = OnceLock::new();
 
 const MAX_LINK_HOPS: usize = 8;
 
@@ -161,6 +166,88 @@ impl DestinationError {
     fn into_io(self, kind: io::ErrorKind) -> io::Error {
         io::Error::new(kind, self)
     }
+}
+
+fn resolve_override_path(path: PathBuf) -> PathBuf {
+    if path.is_relative()
+        && let Ok(cwd) = env::current_dir()
+    {
+        cwd.join(path)
+    } else {
+        path
+    }
+}
+
+pub fn set_config_path_override(path: PathBuf) {
+    let _ = CONFIG_PATH_OVERRIDE.set(resolve_override_path(path));
+}
+
+pub fn config_path_override() -> Option<PathBuf> {
+    CONFIG_PATH_OVERRIDE.get().cloned().or_else(|| {
+        env::var_os("STRATA_CONFIG")
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from)
+    })
+}
+
+pub fn set_themes_dir_override(path: PathBuf) {
+    let _ = THEMES_DIR_OVERRIDE.set(resolve_override_path(path));
+}
+
+pub fn themes_dir_override() -> Option<PathBuf> {
+    THEMES_DIR_OVERRIDE.get().cloned().or_else(|| {
+        env::var_os("STRATA_THEMES_DIR")
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from)
+    })
+}
+
+/// Captures `STRATA_CONFIG` and `STRATA_THEMES_DIR` relative to the launch directory before the
+/// process changes its working directory to `/`.
+pub fn resolve_env_path_overrides() {
+    if CONFIG_PATH_OVERRIDE.get().is_none()
+        && let Some(value) = env::var_os("STRATA_CONFIG").filter(|value| !value.is_empty())
+    {
+        set_config_path_override(PathBuf::from(value));
+    }
+    if THEMES_DIR_OVERRIDE.get().is_none()
+        && let Some(value) = env::var_os("STRATA_THEMES_DIR").filter(|value| !value.is_empty())
+    {
+        set_themes_dir_override(PathBuf::from(value));
+    }
+}
+
+fn is_path_read_only(path: &Path) -> bool {
+    match fs::metadata(path) {
+        Ok(metadata) => {
+            metadata.permissions().readonly()
+                || matches!(
+                    rustix::fs::accessat(
+                        rustix::fs::CWD,
+                        path,
+                        rustix::fs::Access::WRITE_OK,
+                        rustix::fs::AtFlags::EACCESS,
+                    ),
+                    Err(rustix::io::Errno::ACCESS | rustix::io::Errno::ROFS)
+                )
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => path
+            .ancestors()
+            .skip(1)
+            .find(|ancestor| ancestor.exists())
+            .is_some_and(is_path_read_only),
+        Err(_) => false,
+    }
+}
+
+/// Returns true when an explicitly overridden config file is read-only (e.g. in `/nix/store`).
+pub fn is_config_read_only(path: &Path) -> bool {
+    config_path_override().is_some() && is_path_read_only(path)
+}
+
+/// Returns true when an explicitly overridden themes directory is read-only (e.g. in `/nix/store`).
+pub fn is_themes_dir_read_only() -> bool {
+    themes_dir_override().is_some_and(|dir| is_path_read_only(&dir))
 }
 
 pub fn config_directory() -> PathBuf {

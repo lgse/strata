@@ -62,7 +62,14 @@ pub(in crate::settings_dialog) fn editor(
 /// The catalog card's last row: where custom themes live, and the button that adds one.
 pub(in crate::settings_dialog) fn library_footer(ctx: PageCtx<'_>, disabled: bool) -> El {
     let look = &ctx.app.look;
-    let location = text(tr("Custom themes live in ~/.config/strata/themes"))
+    let location_text = match strata_core::storage::themes_dir_override() {
+        Some(dir) => tr("Custom themes live in ~/.config/strata/themes").replace(
+            "~/.config/strata/themes",
+            &crate::settings_dialog::general_more::abbreviate_home(&dir),
+        ),
+        None => tr("Custom themes live in ~/.config/strata/themes"),
+    };
+    let location = text(location_text)
         .font(fonts::description(look))
         .color(look.kit.c.text_muted)
         .wrap();
