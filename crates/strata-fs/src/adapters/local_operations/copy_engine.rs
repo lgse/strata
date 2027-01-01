@@ -14,6 +14,7 @@ mod metadata;
 mod mount;
 mod new_items;
 mod open;
+mod pace;
 mod placing;
 mod restrictive;
 pub(super) mod stage;

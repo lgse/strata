@@ -31,7 +31,9 @@ mod volumes;
 use kind::Kind;
 
 use crate::listing::known;
-pub(crate) use viewer::{Viewer, drain_cancelled, drop_viewer, watch_operations};
+pub(crate) use viewer::{
+    Viewer, drain_cancelled, drop_all_views, drop_nonshown, drop_viewer, watch_operations,
+};
 pub(crate) use volumes::watch as watch_volumes;
 
 /// How a file's thumbnail is produced, if it can have one.
@@ -88,7 +90,7 @@ fn remote_target(
     let backend = entry.location.backend_name();
     if backend == "gphoto2" {
         let supported =
-            kind::of(Path::new(&entry.native_name)).is_some_and(|kind| kind != Kind::RenderedModel);
+            kind::of(Path::new(&entry.native_name)).is_some_and(|kind| !kind.local_only());
         return supported.then(|| Target {
             source: Source::Camera(uri.to_owned()),
             kind: Kind::Camera,
@@ -100,7 +102,7 @@ fn remote_target(
     }
     // GVfs FUSE paths are render inputs only; navigation retains the URI identity.
     let kind = kind::of(Path::new(&entry.display_name))?;
-    if kind == Kind::RenderedModel {
+    if kind.local_only() {
         return None;
     }
     if let Some(path) = mirror(uri) {

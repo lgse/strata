@@ -21,6 +21,7 @@ use super::{GRACE, Page, Status, Surface, reading};
 use crate::{
     host::offscreen::Offscreen,
     listing::{Column, Edit, Load},
+    network_page::discovery::{Discovery, System},
     shell,
     test_support::{
         PATIENCE, hosted_with_source,
@@ -191,7 +192,7 @@ impl FileSource for StallingMount {
     }
 }
 
-fn shape_for(mode: &str) -> Shape {
+pub(crate) fn shape_for(mode: &str) -> Shape {
     match mode {
         "columns" => Shape {
             described: "Columns view",
@@ -233,7 +234,7 @@ fn wait_loaded(host: &mut Offscreen, depth: usize) {
     }));
     idle(host);
 }
-fn switch_mode(host: &mut Offscreen, mode: &'static str) {
+pub(crate) fn switch_mode(host: &mut Offscreen, mode: &'static str) {
     host.runtime().update(move |a, tx| {
         let _ = shell::show_view(a, mode, tx);
     });
@@ -405,8 +406,10 @@ fn an_empty_network_folder_says_why_and_offers_retry_until_a_device_appears() {
         move || Rc::new(source),
         move |mut host| {
             let page = |host: &Offscreen, mode| seen(host, shape_for(mode)).texts.join("\n");
+            host.runtime()
+                .update(|app, _| app.discovery = Discovery::on_system(System::default()));
             for (state, mode, reason) in [
-                (NetworkDiscovery::Searched, "columns", "No network devices"),
+                (NetworkDiscovery::Searched, "columns", "No devices found"),
                 (NetworkDiscovery::BackendMissing, "list", "gvfs-dnssd"),
                 (NetworkDiscovery::ServiceStopped, "icons", "avahi-daemon"),
             ] {

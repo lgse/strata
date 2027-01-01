@@ -7,6 +7,7 @@ use toml::Spanned;
 use toml::de::{DeTable, DeValue};
 
 use super::color::{Rgba8, luminance};
+use crate::overrides::Overrides;
 
 #[cfg(test)]
 mod tests;
@@ -179,6 +180,8 @@ pub struct Theme {
     pub source: Source,
     /// Snow falls over the window and gathers along its bottom edge (`snow = true`).
     pub snow: bool,
+    /// Token overrides carried by the theme (`[tokens]`).
+    pub tokens: Overrides,
 }
 
 impl Theme {
@@ -221,6 +224,8 @@ pub enum ErrorKind {
     NotAString(&'static str),
     /// A key holds something other than `true` or `false`.
     NotABool(&'static str),
+    /// A key holds something other than a table.
+    NotATable(&'static str),
     /// A colour key's value isn't a colour.
     BadColor { key: &'static str, value: String },
     /// `name` is empty or only whitespace.
@@ -245,6 +250,7 @@ impl fmt::Display for ThemeError {
             ErrorKind::Missing(key) => write!(f, "`{key}` is missing"),
             ErrorKind::NotAString(key) => write!(f, "`{key}` must be a string"),
             ErrorKind::NotABool(key) => write!(f, "`{key}` must be true or false"),
+            ErrorKind::NotATable(key) => write!(f, "`{key}` must be a table"),
             ErrorKind::BadColor { key, value } => {
                 write!(f, "`{key}` is not a colour: {value:?}")
             }
@@ -266,7 +272,24 @@ pub(crate) fn parse_document(src: &str) -> Result<Spanned<DeTable<'_>>, ThemeErr
     })
 }
 
-pub(crate) fn read_table(src: &str, table: &DeTable<'_>) -> Result<(String, Colors), ThemeError> {
+pub(crate) fn read_theme(
+    id: &str,
+    source: Source,
+    src: &str,
+    table: &DeTable<'_>,
+) -> Result<Theme, ThemeError> {
+    let (name, colors) = read_table(src, table)?;
+    Ok(Theme {
+        id: id.to_owned(),
+        name,
+        colors,
+        source,
+        snow: read_snow(src, table)?,
+        tokens: read_tokens(src, table)?,
+    })
+}
+
+fn read_table(src: &str, table: &DeTable<'_>) -> Result<(String, Colors), ThemeError> {
     let at = |span: Range<usize>| Some(Location::of(src, span.start));
     let string = |key: &'static str| -> Result<Option<(&str, Range<usize>)>, ThemeError> {
         let Some(v) = table.get(key) else {
@@ -333,7 +356,7 @@ pub(crate) fn read_table(src: &str, table: &DeTable<'_>) -> Result<(String, Colo
 }
 
 /// The table's `snow` switch, off when it leaves it out.
-pub(crate) fn read_snow(src: &str, table: &DeTable<'_>) -> Result<bool, ThemeError> {
+fn read_snow(src: &str, table: &DeTable<'_>) -> Result<bool, ThemeError> {
     let Some(value) = table.get("snow") else {
         return Ok(false);
     };
@@ -342,6 +365,20 @@ pub(crate) fn read_snow(src: &str, table: &DeTable<'_>) -> Result<bool, ThemeErr
         _ => Err(ThemeError {
             at: Some(Location::of(src, value.span().start)),
             kind: ErrorKind::NotABool("snow"),
+        }),
+    }
+}
+
+/// The table's `[tokens]` overrides, empty when left out.
+fn read_tokens(src: &str, table: &DeTable<'_>) -> Result<Overrides, ThemeError> {
+    let Some(value) = table.get("tokens") else {
+        return Ok(Overrides::default());
+    };
+    match value.get_ref() {
+        DeValue::Table(t) => Ok(Overrides::from_table(src, t)),
+        _ => Err(ThemeError {
+            at: Some(Location::of(src, value.span().start)),
+            kind: ErrorKind::NotATable("tokens"),
         }),
     }
 }

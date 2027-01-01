@@ -575,7 +575,8 @@ whose source still exists, and is safe to delete. Strata never removes it by its
   takes over 250 ms. On NFS they stop at 2 MiB, because a larger request becomes an asynchronous
   server-side COPY that costs about 3 s whatever its size. A call that takes over a second at
   2 MiB or less switches the rest of that copy to reads and writes. A file that reports a size of
-  0, as virtual files on FUSE do, is read whole.
+  0, as virtual files on FUSE do, is read whole. On a [slow destination](#slow-destinations)
+  they stop at its window.
 - `EIO`, `ENOSPC`, `EDQUOT`, `EFBIG` and lost connections fail the file. A clone that fails with
   `EIO` is not retried, since a fallback could read pages the cache has reverted.
 - Progress and cancellation are checked between calls, and a file is copied to its end even if it
@@ -591,6 +592,31 @@ some ZFS releases report holes over data not yet synced, also through NFS. The c
 anything the file gained since. Skipped holes count as copied bytes, so progress reaches its
 total. A clone keeps holes by itself. FUSE destinations get the walk too, since the daemon behind
 them is unknown, and one may still write the zeros.
+
+### Slow destinations
+
+A write returns once its bytes are in the page cache, which takes them much faster than a network
+or a USB drive does. Counting them there would show a speed the destination never reached, and a
+cancelled copy would wait in `close` for gigabytes still queued. So a copy to one of these writes
+its data out as it goes, window by window, with `sync_file_range`:
+
+- network and FUSE mounts, except FUSE filesystems on an internal device (`fuseblk`);
+- block devices on USB, marked removable, or SD cards, also below dm-crypt, LVM or RAID. sysfs
+  tells, once per mount.
+
+Writeback of a window starts when it is full, and the copy then waits for the window before it, so
+a file never has more than two windows queued. A window starts at 1 MiB, doubles up to 8 MiB while a
+wait takes under 250 ms, and halves when one takes over a second, so progress keeps moving on a slow
+link and a distant server is still kept busy. Bytes count as copied once their window is written. A
+file under 1 MiB is not waited for, which would slow down folders full of small files; NFS and SMB
+write those out at `close` anyway. An error writing back fails the file, as one from a write does.
+Where the system lacks the call, bytes count as they are written.
+
+Written is not flushed: the data may still be in the server's or the drive's own cache, so
+[durability](#durability) does not rely on it. Internal disks are left to the page cache, where a
+copy that fits in memory finishes at once. Two cases still count bytes early: ntfs-3g and
+exfat-fuse, whose daemons write through the page cache of the device, and archive extraction, which
+does not use the copy engine.
 
 ### Metadata
 

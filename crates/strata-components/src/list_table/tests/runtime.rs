@@ -43,6 +43,7 @@ struct Host {
     labels: Option<ListTableLabels>,
     sideways: Rc<RefCell<Vec<(usize, f32)>>>,
     sidebar_y: Rc<StdCell<f32>>,
+    empty_covers_header: bool,
 }
 
 fn types(i: u64) -> &'static str {
@@ -117,6 +118,7 @@ impl Host {
             labels: None,
             sideways: Rc::default(),
             sidebar_y: Rc::default(),
+            empty_covers_header: true,
         }
     }
 }
@@ -174,6 +176,12 @@ fn base(i: usize) -> Collection<Host> {
     )
 }
 
+fn base_with_empty_page(i: usize, s: &Host) -> Collection<Host> {
+    base(i)
+        .empty(|_: &Host| Some(el().key("empty-page").w_full().h_full()))
+        .empty_covers_header(s.empty_covers_header)
+}
+
 fn view(s: &Host, cx: &mut Cx<Host>) -> El {
     let mut layer = Vec::new();
     if s.with_button || s.with_sidebar {
@@ -217,7 +225,7 @@ fn view(s: &Host, cx: &mut Cx<Host>) -> El {
                 .key(format!("pane{i}"))
                 .w(w)
                 .h_full()
-                .child(table(i, s).build(s, base(i), &mut layer)),
+                .child(table(i, s).build(s, base_with_empty_page(i, s), &mut layer)),
         )
     });
     rune_kit::root(page, layer)
@@ -412,6 +420,35 @@ fn resize_double_click_fit_scaling_reorder_and_shared_menu() {
                 .is_none()
             })
     );
+}
+
+#[test]
+fn an_empty_page_scrolls_sideways_only_under_headings() {
+    let mut rt = runtime_sized(Host::new(3, Look::fallback(false)), (W, H));
+    let [px, py, pw, ph] = rect(&rt, "pane0");
+    let wheel = |rt: &mut Runtime<Host>| {
+        rt.pointer_move(px + pw / 2.0, py + ph / 2.0);
+        rt.frame(DT);
+        rt.wheel_event(WheelEvent::new(-200.0, 0.0).at(px + pw / 2.0, py + ph / 2.0));
+        settle(rt);
+    };
+    let offset = |rt: &Runtime<Host>| rt.state.panes[0].table.sideways_feed().get().offset[0];
+    wheel(&mut rt);
+    assert!(offset(&rt) > 100.0);
+
+    // Emptied while scrolled: the page is what shows, and nothing is left to scroll.
+    rt.update(|s, _| s.panes[0].listing = ListSource::new(Vec::new()));
+    settle(&mut rt);
+    assert!(element(&rt, "empty-page").is_some());
+    wheel(&mut rt);
+    assert_eq!(offset(&rt), 0.0);
+    assert!(!rt.state.panes[0].table.sideways_overflows());
+
+    // Headings that stay up can still be scrolled to.
+    rt.update(|s, _| s.empty_covers_header = false);
+    settle(&mut rt);
+    wheel(&mut rt);
+    assert!(offset(&rt) > 100.0);
 }
 
 #[test]

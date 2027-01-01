@@ -43,7 +43,6 @@ impl Hint {
     }
 }
 
-/// One search source the host offers for the active mode.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PaletteProvider {
     pub id: String,
@@ -165,12 +164,10 @@ impl PaletteMode {
         }
     }
 
-    /// The active search source, if the host listed any.
     pub fn active_provider(&self) -> Option<&PaletteProvider> {
         self.providers.get(self.active_provider)
     }
 
-    /// Whether there is more than one search source to switch between.
     pub fn has_provider_choices(&self) -> bool {
         self.providers.len() > 1
     }

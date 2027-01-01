@@ -27,9 +27,10 @@ use crate::{
     App,
     chooser::source::ChooserFileSource,
     commands::{self, Holds, On, Outcome},
+    file_details::FileDetails,
     host::offscreen::Offscreen,
     portal::{ChooserKind, ChooserRequest, PortalError, SelectedResult},
-    raw_details, shell,
+    shell,
     sidebar::PinState,
     slots::Part,
     startup::{self, UiThread},
@@ -397,7 +398,7 @@ fn properties_lifecycle_sizing_permissions_metadata_dates_warning_and_clamping()
                     "h264",
                 ),
                 (
-                    super::media::Section::Raw(Box::new(raw_details::rows(&RawMetadata {
+                    super::media::Section::Details(FileDetails::Raw(Box::new(RawMetadata {
                         gps: Some((-12.5, -45.25)),
                         ..RawMetadata::default()
                     }))),

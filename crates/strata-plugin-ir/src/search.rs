@@ -151,7 +151,6 @@ impl<'de> Deserialize<'de> for SearchTarget {
     }
 }
 
-/// A single search result returned by a search provider plugin.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SearchResult {
     /// Absolute native path of the matched file or directory.
@@ -165,7 +164,6 @@ pub struct SearchResult {
     /// Optional sanitized text excerpt surrounding the match.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub snippet: Option<String>,
-    /// Whether the matched path is a directory.
     #[serde(default)]
     pub is_directory: bool,
 }

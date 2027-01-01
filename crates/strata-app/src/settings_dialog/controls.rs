@@ -176,7 +176,7 @@ pub(super) fn mix_srgb(base: Color, other: Color, t: f32) -> Color {
     }
 }
 
-pub(super) fn card_surface(look: &Look) -> Color {
+pub(crate) fn card_surface(look: &Look) -> Color {
     let base = mix_srgb(
         look.transparency.opaque(look.kit.c.bg_base),
         look.fill.muted,
@@ -192,7 +192,7 @@ pub(super) fn card_surface(look: &Look) -> Color {
     }
 }
 
-pub(super) fn panel_border(look: &Look) -> Color {
+pub(crate) fn panel_border(look: &Look) -> Color {
     let border = look.kit.c.std_border;
     look.kit.alpha(border, border.a * 0.55)
 }

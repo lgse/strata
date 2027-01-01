@@ -39,6 +39,7 @@ kamadak-exif.workspace = true
 landlock.workspace = true
 libc.workspace = true
 mermaid-svg.workspace = true
+office_oxide.workspace = true
 pulldown-cmark.workspace = true
 quick-xml.workspace = true
 ratex-layout.workspace = true

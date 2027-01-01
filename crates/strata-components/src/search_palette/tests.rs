@@ -496,7 +496,6 @@ fn field_menu_and_context_menu_keys_keep_result_row_right_click_separate() {
     }
 }
 
-/// The accessible name and value of the node keyed `k`.
 fn name_and_value(rt: &Runtime<Host>, k: &str) -> (Option<String>, Option<String>) {
     let mut stack = vec![rt.accessibility_json()];
     while let Some(v) = stack.pop() {

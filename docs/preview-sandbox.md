@@ -168,13 +168,17 @@ the call fails, the preview fails; there is no fallback without a sandbox.
   application reparses it with the existing bounded HTML parser.
 - Local ODT and OTT previews stream `content.xml` and `styles.xml` through
   `quick-xml` in the same helper under the same 20 MiB input limit, and return the
-  same validated HTML payload as DOCX.
+  same validated HTML payload as DOCX. ODP and OTP presentations use the same
+  parser under a 100 MiB input limit.
+- Local DOC, PPT, and PPTX previews run `office_oxide` in the same helper under a
+  100 MiB input limit, with the reader's strict limits on parts and nesting, and
+  return the same validated HTML payload as DOCX. Macros are never executed.
 - Local EPUB previews resolve `META-INF/container.xml` and the OPF spine in the
   same helper under the same 20 MiB input limit, streaming each chapter's XHTML
   through `quick-xml` and returning the same validated HTML payload as DOCX.
-  Each displayed chapter image or cover is extracted from the EPUB and rendered
-  to bounded PNG by a separate helper run (`document-epub-image` or the EPUB
-  cover operation), so image bytes never reach the application process.
+- Each displayed picture in an EPUB, DOC, PPT, PPTX, or ODP file is extracted and
+  rendered to bounded PNG by a separate helper run (`document-embedded-image`, or
+  the EPUB cover operation), so image bytes never reach the application process.
 - Local [Markdown, bounded HTML, RTF, CSV, and TSV previews](document-previews.md) are parsed
   in-process by pure-Rust parsers that receive only the bounded source string and
   cannot initiate filesystem access, network access, JavaScript execution, or
@@ -283,7 +287,7 @@ namespace cleanup finish. A killed helper stuck in kernel I/O can therefore
 overlap a later render until the kernel allows it to exit. Interactive Quick Preview
 retains its existing wait-for-exit policy. Failed models retain the file icon and normal retry backoff.
 
-Heavy Quick Previews (models, PDFs, workbooks, DOCX and ODT) share one process-wide
+Heavy Quick Previews (models, PDFs, workbooks, documents and presentations) share one process-wide
 permit and use one-shot sandboxes. Cancellation retains that permit until the
 helper exits. Format is carried explicitly across the sandbox boundary, including
 for symlinks; the UI supplies the render palette. Geometry PNG cache keys include
@@ -655,6 +659,22 @@ pending work.
 RAW preview labels remain in place during selection debounce and metadata loading;
 only their values reset to `N/A` and update when inspection completes.
 Detailed RAW inspection does not run for browser thumbnails.
+
+Windows programs (`.exe`) and libraries (`.dll`) show **Product name, File
+description, File version, Company name, Format, Architecture, Subsystem, DLL,
+and Built** in the same two places. Only fields the file fills in are listed, so a
+file that is not a PE image, such as a DOS program or a renamed script, shows
+none. Without a version string, File version comes from the numeric version
+field. Built is the linker's timestamp; it is left out when it is zero, in the
+future, or a content hash, which reproducible builds mark in their debug
+directory. Remote programs are not downloaded for an icon or details.
+
+A program's icon is its thumbnail and its preview: the largest usable image of
+the first icon group, which is the one Windows shows. Without one, the thumbnail
+stays the file icon and the preview says there is none. Strata reads the headers,
+the resource tree and those resources itself, inside the sandbox, with bounded
+offsets and sizes (at most 4 MiB a resource). It never runs the program, and needs
+no extra package.
 
 ## Incremental media playback
 

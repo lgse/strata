@@ -8,7 +8,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::sandbox::Cancellation;
+use crate::sandbox::{Cancellation, DocumentFormat};
 
 mod html;
 mod layout;
@@ -149,9 +149,16 @@ pub enum DocumentUnitKind {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum DocumentMedia {
     Image(String),
-    EmbeddedImage { cover: bool, index: usize },
+    EmbeddedImage {
+        format: DocumentFormat,
+        cover: bool,
+        index: usize,
+    },
     Mermaid(String),
-    Math { source: String, display: bool },
+    Math {
+        source: String,
+        display: bool,
+    },
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

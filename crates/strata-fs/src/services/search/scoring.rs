@@ -252,7 +252,7 @@ pub(super) fn insert_match_with_limit(
 ) {
     let ranked = Ranked::new(score, item, 0);
     let position =
-        matches.partition_point(|(kept_score, kept)| Ranked::new(*kept_score, kept, 0) > ranked);
+        matches.partition_point(|(kept_score, kept)| Ranked::new(*kept_score, kept, 0) >= ranked);
     if position < limit {
         matches.insert(position, (score, item.clone()));
         matches.truncate(limit);

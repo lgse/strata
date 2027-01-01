@@ -416,6 +416,22 @@ impl FsOps for Scoped {
         on_fd(fd, Op::SeekHole, None, |_| System.seek_hole(fd, offset))
     }
 
+    fn write_back(
+        &self,
+        fd: BorrowedFd<'_>,
+        offset: u64,
+        len: u64,
+        wait: bool,
+    ) -> Result<(), Errno> {
+        assert_off_main_thread();
+        let op = if wait {
+            Op::AwaitWriteBack
+        } else {
+            Op::StartWriteBack
+        };
+        on_fd(fd, op, None, |_| System.write_back(fd, offset, len, wait))
+    }
+
     fn sync_data(&self, fd: BorrowedFd<'_>) -> Result<(), Errno> {
         assert_off_main_thread();
         on_fd(fd, Op::SyncData, None, |_| System.sync_data(fd))

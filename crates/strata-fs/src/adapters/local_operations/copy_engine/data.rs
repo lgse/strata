@@ -13,7 +13,7 @@ use std::{
 use ring::digest;
 use rustix::io::Errno;
 
-use super::{Failure, Mount, is_fatal, is_unsupported};
+use super::{Failure, Mount, is_fatal, is_unsupported, pace::Pace};
 use crate::adapters::{
     local_operations::{
         fs_ops::{EntryStat, FsOps},
@@ -221,12 +221,13 @@ impl Data {
         route: &Route,
         (source, target): (BorrowedFd<'_>, BorrowedFd<'_>),
         size: u64,
-        mut progress: impl FnMut(u64),
+        progress: impl FnMut(u64),
     ) -> Result<Option<u64>, Failure> {
+        let mut pace = Pace::new(fs, target_mount, target, progress);
         if route.clone {
             match fs.reflink(target, source) {
                 Ok(()) => {
-                    progress(size);
+                    pace.skipped(size);
                     return Ok(None);
                 }
                 // Writeback may have reverted the page cache, so a fallback
@@ -245,18 +246,30 @@ impl Data {
             source,
             target,
         };
+        let end = self.copy_contents(ends, route, size, &mut pace)?;
+        pace.finish()?;
+        Ok(end)
+    }
+
+    fn copy_contents(
+        &mut self,
+        ends: Ends<'_>,
+        route: &Route,
+        size: u64,
+        pace: &mut Pace<'_, impl FnMut(u64)>,
+    ) -> Result<Option<u64>, Failure> {
         let mut offset = 0;
         if route.holes {
-            match self.copy_data_ranges(ends, route, size, &mut progress)? {
+            match self.copy_data_ranges(ends, route, size, pace)? {
                 // Then whatever the source gained past `size`.
                 Walked::Done => {
-                    self.read_write(ends, size, Until::End(size), &mut progress, None)?;
+                    self.read_write(ends, size, Until::End(size), pace, None)?;
                     return Ok(None);
                 }
                 Walked::Dense(from) => offset = from,
             }
         }
-        self.copy_span(ends, route, offset, Until::End(size), &mut progress)
+        self.copy_span(ends, route, offset, Until::End(size), pace)
             .map(Some)
     }
 
@@ -264,9 +277,10 @@ impl Data {
         &mut self,
         fs: &dyn FsOps,
         cancelled: &AtomicBool,
+        target_mount: &Mount,
         (source, target): (BorrowedFd<'_>, BorrowedFd<'_>),
         size: u64,
-        mut progress: impl FnMut(u64),
+        progress: impl FnMut(u64),
     ) -> Result<(digest::Digest, u64), Failure> {
         let ends = Ends {
             fs,
@@ -275,7 +289,9 @@ impl Data {
             target,
         };
         let mut digest = digest::Context::new(&digest::SHA256);
-        let end = self.read_write(ends, 0, Until::End(size), &mut progress, Some(&mut digest))?;
+        let mut pace = Pace::new(fs, target_mount, target, progress);
+        let end = self.read_write(ends, 0, Until::End(size), &mut pace, Some(&mut digest))?;
+        pace.finish()?;
         Ok((digest.finish(), end))
     }
 
@@ -284,7 +300,7 @@ impl Data {
         ends: Ends<'_>,
         route: &Route,
         size: u64,
-        progress: &mut impl FnMut(u64),
+        pace: &mut Pace<'_, impl FnMut(u64)>,
     ) -> Result<Walked, Failure> {
         let mut offset = 0;
         while offset < size {
@@ -308,9 +324,9 @@ impl Data {
             if data == 0 && hole == size {
                 return Ok(Walked::Dense(0));
             }
-            progress(data - offset);
+            pace.skipped(data - offset);
             if data < hole {
-                self.copy_span(ends, route, data, Until::At(hole), progress)?;
+                self.copy_span(ends, route, data, Until::At(hole), pace)?;
             }
             offset = hole;
         }
@@ -326,11 +342,11 @@ impl Data {
         route: &Route,
         mut offset: u64,
         until: Until,
-        progress: &mut impl FnMut(u64),
+        pace: &mut Pace<'_, impl FnMut(u64)>,
     ) -> Result<u64, Failure> {
         if let Some(largest) = route.copy_range.filter(|_| !self.copy_range_slow) {
             match (
-                self.copy_ranges(ends, (offset, until.expected()), largest, progress)?,
+                self.copy_ranges(ends, (offset, until.expected()), largest, pace)?,
                 until,
             ) {
                 (Ranged::Done, Until::At(end)) => return Ok(end),
@@ -345,7 +361,7 @@ impl Data {
                 }
             }
         }
-        self.read_write(ends, offset, until, progress, None)
+        self.read_write(ends, offset, until, pace, None)
     }
 
     fn copy_ranges(
@@ -353,11 +369,12 @@ impl Data {
         ends: Ends<'_>,
         (mut offset, end): (u64, u64),
         largest: usize,
-        progress: &mut impl FnMut(u64),
+        pace: &mut Pace<'_, impl FnMut(u64)>,
     ) -> Result<Ranged, Failure> {
         let mut chunk = MIB.min(largest);
         loop {
             ends.check_cancelled()?;
+            chunk = pace.largest(chunk);
             let request =
                 usize::try_from(end.saturating_sub(offset)).map_or(chunk, |left| left.min(chunk));
             let started = Instant::now();
@@ -386,8 +403,8 @@ impl Data {
                 // An end before the size, which a read confirms.
                 return Ok(Ranged::From(offset));
             }
+            pace.wrote(offset, copied as u64)?;
             offset += copied as u64;
-            progress(copied as u64);
             if offset >= end {
                 return Ok(Ranged::Done);
             }
@@ -408,7 +425,7 @@ impl Data {
         ends: Ends<'_>,
         mut offset: u64,
         until: Until,
-        progress: &mut impl FnMut(u64),
+        pace: &mut Pace<'_, impl FnMut(u64)>,
         mut digest: Option<&mut digest::Context>,
     ) -> Result<u64, Failure> {
         // Sized by what is left, so copying a small file maps no large buffer.
@@ -454,8 +471,8 @@ impl Data {
                     Err(error) => return Err(error.into()),
                 }
             }
+            pace.wrote(offset, read as u64)?;
             offset += read as u64;
-            progress(read as u64);
         }
     }
 }

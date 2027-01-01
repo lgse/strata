@@ -112,6 +112,8 @@ Annotation plugins declaring `watch_root_paths` are invalidated by a dedicated n
 
 A key the schema does not define, at the top level or inside a table such as `[process]` or `[unix_http]`, is a manifest error: a misspelt restriction never falls back to its permissive default. `[defaults]` is the exception, since its keys are the plugin's own.
 
+The whole file is limited to **64 KiB** (`MAX_MANIFEST_BYTES`).
+
 | Field | Type | Required | Default | Validation & Notes |
 | --- | --- | --- | --- | --- |
 | `id` | `string` | Yes | — | Non-empty ASCII matching `[A-Za-z0-9._-]`; cannot be `"."` or `".."`. |
@@ -149,6 +151,8 @@ Reading the currently previewed file via `strata.file.*` is automatically scoped
 ### `[preview]` matcher semantics
 
 Required whenever `"preview"` is listed in `kinds`. At least one of `extensions`, `mime_types`, or `filename_globs` must be non-empty. A file matches if **any** configured rule matches. Directories and non-local/virtual locations never match preview plugins.
+
+Each of the three lists holds up to **256** entries (`MAX_PREVIEW_MATCHER_ENTRIES`) of at most **256** bytes (`MAX_PREVIEW_MATCHER_ENTRY_BYTES`).
 
 | Field | Type | Default | Matching Semantics |
 | --- | --- | --- | --- |
@@ -551,6 +555,7 @@ A search hook cannot start programs (the search worker binds no `[process]` poli
 
 - `M.search` runs on demand on `strata-luau-search` with a **500 ms** CPU interrupt budget and an **8,000 ms** wall-clock budget; it is called only while the user searches with that provider selected, never in the background.
 - A plugin whose `kinds` include `"search"` must define `M.search`; without it every query fails with `plugin declares kind "search" but defines no M.search`.
+- A hook that raises an error or runs out of budget shows that error in the palette. The plugin then follows the general [error containment](#pre-builtin-vs-post-builtin-preview-dispatch-order) rule: later queries answer that the provider is not available, and it is missing from Ctrl+K the next time the palette opens, until the plugin is reloaded. Wrap `strata.unix_http.get` in `pcall`, as below, so an indexer that is not running gives no results instead.
 - `target` is a machine-readable destination for the preview: give exactly one of `page` (`1..=100000`), `line` (`1..=10000000`, optionally with `column` from `1..=10000000`), or `time` (finite seconds, `0..=10000000`). Unknown keys, combining target kinds (including `column` without `line`), non-integer page/line/column values, wrong types, and out-of-range values fail the query. PDF opens at the requested page, text/code previews reveal and select the line, and audio/video seek to the time once the player is ready. Document, sheet, image, and plugin previews ignore an unsupported target; video and audio opened outside Strata start at a time target; page and line targets open normally. When `location` is absent and `target` is set, the row shows a localized `page 4`, `line 120`, or clock `12:34`; an explicit `location` still wins for display.
 - Invalid results fail the query with an error: a relative, empty, or over-long path (`<= 4,096` B), a path with a `.` or `..` component (paths are rejected, never normalized, because a lexical `..` fold disagrees with the filesystem across symbolic links), a `location` over 256 bytes, a `snippet` over 512 bytes, a field of the wrong type, or more than 100 results. Control characters and bidi formatting characters (embeddings, overrides, isolates and the `U+061C`/`U+200E`/`U+200F` marks) are rejected in `path` and `location`; zero-width joiners and other format characters stay allowed because emoji sequences and several scripts need them, and stripped from `snippet` (which keeps `\t` and `\n`).
 - Providers that query an external indexer declare `capabilities = ["unix_http"]` and allowlist the socket and the exact request path in `[unix_http]`; the query itself travels in the request's [`query`](#strataunix_httpgetrequest---unixhttpresponse) table, never in the path. The provider label shown in Ctrl+K comes from `[search].label`.

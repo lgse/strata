@@ -49,7 +49,42 @@ pub(crate) struct MissingToolsDialog {
     pub(crate) explanation: String,
     pub(crate) missing_names: String,
     pub(crate) command: Option<String>,
-    copied_until: Option<f64>,
+    copied: CopyFeedback,
+}
+
+/// How long a copy button says that it copied.
+#[derive(Default)]
+pub(crate) struct CopyFeedback {
+    until: Option<f64>,
+}
+
+impl CopyFeedback {
+    pub(crate) fn copy(
+        &mut self,
+        command: &str,
+        clipboard: &mut crate::clipboard::Clipboard,
+        tx: &mut Tx,
+    ) {
+        clipboard.write_text(command);
+        self.until = Some(tx.clock() + COPY_FEEDBACK_SECS);
+        tx.wake_after(Duration::from_secs_f64(COPY_FEEDBACK_SECS));
+    }
+
+    pub(crate) fn poll(&mut self, clock: f64, tx: &mut Tx) -> bool {
+        let Some(until) = self.until else {
+            return false;
+        };
+        if clock >= until {
+            self.until = None;
+            return true;
+        }
+        tx.wake_after(Duration::from_secs_f64(until - clock));
+        false
+    }
+
+    pub(crate) fn shown(&self) -> bool {
+        self.until.is_some()
+    }
 }
 
 impl MissingToolsDialog {
@@ -65,7 +100,7 @@ impl MissingToolsDialog {
             explanation: explanation.into(),
             missing_names,
             command: install_command(manager, tools),
-            copied_until: None,
+            copied: CopyFeedback::default(),
         }
     }
 
@@ -74,28 +109,17 @@ impl MissingToolsDialog {
         app_clipboard: &mut crate::clipboard::Clipboard,
         tx: &mut Tx,
     ) {
-        let Some(command) = &self.command else {
-            return;
-        };
-        app_clipboard.write_text(command);
-        self.copied_until = Some(tx.clock() + COPY_FEEDBACK_SECS);
-        tx.wake_after(Duration::from_secs_f64(COPY_FEEDBACK_SECS));
+        if let Some(command) = &self.command {
+            self.copied.copy(command, app_clipboard, tx);
+        }
     }
 
     pub(crate) fn poll(&mut self, clock: f64, tx: &mut Tx) -> bool {
-        let Some(until) = self.copied_until else {
-            return false;
-        };
-        if clock >= until {
-            self.copied_until = None;
-            return true;
-        }
-        tx.wake_after(Duration::from_secs_f64(until - clock));
-        false
+        self.copied.poll(clock, tx)
     }
 
     pub(crate) fn copied(&self) -> bool {
-        self.copied_until.is_some()
+        self.copied.shown()
     }
 
     pub(crate) fn dialog_key(&self) -> String {
@@ -136,14 +160,17 @@ impl MissingToolsDialog {
                 .message(tr(
                     "Run this command in a terminal, then try the action again:",
                 ))
-                .child(copyable_command(
-                    look,
-                    format!("{key}-command"),
-                    self.copy_key(),
-                    command,
-                    self.copied(),
-                    on_copy,
-                ));
+                .child(
+                    CopyableCommand {
+                        key: format!("{key}-command"),
+                        copy_key: self.copy_key(),
+                        command,
+                        copied: self.copied(),
+                        on_copy,
+                    }
+                    .build(look)
+                    .mt(MARGIN_TOP),
+                );
         } else {
             dialog = dialog.message(tr(
                 "Install the packages providing these tools using your system's package manager, then try the action again.",
@@ -158,56 +185,58 @@ impl MissingToolsDialog {
 }
 
 /// GTK's `.preview-command`: a read-only monospace entry with a copy button at its end.
-fn copyable_command(
-    look: &Look,
-    key: String,
-    copy_key: String,
-    command: &str,
-    copied: bool,
-    on_copy: fn(&mut App, &mut Tx),
-) -> El {
-    let kit = &look.kit;
-    let c = &kit.c;
-    let font = TextStyle {
-        family: kit.ty.mono.family,
-        ..form::entry_font(look)
-    };
-    row()
-        .key(key)
-        .w_full()
-        .min_w(MIN_WIDTH)
-        .mt(MARGIN_TOP)
-        .h(form::ENTRY_HEIGHT)
-        .pl(form::ENTRY_PAD_X)
-        .pr(COPY_MARGIN - BORDER)
-        .items_center()
-        .radius(look.round(RADIUS))
-        .fill(kit.alpha(c.bg_base, c.bg_base.a * 0.72))
-        .border(BORDER, kit.alpha(c.std_border, c.std_border.a * 0.54))
-        .border_layout()
-        .hover_border(kit.alpha(c.bg_accent, 0.68))
-        .child(
-            text(command.to_owned())
-                .label(command.to_owned())
-                .font(font)
-                .color(c.text_base)
-                .selectable(true)
-                .truncate()
-                .grow(1.0)
-                .min_w(0.0),
-        )
-        .child(buttons::on_return(
-            copy_key,
-            copy_button(look, copied, on_copy),
-        ))
+pub(crate) struct CopyableCommand<'a> {
+    pub(crate) key: String,
+    pub(crate) copy_key: String,
+    pub(crate) command: &'a str,
+    pub(crate) copied: bool,
+    pub(crate) on_copy: fn(&mut App, &mut Tx),
+}
+
+impl CopyableCommand<'_> {
+    pub(crate) fn build(self, look: &Look) -> El {
+        let kit = &look.kit;
+        let c = &kit.c;
+        let font = TextStyle {
+            family: kit.ty.mono.family,
+            ..form::entry_font(look)
+        };
+        row()
+            .key(self.key)
+            .w_full()
+            .min_w(MIN_WIDTH)
+            .h(form::ENTRY_HEIGHT)
+            .pl(form::ENTRY_PAD_X)
+            .pr(COPY_MARGIN - BORDER)
+            .items_center()
+            .radius(look.round(RADIUS))
+            .fill(kit.alpha(c.bg_base, c.bg_base.a * 0.72))
+            .border(BORDER, kit.alpha(c.std_border, c.std_border.a * 0.54))
+            .border_layout()
+            .hover_border(kit.alpha(c.bg_accent, 0.68))
+            .child(
+                text(self.command.to_owned())
+                    .label(self.command.to_owned())
+                    .font(font)
+                    .color(c.text_base)
+                    .selectable(true)
+                    .truncate()
+                    .grow(1.0)
+                    .min_w(0.0),
+            )
+            .child(buttons::on_return(
+                self.copy_key,
+                copy_button(look, self.copied, self.on_copy),
+            ))
+    }
 }
 
 fn copy_button(look: &Look, copied: bool, on_copy: fn(&mut App, &mut Tx)) -> El {
     let kit = &look.kit;
     let (glyph, label) = if copied {
-        (IconName::Check, tr("Install command copied"))
+        (IconName::Check, tr("Command copied"))
     } else {
-        (IconName::Copy, tr("Copy install command"))
+        (IconName::Copy, tr("Copy command"))
     };
     IconButton::new(look.icon(glyph))
         .variant(IconButtonVariant::Ghost)

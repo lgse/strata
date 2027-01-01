@@ -403,9 +403,7 @@ impl Shelf {
     pub(super) fn invalidate_measurements(&mut self) {
         for item in &mut self.items {
             item.size = None;
-            if item.folder {
-                item.entry.child_count = MetadataValue::Unknown;
-            } else if !item.entry.is_symbolic_link() {
+            if !item.folder && !item.entry.is_symbolic_link() {
                 item.entry.size = MetadataValue::Unknown;
             }
         }
@@ -541,9 +539,11 @@ impl Item {
     /// Records what measuring found, and answers the size it adds to the total.
     fn take_measurement(&mut self, result: Measured) -> Option<Size> {
         self.identity = self.identity.take().or(result.identity);
-        if let Some(count) = result.children {
-            self.entry.child_count = MetadataValue::Known(count);
-        }
+        self.entry.child_count = match result.children {
+            Some(count) => MetadataValue::Known(count),
+            None if self.folder => MetadataValue::Unknown,
+            None => self.entry.child_count.clone(),
+        };
         let size = result.size?;
         self.size = Some(size);
         if plain_file(&self.entry) && !size.incomplete {

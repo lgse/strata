@@ -45,9 +45,10 @@ kamadak-exif = "0.6.1"
 landlock = "0.4.7"
 libc = "0.2"
 lzma-rust2 = { version = "0.27.0", default-features = false, features = ["std", "xz"] }
-mermaid-svg = "0.7.0"
+mermaid-svg = "0.8.0"
 mlua = { version = "0.11", features = ["luau", "vendored", "serialize", "send"] }
 notify = "8.2"
+office_oxide = { version = "0.1.17", default-features = false }
 pulldown-cmark = { version = "0.13", default-features = false }
 quick-xml = "0.41.0"
 ratex-layout = { version = "0.1.16", default-features = false }
@@ -62,7 +63,7 @@ ring = "0.17.14"
 rust-i18n = "4.2.4"
 rust-i18n-support = { version = "4.2.4", features = ["codegen"] }
 rustix = { version = "1.1.4", features = ["fs", "process", "event", "net", "mount", "thread", "stdio", "pipe", "time"] }
-rustls = { version = "0.23.46", default-features = false, features = ["std", "ring", "tls12"] }
+rustls = { version = "0.23.49", default-features = false, features = ["std", "aws-lc-rs", "tls12"] }
 seccompiler = "0.5.0"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
@@ -81,7 +82,7 @@ unrar = "0.5.8"
 unrar_sys = "0.5.8"
 # The update downloader implements `ureq::unversioned` transport traits, which
 # may change in a minor release.
-ureq = { version = "~3.5", features = ["json"] }
+ureq = { version = "~3.6", features = ["json"] }
 zip = "9.0.4"
 zstd = "0.14.3"
 
@@ -102,13 +103,13 @@ strata-test-support = { version = "0.0.0", path = "crates/strata-test-support" }
 # Font hinting, AAT shaping and `kde-blur` (frosted glass on Plasma up to 6.6) are named because
 # no other feature implies them.
 # Noto Color Emoji stores its glyphs as embedded PNGs; Rune skips them without `png`.
-rune = { version = "0.0.1", git = "https://github.com/anomalyco/rune", rev = "386b89e20ad660aeef8b3caa4306e3572b1298e2", default-features = false, features = ["aat", "accessibility", "autohint", "cpu-boot", "dbus", "desktop-shell", "kde-blur", "layer-effects", "media", "partial-damage", "png", "retained-paint", "svg", "svg-raster", "text-edit", "tt-hinting", "virtual-list", "wgsl-compiler", "x11"] }
+rune = { version = "0.0.1", git = "https://github.com/anomalyco/rune", rev = "8eabe2830725da471791ab04661f953c8d23b04d", default-features = false, features = ["aat", "accessibility", "autohint", "cpu-boot", "dbus", "desktop-shell", "kde-blur", "layer-effects", "media", "partial-damage", "png", "retained-paint", "svg", "svg-raster", "text-edit", "tt-hinting", "virtual-list", "wgsl-compiler", "x11"] }
 # Rune Kit's default `studio` bundle compiles every authoring widget. Strata names the three it
 # uses: `menu`, `shell-layout` (`PaneState`) and `table` (`SortDir`). `syntax` is named because
 # code draws as plain text without it, with no build error. The gallery adds `markdown`.
-rune-kit = { version = "0.0.1", git = "https://github.com/anomalyco/rune", rev = "386b89e20ad660aeef8b3caa4306e3572b1298e2", default-features = false, features = ["menu", "shell-layout", "syntax", "table"] }
-rune-fx = { version = "0.0.1", git = "https://github.com/anomalyco/rune", rev = "386b89e20ad660aeef8b3caa4306e3572b1298e2" }
-rune-highlights = { version = "0.0.1", git = "https://github.com/anomalyco/rune", rev = "386b89e20ad660aeef8b3caa4306e3572b1298e2" }
+rune-kit = { version = "0.0.1", git = "https://github.com/anomalyco/rune", rev = "8eabe2830725da471791ab04661f953c8d23b04d", default-features = false, features = ["menu", "shell-layout", "syntax", "table"] }
+rune-fx = { version = "0.0.1", git = "https://github.com/anomalyco/rune", rev = "8eabe2830725da471791ab04661f953c8d23b04d" }
+rune-highlights = { version = "0.0.1", git = "https://github.com/anomalyco/rune", rev = "8eabe2830725da471791ab04661f953c8d23b04d" }
 
 strata-app = { version = "0.0.1", path = "crates/strata-app", default-features = false }
 strata-components = { version = "0.0.1", path = "crates/strata-components" }
@@ -134,7 +135,7 @@ zbus = { version = "6", default-features = false }
 
 [package]
 name = "strata"
-version = "1.5.1"
+version = "1.6.0"
 edition.workspace = true
 rust-version.workspace = true
 description = "A fast, keyboard-first file manager for Linux"

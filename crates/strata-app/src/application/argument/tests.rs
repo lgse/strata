@@ -447,6 +447,11 @@ fn unmounted_remote_mounts_and_authenticates_to_reveal_file() {
                     && sel(h) == vec![pub_loc.clone()])
                     && (mounts.get(), queries.get(), status(&host).is_none()) == (1, 2, true)
             );
+            let recent = strata_core::storage::state_directory().join("recent-servers.toml");
+            assert!(host.run_until(PATIENCE, |_| {
+                std::fs::read_to_string(&recent)
+                    .is_ok_and(|saved| saved.contains(&format!("\"{pub_dir}\"")))
+            }));
 
             let seen = Rc::new(RefCell::new(None));
             let auth = Rc::new(MockProbe::Unmounted {

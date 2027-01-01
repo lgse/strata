@@ -1,6 +1,6 @@
 # Themes
 
-Strata styles the interface with nine semantic color tokens. Bundled themes are the fallback on any Linux desktop; Tokyo Night is the default, and Azure Glow is used when a saved theme ID is not recognized. Settings presents all 96 bundled themes in one searchable, light/dark-filterable scrolling catalog.
+Strata styles the interface with nine semantic color tokens. Bundled themes are the fallback on any Linux desktop; Tokyo Night is the default, and Azure Glow is used when a saved theme ID is not recognized. Settings presents all bundled themes in one searchable, light/dark-filterable scrolling catalog.
 
 ## System light/dark mode
 
@@ -8,7 +8,7 @@ Strata styles the interface with nine semantic color tokens. Bundled themes are 
 
 The saved `theme` remains the family anchor. The effective selection can therefore be its paired theme, and Settings shows that effective palette as both **Current theme** and the selected catalog card. Clicking a catalog card while following the system changes the anchor and keeps following enabled. A custom theme file that overrides a paired stable ID participates in the same family. Unpaired bundled and custom IDs deliberately resolve to themselves for both appearances.
 
-Curated pairs cover Atelier Cave, Dune, Forest, Heath, Lakeside and Seaside; Ayu; Catppuccin Mocha/Latte; Classic; Everforest Hard and Soft/Medium; Flexoki; GitHub default and high contrast; Google; Grayscale; Gruvbox Hard and Material Medium; Horizon; Material Darker/Lighter; Neovim; Nord; One; Oxocarbon; PaperColor; Rosé Pine/Dawn; Solarized; and Tomorrow/Night.
+Curated pairs cover Atelier Cave, Dune, Forest, Heath, Lakeside and Seaside; Ayu; Catppuccin Mocha/Latte; Classic; Everforest Hard and Soft/Medium; Flexoki; GitHub default and high contrast; Google; Grayscale; Gruvbox Hard and Material Medium; Horizon; Letterpress; Material Darker/Lighter; Neovim; Noctalia; Nord; One; Oxocarbon; PaperColor; Rosé Pine/Dawn; Solarized; Tidal; and Tomorrow/Night.
 
 The serialized theme `mode` accepts `"theme"`, `"system"`, and `"omarchy"`. If that schema or key is unavailable, Strata hides the switch and repairs a saved `"system"` mode to `"theme"` at startup. Light/dark mode following and Omarchy following are mutually exclusive.
 
@@ -21,7 +21,7 @@ Strata draws its entire interface with Rune and `strata-kit::Look` tokens rather
 - Desktop widget themes, icon themes, and accent colors are never applied to Strata's chrome (Open With currently renders bundled icons rather than system icon-theme entries via Rune's `ImageCache::themed_icon`).
 - Interface icons (Lucide) and code/config file-type icons (Catppuccin) are bundled into `strata-kit` and follow the active theme live.
 - Menus, popovers, and tooltips render inside Strata's GPU window surface, keeping their corners and shadows everywhere.
-- **Variable surface transparency & frosted glass** (**Settings → Appearance → Transparency**) scale main background and raised chrome surface alpha independently while keeping text, icons, thumbnails, selection fills, and media at full opacity, paired with Rune's GPU backdrop blur and native Wayland compositor blur (`ext_background_effect_v1` / KWin blur). On an X11 display no GPU can present to, such as an xrdp session without DRI3, windows are drawn on the CPU and stay opaque.
+- **Variable surface transparency & frosted glass** (**Settings → Appearance → Transparency**) scale main background and raised chrome surface alpha independently while keeping text, icons, thumbnails, selection fills, and media at full opacity, paired with Rune's GPU backdrop blur and native Wayland compositor blur (`ext_background_effect_v1` / KWin blur).
 
 ## Token overrides
 
@@ -45,9 +45,32 @@ fill = "alpha(@color.text_base, 0.06)"
 color.bg_base = "#101018"
 ```
 
+### Layout presets
+
+To keep the same layout when you switch palettes, put one `layout` setting at
+the **top** of `~/.config/strata/overrides.toml`, before any table headers.
+
+```toml
+layout = "framed"
+```
+
+- `"framed"` insets the file pane on a shared background with the sidebar,
+  tabs and toolbars. Its corners follow the roundness setting. Noctalia and
+  Letterpress use this preset in light and dark mode. Letterpress also adds a
+  subtle shadow and a thin active tab underline.
+- `"floating"` gives each of the five panels its own inset card. Both Tidal
+  variants use this preset with an accent outline around the tabs.
+- `"default"` turns off the preset. Explicit settings such as
+  `pane.card.border` still apply.
+
+Delete the line to follow each theme again. Changes apply live. Both presets
+use the active palette, including custom themes, Omarchy and system light/dark
+changes. Individual tokens can refine either preset, for example
+`pane.card.padding = 8`.
+
 ### Cards
 
-The sidebar, the main pane (the files, with the preview beside them), the top bar and the bottom bar can each be drawn as a card. The same tokens exist under `[sidebar.card]`, `[pane.card]`, `[header.card]` and `[footer.card]`. Without them, all four are drawn edge to edge as usual. The file chooser's name field and buttons are its bottom bar. When changing Strata's code, see [Draw inside the sidebar and main pane](ui-style-guide.md#draw-inside-the-sidebar-and-main-pane).
+The sidebar, the main pane (the files, with the preview beside them), the top bar, the tab strip and the bottom bar can each be drawn as a card. The same tokens exist under `[sidebar.card]`, `[pane.card]`, `[header.card]`, `[tabs.card]` and `[footer.card]`. With the default layout and no card tokens, all five are drawn edge to edge. The file chooser's name field and buttons are its bottom bar. When changing Strata's code, see [Draw inside the sidebar and main pane](ui-style-guide.md#draw-inside-the-sidebar-and-main-pane).
 
 | Token | Value | Default |
 | --- | --- | --- |
@@ -63,6 +86,7 @@ The sidebar, the main pane (the files, with the preview beside them), the top ba
 - With frosted glass on, the lines of the bars are kept visible even when `color.border_base` is transparent. A `border` set here is drawn as written, so `alpha(@color.border_base, 0.0)` removes the line.
 - The window's background (`color.bg_base`) shows between and behind the cards, with **Settings → Appearance → Transparency** applied. A translucent `fill` is drawn over it. The sidebar and the pane share one background, and each bar has its own. Without a margin or a radius on a bar, or on either the sidebar or the pane, there is no background behind them, so with transparency on, a translucent `fill` shows the desktop directly.
 - `@color.bg_base` and the other surface tokens include the transparency settings. For a solid card in a translucent window, write the color out, as in `fill = "#101820"`.
+- `radius.scale` sets the roundness factor from 0 to 2 (1 means 100%). Explicit radii such as `radius.md` and `tabs.card.radius` take precedence regardless of file order.
 - `sidebar.pane.width` and `sidebar.rail.width` are the card's own width. Margins add to them.
 
 The sidebar's rows have tokens to match:
@@ -159,6 +183,28 @@ The configurator derives a new file's ID from the theme name, lowercased, keepin
 
 Theme files may be symlinks into a dotfiles repository. The configurator never replaces an existing theme: when the ID matches a bundled theme or a loaded custom theme, or `<theme-id>.toml` already exists, whether it loaded or not (for example an invalid file or a link to a missing or broken dotfile), the new theme is saved as the next free `<theme-id>-2.toml`, `<theme-id>-3.toml`, and so on. Saving a theme named `Dracula` therefore creates `dracula-2.toml` and leaves the bundled Dracula theme in place.
 
+### Tokens
+
+A custom theme can use one of the [layout presets](#layout-presets) and set
+individual [tokens](#token-overrides). For example, append this to Ocean Blue
+to give its tabs a border that follows the accent.
+
+```toml
+[tokens]
+layout = "floating"
+tabs.card.border = "alpha(@color.bg_accent, 0.5)"
+```
+
+Strata applies Appearance settings, then theme tokens, then the user's
+`overrides.toml`. Within each file, matching `[light]` or `[dark]` token rules
+win over unscoped rules. Keep `layout` outside these scopes. Color references
+read the winning literal values, so changing `color.bg_accent` in the user's
+file also changes the tab border. References do not chain.
+
+A valid TOML theme with an unknown layout or token logs a warning and keeps its
+other valid rules. Saving color edits preserves hand-written options, comments
+and unrecognized fields. Themes without a `[tokens]` table need no changes.
+
 ### Snow
 
 A theme file can add `snow = true` to let snow fall over the window. Flakes in the theme's text colour drift down and gather into a shallow drift along the bottom edge, below the footer's text, reaching its full depth over about three minutes. The snow never takes clicks, hover, drops or focus, and screen readers skip it. With **Reduce motion** on, animations turned off, or the desktop asking for reduced motion, the flakes stand still over a drift that has already settled. The bundled **Christmas** theme turns snow on.
@@ -224,7 +270,7 @@ From then on, every matugen run recolors open windows. Shells that run user matu
 
 ## Syntax colors
 
-All 96 bundled themes include explicit code-preview palettes. Tinted Base16 palettes map `base0E` to keywords, `base0B` to strings, `base09` to constants, `base0A` to types, and `base0C` to preprocessor directives. Catppuccin and Tokyo Night use the pinned `catppuccin-mocha` and `tokyo-night-dark` syntax palettes; Azure Glow, Christmas and Omarchy Light have original curated palettes.
+All bundled themes include explicit code-preview palettes. Tinted Base16 palettes map `base0E` to keywords, `base0B` to strings, `base09` to constants, `base0A` to types, and `base0C` to preprocessor directives. Catppuccin and Tokyo Night use the pinned `catppuccin-mocha` and `tokyo-night-dark` syntax palettes. Original Strata themes have their own curated syntax colors.
 
 Under **Settings → Appearance → Add theme**, the syntax color pickers start with the selected theme's colors. Each picker previews changes immediately in open code previews; Cancel restores the selected theme, and Add theme saves all five syntax colors with the interface palette. Closing Settings by any route (Escape, Close settings, a click outside it, or closing the window) discards an unsaved preview the same way. Opening the editor again starts from the selected theme's colors. Changing text size or glow while previewing keeps the preview until it is cancelled or saved. **Dim text / comments** controls comments as well as dim interface text. Markdown headings continue to use the accent color.
 

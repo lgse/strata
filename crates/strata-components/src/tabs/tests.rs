@@ -284,6 +284,7 @@ fn mounted_pointer_actions_drag_cancel_and_tear_out_hand_off() {
         look: strata_kit::look::Look,
         intents: Vec<TabsIntent>,
         tear_out: bool,
+        controls_pressed: bool,
         close_word: Option<&'static str>,
     }
     fn tab_view(s: &TabHost, cx: &mut rune::Cx<TabHost>) -> rune::El {
@@ -307,7 +308,14 @@ fn mounted_pointer_actions_drag_cancel_and_tear_out_hand_off() {
         }
         if s.tear_out {
             let mut layer = Vec::new();
-            let band = b.tear_out(true).build_layered(&s.look, cx, &mut layer);
+            let controls = rune::row()
+                .key("win-controls")
+                .size(40.0, 20.0)
+                .on_press(|s: &mut TabHost, _: &mut Tx| s.controls_pressed = true);
+            let band = b
+                .trailing(Some(controls))
+                .tear_out(true)
+                .build_layered(&s.look, cx, &mut layer);
             rune_kit::root(band, layer)
         } else {
             b.build(&s.look, cx)
@@ -319,6 +327,7 @@ fn mounted_pointer_actions_drag_cancel_and_tear_out_hand_off() {
             look: strata_kit::look::Look::default(),
             intents: Vec::new(),
             tear_out,
+            controls_pressed: false,
             close_word,
         };
         let mut rt = rune::Runtime::new(
@@ -416,8 +425,23 @@ fn mounted_pointer_actions_drag_cancel_and_tear_out_hand_off() {
         );
     }
 
-    // 3. Layered tear-out ghost & hand-off.
+    // The trailing controls and tear-out gesture still work after a live layout switch.
     let mut rt = mount(true, None);
+    let _ = live(&rt, "hairline");
+    rt.update(|s, _| {
+        strata_kit::overrides::Overrides::parse(r#"layout = "floating""#).apply(&mut s.look);
+    });
+    rt.frame(0.0);
+    rt.frame(1.0 / 60.0);
+    assert!(
+        !rt.elements()
+            .iter()
+            .any(|e| !e.exiting && e.key.as_deref() == Some("hairline"))
+    );
+    let [x, y, w, h] = live(&rt, "win-controls").visible;
+    click(&mut rt, x + w / 2.0, y + h / 2.0);
+    assert!(rt.state.controls_pressed);
+
     let t2 = live(&rt, "t-tabs-2").visible;
     let (x, y) = (t2[0] + 24.0, t2[1] + t2[3] / 2.0);
     rt.pointer_move(x, y);

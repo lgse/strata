@@ -84,7 +84,7 @@ impl Gallery {
 
     pub fn theme_look(&self, params: &LookParams) -> Look {
         match self.theme {
-            Some(shown) => scenes::k1::theme_of(shown).look().with_params(params),
+            Some(shown) => scenes::k1::theme_of(shown).look_with_params(params),
             None => Look::fallback(self.dark).with_params(params),
         }
     }

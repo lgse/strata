@@ -137,12 +137,14 @@ jobs:
     needs: prepare
     strategy:
       fail-fast: false
+      # The fat-LTO link of `strata` peaks near 19 GB on x86_64 and 24 GB on aarch64, more
+      # than a standard runner has.
       matrix:
         include:
           - target: x86_64-unknown-linux-gnu
-            runner: ubuntu-24.04
+            runner: blacksmith-8vcpu-ubuntu-2404
           - target: aarch64-unknown-linux-gnu
-            runner: ubuntu-24.04-arm
+            runner: blacksmith-8vcpu-ubuntu-2404-arm
     runs-on: ${{ matrix.runner }}
 
     steps:
@@ -234,17 +236,6 @@ jobs:
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: release-${{ matrix.target }}
-
-      # The fat-LTO link of `strata` peaks near 15 GB, about all the RAM of a standard
-      # runner; without swap the aarch64 runner is shut down mid-link.
-      - name: Add swap for the release link
-        run: |
-          free -h
-          sudo fallocate -l 8G /release.swap
-          sudo chmod 600 /release.swap
-          sudo mkswap /release.swap
-          sudo swapon /release.swap
-          free -h
 
       - name: Build release binary
         env:

@@ -108,7 +108,8 @@ jobs:
 
           builds=()
           for project in $PROJECTS; do
-            output=$(copr-cli build --nowait "$project" dist/*.src.rpm)
+            # The fat-LTO link swaps on COPR's builders; aarch64 can exceed the default 5 hours.
+            output=$(copr-cli build --nowait --timeout 36000 "$project" dist/*.src.rpm)
             printf '%s\n' "$output"
             builds+=($(printf '%s\n' "$output" | sed -n 's/^Created builds: //p'))
           done

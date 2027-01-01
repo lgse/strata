@@ -7,6 +7,8 @@ mod value;
 #[cfg(test)]
 mod tests;
 
+use toml::de::DeTable;
+
 use crate::look::Look;
 use crate::theme::Location;
 use crate::tokens::{Token, Value};
@@ -59,8 +61,16 @@ impl PartialEq for Row {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Layout {
+    Default,
+    Floating,
+    Framed,
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Overrides {
+    layout: Option<Layout>,
     rows: Vec<Row>,
     errors: Vec<OverrideError>,
 }
@@ -70,12 +80,17 @@ impl Overrides {
         parse::parse(src)
     }
 
+    pub(crate) fn from_table(src: &str, table: &DeTable<'_>) -> Overrides {
+        parse::parse_table(src, table)
+    }
+
     pub fn from_bytes(bytes: &[u8]) -> Overrides {
         match std::str::from_utf8(bytes) {
             Ok(src) => Overrides::parse(src),
             Err(e) => {
                 let valid = std::str::from_utf8(&bytes[..e.valid_up_to()]).unwrap_or_default();
                 Overrides {
+                    layout: None,
                     rows: Vec::new(),
                     errors: vec![OverrideError {
                         at: Location::of(valid, valid.len()),
@@ -88,13 +103,20 @@ impl Overrides {
     }
 
     pub fn apply(&self, look: &mut Look) {
-        let scoped = Scope::of(look.kit.dark);
-        // The rows in the order they win: unscoped, then scoped, so the last for a token wins.
-        let mut winners: Vec<&Row> = Vec::new();
-        for row in [Scope::All, scoped]
+        self.apply_over(look, &Overrides::default());
+    }
+
+    fn active(&self, appearance: Scope) -> impl Iterator<Item = &Row> {
+        [Scope::All, appearance]
             .into_iter()
             .flat_map(|scope| self.rows.iter().filter(move |r| r.scope == scope))
-        {
+    }
+
+    /// Resolve both layers together so a theme's references see the user's palette.
+    pub(crate) fn apply_over(&self, look: &mut Look, theme: &Overrides) {
+        let scoped = Scope::of(look.kit.dark);
+        let mut winners: Vec<&Row> = Vec::new();
+        for row in theme.active(scoped).chain(self.active(scoped)) {
             match winners
                 .iter_mut()
                 .find(|w| w.token.name() == row.token.name())
@@ -102,6 +124,13 @@ impl Overrides {
                 Some(w) => *w = row,
                 None => winners.push(row),
             }
+        }
+        // The overall scale sets the ramp before any individual radius wins.
+        if let Some(i) = winners
+            .iter()
+            .position(|r| r.token.name() == "radius.scale")
+        {
+            winners.swap(0, i);
         }
         let set = |look: &mut Look, token: &Token, value| {
             let set = token.set(look, value);
@@ -124,6 +153,11 @@ impl Overrides {
         for (token, v) in derived {
             set(look, token, v);
         }
+        match self.layout.or(theme.layout) {
+            Some(Layout::Floating) => crate::slots::card::floating_defaults(look),
+            Some(Layout::Framed) => crate::slots::card::framed_defaults(look),
+            Some(Layout::Default) | None => {}
+        }
     }
 
     /// `look` with [`Overrides::apply`] applied. `look` must be freshly built, as there.
@@ -144,10 +178,10 @@ impl Overrides {
 
     /// How many rows apply to some look.
     pub fn len(&self) -> usize {
-        self.rows.len()
+        self.rows.len() + usize::from(self.layout.is_some())
     }
 
     pub fn is_empty(&self) -> bool {
-        self.rows.is_empty()
+        self.len() == 0
     }
 }

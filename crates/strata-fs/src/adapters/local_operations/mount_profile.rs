@@ -126,6 +126,7 @@ fn learn_mount_type(fs: &dyn FsOps, dir: BorrowedFd<'_>, key: MountKey) -> Mount
     };
     let symlinks = mount_type.and_then(|mount| holds_symlinks(&mount.fs_type, format));
     let max_file_size = mount_type.and_then(|mount| max_file_size(&mount.fs_type, format));
+    let slow_writeback = mount_type.is_some_and(MountType::outside_writers) || fs.external(dir);
     let mut learned = MountCapabilities::default();
     learn_mount_capability(key, |capabilities| {
         if capabilities.family.is_none() {
@@ -142,6 +143,7 @@ fn learn_mount_type(fs: &dyn FsOps, dir: BorrowedFd<'_>, key: MountKey) -> Mount
             capabilities.names = Some(names);
             capabilities.symlinks = symlinks;
             capabilities.max_file_size = max_file_size;
+            capabilities.slow_writeback = slow_writeback;
         }
         learned = *capabilities;
     });

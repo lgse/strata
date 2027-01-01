@@ -247,6 +247,49 @@ fn tab_switching_sidebar_focus_rename_mirror_and_busy_close_guards() {
 }
 
 #[test]
+fn tab_numbers_past_the_end_select_the_last_tab() {
+    hosted(
+        MODULE,
+        "tab_numbers_past_the_end_select_the_last_tab",
+        |mut host| {
+            let folder = fixture();
+            opened(&mut host, folder.path());
+            for _ in 0..2 {
+                press(&mut host, Key::Text("t".into()), ctrl());
+            }
+            let _ = located(&mut host, 3);
+            let order = tabs(host.app()).to_vec();
+            let ctrl_shift = Mods {
+                shift: true,
+                ..ctrl()
+            };
+            for tenxer in [false, true] {
+                act(&mut host, |app, _| {
+                    shell::saved(app).change(|s| s.tenxer_mode = tenxer);
+                });
+                for (digit, index) in [("1", 0), ("2", 1), ("3", 2), ("8", 2), ("0", 2)] {
+                    let start = order[usize::from(index == 0)];
+                    act(&mut host, |app, tx| select(app, start, tx));
+                    if tenxer {
+                        let view = shell::view_focus(host.app()).unwrap();
+                        act(&mut host, |_, tx| tx.focus(view, true));
+                        press(&mut host, Key::Text("t".into()), Mods::default());
+                        press(&mut host, Key::Text(digit.into()), Mods::default());
+                    } else {
+                        press(&mut host, Key::Text(digit.into()), ctrl_shift);
+                    }
+                    assert_eq!(
+                        shown_tab(host.app()),
+                        order[index],
+                        "digit {digit}, 10xer {tenxer}"
+                    );
+                }
+            }
+        },
+    );
+}
+
+#[test]
 fn open_in_tab_menu_ctrl_enter_and_tenxer_ctrl_shift_enter() {
     hosted(
         MODULE,

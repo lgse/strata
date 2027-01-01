@@ -26,7 +26,8 @@ use strata_platform::single_instance::{
 };
 
 pub(crate) use argument::{
-    OpenArgument, open as open_argument, open_in_tab as open_argument_in_tab, open_unavailable,
+    CONNECTING_DELAY, OpenArgument, cancel as cancel_argument, connecting_card,
+    open as open_argument, open_in_tab as open_argument_in_tab, open_unavailable,
     overlay as argument_overlay,
 };
 pub(crate) use reveal::open as open_reveal;

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 
+mod connecting;
 mod mounting;
 
 use gio::prelude::CancellableExt;
@@ -22,8 +23,30 @@ use crate::{
 struct ActiveMount {
     cancellable: gio::Cancellable,
     retry_prompt: Option<(u64, WeakLater<App>)>,
-    /// Generation for a non-dialog `Navigate` mount; supersedes on explicit descent.
-    navigation_generation: Option<u64>,
+    scope: MountScope,
+}
+
+/// What a mount was started for, and so when its result is no longer wanted.
+enum MountScope {
+    /// A navigation outside Connect to Server; an explicit descent supersedes it.
+    Navigation(u64),
+    /// Something opened from, or reloaded in, the column showing this location.
+    Column {
+        depth: usize,
+        location: Option<Location>,
+    },
+    /// Its starter decides.
+    Open,
+}
+
+impl MountScope {
+    fn is_current(&self, browser: &Browser) -> bool {
+        match self {
+            Self::Navigation(generation) => browser.navigation_generation() == *generation,
+            Self::Column { depth, location } => browser.location_at(*depth) == *location,
+            Self::Open => true,
+        }
+    }
 }
 
 struct MountedAttempt {
@@ -52,6 +75,7 @@ pub(crate) struct OpenFailed {
     pending_credentials: Option<(Location, MountCredentials)>,
     active_mount: Option<ActiveMount>,
     mounted_attempt: Option<MountedAttempt>,
+    wait: connecting::Wait,
     #[cfg(test)]
     mount_runner: Option<mounting::MountRunner>,
 }
@@ -178,35 +202,31 @@ pub(crate) fn cancel_active_mount_if_same(app: &mut App, cancellable: &gio::Canc
 }
 
 fn cancel_stale_active_mount(app: &mut App, generation: u64) -> bool {
-    let stale = app
-        .open_failed
-        .active_mount
-        .as_ref()
-        .and_then(|active| active.navigation_generation)
-        .is_some_and(|expected| expected != generation);
+    let stale = app.open_failed.active_mount.as_ref().is_some_and(
+        |active| matches!(active.scope, MountScope::Navigation(expected) if expected != generation),
+    );
     stale && cancel_active_mount(app)
 }
 
-pub(super) fn track_active_mount(
-    app: &mut App,
-    cancellable: gio::Cancellable,
-    navigation_generation: Option<u64>,
-) {
+fn track_active_mount(app: &mut App, cancellable: gio::Cancellable, scope: MountScope) {
     cancel_active_mount_inner(app);
     app.open_failed.active_mount = Some(ActiveMount {
         cancellable,
         retry_prompt: None,
-        navigation_generation,
+        scope,
     });
 }
 
-pub(super) fn replace_active_mount(
-    app: &mut App,
-    navigation_generation: Option<u64>,
-) -> gio::Cancellable {
+fn replace_active_mount(app: &mut App, scope: MountScope) -> gio::Cancellable {
     let cancellable = gio::Cancellable::new();
-    track_active_mount(app, cancellable.clone(), navigation_generation);
+    track_active_mount(app, cancellable.clone(), scope);
     cancellable
+}
+
+fn active_mount_is_current(app: &App, cancellable: &gio::Cancellable) -> bool {
+    app.open_failed.active_mount.as_ref().is_some_and(|active| {
+        &active.cancellable == cancellable && active.scope.is_current(&app.browser)
+    })
 }
 
 pub(super) fn clear_active_mount_if_same(app: &mut App, cancellable: &gio::Cancellable) {
@@ -269,6 +289,7 @@ pub(crate) fn set_mount_runner(app: &mut App, runner: Option<mounting::MountRunn
     app.open_failed.mount_runner = runner;
 }
 
+pub(crate) use connecting::overlay as connecting_overlay;
 #[cfg(test)]
 pub(crate) use mounting::MountRunner;
 pub(crate) use mounting::mount_then;
@@ -440,6 +461,7 @@ impl Part for OpenFailed {
             pending_credentials: None,
             active_mount: None,
             mounted_attempt: None,
+            wait: connecting::Wait::default(),
             #[cfg(test)]
             mount_runner: None,
         }
@@ -506,6 +528,10 @@ impl Part for OpenFailed {
             }
             _ => {}
         }))
+    }
+
+    fn poll(app: &mut App, clock: f64, tx: &mut Tx) -> bool {
+        connecting::poll(app, clock, tx)
     }
 }
 

@@ -20,7 +20,7 @@ use crate::{
     commands::{self, On, Outcome},
     compress::{self, CompressAttempt},
     custom_actions, properties,
-    shell::tabs::{shown_tab, tabs},
+    shell::tabs::shown_tab,
     tab_strip, terminal,
 };
 
@@ -159,10 +159,7 @@ fn complete_tab(app: &mut App, press: &KeyPress, tx: &mut Tx) -> bool {
     } else if press.is(TAB_CHORD_PREVIOUS) {
         commands::run(app, "tab-previous", On::Focus, tx);
     } else if let Some(digit) = press.digit_in(TAB_CHORD_NUMBERS) {
-        let index = (usize::from(digit) + 9) % 10;
-        if let Some(&key) = tabs(app).get(index) {
-            tab_strip::select(app, key, tx);
-        }
+        tab_strip::select_numbered(app, digit, tx);
     } else {
         return false;
     }

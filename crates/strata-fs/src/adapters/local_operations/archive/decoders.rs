@@ -39,6 +39,8 @@ mod tests;
 const INVALID_ARCHIVE: &str = "This file is not a valid archive or is damaged.";
 /// Four times the largest dictionary xz's standard presets use, in KiB.
 const XZ_DECODER_MEMORY_LIMIT_KIB: u32 = 256 * 1024;
+/// Room for the 256 MiB dictionary 7-Zip's Ultra level writes, and for the larger ones it offers.
+const SEVENZ_DECODER_MEMORY_LIMIT_KIB: usize = 2 * 1024 * 1024;
 const UNSUPPORTED_ARCHIVE: &str =
     "This archive uses a compression method or feature that Strata does not support.";
 
@@ -93,6 +95,7 @@ fn sevenz_decode_error(error: sevenz_rust2::Error) -> ArchiveError {
         error @ (Error::UnsupportedCompressionMethod(_)
         | Error::Unsupported(_)
         | Error::ExternalUnsupported
+        | Error::MaxMemLimited { .. }
         | Error::UnsupportedVersion { .. }) => unsupported_archive(&error),
         error => {
             tracing::warn!(%error, "unexpected 7z decoder error");
@@ -636,8 +639,14 @@ pub(super) fn extract_7z_from_reader<'a>(
     let mut session =
         ExtractionSession::open(to.into(), archive_name, progress, cancelled, report)?;
     let password_supplied = !password.is_empty();
-    let mut archive =
-        sevenz_rust2::ArchiveReader::new(reader, password).map_err(sevenz_decode_error)?;
+    let mut archive = sevenz_rust2::ArchiveReader::new_with_memory_limit(
+        reader,
+        password,
+        SEVENZ_DECODER_MEMORY_LIMIT_KIB,
+    )
+    .map_err(sevenz_decode_error)?;
+    // The threaded LZMA2 decoder holds whole work units in memory, however large they unpack.
+    archive.set_thread_count(1);
     let decrypting = encrypted_7z_members(archive.archive())
         .into_iter()
         .map(|encrypted| password_supplied && encrypted)

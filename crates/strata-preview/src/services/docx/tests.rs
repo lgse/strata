@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: MIT
 
 use super::*;
-use crate::services::DocumentBlock;
+use crate::{
+    sandbox::Cancellation,
+    services::{DocumentBlock, document::DOCUMENT_INPUT_LIMIT},
+};
 
 #[test]
 fn docx_detection_parsing_rendering_and_budget_limits() {

@@ -7,12 +7,14 @@ mod session;
 
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use mlua::Lua;
+use strata_plugin_ir::manifest::MAX_MANIFEST_BYTES;
 use strata_plugin_ir::{
     Capability, DirectoryAnnotateCtx, DirectoryAnnotation, ExtraMessages,
     MAX_ANNOTATE_INPUT_ENTRIES, PanelCtx, PanelPreview, PluginDescriptor, PluginFindStatus,
@@ -1319,10 +1321,16 @@ fn build_annotate_ctx(inst: &PluginInstance, ctx: &DirectoryAnnotateCtx) -> Dire
 }
 
 pub(crate) fn load_manifest_file(path: &Path) -> Result<PluginManifest, LuauError> {
-    let content = std::fs::read_to_string(path).map_err(|source| LuauError::Io {
-        path: path.to_path_buf(),
-        source,
-    })?;
+    let mut content = String::new();
+    std::fs::File::open(path)
+        .and_then(|file| {
+            file.take(MAX_MANIFEST_BYTES as u64 + 1)
+                .read_to_string(&mut content)
+        })
+        .map_err(|source| LuauError::Io {
+            path: path.to_path_buf(),
+            source,
+        })?;
     PluginManifest::from_toml_str(&content).map_err(LuauError::Manifest)
 }
 

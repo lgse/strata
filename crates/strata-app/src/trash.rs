@@ -2,7 +2,7 @@
 
 use std::{
     cell::Cell,
-    collections::{HashMap, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
     rc::Rc,
 };
 
@@ -864,7 +864,8 @@ fn cancelled(app: &mut App) {
 }
 
 fn not_again(asked: &mut Vec<FileEntry>, deleting: &[FileEntry]) {
-    asked.retain(|entry| !deleting.iter().any(|gone| gone.location == entry.location));
+    let deleting: HashSet<&Location> = deleting.iter().map(|entry| &entry.location).collect();
+    asked.retain(|entry| !deleting.contains(&entry.location));
 }
 
 struct DeleteRequest {

@@ -190,7 +190,7 @@ pub(super) fn render_pixbuf(
         .map_err(|error| error.to_string())
 }
 
-fn encode_png_thumbnail(mut image: DynamicImage, size: i32) -> Result<Vec<u8>, String> {
+pub(super) fn encode_png_thumbnail(mut image: DynamicImage, size: i32) -> Result<Vec<u8>, String> {
     let edge = u32::try_from(size).map_err(|error| error.to_string())?;
     if image.width().max(image.height()) > edge {
         image = image.thumbnail(edge, edge);

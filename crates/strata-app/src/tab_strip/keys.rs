@@ -9,7 +9,7 @@ use strata_desktop::keys::{
     },
 };
 
-use super::{close, new_tab, reopen, select};
+use super::{close, new_tab, reopen, select, select_numbered};
 use crate::{
     App,
     commands::{Action, Call, Keys, Outcome, Reads, Stage},
@@ -43,7 +43,7 @@ fn shift(app: &mut App, delta: isize) {
     }
 }
 
-fn numbered(press: &KeyPress) -> Option<usize> {
+fn numbered(press: &KeyPress) -> Option<u8> {
     let sizes = TEXT_LARGER
         .primary()
         .is_some_and(|primary| press.is(primary))
@@ -51,17 +51,14 @@ fn numbered(press: &KeyPress) -> Option<usize> {
     if sizes {
         return None;
     }
-    let digit = press.digit_in(TAB_NUMBERS)?;
-    Some((usize::from(digit) + 9) % 10)
+    press.digit_in(TAB_NUMBERS)
 }
 
 fn number(app: &mut App, call: &Call<'_>, tx: &mut Tx) -> Outcome {
-    let Some(index) = call.press.and_then(numbered) else {
+    let Some(digit) = call.press.and_then(numbered) else {
         return Outcome::Declined;
     };
-    if let Some(&key) = tabs(app).get(index) {
-        select(app, key, tx);
-    }
+    select_numbered(app, digit, tx);
     Outcome::Ran
 }
 

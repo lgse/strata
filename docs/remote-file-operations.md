@@ -20,7 +20,7 @@ account is root, which mode bits do not stop; SMB, FTP and WebDAV do not. A drop
 not open is not checked beforehand either.
 
 **Copy to…** and **Move to…** open on the current network folder and accept one as the
-destination. Applications that ask Strata for a file still get local folders only.
+destination. They show the files already there dimmed, and only folders can be chosen. Applications that ask Strata for a file still get local folders only.
 
 ## Copies and moves
 

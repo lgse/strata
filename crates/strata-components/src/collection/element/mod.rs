@@ -455,6 +455,13 @@ impl<S: 'static> Collection<S> {
         self
     }
 
+    /// Whether [`Collection::empty`] shows now in the place of the header.
+    pub(crate) fn header_covered(&self, s: &S) -> bool {
+        self.cfg.empty_covers_header
+            && (self.cfg.get)(s).0.is_empty()
+            && self.cfg.empty.as_ref().is_some_and(|f| f(s).is_some())
+    }
+
     /// A part over the viewport, below any header, in its coordinates, that takes input: scroll bar along its edge.
     pub fn edge(mut self, f: impl Fn(&S) -> Option<El> + 'static) -> Self {
         self.cfg.edge.push(Rc::new(f));

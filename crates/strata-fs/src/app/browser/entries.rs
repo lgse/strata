@@ -174,8 +174,14 @@ impl Browser {
         if !selected.is_empty() {
             return selected;
         }
-        state
-            .entered_folder()
+        // A file that can't be selected leaves the selection empty with the cursor on it.
+        let under_cursor = if self.selects_files() {
+            None
+        } else {
+            state.focused_entry()
+        };
+        under_cursor
+            .or_else(|| state.entered_folder())
             .map(|(_, _, entry)| entry)
             .into_iter()
             .collect()

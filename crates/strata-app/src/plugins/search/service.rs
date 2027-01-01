@@ -11,7 +11,8 @@ use crate::plugins::{PluginService, PluginText, SERVICES, descriptors};
 
 impl PluginService {
     /// Active `PluginKind::Search` providers, sorted by display label for the Ctrl+K switcher.
-    pub(crate) fn search_providers(&self) -> Vec<SearchProviderInfo> {
+    /// `selected` stays listed after a hook of its own failed, so its error can be read.
+    pub(crate) fn search_providers(&self, selected: &str) -> Vec<SearchProviderInfo> {
         if !self.globally_enabled() {
             return Vec::new();
         }
@@ -20,8 +21,13 @@ impl PluginService {
             .descriptors()
             .iter()
             .filter(|desc| {
-                desc.manifest.has_kind(PluginKind::Search)
-                    && matches!(desc.health, PluginHealth::Active)
+                let listed = match desc.health {
+                    PluginHealth::Active => true,
+                    PluginHealth::Error { .. } => desc.manifest.id == selected,
+                    _ => false,
+                };
+                listed
+                    && desc.manifest.has_kind(PluginKind::Search)
                     && descriptors::enabled_in(&cfg, desc)
             })
             .filter_map(|desc| {
