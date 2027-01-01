@@ -23,7 +23,7 @@ use strata_fs::{
 
 use super::{
     ChooserSpec, OpenWithContext,
-    apps::{choices_for_type, requires_uri_handlers, uses_portal},
+    apps::{choices_for_type, default_for_file, requires_uri_handlers, uses_portal},
     portal, recent,
 };
 use crate::{
@@ -314,7 +314,7 @@ async fn resolve_default_application(file: &gio::File) -> Result<DefaultApplicat
         None
     } else {
         let requires_uris = requires_uri_handlers(std::slice::from_ref(file));
-        gio::AppInfo::default_for_type(&content_type, requires_uris)
+        default_for_file(&content_type, requires_uris)
     };
     Ok(DefaultApplication {
         content_type,

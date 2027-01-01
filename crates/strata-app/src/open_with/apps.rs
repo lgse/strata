@@ -6,9 +6,11 @@ use std::{
 };
 
 use gio::prelude::*;
+use strata_core::model::FOLDER_CONTENT_TYPE;
 use strata_fs::adapters::{CONTENT_TYPE_ATTRIBUTES, content_type_of};
 
 use super::recent;
+use crate::startup::APPLICATION_ID;
 
 #[cfg(test)]
 static PORTAL_OVERRIDE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
@@ -51,6 +53,23 @@ pub(crate) fn requires_uri_handlers(files: &[gio::File]) -> bool {
 
 fn app_is_candidate(app: &gio::AppInfo, requires_uris: bool) -> bool {
     app.should_show() && (!requires_uris || app.supports_uris())
+}
+
+/// The application that opens a file of `content_type`, never Strata itself. Strata claims archive
+/// types, and GIO also offers the handlers of a type's parents: EPUB and DOCX inherit from ZIP.
+pub(super) fn default_for_file(content_type: &str, requires_uris: bool) -> Option<gio::AppInfo> {
+    let default = gio::AppInfo::default_for_type(content_type, requires_uris)?;
+    if content_type == FOLDER_CONTENT_TYPE || !is_strata(&default) {
+        return Some(default);
+    }
+    gio::AppInfo::all_for_type(content_type)
+        .into_iter()
+        .find(|app| app_is_candidate(app, requires_uris) && !is_strata(app))
+}
+
+fn is_strata(app: &gio::AppInfo) -> bool {
+    app.id()
+        .is_some_and(|id| id.strip_suffix(".desktop") == Some(APPLICATION_ID))
 }
 
 fn categorized_apps(
@@ -275,11 +294,11 @@ fn common_applications(
         return (vec![], vec![], None);
     };
     let (mut recommended, _) = categorized_apps(first, requires_uris);
-    let mut default = gio::AppInfo::default_for_type(first, requires_uris);
+    let mut default = default_for_file(first, requires_uris);
     for content_type in &content_types[1..] {
         let (next_rec, _) = categorized_apps(content_type, requires_uris);
         recommended.retain(|app| next_rec.iter().any(|candidate| candidate.equal(app)));
-        let next_default = gio::AppInfo::default_for_type(content_type, requires_uris);
+        let next_default = default_for_file(content_type, requires_uris);
         default = default.filter(|app| next_default.as_ref().is_some_and(|next| next.equal(app)));
     }
     let other = filter_other_apps(gio::AppInfo::all(), &recommended, requires_uris);
