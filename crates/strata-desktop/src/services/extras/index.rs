@@ -270,6 +270,13 @@ impl Entry {
     }
 
     /// Where the entry's files are in the repository.
+    #[cfg_attr(
+        not(feature = "online"),
+        expect(
+            dead_code,
+            reason = "only used when fetching files with the online feature"
+        )
+    )]
     pub(super) fn directory(&self) -> String {
         let kind = match self.kind {
             Kind::Plugin(_) => "plugins",

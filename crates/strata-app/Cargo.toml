@@ -14,9 +14,10 @@ workspace = true
 
 [features]
 # UnRAR for archive browsing and RAR-based covers, on by default (the root package's `rar`).
-# A build without UnRAR is `--no-default-features`.
-default = ["rar"]
-rar = ["strata-core/rar", "strata-fs/rar", "strata-preview/rar"]
+# Optional subsystems (`online`, `rar`) can be disabled with `--no-default-features`.
+default = ["online", "rar"]
+online = ["strata-desktop/online", "strata-fs/online"]
+rar = ["strata-core/rar", "strata-desktop/rar", "strata-fs/rar", "strata-preview/rar"]
 # The scripted `--qa` mode (docs/testing.md), on the offscreen host
 # or, in a compositor, on the session host, whose input goes through Wayland's virtual
 # keyboard and pointer. Never in a release build.

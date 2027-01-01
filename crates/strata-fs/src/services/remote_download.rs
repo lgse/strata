@@ -1,29 +1,40 @@
 // SPDX-License-Identifier: MIT
 
-#[cfg(test)]
+#[cfg(all(test, feature = "online"))]
 mod tests;
 
+#[cfg(feature = "online")]
+use std::io::{Read, Write};
+#[cfg(feature = "online")]
+use std::sync::atomic::Ordering;
 use std::{
     fs,
-    io::{Read, Write},
     path::{Path, PathBuf},
     sync::{
         Arc,
-        atomic::{AtomicBool, Ordering},
+        atomic::AtomicBool,
         mpsc::{self, Receiver, Sender},
     },
     time::{Duration, SystemTime},
 };
 
+#[cfg(feature = "online")]
 use super::{file_source::io_error_detail, network_error::NetworkError};
-pub use crate::storage::{DOWNLOAD_PREFIX, create_private_file, private_download_dir};
+pub use crate::storage::DOWNLOAD_PREFIX;
+#[cfg(feature = "online")]
+pub use crate::storage::{create_private_file, private_download_dir};
 
+#[cfg(feature = "online")]
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+#[cfg(feature = "online")]
 const RESPONSE_TIMEOUT: Duration = Duration::from_secs(30);
+#[cfg(feature = "online")]
 const BODY_TIMEOUT: Duration = Duration::from_secs(60);
 const STALE_DOWNLOAD_AGE: Duration = Duration::from_secs(24 * 60 * 60);
 const MAX_NAME_BYTES: usize = 255;
+#[cfg(feature = "online")]
 const CHUNK: usize = 64 * 1024;
+#[cfg(feature = "online")]
 const PROGRESS_STRIDE: u64 = 256 * 1024;
 
 #[derive(Debug)]
@@ -35,14 +46,22 @@ pub enum RemoteDownload {
 }
 
 pub fn remote_file_url(input: &str) -> Option<String> {
-    let input = input.trim();
-    let (scheme, rest) = input.split_once("://")?;
-    if !matches!(scheme.to_ascii_lowercase().as_str(), "http" | "https") {
-        return None;
+    #[cfg(not(feature = "online"))]
+    {
+        let _ = input;
+        None
     }
-    match rest.split(['/', '?', '#']).next() {
-        Some(host) if !host.is_empty() && !host.contains('@') => Some(input.to_owned()),
-        _ => None,
+    #[cfg(feature = "online")]
+    {
+        let input = input.trim();
+        let (scheme, rest) = input.split_once("://")?;
+        if !matches!(scheme.to_ascii_lowercase().as_str(), "http" | "https") {
+            return None;
+        }
+        match rest.split(['/', '?', '#']).next() {
+            Some(host) if !host.is_empty() && !host.contains('@') => Some(input.to_owned()),
+            _ => None,
+        }
     }
 }
 
@@ -69,6 +88,16 @@ pub fn download_remote(url: String, cancelled: Arc<AtomicBool>) -> Receiver<Remo
     receiver
 }
 
+#[cfg(not(feature = "online"))]
+fn fetch(
+    _url: &str,
+    _cancelled: &AtomicBool,
+    _progress: &Sender<RemoteDownload>,
+) -> Result<PathBuf, String> {
+    Err("Online features are disabled in this build.".to_owned())
+}
+
+#[cfg(feature = "online")]
 fn fetch(
     url: &str,
     cancelled: &AtomicBool,
@@ -152,6 +181,7 @@ fn fetch(
     Ok(path)
 }
 
+#[cfg(feature = "online")]
 fn download_failed(error: &NetworkError) -> String {
     rust_i18n::t!(
         "Could not download the file: %{error}",
@@ -160,6 +190,7 @@ fn download_failed(error: &NetworkError) -> String {
     .into_owned()
 }
 
+#[cfg(feature = "online")]
 fn write_failed(error: &std::io::Error) -> String {
     rust_i18n::t!(
         "Could not write the download: %{error}",
@@ -168,6 +199,7 @@ fn write_failed(error: &std::io::Error) -> String {
     .into_owned()
 }
 
+#[cfg(feature = "online")]
 fn filename_from_disposition(header: &str) -> Option<String> {
     let mut plain = None;
     for part in split_header_params(header) {
@@ -193,6 +225,7 @@ fn filename_from_disposition(header: &str) -> Option<String> {
     plain
 }
 
+#[cfg(feature = "online")]
 fn split_header_params(header: &str) -> Vec<&str> {
     let mut parts = Vec::new();
     let mut start = 0;
@@ -211,6 +244,7 @@ fn split_header_params(header: &str) -> Vec<&str> {
     parts
 }
 
+#[cfg(feature = "online")]
 fn unquote(value: &str) -> String {
     let value = value.trim();
     if let Some(inner) = value.strip_prefix('"').and_then(|v| v.strip_suffix('"')) {

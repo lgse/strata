@@ -13,7 +13,8 @@ publish = false
 workspace = true
 
 [features]
-default = ["rar"]
+default = ["online", "rar"]
+online = ["dep:ureq"]
 # RAR archives can be listed and extracted.
 rar = ["strata-core/rar", "strata-preview/rar"]
 # Exact but slow consistency checks; tests and QA builds turn them on.
@@ -56,7 +57,7 @@ tempfile.workspace = true
 tracing.workspace = true
 unicode-normalization.workspace = true
 unicode-segmentation.workspace = true
-ureq.workspace = true
+ureq = { workspace = true, optional = true }
 zip.workspace = true
 zstd.workspace = true
 

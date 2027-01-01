@@ -88,12 +88,14 @@ fn all_avail() -> Availability {
 #[test]
 fn shortcut_rows_never_take_a_query_from_a_setting() {
     crate::startup::install_key_library().unwrap();
-    let with = build_index(1, all_avail(), &Keymap::defaults(), None, None);
+    let avail = all_avail();
+    let with = build_index(1, avail, &Keymap::defaults(), None, None);
     let mut only = with.clone();
     only.rows.retain(|r| r.group.is_none());
 
     let mut words: Vec<&str> = TARGETS
         .iter()
+        .filter(|t| super::target_available(t, &avail))
         .flat_map(|t| {
             t.title
                 .split_whitespace()
@@ -166,9 +168,6 @@ fn shortcuts_availability_aliases_localized_headings_and_actions_index_match_and
         ("keybindings", "general", "hints", ""),
         ("luks", "general", "udiskie-unlock", "desktop"),
         ("正體中文", "general", "language", ""),
-        ("Release channel", "updates", "channel", "release"),
-        ("rollback", "updates", "release", "notes"),
-        ("release notes", "updates", "notes", "release"),
         ("crop marks", "actions", prt.as_str(), bak.as_str()),
         ("exiftool", "actions", miss.as_str(), prt.as_str()),
     ] {
@@ -176,6 +175,18 @@ fn shortcuts_availability_aliases_localized_headings_and_actions_index_match_and
         assert_eq!(p.as_deref(), Some(page), "{q}");
         assert!(s.shows_row(&h, shown), "{q}");
         if !hidden.is_empty() {
+            assert!(!s.shows_row(&h, hidden), "{q}");
+        }
+    }
+    if strata_desktop::build_info::updater_enabled() {
+        for (q, page, shown, hidden) in [
+            ("Release channel", "updates", "channel", "release"),
+            ("rollback", "updates", "release", "notes"),
+            ("release notes", "updates", "notes", "release"),
+        ] {
+            let (p, h) = query(&idx, q);
+            assert_eq!(p.as_deref(), Some(page), "{q}");
+            assert!(s.shows_row(&h, shown), "{q}");
             assert!(!s.shows_row(&h, hidden), "{q}");
         }
     }
