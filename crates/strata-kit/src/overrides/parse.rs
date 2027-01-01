@@ -7,7 +7,7 @@ use std::sync::OnceLock;
 use toml::Spanned;
 use toml::de::{DeTable, DeValue};
 
-use super::{OverrideError, Overrides, Problem, Row, Scope, value};
+use super::{Layout, OverrideError, Overrides, Problem, Row, Scope, value};
 use crate::theme::Location;
 use crate::tokens::{self, Token};
 
@@ -17,19 +17,31 @@ pub(super) fn parse(src: &str) -> Overrides {
     let lines = Lines::new(src);
     let salvaged = salvage(src, &lines);
     let (doc, _) = DeTable::parse_recoverable(&salvaged.text);
+    walk_table(src, doc.get_ref(), &lines, Some(&salvaged))
+}
+
+pub(super) fn parse_table(src: &str, table: &DeTable<'_>) -> Overrides {
+    walk_table(src, table, &Lines::new(src), None)
+}
+
+fn walk_table(
+    src: &str,
+    table: &DeTable<'_>,
+    lines: &Lines,
+    recovery: Option<&Salvaged>,
+) -> Overrides {
     let mut out = Overrides::default();
     let mut walk = Walk {
         src,
-        lines: &lines,
-        blanked: &salvaged.blanked,
-        cutoff: salvaged.cutoff,
+        lines,
+        recovery,
         out: &mut out,
     };
-    walk.table(doc.get_ref(), "", Scope::All);
-    let mut errors = salvaged.errors;
-    errors.append(&mut out.errors);
-    errors.sort_by_key(|e| (e.at.line, e.at.column));
-    out.errors = errors;
+    walk.table(table, "", Scope::All);
+    if let Some(recovery) = recovery {
+        out.errors.extend_from_slice(&recovery.errors);
+    }
+    out.errors.sort_by_key(|e| (e.at.line, e.at.column));
     out
 }
 
@@ -302,8 +314,7 @@ fn registry() -> &'static (HashMap<&'static str, &'static Token>, HashSet<&'stat
 struct Walk<'a> {
     src: &'a str,
     lines: &'a Lines,
-    blanked: &'a [bool],
-    cutoff: usize,
+    recovery: Option<&'a Salvaged>,
     out: &'a mut Overrides,
 }
 
@@ -326,14 +337,17 @@ impl Walk<'_> {
     }
 
     fn broken(&self, span: Range<usize>) -> bool {
-        if span.end >= self.cutoff {
+        let Some(recovery) = self.recovery else {
+            return false;
+        };
+        if span.end >= recovery.cutoff {
             return true;
         }
         let (first, last) = (
             self.lines.index(span.start),
             self.lines.index(span.end.max(span.start)),
         );
-        self.blanked[first..=last].iter().any(|&b| b)
+        recovery.blanked[first..=last].iter().any(|&b| b)
     }
 
     fn table(&mut self, table: &DeTable<'_>, prefix: &str, scope: Scope) {
@@ -375,6 +389,15 @@ impl Walk<'_> {
     }
 
     fn row(&mut self, name: &str, at: usize, value: &Spanned<DeValue<'_>>, scope: Scope) {
+        if name == "layout" && scope == Scope::All {
+            match value.get_ref().as_str() {
+                Some("default") => self.out.layout = Some(Layout::Default),
+                Some("floating") => self.out.layout = Some(Layout::Floating),
+                Some("framed") => self.out.layout = Some(Layout::Framed),
+                _ => self.error(value.span().start, scope, Problem::Layout),
+            }
+            return;
+        }
         let (names, groups) = registry();
         if let Some(&token) = names.get(name) {
             match value::read(token, value.get_ref()) {
