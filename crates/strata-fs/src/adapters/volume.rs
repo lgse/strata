@@ -35,8 +35,8 @@ pub(crate) use mounts::FAT32_MAX_FILE_SIZE;
 pub use mounts::set_mountinfo_for_isolated_test;
 pub use mounts::{
     CoarseTimes, Family, FuseFormat, LONGEST_NAME_NTFS_3G_RENAMES_OVER, LocalBlockMount,
-    MountKey as TrashMountKey, MountSite, MountTable, MountType, SillyNames, family,
-    holds_symlinks, is_fuse_fs_type, max_file_size,
+    MountKey as TrashMountKey, MountSite, MountTable, MountType, NativeNetworkMount, SillyNames,
+    family, holds_symlinks, is_fuse_fs_type, max_file_size,
 };
 pub(crate) use names::{
     MountNames, NameEncoding, NameLimit, NameProfile, NameRules, PrivateUse, Reserved, StrictRule,

@@ -17,6 +17,7 @@ use super::{
         gio_mount_is_encrypted, gio_volume_is_encrypted, gio_volume_is_locked,
         orphaned_password_drives,
     },
+    network_mounts,
     order::{DeviceHome, DevicePlacement, DriveRank, group_by_drive},
     probes::{is_exclusively_held, is_system_mount},
     release::{DeviceIds, ids_for_drive, ids_for_mount, ids_for_volume},
@@ -34,6 +35,8 @@ pub(super) enum Source {
         source: PathBuf,
         hide_key: String,
     },
+    /// An NFS or CIFS share the system mounted, which only the system can release.
+    NativeNetwork,
     #[cfg(test)]
     Synthetic,
     #[cfg(test)]
@@ -99,9 +102,10 @@ pub(super) fn read(
                 )
             }),
     );
+    let table = mount_watch::latest();
+    rows.extend(network_mounts::rows(&table, &rows));
     let mut available_system_mounts = Vec::new();
     if show_system_mounts {
-        let table = mount_watch::latest();
         let (system_rows, entries) = system_mounts::rows(&table, &rows, hidden_system_mounts);
         rows.extend(system_rows);
         available_system_mounts = entries;

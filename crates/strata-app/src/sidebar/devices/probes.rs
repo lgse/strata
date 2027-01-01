@@ -15,7 +15,7 @@ use super::release::refresh_all_sidebars;
 pub(super) struct ProbeCache<T> {
     known: RefCell<HashMap<String, T>>,
     pending: RefCell<HashSet<String>>,
-    monitor: OnceCell<gio::VolumeMonitor>,
+    monitors: OnceCell<(gio::VolumeMonitor, gio_unix::MountMonitor)>,
 }
 
 impl<T> Default for ProbeCache<T> {
@@ -23,7 +23,7 @@ impl<T> Default for ProbeCache<T> {
         Self {
             known: RefCell::default(),
             pending: RefCell::default(),
-            monitor: OnceCell::new(),
+            monitors: OnceCell::new(),
         }
     }
 }
@@ -37,6 +37,7 @@ type Cache<T> = &'static LocalKey<ProbeCache<T>>;
 thread_local! {
     static HELD: ProbeCache<bool> = ProbeCache::default();
     static SYSTEM_MOUNTS: ProbeCache<bool> = ProbeCache::default();
+    static FSTAB_HIDDEN: ProbeCache<bool> = ProbeCache::default();
 }
 
 pub(super) fn is_exclusively_held(unix_device: &str) -> bool {
@@ -52,6 +53,22 @@ pub(super) fn is_system_mount(mount_path: &Path) -> bool {
     mount_path
         .to_str()
         .is_some_and(|path| cached(&SYSTEM_MOUNTS, path, fstab_reserves))
+}
+
+/// Whether `/etc/fstab` asks file managers to hide `mount_path` (`x-gvfs-hide`). Unknown until
+/// the background read finishes, so the row may show briefly first.
+pub(super) fn is_hidden_by_fstab(mount_path: &Path) -> bool {
+    mount_path
+        .to_str()
+        .is_some_and(|path| cached(&FSTAB_HIDDEN, path, fstab_hides))
+}
+
+fn fstab_hides(mount_path: &str) -> bool {
+    let (points, _) = gio_unix::MountPoint::mount_points();
+    points.iter().any(|point| {
+        point.mount_path() == Path::new(mount_path)
+            && super::network_mounts::fstab_hides(point.options().as_deref())
+    })
 }
 
 fn fstab_reserves(mount_path: &str) -> bool {
@@ -75,7 +92,7 @@ pub(super) fn cached<T: Fact>(cache: Cache<T>, key: &str, probe: fn(&str) -> T) 
         return T::default();
     }
     cache.with(|state| {
-        state.monitor.get_or_init(|| {
+        state.monitors.get_or_init(|| {
             let monitor = gio::VolumeMonitor::get();
             let recheck = move || recheck(cache, probe);
             monitor.connect_volume_added(move |_, _| recheck());
@@ -84,7 +101,9 @@ pub(super) fn cached<T: Fact>(cache: Cache<T>, key: &str, probe: fn(&str) -> T) 
             monitor.connect_drive_connected(move |_, _| recheck());
             monitor.connect_drive_disconnected(move |_, _| recheck());
             monitor.connect_drive_changed(move |_, _| recheck());
-            monitor
+            let fstab = gio_unix::MountMonitor::get();
+            fstab.connect_mountpoints_changed(move |_| recheck());
+            (monitor, fstab)
         });
     });
     let known = cache.with(|state| state.known.borrow().get(key).cloned());
