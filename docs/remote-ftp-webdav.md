@@ -31,7 +31,8 @@ then without another prompt. Cancelling, or pressing <kbd>Escape</kbd>, returns 
 the previous location without an error or a history entry.
 
 Your answer covers that endpoint until Strata quits. It is kept in memory
-only, so no remote address is written to disk for it. Accepting
+only; the list of [recent servers](network-discovery.md#recent-servers) does not
+record it. Accepting
 `ftp://files.example` does not cover another port, another host, or
 `dav://files.example`.
 
