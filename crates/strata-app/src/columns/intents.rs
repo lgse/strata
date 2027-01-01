@@ -80,7 +80,7 @@ impl App {
             crate::clicks::columns(preferences),
             self.browser.is_chooser_mode(),
         );
-        if crate::clicks::one_click_files(modes) || !preferences.single_click_previews {
+        if crate::clicks::one_click_files(modes) || !crate::preview::single_click_enabled(self) {
             return None;
         }
         let position = self.columns.position(depth, id)?;

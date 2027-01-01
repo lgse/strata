@@ -13,8 +13,11 @@ pub(super) struct Shown<'a> {
 }
 
 pub(super) fn check(app: &App, shown: &Shown<'_>, failures: &mut Failures) {
-    // A floating chooser in front has the keyboard, in a window of its own.
-    if !shown.focused && !crate::chooser::floating::is_open(app) {
+    // A floating chooser or separate preview window may hold the keyboard in its own window.
+    if !shown.focused
+        && !crate::chooser::floating::is_open(app)
+        && !crate::preview::window::is_open_for(shell::window_id(app))
+    {
         failures.fail("keyboard", "no element has the keyboard".to_owned());
     }
     let holds: Vec<(Holds, &str)> = shell::parts(app)

@@ -108,6 +108,7 @@ pub(crate) struct Columns {
     moving: Moving,
     mirror: Mirror,
     tenxer: Cell<bool>,
+    chooser: Cell<bool>,
     labels: view::Labels,
     /// What a column says while it shows no entry.
     surface: Surface,
@@ -177,10 +178,13 @@ impl Columns {
             moving: Moving::default(),
             mirror: Mirror::new(
                 settings.columns_mirror_selection,
-                settings.single_click_previews,
+                settings.single_click_previews
+                    && settings.preview_destination
+                        == strata_desktop::settings::PreviewDestination::Panel,
                 setup.shown.clone(),
             ),
             tenxer: Cell::new(settings.tenxer_mode),
+            chooser: Cell::new(false),
             labels: view::Labels::translated(),
             surface: Surface::translated(Page::Column),
             thumbs: Thumbs::new(setup.later.clone()),
@@ -237,11 +241,18 @@ impl Columns {
         self.mirror.enabled()
     }
 
+    pub(crate) fn set_chooser_mode(&self, chooser: bool) {
+        self.chooser.set(chooser);
+    }
+
     pub(crate) fn refresh_mirror_preferences(&self, settings: &Preferences) {
         self.tenxer.set(settings.tenxer_mode);
         self.mirror.set_preferences(
             settings.columns_mirror_selection,
-            settings.single_click_previews,
+            settings.single_click_previews
+                && (self.chooser.get()
+                    || settings.preview_destination
+                        == strata_desktop::settings::PreviewDestination::Panel),
         );
     }
 

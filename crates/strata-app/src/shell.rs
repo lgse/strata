@@ -112,6 +112,8 @@ pub(crate) struct Window {
     applied_touchpad_speed: Option<TouchpadScrollSpeed>,
     /// Native window handle bound in `on_window`, used when blur support changes asynchronously.
     window_handle: Option<WindowHandle>,
+    /// Link back to the owning browser window when this `App` hosts a standalone preview window.
+    preview_host: Option<crate::preview::window::PreviewWindowHost>,
     #[cfg(test)]
     close_requested: bool,
     #[cfg(test)]
@@ -447,6 +449,18 @@ fn grouping_changed(app: &App) -> bool {
     })
 }
 
+const PREVIEW_WINDOW_PARTS: &[Entry<App>] = &[
+    Entry::of::<crate::menus::Menu>("menu"),
+    Entry::of::<crate::preview::Preview>("preview"),
+    Entry::of::<crate::tenxer::Tenxer>("tenxer"),
+    Entry::of::<crate::plugins::Plugins>("plugins"),
+    Entry::of::<crate::dnd::Dnd>("dnd"),
+    Entry::of::<crate::archive::Archive>("archive"),
+    Entry::of::<crate::open_failed::OpenFailed>("open_failed"),
+    Entry::of::<crate::open_with::OpenWith>("open_with"),
+    Entry::of::<crate::error_dialog::ErrorDialog>("error_dialog"),
+];
+
 impl App {
     pub(crate) fn new(ui: &UiThread, settings: Saved) -> Self {
         Self::over(PARTS, ui, settings)
@@ -472,9 +486,48 @@ impl App {
         let mut app = Self::over_browser(PARTS, settings, (browser, title));
         let _ = ui;
         crate::chooser::mount_request(&mut app, request, source, (destination_host, completion));
+        crate::preview::sync_chooser_mode(&mut app);
         // Choosers never run `start`, which queues this for browser windows.
         app.queue_saved_font();
         app
+    }
+
+    pub(crate) fn new_preview_window(
+        _ui: &UiThread,
+        settings: Saved,
+        host: crate::preview::window::PreviewWindowHost,
+        active: bool,
+    ) -> Self {
+        let browser = browser_for(settings.preferences());
+        let title = strata_core::i18n::tr("Preview");
+        let mut app =
+            Self::over_browser_kind(PREVIEW_WINDOW_PARTS, settings, (browser, title), true);
+        app.window.preview_host = Some(host);
+        if !active {
+            app.window.active = false;
+            app.window.settings.set_window_active(false);
+            follow_look(&mut app);
+        }
+        app.queue_saved_font();
+        app
+    }
+
+    pub(crate) fn is_preview_window(&self) -> bool {
+        self.window.preview_host.is_some()
+    }
+
+    pub(crate) fn preview_host(&self) -> Option<&crate::preview::window::PreviewWindowHost> {
+        self.window.preview_host.as_ref()
+    }
+
+    pub(crate) fn preview_host_mut(
+        &mut self,
+    ) -> Option<&mut crate::preview::window::PreviewWindowHost> {
+        self.window.preview_host.as_mut()
+    }
+
+    pub(crate) fn set_window_title(&mut self, title: String) {
+        self.window.title = title;
     }
 
     pub(crate) fn over(parts: &'static [Entry<App>], _ui: &UiThread, settings: Saved) -> Self {
@@ -496,24 +549,35 @@ impl App {
 
     fn over_browser(
         parts: &'static [Entry<App>],
-        mut settings: Saved,
+        settings: Saved,
         (browser, title): (Rc<Browser>, String),
     ) -> Self {
-        let events = Inbox::new();
         let is_chooser = browser.is_chooser_mode();
-        if !is_chooser {
+        Self::over_browser_kind(parts, settings, (browser, title), is_chooser)
+    }
+
+    fn over_browser_kind(
+        parts: &'static [Entry<App>],
+        mut settings: Saved,
+        (browser, title): (Rc<Browser>, String),
+        secondary: bool,
+    ) -> Self {
+        let events = Inbox::new();
+        if !secondary {
             crate::settings_dialog::register_updates_window(events.later());
         }
-        let services = WindowServices::load(&mut settings, &events.later(), is_chooser);
+        let services = WindowServices::load(&mut settings, &events.later(), secondary);
         let saved = settings.preferences();
         strata_core::util::set_date_format(saved.date_format());
         let (built, mut window, look) =
             Window::build(parts, settings, (events, &browser, services));
         window.title = title;
         let app = Self::assemble(look, browser, window, built);
-        siblings::register_tab_activity(app.window.id, app.transfer.preparing_count());
-        siblings::register_tab_activity(app.window.id, app.undo.checking_count());
-        siblings::register_tab_activity(app.window.id, app.trash.emptying_count());
+        if !secondary {
+            siblings::register_tab_activity(app.window.id, app.transfer.preparing_count());
+            siblings::register_tab_activity(app.window.id, app.undo.checking_count());
+            siblings::register_tab_activity(app.window.id, app.trash.emptying_count());
+        }
         app
     }
 
@@ -563,6 +627,9 @@ impl App {
     }
 
     pub(crate) fn retitle(&mut self, tx: &mut Tx) -> bool {
+        if self.is_preview_window() {
+            return false;
+        }
         let key = self.window.here.key;
         tabs::refresh_tab_location(self, key);
         let location = tabs::located(self, key);
@@ -741,6 +808,14 @@ pub(crate) fn bind_window_handle(app: &mut App, window: WindowHandle) {
 
 pub(crate) fn window_handle(app: &App) -> Option<&WindowHandle> {
     app.window.window_handle.as_ref()
+}
+
+pub(crate) fn window_header_labels(app: &App) -> &strata_components::header::HeaderLabels {
+    &app.window.labels.window
+}
+
+pub(crate) fn for_each_parked_preview(app: &mut App, f: impl FnMut(&mut crate::preview::Preview)) {
+    app.window.tabs.for_each_parked_preview_mut(f);
 }
 
 pub(crate) fn backdrop_blur_supported(app: &App) -> bool {
@@ -953,6 +1028,7 @@ impl Window {
             requested_backdrop: Cell::new(WindowBackdrop::None),
             applied_touchpad_speed: None,
             window_handle: None,
+            preview_host: None,
             #[cfg(test)]
             close_requested: false,
             #[cfg(test)]

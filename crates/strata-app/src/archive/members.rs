@@ -70,6 +70,14 @@ pub(crate) fn extract_here(app: &mut App, tx: &mut Tx) {
     let Some(picked) = picked(app) else {
         return;
     };
+    if app.is_preview_window() {
+        crate::preview::window::extract_here_in_browser(app, picked);
+        return;
+    }
+    extract_picked_here(app, picked, tx);
+}
+
+pub(crate) fn extract_picked_here(app: &mut App, picked: Picked, tx: &mut Tx) {
     if let Some(parent) = picked.entry.location.parent() {
         extract(app, picked, parent, tx);
     }
@@ -79,6 +87,14 @@ pub(crate) fn extract_to(app: &mut App) {
     let Some(picked) = picked(app) else {
         return;
     };
+    if app.is_preview_window() {
+        crate::preview::window::extract_to_in_browser(app, picked);
+        return;
+    }
+    extract_picked_to(app, picked);
+}
+
+pub(crate) fn extract_picked_to(app: &mut App, picked: Picked) {
     let labels = (tr("Extract to"), tr("Extract here"));
     crate::chooser::floating::pick_folder(app, labels.0, labels.1, move |app, tx, folder| {
         if let Some(folder) = folder {

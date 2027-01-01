@@ -468,6 +468,127 @@ impl<'a, S: 'static> PreviewDrawer<'a, S> {
         }
         split
     }
+
+    /// A standalone preview window pane filling its host window without a split or resize divider.
+    pub fn build_window(
+        self,
+        window_controls: Option<(El, f32)>,
+        look: &Look,
+        cx: &mut Cx<S>,
+    ) -> El {
+        let pane_width = cx.layout_with("preview-drawer", |r| r[2]).unwrap_or(0.0);
+        let shared = Shared {
+            access: self.access,
+            hosted: self.hosted,
+            intent: self.intent,
+            background_drag: self.background_drag,
+            labels: self.labels,
+            rules: self.rules,
+            animations: look.animations,
+        };
+        let parts = Parts {
+            header: &self.header,
+            caps: &self.caps,
+            focused: self.focused,
+            open_allowed: self.open_allowed,
+            open_disabled: matches!(self.body, Body::Placeholder(_) | Body::Empty),
+            drag: self.drag.as_ref(),
+            find_keys: self.find_keys,
+        };
+        let controls =
+            window_controls.map(|(el, width)| header::WindowHeaderControls { el, width });
+        build_window_pane(
+            &shared,
+            self.state,
+            WindowPaneBody {
+                parts,
+                body: self.body,
+                pane_width,
+                controls,
+            },
+            look,
+        )
+    }
+}
+
+struct WindowPaneBody<'a, S> {
+    parts: Parts<'a, S>,
+    body: Body,
+    pane_width: f32,
+    controls: Option<header::WindowHeaderControls>,
+}
+
+fn build_window_pane<S: 'static>(
+    shared: &Shared<S>,
+    st: &DrawerState,
+    pane: WindowPaneBody<'_, S>,
+    look: &Look,
+) -> El {
+    let keys = shared.clone();
+    let find_keys = pane.parts.find_keys;
+    let searchable = pane.parts.caps.searchable;
+    let header_el = header::window_header(
+        shared,
+        st,
+        header::WindowHeaderLayout {
+            parts: &pane.parts,
+            width: pane.pane_width,
+            controls: pane.controls,
+        },
+        look,
+    );
+    let find_el = (st.find.open && searchable).then(|| {
+        find::bar(
+            shared,
+            st,
+            find::BarLayout {
+                caps: pane.parts.caps,
+                width: pane.pane_width,
+            },
+            look,
+        )
+    });
+    let mut root = col()
+        .key("preview-drawer")
+        .role("region")
+        .label(shared.labels.region.clone())
+        .w_full()
+        .h_full()
+        .min_w(0.0)
+        .min_h(0.0)
+        .clip_soft(0.0)
+        .fill(strata_kit::slots::pane::view_fill(look))
+        .on_key(move |s: &mut S, ev: &KeyEvent, tx: &mut Tx| {
+            drawer_key(&keys, s, ev, tx, find_keys, searchable)
+        })
+        .child(header_el)
+        .children(find_el)
+        .child(
+            col()
+                .key(BODY_KEY)
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .instant_changes()
+                .child(body_el(pane.body, look)),
+        )
+        .child(stub(
+            format!("preview-focus-content-{}", st.focus_content),
+            BODY_KEY,
+        ));
+    if shared.intent.is_some() {
+        let focus = shared.clone();
+        root = root.on_focus_within_change(move |s: &mut S, within: bool, tx: &mut Tx| {
+            focus.emit(s, DrawerIntent::FocusWithin(within), tx);
+        });
+    }
+    if find_bar_unmounted(st, searchable) {
+        root = root.child(find_focus_marker(shared, st));
+    }
+    if st.find_end_pending {
+        root = root.child(find_end_marker(shared, st));
+    }
+    root
 }
 
 struct SlotMarkers {
@@ -560,6 +681,19 @@ pub(super) fn slide_exit(animations: bool) -> Transition {
     }
 }
 
+fn body_el(body: Body, look: &Look) -> El {
+    match body {
+        Body::View(el) => *el,
+        Body::Placeholder(message) => col().w_full().h_full().center().child(
+            text(message)
+                .key("preview-placeholder")
+                .font(look.kit.ty.ui)
+                .color(look.kit.c.text_muted),
+        ),
+        Body::Empty => el(),
+    }
+}
+
 fn pane<S: 'static>(
     shared: &Shared<S>,
     st: &DrawerState,
@@ -568,17 +702,7 @@ fn pane<S: 'static>(
     parts: Parts<'_, S>,
     look: &Look,
 ) -> El {
-    let k = &look.kit;
-    let body = match body {
-        Body::View(el) => *el,
-        Body::Placeholder(message) => col().w_full().h_full().center().child(
-            text(message)
-                .key("preview-placeholder")
-                .font(k.ty.ui)
-                .color(k.c.text_muted),
-        ),
-        Body::Empty => el(),
-    };
+    let body = body_el(body, look);
     let exit = slide_exit(shared.animations);
     let keys = shared.clone();
     let find_keys = parts.find_keys;

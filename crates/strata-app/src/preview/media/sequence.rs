@@ -238,18 +238,26 @@ pub(super) fn step(
     tx: &mut Tx,
 ) -> Option<Location> {
     // Repeated presses outrun the preview's debounce, so step from the cursor.
-    let cursor = match app.preview.current_depth {
-        Some(depth) if crate::filter::targets::showing_at(app, depth) => {
-            crate::filter::targets::cursor_at(app, depth).map(|entry| entry.location)
+    let cursor = if app.is_preview_window() {
+        super::super::window::source_cursor(app)
+    } else {
+        match app.preview.current_depth {
+            Some(depth) if crate::filter::targets::showing_at(app, depth) => {
+                crate::filter::targets::cursor_at(app, depth).map(|entry| entry.location)
+            }
+            _ => super::super::session::selected_entry(app)
+                .1
+                .map(|entry| entry.location),
         }
-        _ => super::super::session::selected_entry(app)
-            .1
-            .map(|entry| entry.location),
     };
     let (files, index, _) = listing(app, family, current, cursor.as_ref())?;
     let target = index
         .checked_add_signed(isize::from(step))
         .and_then(|index| files.get(index))?;
+    if app.is_preview_window() {
+        super::super::window::step_in_browser(app, target.location.clone());
+        return Some(target.location.clone());
+    }
     let (Some(depth), Some(view)) = (app.preview.current_depth, shell::shown_view(app)) else {
         return None;
     };
