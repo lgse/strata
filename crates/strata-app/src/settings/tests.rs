@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: MIT
 
-use rune::{Key, KeyEvent, Mods};
+use rune::{Key, KeyEvent, Mods, WheelEvent};
 use strata_components::sidebar::Step;
 use strata_core::model::{Location, MetadataValue};
 use strata_desktop::settings::{
     CornerRoundness, FontWeight, Preferences, ScrollbarHoverWidth, SidebarSection,
-    default_corner_roundness, folder_views_path, save_notice::NoticeProblem, settings_path,
+    TouchpadScrollSpeed, default_corner_roundness, folder_views_path, save_notice::NoticeProblem,
+    settings_path,
 };
 use strata_kit::{shape, slots::scroll as scroll_tokens};
 
@@ -196,6 +197,61 @@ fn shared_settings_look_propagation_drop_unregistration_and_startup_overrides() 
                 ),
                 (false, Some(18.0), shape::factor(60), regular - 100.0)
             );
+        },
+    );
+}
+
+/// How far a 20 point wheel delta over the middle of the List view scrolls it.
+fn list_scrolled(h: &mut Offscreen, touchpad: bool) -> f32 {
+    let offset = |h: &Offscreen| h.app().list.single.pane.collection().scroll_offset();
+    let before = offset(h);
+    let mut wheel = WheelEvent::new(0.0, -20.0).at(720.0, 450.0);
+    wheel.precise = touchpad;
+    wheel.notch = !touchpad;
+    h.runtime().wheel_event(wheel);
+    while h.turn() {}
+    assert!(h.run_until(PATIENCE, |h| offset(h) > before));
+    crate::test_support::view::idle(h);
+    offset(h) - before
+}
+
+#[test]
+fn touchpad_scroll_speed_applies_at_startup_and_live_across_windows() {
+    in_proc(
+        "touchpad_scroll_speed_applies_at_startup_and_live_across_windows",
+        || {
+            write_settings(
+                "mode = \"theme\"\ntheme = \"tokyo-night\"\nbrowser_mode = \"list\"\ntouchpad_scroll_speed = 200\n",
+            );
+            let folder = tempfile::tempdir().unwrap();
+            for i in 0..200 {
+                std::fs::write(folder.path().join(format!("entry-{i:03}.txt")), "x").unwrap();
+            }
+            let ui = UiThread::claim().unwrap();
+            let mut first = Offscreen::new(ui, startup::load_settings());
+            let mut second = Offscreen::new(ui, shell::share_settings(first.app()));
+            for h in [&mut first, &mut second] {
+                h.app().open(Location::local(folder.path()));
+                wait(h, |h| h.app().list.single.pane.source().len() == 200);
+                crate::test_support::view::idle(h);
+                assert!((list_scrolled(h, true) - 40.0).abs() < 1.0);
+                assert!((list_scrolled(h, false) - 20.0).abs() < 1.0);
+            }
+
+            change(&mut first, |s| {
+                s.touchpad_scroll_speed = TouchpadScrollSpeed::new(480);
+            });
+            assert!(reads(&mut second, |s| s.touchpad_scroll_speed.percent() == 480));
+            let shared = shell::share_settings(first.app());
+            let mut chooser = open_chooser(ui, shared, folder.path());
+            while chooser.turn() {}
+            for h in [&mut first, &mut second] {
+                while h.turn() {}
+                assert!((list_scrolled(h, true) - 96.0).abs() < 1.0);
+                assert!((list_scrolled(h, false) - 20.0).abs() < 1.0);
+            }
+            let multiplier = chooser.runtime_ref().trackpad_scroll_multiplier();
+            assert!((multiplier - 4.8).abs() < f32::EPSILON);
         },
     );
 }
