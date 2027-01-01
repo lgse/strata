@@ -393,10 +393,6 @@ pub fn parse_document(
     parse_document_with_limits(kind, source, cancellation, ParseLimits::default())
 }
 
-/// Parses HTML extracted from an e-book or office document. The extractor
-/// already keeps only a prefix at its byte budget; past the parser-event budget
-/// this keeps the content read so far too, rather than rejecting a book whose
-/// first megabyte is dense with inline markup.
 #[cfg(not(feature = "previews"))]
 pub fn parse_extracted_html(
     _html: &str,
@@ -406,6 +402,10 @@ pub fn parse_extracted_html(
     Err("Rich previews are disabled in this build.".to_owned())
 }
 
+/// Parses HTML extracted from an e-book or office document. The extractor
+/// already keeps only a prefix at its byte budget; past the parser-event budget
+/// this keeps the content read so far too, rather than rejecting a book whose
+/// first megabyte is dense with inline markup.
 #[cfg(feature = "previews")]
 pub fn parse_extracted_html(
     html: &str,
@@ -471,7 +471,6 @@ fn parse_document_with_limits(
     validate_document(parsed, limits)
 }
 
-// Release notes retain their legacy unbounded parser limits and hide HTML comments.
 #[cfg(not(feature = "previews"))]
 pub fn parse_markdown(markdown: &str) -> Document {
     let trimmed = markdown.trim();
