@@ -337,7 +337,6 @@ fn prove_sections_unique(entries: &[Arc<FileEntry>], preferences: ViewPreference
     disjoint_locations(largest, others)
 }
 
-/// Whether no location in `others` repeats in another section.
 fn disjoint_locations(largest: &[Arc<FileEntry>], others: &[&[Arc<FileEntry>]]) -> Option<bool> {
     if others.is_empty() {
         return Some(true);
