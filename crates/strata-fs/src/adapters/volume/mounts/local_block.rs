@@ -108,7 +108,7 @@ impl MountTable {
     }
 
     /// The mount each point shows: the last one mounted there.
-    fn active_by_point(&self) -> HashMap<&Path, &MountEntry> {
+    pub(super) fn active_by_point(&self) -> HashMap<&Path, &MountEntry> {
         self.entries
             .iter()
             .map(|entry| (entry.site.point.as_path(), entry))
@@ -184,6 +184,6 @@ fn mount_point_order_key(path: &Path) -> (bool, usize, usize, &Path) {
     )
 }
 
-fn mount_point_order(left: &Path, right: &Path) -> std::cmp::Ordering {
+pub(super) fn mount_point_order(left: &Path, right: &Path) -> std::cmp::Ordering {
     mount_point_order_key(left).cmp(&mount_point_order_key(right))
 }

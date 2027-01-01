@@ -58,8 +58,8 @@ pub use local_preview::LocalPreviewProvider;
 pub use volume::set_mountinfo_for_isolated_test;
 pub use volume::{DropVolumeQuery, DropVolumes, lookup_drop_volumes};
 pub use volume::{
-    LocalBlockMount, MountTable, RemovableRoot, block_device_is_exclusively_held, filesystem_usage,
-    invalidate_mount_snapshot, mount_can_unplug, mount_is_removable, volume_can_unplug,
-    with_mount_snapshot,
+    LocalBlockMount, MountTable, NativeNetworkMount, RemovableRoot,
+    block_device_is_exclusively_held, filesystem_usage, invalidate_mount_snapshot,
+    mount_can_unplug, mount_is_removable, volume_can_unplug, with_mount_snapshot,
 };
 pub use volume::{mount_lanes, mount_watch, private_volumes, remote_mounts, volume_paths};

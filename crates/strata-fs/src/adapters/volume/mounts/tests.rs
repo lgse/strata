@@ -389,3 +389,35 @@ fn deviceless_mounts_are_shares_and_fuse_at_their_own_mount_point() {
         );
     }
 }
+
+#[test]
+fn native_network_mounts_list_nfs_and_cifs_shares_once_from_the_table_alone() {
+    let table = MountTable::parse(
+        "\
+22 1 0:20 / / rw - ext4 /dev/sda2 rw
+40 22 0:36 / /mnt/nfs rw - nfs4 server:/export rw
+41 22 0:36 / /srv/bind rw - nfs4 server:/export rw
+42 22 0:37 / /mnt/old rw - nfs nas:/old rw
+43 22 0:38 / /mnt/old rw - cifs //nas/new rw
+44 22 0:50 / /mnt/my\\040share rw - cifs //server/my\\040share rw
+45 40 0:51 / /mnt/nfs/inner rw - nfs4 server:/inner rw
+46 22 0:52 / /mnt/ssh rw - fuse.sshfs me@host:/ rw
+47 22 0:45 / /run/user/1000/gvfs rw - fuse.gvfsd-fuse gvfsd-fuse rw
+48 22 8:17 / /mnt/usb rw - vfat /dev/sdb1 rw
+49 22 0:53 / /mnt/auto rw - autofs systemd-1 rw
+",
+    );
+    let mounts: Vec<_> = table
+        .native_network_mounts()
+        .into_iter()
+        .map(|mount| (mount.mount_point, mount.source, mount.fs_type))
+        .collect();
+    let expected = [
+        ("/mnt/nfs", "server:/export", "nfs4"),
+        ("/mnt/old", "//nas/new", "cifs"),
+        ("/mnt/my share", "//server/my share", "cifs"),
+        ("/mnt/nfs/inner", "server:/inner", "nfs4"),
+    ]
+    .map(|(point, source, fs)| (point.into(), source.into(), fs.to_owned()));
+    assert_eq!(mounts, expected);
+}
