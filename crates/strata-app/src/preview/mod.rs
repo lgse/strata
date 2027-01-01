@@ -1434,6 +1434,7 @@ pub(crate) fn entry_supports_quick_preview(entry: &FileEntry) -> bool {
     if strata_fs::services::is_model(entry)
         || strata_fs::services::route_preview::RouteFormat::for_name(&entry.native_name).is_some()
         || strata_preview::sandbox::CoverFormat::for_name(&entry.native_name).is_some()
+        || crate::executable_details::supports(entry)
     {
         return entry.location.native_path().is_some();
     }

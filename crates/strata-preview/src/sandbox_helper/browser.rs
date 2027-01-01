@@ -72,7 +72,7 @@ fn thumbnail(input: &Path, operation: Operation) -> Option<Result<Vec<u8>, Strin
         Operation::Pdf => render_pdf_thumbnail(input, 256),
         Operation::Video => render_media(input, 256),
         Operation::AppImage => appimage::render(input, 256),
-        Operation::Executable => executable::render(input, 256),
+        Operation::Executable => executable::render(input),
         _ => {
             let format = model_format(operation)?;
             model::thumbnail(input, format, (256, 256), &|_| {})

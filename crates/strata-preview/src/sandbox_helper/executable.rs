@@ -19,8 +19,8 @@ fn open(input: &Path) -> Result<PortableExecutable<BufReader<File>>, String> {
         .ok_or_else(|| "Not a Windows executable".to_owned())
 }
 
-pub(super) fn render(input: &Path, size: i32) -> Result<Vec<u8>, String> {
-    icon::render(&mut open(input)?, size)
+pub(super) fn render(input: &Path) -> Result<Vec<u8>, String> {
+    icon::render(&mut open(input)?)
 }
 
 pub(super) fn metadata(input: &Path) -> Result<Vec<u8>, String> {

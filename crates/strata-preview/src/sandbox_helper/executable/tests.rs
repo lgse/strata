@@ -238,7 +238,7 @@ fn icon_is_the_largest_usable_image_of_the_first_group() {
         let resources: Vec<Resource> = icons.chain(groups).collect();
         for pe32_plus in [false, true] {
             let file = write(&executable(pe32_plus, &resources));
-            let shown = render(file.path(), 256).ok().map(|png| {
+            let shown = render(file.path()).ok().map(|png| {
                 let image = image::load_from_memory(&png).expect("PNG").into_rgba8();
                 (image.width(), image.get_pixel(3, 3).0)
             });
@@ -319,7 +319,7 @@ fn damaged_files_never_panic_or_read_as_programs() {
         &[b"MZ".as_slice(), &[0xff; 200]].concat(),
     ] {
         let file = write(bytes);
-        assert!(metadata(file.path()).is_err() && render(file.path(), 256).is_err());
+        assert!(metadata(file.path()).is_err() && render(file.path()).is_err());
     }
 
     let version = version_resource(&[("ProductName", "Demo")]);
@@ -330,12 +330,12 @@ fn damaged_files_never_panic_or_read_as_programs() {
     );
     for length in (0..whole.len()).step_by(7) {
         let file = write(&whole[..length]);
-        let _ = (metadata(file.path()), render(file.path(), 256));
+        let _ = (metadata(file.path()), render(file.path()));
     }
     for offset in 0..whole.len() {
         let mut damaged = whole.clone();
         damaged[offset] = 0xff;
         let file = write(&damaged);
-        let _ = (metadata(file.path()), render(file.path(), 256));
+        let _ = (metadata(file.path()), render(file.path()));
     }
 }

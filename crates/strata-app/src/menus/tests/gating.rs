@@ -144,6 +144,15 @@ fn location_chooser_preview_open_location_and_recent_gating() {
             "",
             "Quick preview",
         ),
+        (entry(&one(&file("setup.exe"), true)), "Quick preview", ""),
+        (
+            entry(&one(
+                &uri_entry("sftp://s/setup.exe", "setup.exe", EntryKind::File),
+                true,
+            )),
+            "",
+            "Quick preview",
+        ),
     ] {
         check(&labels(&m), shows, hides);
     }

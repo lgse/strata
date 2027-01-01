@@ -225,7 +225,7 @@ const RENDERS: &[(&[&str], Render)] = &[
         Ok(appimage::render(request.input, request.thumbnail_edge()?)?.into())
     }),
     (&["thumbnail-executable"], |request| {
-        Ok(executable::render(request.input, request.thumbnail_edge()?)?.into())
+        Ok(executable::render(request.input)?.into())
     }),
     (&["thumbnail-model"], model_thumbnail),
     (&["thumbnail-cover"], |request| {

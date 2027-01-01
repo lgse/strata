@@ -15,6 +15,8 @@ const RT_GROUP_ICON: u32 = 14;
 const GROUP_ENTRY_BYTES: usize = 14;
 const MAX_ICON_EDGE: u32 = 1024;
 const MAX_CANDIDATES: usize = 32;
+/// The largest icon Windows draws, and the thumbnail limit.
+const RENDERED_EDGE: i32 = 256;
 const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
 
 struct Candidate {
@@ -85,7 +87,6 @@ fn decode(bytes: Vec<u8>) -> Option<DynamicImage> {
 
 pub(super) fn render<R: Read + Seek>(
     executable: &mut PortableExecutable<R>,
-    size: i32,
 ) -> Result<Vec<u8>, String> {
     let group = executable
         .resource(RT_GROUP_ICON, None)
@@ -94,5 +95,5 @@ pub(super) fn render<R: Read + Seek>(
         .into_iter()
         .find_map(|icon| decode(executable.resource(RT_ICON, Some(u32::from(icon.id)))?))
         .ok_or("No usable icon inside the program")?;
-    encode_png_thumbnail(icon, size)
+    encode_png_thumbnail(icon, RENDERED_EDGE)
 }
