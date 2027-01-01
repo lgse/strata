@@ -44,6 +44,8 @@ pub(super) const PAGE_SCROLL: &str = "settings-page";
 pub(super) const SCROLLBAR_EDGE_INSET: f32 = 2.0;
 pub(super) const SCROLLBAR_END_INSET: f32 = 4.0;
 pub(super) const DISABLED_OPACITY: f32 = 0.45;
+/// Opacity applied to a disabled setting's title while keeping its muted description legible.
+pub(super) const DISABLED_TITLE_OPACITY: f32 = 0.65;
 
 /// A Settings scroll bar: shown whenever its viewport overflows, hidden when it fits.
 pub(super) fn settings_bar() -> Bar {
@@ -346,6 +348,9 @@ fn build_row_copy(ctx: PageCtx<'_>, spec: &RowSpec<'_>, stacked: bool) -> El {
         ctx.search
             .title(ctx.app, look, &title_str, fonts::title(look)),
     );
+    if spec.disabled {
+        title_line = title_line.layer_opacity(DISABLED_TITLE_OPACITY);
+    }
     let mut copy = if stacked {
         col().w_full().min_w(0.0).gap(2.0)
     } else {
@@ -367,9 +372,6 @@ fn build_row_copy(ctx: PageCtx<'_>, spec: &RowSpec<'_>, stacked: bool) -> El {
                 .color(c.text_muted)
                 .wrap(),
         );
-    }
-    if spec.disabled {
-        copy = copy.layer_opacity(DISABLED_OPACITY);
     }
     copy
 }

@@ -259,7 +259,12 @@ const WINDOW: &str = "window";
 fn actions(app: &App) -> impl Iterator<Item = (&'static str, &'static Action<App>)> {
     let parts = shell::parts(app).active();
     let of_parts = parts.flat_map(|part| part.commands.iter().map(|action| (part.name, action)));
-    of_parts.chain(browser::ACTIONS.iter().map(|action| (WINDOW, action)))
+    let browser_actions = if app.is_preview_window() {
+        &[][..]
+    } else {
+        browser::ACTIONS
+    };
+    of_parts.chain(browser_actions.iter().map(|action| (WINDOW, action)))
 }
 
 /// The window's own commands, for the check that no part registers one of them again.

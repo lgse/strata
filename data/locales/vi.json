@@ -2010,5 +2010,13 @@
   "Remove the thumbnails already saved on the system disk for files on the encrypted volumes that are unlocked now.": "Xóa các hình thu nhỏ đã lưu trên ổ đĩa hệ thống của các tệp nằm trên những phân vùng được mã hóa đang mở khóa.",
   "Remove encrypted volumes' thumbnails from the system disk": "Xóa hình thu nhỏ của phân vùng được mã hóa khỏi ổ đĩa hệ thống",
   "settings_keywords.encrypted-volume-data": "quyền riêng tư mã hóa phân vùng luks hình thu nhỏ lịch sử thư mục bộ nhớ đệm khóa",
-  "settings_keywords.encrypted-volume-thumbnails": "quyền riêng tư mã hóa phân vùng luks hình thu nhỏ bộ nhớ đệm xóa dọn dẹp ổ đĩa hệ thống"
+  "settings_keywords.encrypted-volume-thumbnails": "quyền riêng tư mã hóa phân vùng luks hình thu nhỏ bộ nhớ đệm xóa dọn dẹp ổ đĩa hệ thống",
+  "Open previews in": "Mở bản xem trước trong",
+  "Show previews beside the files in the current window.": "Hiển thị bản xem trước bên cạnh tệp trong cửa sổ hiện tại.",
+  "Use Quick preview to open a window. It follows your selection until you close it.": "Dùng Xem trước nhanh để mở cửa sổ. Cửa sổ sẽ theo vùng chọn cho đến khi bạn đóng lại.",
+  "Panel": "Bảng",
+  "Window": "Cửa sổ",
+  "Available when previews open in the panel.": "Khả dụng khi bản xem trước mở trong bảng.",
+  "No preview available.": "Không có bản xem trước.",
+  "settings_keywords.preview-destination": "duyệt xem trước bảng cửa sổ riêng nổi"
 }

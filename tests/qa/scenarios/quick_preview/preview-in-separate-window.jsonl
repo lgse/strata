@@ -1,0 +1,34 @@
+{"scenario":"preview-in-separate-window","modes":["columns","icons","list"],"prefs":{"single_click_previews":true},"layout":"us","tree":{"notes.txt":"the quick brown fox\n","page.md":"# Heading\n\nBody text.\n","folder":{"inner.txt":"inner\n"}}}
+{"wait":{"entries":{"contains":["notes.txt","page.md","folder"]},"dir":"$root"},"message":"fixture files listed"}
+{"key":"ctrl+comma"}
+{"wait":{"dialog":"Settings"},"message":"Settings opened"}
+{"click":{"role":"toggle button","name":"Window"}}
+{"wait":{"pref":{"key":"preview_destination","value":"window"}},"message":"preview_destination saved as window"}
+{"expect":{"present":{"role":"label","name":"Available when previews open in the panel."}},"message":"Single-click file previews explains it is panel-only"}
+{"key":"Escape"}
+{"wait":{"dialog":null},"message":"Settings closed"}
+{"select":{"entry":"notes.txt","dir":"$root"}}
+{"wait":{"focused":"notes.txt"},"message":"notes.txt selected"}
+{"expect":[{"preview":null},{"windows":{"title":"Preview","count":0}}],"message":"selecting a file does not open a panel or preview window"}
+{"key":"space"}
+{"wait":{"windows":{"title":"notes.txt — Preview","count":1}},"message":"Space opens the separate preview window for notes.txt"}
+{"expect":[{"focused":"notes.txt"},{"preview":null}],"message":"focus stays in the listing and no panel opens"}
+{"select":{"entry":"page.md","dir":"$root"}}
+{"wait":{"windows":{"title":"page.md — Preview","count":1}},"message":"the same preview window follows selection to page.md"}
+{"select":{"entry":"folder","dir":"$root"}}
+{"wait":{"windows":{"title":"Preview","count":1}},"message":"selecting a folder keeps the preview window open and clears its target"}
+{"select":{"entry":"notes.txt","dir":"$root"}}
+{"wait":{"windows":{"title":"notes.txt — Preview","count":1}},"message":"selecting a file again resumes previewing in the open window"}
+{"key":"space"}
+{"wait":{"windows":{"title":"Preview","count":0}},"message":"pressing Space again closes the preview window"}
+{"expect":{"focused":"notes.txt"},"message":"closing keeps selection on notes.txt"}
+{"select":{"entry":"page.md","dir":"$root"}}
+{"wait":{"focused":"page.md"},"message":"selection moved to page.md"}
+{"expect":{"windows":{"title":"Preview","count":0}},"message":"moving after closing does not reopen the preview window"}
+{"click":{"entry":"notes.txt","dir":"$root"},"button":3}
+{"wait":{"menu_items":{"contains":["Quick preview"]}},"message":"context menu offers Quick preview"}
+{"expect":{"windows":{"title":"Preview","count":0}},"message":"opening the context menu leaves preview closed"}
+{"click":{"menu_item":"Quick preview"}}
+{"wait":{"windows":{"title":"notes.txt — Preview","count":1}},"message":"Quick preview opens the separate preview window"}
+{"key":"Escape"}
+{"wait":{"windows":{"title":"Preview","count":0}},"message":"Escape closes the preview window"}

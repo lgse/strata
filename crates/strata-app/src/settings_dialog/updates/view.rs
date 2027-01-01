@@ -28,9 +28,9 @@ use super::{
 use crate::{
     buttons,
     settings_dialog::controls::{
-        ChoiceOption, ChoiceSpec, DISABLED_OPACITY, PageCtx, RowSpec, check_surface, choice_menu,
-        control_border, first_section_heading, form_button, group_card, option_row, row_pad,
-        section_heading, switch_row,
+        ChoiceOption, ChoiceSpec, DISABLED_TITLE_OPACITY, PageCtx, RowSpec, check_surface,
+        choice_menu, control_border, first_section_heading, form_button, group_card, option_row,
+        row_pad, section_heading, switch_row,
     },
     shell,
 };
@@ -153,22 +153,18 @@ fn channel_row(
     }
     let look = &app.look;
     let kit = &look.kit;
-    let mut copy = col()
-        .min_w(0.0)
-        .gap(3.0)
-        .child(
-            ctx.search
-                .title(app, look, &tr("Release channel"), fonts::title(look)),
-        )
-        .child(
-            text(managed_channel_description(managed))
-                .font(fonts::description(look))
-                .color(kit.c.text_muted)
-                .wrap(),
-        );
+    let mut title = ctx
+        .search
+        .title(app, look, &tr("Release channel"), fonts::title(look));
     if disabled {
-        copy = copy.layer_opacity(DISABLED_OPACITY);
+        title = title.layer_opacity(DISABLED_TITLE_OPACITY);
     }
+    let copy = col().min_w(0.0).gap(3.0).child(title).child(
+        text(managed_channel_description(managed))
+            .font(fonts::description(look))
+            .color(kit.c.text_muted)
+            .wrap(),
+    );
     let line = if ctx.layout.compact_content {
         col()
             .w_full()
