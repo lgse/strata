@@ -301,5 +301,5 @@ fn render_image(bytes: &[u8], edge: i32) -> Result<Vec<u8>, String> {
         .map_err(|_| "Cannot encode cover image".into())
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "previews"))]
 mod tests;

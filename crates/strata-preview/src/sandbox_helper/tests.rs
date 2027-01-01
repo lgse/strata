@@ -4,18 +4,19 @@ mod isobmff;
 
 use std::{
     ffi::OsString,
-    io::Write,
-    path::Path,
     process::Command,
     time::{Duration, Instant},
 };
+#[cfg(feature = "previews")]
+use std::{io::Write, path::Path};
 
 use super::{
-    bounded_output, bounded_output_with_timeout, exceeds_decoded_frame_budget,
-    extract_text_with_duration_limit, extract_text_with_limit, read_exif_thumbnail, read_limited,
-    read_png_dimensions, render_camera_raw, render_camera_raw_preview, render_imagemagick,
-    render_raw, run, scale_embedded_thumbnail, svg_source,
+    bounded_output, bounded_output_with_timeout, exceeds_decoded_frame_budget, read_exif_thumbnail,
+    read_limited, read_png_dimensions, render_camera_raw, render_camera_raw_preview,
+    render_imagemagick, render_raw, run, scale_embedded_thumbnail,
 };
+#[cfg(feature = "previews")]
+use super::{extract_text_with_duration_limit, extract_text_with_limit, svg_source};
 use crate::sandbox::browser::wire::Operation;
 
 #[cfg(not(feature = "rar"))]
@@ -28,6 +29,7 @@ fn rar_disabled_helper_rejects_extraction_without_reading_input() {
     );
 }
 
+#[cfg(feature = "previews")]
 fn run_helper(op: &str, input: &Path, output: &Path, val: &str) -> Result<(), String> {
     let args: Vec<String> = [
         op,
@@ -199,71 +201,82 @@ fn bounded_io_and_pdf_operations_enforce_limits_timeouts_and_passwords() {
     std::fs::write(&f, vec![0_u8; 1025]).expect("w");
     assert!(read_limited(std::fs::File::open(&f).expect("o"), 1024).is_err());
 
-    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/documents");
-    let locked_pdf = fixtures.join("password-protected.pdf");
-    let out = dir.path().join("result.png");
-    assert!(run_helper("preview-pdf", &locked_pdf, &out, "0:640x800").is_err() && !out.exists());
-    serde_json::from_slice::<crate::sandbox::PdfPreviewError>(
-        &std::fs::read(dir.path().join("result.error")).expect("e"),
-    )
-    .expect("v");
-    assert!(
-        super::browser_render(&locked_pdf, Operation::Pdf)
-            .png
-            .is_empty()
-    );
-    assert!(
-        !super::browser_render(&fixtures.join("owner-restricted.pdf"), Operation::Pdf)
-            .png
-            .is_empty()
-    );
-
-    let multi = dir.path().join("multi.pdf");
-    let surf = cairo::PdfSurface::new(612.0, 792.0, &multi).expect("pdf");
+    #[cfg(feature = "previews")]
     {
-        let ctx = cairo::Context::new(&surf).expect("ctx");
-        let pages: [&[&str]; 3] = [&["First alpha"], &[], &["Third needle", "hyph-", "enated"]];
-        for lines in pages {
-            for (row, t) in lines.iter().enumerate() {
-                ctx.set_font_size(18.0);
-                ctx.move_to(72.0, 96.0 + 30.0 * row as f64);
-                ctx.show_text(t).expect("t");
-            }
-            ctx.show_page().expect("p");
-        }
-    }
-    surf.finish();
-    let json = dir.path().join("result.json");
-    run_helper("preview-pdf-text", &multi, &json, "0").expect("text");
-    let idx =
-        crate::services::PdfTextIndex::from_json(&std::fs::read(&json).expect("r")).expect("idx");
-    assert!(!idx.truncated && idx.pages.len() == 3 && idx.pages[1].is_none());
-    assert!(
-        idx.pages[0]
-            .as_deref()
-            .is_some_and(|t| t.contains("First alpha"))
-    );
-    let cap = extract_text_with_limit(&multi, &json, idx.pages[0].as_ref().expect("p0").len() + 4)
-        .expect("cap");
-    assert!(cap.truncated && cap.pages == vec![idx.pages[0].clone(), None]);
-    let timed = extract_text_with_duration_limit(&multi, &json, Duration::ZERO).expect("timed");
-    assert!(timed.truncated && timed.pages == vec![idx.pages[0].clone()]);
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/documents");
+        let locked_pdf = fixtures.join("password-protected.pdf");
+        let out = dir.path().join("result.png");
+        assert!(
+            run_helper("preview-pdf", &locked_pdf, &out, "0:640x800").is_err() && !out.exists()
+        );
+        serde_json::from_slice::<crate::sandbox::PdfPreviewError>(
+            &std::fs::read(dir.path().join("result.error")).expect("e"),
+        )
+        .expect("v");
+        assert!(
+            super::browser_render(&locked_pdf, Operation::Pdf)
+                .png
+                .is_empty()
+        );
+        assert!(
+            !super::browser_render(&fixtures.join("owner-restricted.pdf"), Operation::Pdf)
+                .png
+                .is_empty()
+        );
 
-    run_helper("preview-pdf", &multi, &out, "9:640x800").expect("page");
-    let meta = std::fs::read_to_string(dir.path().join("result.meta")).expect("meta");
-    assert_eq!(meta.trim(), "2 3");
-    let png = png_size(&std::fs::read(&out).expect("png")).expect("size");
-    let layer: crate::services::PdfTextLayer =
-        serde_json::from_slice(&std::fs::read(dir.path().join("result.text")).expect("text"))
-            .expect("layer");
-    assert!(layer.text.contains("Third needle"));
-    // Selection and search must read the same text, or a find's hits land on the wrong glyphs.
-    assert_eq!(Some(layer.text.as_str()), idx.pages[2].as_deref());
-    assert_eq!(layer.glyphs.len(), layer.text.chars().count());
-    assert_eq!((layer.width as i32, layer.height as i32), png);
-    assert!(layer.glyphs.iter().all(|&[x0, y0, x1, y1]| {
-        0.0 <= x0 && x0 <= x1 && x1 <= layer.width && 0.0 <= y0 && y0 <= y1 && y1 <= layer.height
-    }));
+        let multi = dir.path().join("multi.pdf");
+        let surf = cairo::PdfSurface::new(612.0, 792.0, &multi).expect("pdf");
+        {
+            let ctx = cairo::Context::new(&surf).expect("ctx");
+            let pages: [&[&str]; 3] = [&["First alpha"], &[], &["Third needle", "hyph-", "enated"]];
+            for lines in pages {
+                for (row, t) in lines.iter().enumerate() {
+                    ctx.set_font_size(18.0);
+                    ctx.move_to(72.0, 96.0 + 30.0 * row as f64);
+                    ctx.show_text(t).expect("t");
+                }
+                ctx.show_page().expect("p");
+            }
+        }
+        surf.finish();
+        let json = dir.path().join("result.json");
+        run_helper("preview-pdf-text", &multi, &json, "0").expect("text");
+        let idx = crate::services::PdfTextIndex::from_json(&std::fs::read(&json).expect("r"))
+            .expect("idx");
+        assert!(!idx.truncated && idx.pages.len() == 3 && idx.pages[1].is_none());
+        assert!(
+            idx.pages[0]
+                .as_deref()
+                .is_some_and(|t| t.contains("First alpha"))
+        );
+        let cap =
+            extract_text_with_limit(&multi, &json, idx.pages[0].as_ref().expect("p0").len() + 4)
+                .expect("cap");
+        assert!(cap.truncated && cap.pages == vec![idx.pages[0].clone(), None]);
+        let timed = extract_text_with_duration_limit(&multi, &json, Duration::ZERO).expect("timed");
+        assert!(timed.truncated && timed.pages == vec![idx.pages[0].clone()]);
+
+        run_helper("preview-pdf", &multi, &out, "9:640x800").expect("page");
+        let meta = std::fs::read_to_string(dir.path().join("result.meta")).expect("meta");
+        assert_eq!(meta.trim(), "2 3");
+        let png = png_size(&std::fs::read(&out).expect("png")).expect("size");
+        let layer: crate::services::PdfTextLayer =
+            serde_json::from_slice(&std::fs::read(dir.path().join("result.text")).expect("text"))
+                .expect("layer");
+        assert!(layer.text.contains("Third needle"));
+        // Selection and search must read the same text, or a find's hits land on the wrong glyphs.
+        assert_eq!(Some(layer.text.as_str()), idx.pages[2].as_deref());
+        assert_eq!(layer.glyphs.len(), layer.text.chars().count());
+        assert_eq!((layer.width as i32, layer.height as i32), png);
+        assert!(layer.glyphs.iter().all(|&[x0, y0, x1, y1]| {
+            0.0 <= x0
+                && x0 <= x1
+                && x1 <= layer.width
+                && 0.0 <= y0
+                && y0 <= y1
+                && y1 <= layer.height
+        }));
+    }
 }
 
 #[test]
@@ -325,20 +338,23 @@ fn oversized_frames_exif_thumbnails_svg_and_raw_fallbacks() {
         Some((80, 60))
     );
 
-    let bin = dir.path().join("v.bin");
-    std::fs::write(&bin, b"\xef\xbb\xbf<svg width=\"4\" height=\"4\"/>").expect("w");
-    assert!(svg_source(&bin).is_some());
-    std::fs::write(&bin, b"<svg ".repeat(2 * 1024 * 1024)).expect("w");
-    assert!(svg_source(&bin).is_none());
-    let svgz = dir.path().join("v.svgz");
-    for (data, ok) in [
-        (b"<svg width=\"4\" height=\"4\"/>".as_slice(), true),
-        (b"\x89PNG nope", false),
-    ] {
-        let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
-        gz.write_all(data).expect("gz");
-        std::fs::write(&svgz, gz.finish().expect("fin")).expect("w");
-        assert_eq!(svg_source(&svgz).is_some(), ok);
+    #[cfg(feature = "previews")]
+    {
+        let bin = dir.path().join("v.bin");
+        std::fs::write(&bin, b"\xef\xbb\xbf<svg width=\"4\" height=\"4\"/>").expect("w");
+        assert!(svg_source(&bin).is_some());
+        std::fs::write(&bin, b"<svg ".repeat(2 * 1024 * 1024)).expect("w");
+        assert!(svg_source(&bin).is_none());
+        let svgz = dir.path().join("v.svgz");
+        for (data, ok) in [
+            (b"<svg width=\"4\" height=\"4\"/>".as_slice(), true),
+            (b"\x89PNG nope", false),
+        ] {
+            let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+            gz.write_all(data).expect("gz");
+            std::fs::write(&svgz, gz.finish().expect("fin")).expect("w");
+            assert_eq!(svg_source(&svgz).is_some(), ok);
+        }
     }
 
     let arw = dir.path().join("photo.ARW");

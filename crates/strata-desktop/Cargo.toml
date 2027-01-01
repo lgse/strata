@@ -13,8 +13,9 @@ publish = false
 workspace = true
 
 [features]
-default = ["online", "rar"]
+default = ["online", "previews", "rar"]
 online = ["dep:ureq", "strata-fs/online"]
+previews = ["strata-fs/previews", "strata-preview/previews"]
 rar = ["strata-core/rar", "strata-fs/rar", "strata-preview/rar"]
 # Test-only items that other crates' tests use. Never in a release build.
 test-support = [

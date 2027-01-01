@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 
-use std::{ffi::OsStr, path::Path};
+use std::ffi::OsStr;
+#[cfg(feature = "previews")]
+use std::path::Path;
 
 use super::ModelPalette;
 
@@ -20,6 +22,12 @@ pub enum RouteFormat {
 
 impl RouteFormat {
     pub fn for_name(name: &OsStr) -> Option<Self> {
+        #[cfg(not(feature = "previews"))]
+        {
+            let _ = name;
+            None
+        }
+        #[cfg(feature = "previews")]
         match Path::new(name)
             .extension()?
             .to_str()?

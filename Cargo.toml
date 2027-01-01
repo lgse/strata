@@ -149,8 +149,9 @@ categories = ["filesystem", "gui"]
 workspace = true
 
 [features]
-default = ["online", "rar"]
+default = ["online", "previews", "rar"]
 online = ["strata-app/online"]
+previews = ["strata-app/previews"]
 rar = ["strata-app/rar"]
 # The scripted `--qa` launch mode. Never in releases.
 qa = ["strata-app/qa"]

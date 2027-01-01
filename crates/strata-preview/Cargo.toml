@@ -13,7 +13,25 @@ publish = false
 workspace = true
 
 [features]
-default = ["rar"]
+default = ["previews", "rar"]
+# Heavy document, PDF, Office, LaTeX, Mermaid, SVG, 3D model, and route previews.
+previews = [
+    "dep:calamine",
+    "dep:cfb",
+    "dep:docx-rs",
+    "dep:fitparser",
+    "dep:html5gum",
+    "dep:mermaid-svg",
+    "dep:office_oxide",
+    "dep:pulldown-cmark",
+    "dep:ratex-layout",
+    "dep:ratex-parser",
+    "dep:ratex-svg",
+    "dep:ratex-types",
+    "dep:reader-core",
+    "dep:resvg",
+    "dep:ssf-rs",
+]
 # RAR listing and extraction through UnRAR.
 rar = ["dep:unrar", "dep:unrar_sys", "strata-core/rar"]
 # Test-only items that other crates' tests use. Never in a release build.
@@ -21,39 +39,39 @@ test-support = ["strata-core/test-support"]
 
 [dependencies]
 strata-core.workspace = true
-calamine.workspace = true
-cfb.workspace = true
+calamine = { workspace = true, optional = true }
+cfb = { workspace = true, optional = true }
 chrono.workspace = true
 codepage.workspace = true
 csv.workspace = true
-docx-rs.workspace = true
-fitparser.workspace = true
+docx-rs = { workspace = true, optional = true }
+fitparser = { workspace = true, optional = true }
 flate2.workspace = true
 futures-channel.workspace = true
 gdk-pixbuf.workspace = true
 gio.workspace = true
 glib.workspace = true
-html5gum.workspace = true
+html5gum = { workspace = true, optional = true }
 image.workspace = true
 kamadak-exif.workspace = true
 landlock.workspace = true
 libc.workspace = true
-mermaid-svg.workspace = true
-office_oxide.workspace = true
-pulldown-cmark.workspace = true
+mermaid-svg = { workspace = true, optional = true }
+office_oxide = { workspace = true, optional = true }
+pulldown-cmark = { workspace = true, optional = true }
 quick-xml.workspace = true
-ratex-layout.workspace = true
-ratex-parser.workspace = true
-ratex-svg.workspace = true
-ratex-types.workspace = true
-reader-core.workspace = true
-resvg.workspace = true
+ratex-layout = { workspace = true, optional = true }
+ratex-parser = { workspace = true, optional = true }
+ratex-svg = { workspace = true, optional = true }
+ratex-types = { workspace = true, optional = true }
+reader-core = { workspace = true, optional = true }
+resvg = { workspace = true, optional = true }
 rust-i18n.workspace = true
 rustix.workspace = true
 seccompiler.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-ssf-rs.workspace = true
+ssf-rs = { workspace = true, optional = true }
 tempfile.workspace = true
 tracing.workspace = true
 unrar = { workspace = true, optional = true }

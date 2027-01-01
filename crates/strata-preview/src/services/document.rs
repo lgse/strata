@@ -1,23 +1,23 @@
 // SPDX-License-Identifier: MIT
 
-use std::{
-    ffi::OsStr,
-    ops::Range,
-    path::Path,
-    sync::Arc,
-    time::{Duration, Instant},
-};
+#[cfg(feature = "previews")]
+use std::time::Instant;
+use std::{ffi::OsStr, ops::Range, path::Path, sync::Arc, time::Duration};
 
 use crate::sandbox::{Cancellation, DocumentFormat};
 
+#[cfg(feature = "previews")]
 mod html;
 mod layout;
+#[cfg(feature = "previews")]
 mod markdown;
 
+#[cfg(feature = "previews")]
 use html::parse_html_bounded;
 pub use layout::layout_document;
-#[cfg(test)]
+#[cfg(all(test, feature = "previews"))]
 use layout::{LayoutBudget, append_styled_text};
+#[cfg(feature = "previews")]
 use markdown::{MarkdownProfile, parse_markdown_bounded};
 
 pub const DOCUMENT_INPUT_LIMIT: usize = 1024 * 1024;
@@ -28,6 +28,10 @@ pub const DOCUMENT_MARKUP_LIMIT: usize = 4 * 1024 * 1024;
 pub const DOCUMENT_TIME_LIMIT: Duration = Duration::from_millis(500);
 pub const DOCUMENT_UNIT_TARGET: usize = 32 * 1024;
 pub const DOCUMENT_UNIT_LINE_TARGET: usize = 2 * 1024;
+#[cfg_attr(
+    not(feature = "previews"),
+    expect(dead_code, reason = "only emitted by rich document preview parsers")
+)]
 pub const DOCUMENT_BUDGET_WARNING: &str =
     "Document preview reached its size budget; open the file to see all content.";
 
@@ -193,6 +197,13 @@ pub struct ParsedDocument {
 }
 
 #[derive(Clone, Copy)]
+#[cfg_attr(
+    not(feature = "previews"),
+    expect(
+        dead_code,
+        reason = "parser limits are only consumed when rich previews are enabled"
+    )
+)]
 struct ParseLimits {
     events: usize,
     depth: usize,
@@ -216,6 +227,7 @@ impl Default for ParseLimits {
     }
 }
 
+#[cfg(feature = "previews")]
 #[derive(Debug)]
 enum ActiveBlock {
     Heading {
@@ -240,6 +252,7 @@ enum ActiveBlock {
     },
 }
 
+#[cfg(feature = "previews")]
 impl ActiveBlock {
     fn markup(&self) -> &str {
         match self {
@@ -264,6 +277,7 @@ impl ActiveBlock {
     }
 }
 
+#[cfg(feature = "previews")]
 struct ParseBudget<'a> {
     cancellation: &'a Cancellation,
     limits: ParseLimits,
@@ -272,6 +286,7 @@ struct ParseBudget<'a> {
     depth: usize,
 }
 
+#[cfg(feature = "previews")]
 impl<'a> ParseBudget<'a> {
     fn new(cancellation: &'a Cancellation, limits: ParseLimits) -> Self {
         Self {
@@ -339,8 +354,11 @@ pub fn document_kind(content_type: &str, name: &OsStr, is_native: bool) -> Optio
         .to_ascii_lowercase()
         .as_str()
     {
+        #[cfg(feature = "previews")]
         "text/markdown" | "text/x-markdown" => return Some(DocumentKind::Markdown),
+        #[cfg(feature = "previews")]
         "text/html" | "application/xhtml+xml" => return Some(DocumentKind::Html),
+        #[cfg(feature = "previews")]
         "application/rtf" | "text/rtf" => return Some(DocumentKind::Rtf),
         "text/csv" => return Some(DocumentKind::Csv),
         "text/tab-separated-values" => return Some(DocumentKind::Tsv),
@@ -352,8 +370,11 @@ pub fn document_kind(content_type: &str, name: &OsStr, is_native: bool) -> Optio
         .map(str::to_ascii_lowercase)
         .as_deref()
     {
+        #[cfg(feature = "previews")]
         Some("md" | "markdown" | "mdown" | "mkd" | "mkdn" | "mdwn") => Some(DocumentKind::Markdown),
+        #[cfg(feature = "previews")]
         Some("html" | "htm" | "xhtml") => Some(DocumentKind::Html),
+        #[cfg(feature = "previews")]
         Some("rtf") => Some(DocumentKind::Rtf),
         Some("csv") => Some(DocumentKind::Csv),
         Some("tsv") => Some(DocumentKind::Tsv),
@@ -376,6 +397,16 @@ pub fn parse_document(
 /// already keeps only a prefix at its byte budget; past the parser-event budget
 /// this keeps the content read so far too, rather than rejecting a book whose
 /// first megabyte is dense with inline markup.
+#[cfg(not(feature = "previews"))]
+pub fn parse_extracted_html(
+    _html: &str,
+    _extractor_truncated: bool,
+    _cancellation: &Cancellation,
+) -> Result<ParsedDocument, String> {
+    Err("Rich previews are disabled in this build.".to_owned())
+}
+
+#[cfg(feature = "previews")]
 pub fn parse_extracted_html(
     html: &str,
     extractor_truncated: bool,
@@ -415,18 +446,25 @@ fn parse_document_with_limits(
         );
     }
     let parsed = match kind {
+        #[cfg(feature = "previews")]
         DocumentKind::Markdown => parse_markdown_bounded(
             source,
             cancellation,
             limits,
             MarkdownProfile::DOCUMENT_PREVIEW,
         ),
+        #[cfg(feature = "previews")]
         DocumentKind::Html => parse_html_bounded(source, cancellation, limits),
+        #[cfg(feature = "previews")]
         DocumentKind::Rtf => parse_html_bounded(
             &super::rtf::to_html(source, cancellation)?,
             cancellation,
             limits,
         ),
+        #[cfg(not(feature = "previews"))]
+        DocumentKind::Markdown | DocumentKind::Html | DocumentKind::Rtf => {
+            Err("Rich previews are disabled in this build.".to_owned())
+        }
         DocumentKind::Csv => super::table::parse_delimited(source, b',', cancellation),
         DocumentKind::Tsv => super::table::parse_delimited(source, b'\t', cancellation),
     }?;
@@ -434,6 +472,22 @@ fn parse_document_with_limits(
 }
 
 // Release notes retain their legacy unbounded parser limits and hide HTML comments.
+#[cfg(not(feature = "previews"))]
+pub fn parse_markdown(markdown: &str) -> Document {
+    let trimmed = markdown.trim();
+    if trimmed.is_empty() {
+        Document { blocks: Vec::new() }
+    } else {
+        Document {
+            blocks: vec![DocumentBlock::Paragraph(
+                glib::markup_escape_text(&trimmed.replace('\0', "")).into(),
+            )],
+        }
+    }
+}
+
+// Release notes retain their legacy unbounded parser limits and hide HTML comments.
+#[cfg(feature = "previews")]
 pub fn parse_markdown(markdown: &str) -> Document {
     let cancellation = Cancellation::default();
     let limits = ParseLimits {
@@ -560,6 +614,7 @@ fn block_markup_bytes(block: &DocumentBlock) -> usize {
     }
 }
 
+#[cfg(feature = "previews")]
 fn code_language(hint: &str) -> Option<&'static str> {
     match hint.trim().to_ascii_lowercase().as_str() {
         "bash" | "shell" | "sh" => Some("sh"),
@@ -600,6 +655,7 @@ fn code_language(hint: &str) -> Option<&'static str> {
     }
 }
 
+#[cfg(feature = "previews")]
 fn next_list_marker(lists: &mut [Option<u64>]) -> String {
     match lists.last_mut() {
         Some(Some(next)) => {
@@ -611,6 +667,7 @@ fn next_list_marker(lists: &mut [Option<u64>]) -> String {
     }
 }
 
+#[cfg(feature = "previews")]
 fn is_list_block(block: &DocumentBlock) -> bool {
     matches!(
         block,
@@ -621,6 +678,7 @@ fn is_list_block(block: &DocumentBlock) -> bool {
     )
 }
 
+#[cfg(feature = "previews")]
 fn push_table_row(
     blocks: &mut Vec<DocumentBlock>,
     list_depth: Option<usize>,
@@ -636,6 +694,7 @@ fn push_table_row(
     });
 }
 
+#[cfg(feature = "previews")]
 fn finish_block(active: &mut Option<ActiveBlock>, blocks: &mut Vec<DocumentBlock>) {
     let Some(active) = active.take() else {
         return;
@@ -669,6 +728,7 @@ fn finish_block(active: &mut Option<ActiveBlock>, blocks: &mut Vec<DocumentBlock
     });
 }
 
+#[cfg(feature = "previews")]
 fn finish_parent_list_item(active: &mut Option<ActiveBlock>, blocks: &mut Vec<DocumentBlock>) {
     match active.take() {
         Some(ActiveBlock::ListItem {
@@ -687,6 +747,7 @@ fn finish_parent_list_item(active: &mut Option<ActiveBlock>, blocks: &mut Vec<Do
     }
 }
 
+#[cfg(feature = "previews")]
 fn has_visible_markup(markup: &str) -> bool {
     let mut in_tag = false;
     markup.chars().any(|character| match character {
@@ -702,6 +763,7 @@ fn has_visible_markup(markup: &str) -> bool {
     })
 }
 
+#[cfg(feature = "previews")]
 fn append_markup(active: &mut Option<ActiveBlock>, cell: &mut Option<String>, markup: &str) {
     if let Some(cell) = cell {
         cell.push_str(markup);
@@ -713,10 +775,12 @@ fn append_markup(active: &mut Option<ActiveBlock>, cell: &mut Option<String>, ma
     }
 }
 
+#[cfg(feature = "previews")]
 fn append_escaped(active: &mut Option<ActiveBlock>, cell: &mut Option<String>, text: &str) {
     append_markup(active, cell, &escape_document_text(text));
 }
 
+#[cfg(feature = "previews")]
 fn escape_document_text(text: &str) -> glib::GString {
     if text.contains('\0') {
         glib::markup_escape_text(&text.replace('\0', "�"))
@@ -731,5 +795,5 @@ pub fn has_web_scheme(uri: &str) -> bool {
     })
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "previews"))]
 mod tests;
