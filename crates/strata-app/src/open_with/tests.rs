@@ -649,7 +649,10 @@ fn a_file_strata_only_claims_as_an_archive_never_opens_in_strata_again() {
             assert!(host.run_until(PATIENCE, |_| log.exists()));
             open(&mut host, &book);
             assert!(host.run_until(PATIENCE, |h| h.app().open_with.open));
-            assert_eq!(std::fs::read_to_string(&log).unwrap(), "unpacker\n");
+            key(&mut host, Key::Enter);
+            assert!(host.run_until(PATIENCE, |_| {
+                std::fs::read_to_string(&log).is_ok_and(|opened| opened == "unpacker\nunpacker\n")
+            }));
         },
     );
 }

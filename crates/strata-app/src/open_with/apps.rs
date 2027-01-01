@@ -193,6 +193,13 @@ impl Choices {
         }
     }
 
+    pub(super) fn without_strata(mut self) -> Self {
+        for apps in [&mut self.recent, &mut self.recommended, &mut self.other] {
+            apps.retain(|app| !is_strata(app));
+        }
+        self
+    }
+
     pub(super) fn is_empty(&self) -> bool {
         self.recent.is_empty() && self.recommended.is_empty() && self.other.is_empty()
     }

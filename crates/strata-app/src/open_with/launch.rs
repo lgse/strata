@@ -206,7 +206,7 @@ fn confirm_executable_later(later: &Later<App>, location: Location) {
 async fn show_fallback(file: gio::File, content_type: String, later: Later<App>) {
     let history = recent::read().await;
     let requires_uris = requires_uri_handlers(std::slice::from_ref(&file));
-    let choices = choices_for_type(&history, &content_type, requires_uris);
+    let choices = choices_for_type(&history, &content_type, requires_uris).without_strata();
     later.then(move |app, tx| {
         if !shell::window_on_screen(app) || shell::modal_open(app) {
             return false;
