@@ -2,11 +2,7 @@
 
 //! Data types and resource limits for search provider plugins (`api_version >= 4`).
 
-use std::fmt;
-
-use serde::de::{self, MapAccess, Visitor};
-use serde::ser::SerializeMap;
-use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use serde::{Deserialize, Serialize};
 
 pub const MAX_SEARCH_RESULTS: usize = 100;
 pub const MAX_SEARCH_PATH_BYTES: usize = 4096;
@@ -19,7 +15,8 @@ pub const MAX_SEARCH_TARGET_TIME: f64 = 10_000_000.0;
 
 /// A machine-readable place in a matched file: a PDF page, a source line and optional
 /// column, or a media time in seconds.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(try_from = "TargetFields", into = "TargetFields")]
 pub enum SearchTarget {
     Page { page: u32 },
     Line { line: u32, column: Option<u32> },
@@ -27,7 +24,6 @@ pub enum SearchTarget {
 }
 
 impl SearchTarget {
-    /// Validates and builds a page target (`1..=MAX_SEARCH_TARGET_PAGE`).
     pub fn page(page: u32) -> Result<Self, &'static str> {
         if (1..=MAX_SEARCH_TARGET_PAGE).contains(&page) {
             Ok(Self::Page { page })
@@ -36,8 +32,6 @@ impl SearchTarget {
         }
     }
 
-    /// Validates and builds a line target (`1..=MAX_SEARCH_TARGET_LINE`, with an optional
-    /// `1..=MAX_SEARCH_TARGET_LINE` column).
     pub fn line(line: u32, column: Option<u32>) -> Result<Self, &'static str> {
         let valid = (1..=MAX_SEARCH_TARGET_LINE).contains(&line)
             && column.is_none_or(|column| (1..=MAX_SEARCH_TARGET_LINE).contains(&column));
@@ -48,7 +42,6 @@ impl SearchTarget {
         }
     }
 
-    /// Validates and builds a media-time target (`0..=MAX_SEARCH_TARGET_TIME` seconds, finite).
     pub fn time(time: f64) -> Result<Self, &'static str> {
         if time.is_finite() && (0.0..=MAX_SEARCH_TARGET_TIME).contains(&time) {
             Ok(Self::Time { time })
@@ -58,96 +51,51 @@ impl SearchTarget {
     }
 }
 
-impl Serialize for SearchTarget {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let len = match self {
-            Self::Page { .. } => 1,
-            Self::Line { column: None, .. } => 1,
-            Self::Line {
-                column: Some(_), ..
-            } => 2,
-            Self::Time { .. } => 1,
-        };
-        let mut map = serializer.serialize_map(Some(len))?;
-        match *self {
-            Self::Page { page } => map.serialize_entry("page", &page)?,
-            Self::Line { line, column } => {
-                map.serialize_entry("line", &line)?;
-                if let Some(column) = column {
-                    map.serialize_entry("column", &column)?;
-                }
-            }
-            Self::Time { time } => map.serialize_entry("time", &time)?,
+/// The table form of a [`SearchTarget`], before its keys are checked against each other.
+#[derive(Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TargetFields {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    page: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    line: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    column: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    time: Option<f64>,
+}
+
+impl From<SearchTarget> for TargetFields {
+    fn from(target: SearchTarget) -> Self {
+        let none = Self::default();
+        match target {
+            SearchTarget::Page { page } => Self {
+                page: Some(page),
+                ..none
+            },
+            SearchTarget::Line { line, column } => Self {
+                line: Some(line),
+                column,
+                ..none
+            },
+            SearchTarget::Time { time } => Self {
+                time: Some(time),
+                ..none
+            },
         }
-        map.end()
     }
 }
 
-impl<'de> Deserialize<'de> for SearchTarget {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        struct TargetVisitor;
+impl TryFrom<TargetFields> for SearchTarget {
+    type Error = &'static str;
 
-        impl<'de> Visitor<'de> for TargetVisitor {
-            type Value = SearchTarget;
-
-            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-                formatter
-                    .write_str("a search target with exactly one of page, line+column, or time")
-            }
-
-            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
-                let mut page = None;
-                let mut line = None;
-                let mut column = None;
-                let mut time = None;
-                while let Some(key) = map.next_key::<String>()? {
-                    match key.as_str() {
-                        "page" => {
-                            if page.replace(map.next_value::<u32>()?).is_some() {
-                                return Err(de::Error::duplicate_field("page"));
-                            }
-                        }
-                        "line" => {
-                            if line.replace(map.next_value::<u32>()?).is_some() {
-                                return Err(de::Error::duplicate_field("line"));
-                            }
-                        }
-                        "column" => {
-                            if column.replace(map.next_value::<u32>()?).is_some() {
-                                return Err(de::Error::duplicate_field("column"));
-                            }
-                        }
-                        "time" => {
-                            if time.replace(map.next_value::<f64>()?).is_some() {
-                                return Err(de::Error::duplicate_field("time"));
-                            }
-                        }
-                        other => {
-                            return Err(de::Error::unknown_field(
-                                other,
-                                &["page", "line", "column", "time"],
-                            ));
-                        }
-                    }
-                }
-                match (page, line, column, time) {
-                    (Some(page), None, None, None) => {
-                        SearchTarget::page(page).map_err(de::Error::custom)
-                    }
-                    (None, Some(line), column, None) => {
-                        SearchTarget::line(line, column).map_err(de::Error::custom)
-                    }
-                    (None, None, None, Some(time)) => {
-                        SearchTarget::time(time).map_err(de::Error::custom)
-                    }
-                    _ => Err(de::Error::custom(
-                        "search target must contain exactly one of page, line, or time",
-                    )),
-                }
-            }
+    fn try_from(fields: TargetFields) -> Result<Self, Self::Error> {
+        match (fields.page, fields.line, fields.column, fields.time) {
+            (Some(page), None, None, None) => Self::page(page),
+            (None, Some(line), column, None) => Self::line(line, column),
+            (None, None, None, Some(time)) => Self::time(time),
+            _ => Err("search target must contain exactly one of page, line, or time"),
         }
-
-        deserializer.deserialize_map(TargetVisitor)
     }
 }
 
