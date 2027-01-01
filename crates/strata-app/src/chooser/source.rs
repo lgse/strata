@@ -161,6 +161,11 @@ impl ChooserFileSource {
         })
     }
 
+    /// Copy to and Move to, the choosers that take remote folders, list files for reference.
+    pub(crate) fn shows_unselectable_files(&self) -> bool {
+        self.takes_remote
+    }
+
     fn scope(&self) -> Scope<'_> {
         Scope {
             root_limit: self.root_limit.as_deref(),
@@ -195,6 +200,10 @@ impl FileSource for ChooserFileSource {
             self.scope(),
             entry,
         )
+    }
+
+    fn selects_files(&self) -> bool {
+        !self.shows_unselectable_files()
     }
 
     fn validate_location(&self, location: &Location) -> Result<(), LocationValidationError> {

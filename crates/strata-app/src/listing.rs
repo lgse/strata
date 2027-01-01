@@ -1007,6 +1007,10 @@ impl EntrySource for Column {
         self.shown.binary_search(&position).ok()
     }
 
+    fn is_selectable(&self, index: usize) -> bool {
+        !self.worn.unselectable_files() || self.rows[self.shown[index]].is_folder()
+    }
+
     fn entry(&self, index: usize) -> Entry<'_> {
         let row = &self.rows[self.shown[index]];
         let display_name = self

@@ -3,7 +3,7 @@
 use strata_components::{
     collection::{
         element::CollectionState,
-        selection::{CursorGone, Position, SyncRule},
+        selection::{CursorGone, Position, Selection, SyncRule},
     },
     contract::{EntryId, EntrySource, ThumbKey},
 };
@@ -94,30 +94,51 @@ pub(crate) fn placed(before: Option<EntryId>, collection: &CollectionState) -> b
     before.is_none() && collection.selection.cursor().is_some()
 }
 
+fn selectable(column: &Column, ids: &[EntryId]) -> Vec<EntryId> {
+    let refuses = |id: &EntryId| {
+        let index = column.index_of(*id);
+        index.is_some_and(|index| !column.is_selectable(index))
+    };
+    ids.iter().copied().filter(|id| !refuses(id)).collect()
+}
+
+fn holds(selection: &Selection, column: &Column, position: &Position) -> bool {
+    selection.cursor() == position.cursor
+        && selection.anchor() == position.anchor
+        && selection.is_provisional() == position.provisional
+        && selection.len() == position.selected.len()
+        && position
+            .selected
+            .iter()
+            .all(|id| selection.contains(column, *id))
+}
+
 pub(crate) fn adopt(column: &Column, collection: &mut CollectionState, marks: &Marks) -> Held {
     // A folder still loading may not list an entry the browser already holds.
     let loading = *column.load() == Load::Loading;
     let listed = |id: &EntryId| loading || column.index_of(*id).is_some();
     let cursor = marks.cursor.filter(listed);
-    let selected: Vec<EntryId> = marks.selected.iter().copied().filter(listed).collect();
+    let marked: Vec<EntryId> = marks.selected.iter().copied().filter(listed).collect();
+    let selected = selectable(column, &marked);
+    let refused = selected.len() < marked.len();
     let provisional = marks.provisional && cursor.is_some_and(|id| selected == [id]);
     let selection = &mut collection.selection;
     let anchor = marks.anchor.filter(listed);
-    let shown = selection.cursor() == cursor
-        && selection.anchor() == anchor
-        && selection.is_provisional() == provisional
-        && selection.len() == selected.len()
-        && selected.iter().all(|id| selection.contains(column, *id));
-    if !shown {
-        let _ = selection.restore(&Position {
-            cursor,
-            cursor_index: cursor.and_then(|id| column.index_of(id)),
-            anchor,
-            selected,
-            provisional,
-            scroll: None,
-        });
+    let position = Position {
+        cursor,
+        cursor_index: cursor.and_then(|id| column.index_of(id)),
+        anchor,
+        selected,
+        provisional,
+        scroll: None,
+    };
+    if !holds(selection, column, &position) {
+        let _ = selection.restore(&position);
         collection.note_selection(column);
+    }
+    if refused {
+        // The browser still selects an entry the view refused, until it is handed the view's own.
+        return Held::default();
     }
     Held::of(collection)
 }

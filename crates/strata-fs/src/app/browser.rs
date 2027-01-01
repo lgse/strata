@@ -805,6 +805,10 @@ impl Browser {
         self.source.allows_entry(entry)
     }
 
+    pub fn selects_files(&self) -> bool {
+        self.source.selects_files()
+    }
+
     pub fn confined_to(&self) -> Option<PathBuf> {
         self.source.confined_to().map(Path::to_path_buf)
     }
