@@ -37,11 +37,10 @@ pub fn line(look: &Look) -> Option<Color> {
 
 /// Paints `bar` as a card and stands it at the top of a column.
 pub fn frame(look: &Look, bar: El) -> El {
-    let card = &look.slots.header.card;
-    let bar = card.paint(bar, card_fill(look), card_border(look));
-    // The column paints what comes after the bar over it, which would cut its shadow off.
-    card.stack(look, bar)
-        .paint_order(i16::from(card.casts_shadow()))
+    look.slots
+        .header
+        .card
+        .top_bar(look, bar, card_fill(look), card_border(look))
 }
 
 pub const TOKENS: &[Token] = card_tokens!(header, "header", card_padding, card_fill, card_border);

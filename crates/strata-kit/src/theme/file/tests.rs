@@ -111,13 +111,18 @@ fn custom_theme_parsing_diagnostics_and_library_resolution() {
         parse_custom("dracula", OCEAN).unwrap(),
         parse_custom("ocean", &with_line(OCEAN, "name", "\"Abyss\"")).unwrap(),
     ]);
-    assert_eq!(lib.themes().len(), 97);
+    assert_eq!(lib.themes().len(), bundled().len() + 1);
     let found = lib.get("dracula").unwrap();
     assert_eq!(
         (found.source, found.name.as_str()),
         (Source::Custom, "Ocean Blue")
     );
-    let tail: Vec<_> = lib.themes()[95..].iter().map(|t| t.name.as_str()).collect();
+    let tail: Vec<_> = lib
+        .themes()
+        .iter()
+        .filter(|t| t.source == Source::Custom)
+        .map(|t| t.name.as_str())
+        .collect();
     assert_eq!(tail, ["Abyss", "Ocean Blue"]);
     let def = Library::default();
     assert_eq!(
@@ -128,4 +133,88 @@ fn custom_theme_parsing_diagnostics_and_library_resolution() {
         ),
         ("tokyo-night", "azure-glow", "nord")
     );
+}
+
+#[test]
+fn custom_theme_tokens_apply_and_survive_look_params() {
+    use crate::shape::LookParams;
+    use crate::transparency::TransparencyParams;
+
+    let src = format!(
+        "{OCEAN}\
+[tokens.radius]\n\
+scale = 1.5\n\
+md = 12\n\
+[tokens.tabs.card]\n\
+margin = [6, 6, 0, 6]\n\
+radius = 10\n\
+fill = \"@color.bg_deep\"\n\
+[tokens.dark.glow]\n\
+opacity = 0.35\n\
+[tokens.light.glow]\n\
+opacity = 0.1\n"
+    );
+    let dark = parse_custom("t", &src).unwrap();
+    assert!(
+        dark.tokens.errors().is_empty(),
+        "{:?}",
+        dark.tokens.errors()
+    );
+    let params = LookParams {
+        roundness: 50,
+        transparency: TransparencyParams {
+            enabled: true,
+            frosted_glass: true,
+            ..TransparencyParams::default()
+        },
+        ..LookParams::default()
+    };
+    let look = dark.look_with_params(&params);
+    assert!(look.transparency.enabled && look.transparency.frosted_glass);
+    assert_eq!(look.roundness, 1.5);
+    assert_eq!(look.kit.radius.md, 12.0);
+    assert_eq!(look.slots.tabs.card.margin(), [6.0, 6.0, 0.0, 6.0]);
+    assert_eq!(look.slots.tabs.card.radius(), 10.0);
+    assert_eq!(look.slots.tabs.card.fill, Some(look.kit.c.bg_deep));
+    assert_eq!(look.glow.opacity, 0.35);
+
+    let light_src = with_line(&src, "background", "\"#f0f0f5\"");
+    let light = parse_custom("tl", &light_src).unwrap();
+    assert_eq!(light.look().glow.opacity, 0.1);
+
+    let err = parse_custom("bad", &format!("{OCEAN}tokens = 1\n")).unwrap_err();
+    assert_eq!(err.kind, ErrorKind::NotATable("tokens"));
+}
+
+#[test]
+fn theme_references_follow_user_colors_and_user_rules_win_across_scopes() {
+    use crate::{overrides::Overrides, shape::LookParams, slots};
+    let src = format!(
+        "{OCEAN}{}",
+        r##"
+[tokens]
+layout = "floating"
+sidebar.selected.text = "@color.text_base"
+dark.pane.card.fill = "#123456"
+"##
+    );
+    let theme = parse_custom("layered", &src).unwrap();
+    let user = Overrides::parse(
+        r##"
+layout = "future"
+color.text_base = "#abcdef"
+pane.card.fill = "@color.text_base"
+radius.md = 7
+radius.scale = 0
+"##,
+    );
+    assert_eq!(user.errors().len(), 1);
+    let look = theme.resolve_look(&LookParams::default(), &user);
+    let expected = Rgba8::rgb(0xab, 0xcd, 0xef).color();
+    assert_eq!(slots::sidebar::selected_text(&look), expected);
+    assert_eq!(slots::pane::card_fill(&look), expected);
+    assert!(look.slots.pane.card.floats());
+    assert_eq!(look.kit.radius.md, 7.0);
+    assert_eq!(look.kit.radius.lg, 0.0);
+    assert_eq!(theme.kit().radius.md, theme.look().kit.radius.md);
 }

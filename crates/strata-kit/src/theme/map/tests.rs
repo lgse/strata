@@ -119,15 +119,15 @@ fn theme_roles_non_color_invariance_and_bundled_contrast() {
         ..LookParams::default()
     };
     let (mut kept, mut lifted) = (0usize, 0usize);
-    for (i, theme) in bundled().iter().enumerate() {
+    for theme in bundled() {
         let look = theme.look();
         assert!(
             look.kit.dark == theme.dark_background()
                 && look.kit.c.bg_base == theme.colors.background.color()
         );
-        if i % 7 == 0 {
+        if theme.tokens.is_empty() {
             let (themed, plain) = (
-                look.clone().with_params(&params),
+                theme.look_with_params(&params),
                 Look::fallback(look.kit.dark).with_params(&params),
             );
             assert!(
@@ -157,4 +157,62 @@ fn theme_roles_non_color_invariance_and_bundled_contrast() {
         }
     }
     assert!(kept > 0 && lifted > 0);
+}
+
+#[test]
+fn every_palette_supports_all_layouts_and_retains_its_own_surface() {
+    use crate::overrides::Overrides;
+    use crate::slots::{footer, header, pane, sidebar, tabs};
+    use crate::transparency::TransparencyParams;
+
+    let floating = Overrides::parse(r#"layout = "floating""#);
+    let framed = Overrides::parse(r#"layout = "framed""#);
+    let plain = Overrides::parse(r#"layout = "default""#);
+    for params in [
+        LookParams::default(),
+        LookParams {
+            text_size: 22,
+            roundness: 0,
+            transparency: TransparencyParams {
+                enabled: true,
+                raised_percent: 35,
+                ..TransparencyParams::default()
+            },
+            ..LookParams::default()
+        },
+    ] {
+        for theme in bundled() {
+            let base = theme.resolve_look(&params, &plain);
+            assert!(!base.slots.pane.card.floats(), "{}", theme.id);
+            for (preset, bars_float) in [(&floating, true), (&framed, false)] {
+                let look = theme.resolve_look(&params, preset);
+                assert!(look.slots.pane.card.floats(), "{}", theme.id);
+                assert_eq!(look.slots.tabs.card.floats(), bars_float, "{}", theme.id);
+                assert_eq!(look.slots.sidebar.card.floats(), bars_float, "{}", theme.id);
+                assert_eq!(sidebar::row_height(&look), sidebar::row_height(&base));
+                assert_eq!(sidebar::selected_text(&look), base.kit.c.text_base);
+                assert_eq!(pane::card_fill(&look), base.kit.c.bg_deep, "{}", theme.id);
+                let bar = if bars_float {
+                    base.kit.c.bg_deep
+                } else {
+                    base.kit.c.bg_base
+                };
+                let sidebar_fill = if !bars_float && look.transparency.enabled {
+                    assert_eq!(pane::backdrop(&look), Some(bar), "{}", theme.id);
+                    rune::Color::TRANSPARENT
+                } else {
+                    bar
+                };
+                assert_eq!(sidebar::card_fill(&look), sidebar_fill, "{}", theme.id);
+                assert_eq!(tabs::card_fill(&look), bar, "{}", theme.id);
+                assert_eq!(header::card_fill(&look), bar, "{}", theme.id);
+                assert_eq!(footer::card_fill(&look), bar, "{}", theme.id);
+                assert_eq!(pane::view_fill(&look), rune::Color::TRANSPARENT);
+                assert_eq!(
+                    look.slots.tabs.card.radius() == 0.0,
+                    !bars_float || params.roundness == 0
+                );
+            }
+        }
+    }
 }
