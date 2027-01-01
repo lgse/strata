@@ -15,7 +15,7 @@ use super::release::refresh_all_sidebars;
 pub(super) struct ProbeCache<T> {
     known: RefCell<HashMap<String, T>>,
     pending: RefCell<HashSet<String>>,
-    monitor: OnceCell<gio::VolumeMonitor>,
+    monitors: OnceCell<(gio::VolumeMonitor, gio_unix::MountMonitor)>,
 }
 
 impl<T> Default for ProbeCache<T> {
@@ -23,7 +23,7 @@ impl<T> Default for ProbeCache<T> {
         Self {
             known: RefCell::default(),
             pending: RefCell::default(),
-            monitor: OnceCell::new(),
+            monitors: OnceCell::new(),
         }
     }
 }
@@ -92,7 +92,7 @@ pub(super) fn cached<T: Fact>(cache: Cache<T>, key: &str, probe: fn(&str) -> T) 
         return T::default();
     }
     cache.with(|state| {
-        state.monitor.get_or_init(|| {
+        state.monitors.get_or_init(|| {
             let monitor = gio::VolumeMonitor::get();
             let recheck = move || recheck(cache, probe);
             monitor.connect_volume_added(move |_, _| recheck());
@@ -101,7 +101,9 @@ pub(super) fn cached<T: Fact>(cache: Cache<T>, key: &str, probe: fn(&str) -> T) 
             monitor.connect_drive_connected(move |_, _| recheck());
             monitor.connect_drive_disconnected(move |_, _| recheck());
             monitor.connect_drive_changed(move |_, _| recheck());
-            monitor
+            let fstab = gio_unix::MountMonitor::get();
+            fstab.connect_mountpoints_changed(move |_| recheck());
+            (monitor, fstab)
         });
     });
     let known = cache.with(|state| state.known.borrow().get(key).cloned());
