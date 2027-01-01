@@ -169,17 +169,15 @@ fn card(app: &App, page: Page, retry: El) -> El {
         .fill(card_surface(look))
         .border(1.0, panel_border(look))
         .border_layout()
-        .child(tile(look, found))
+        .child(icon_tile(look, glyph(found)))
         .child(body(app, found, retry).grow(1.0))
 }
 
-fn tile(look: &Look, found: NetworkDiscovery) -> El {
-    let c = &look.kit.c;
-    let (glyph, tone) = match found {
-        NetworkDiscovery::Searched => (IconName::Network, &c.info),
-        _ => (IconName::Warning, &c.warning),
-    };
-    icon_tile(look, glyph, (tone.bg, tone.border, tone.icon))
+fn glyph(found: NetworkDiscovery) -> IconName {
+    match found {
+        NetworkDiscovery::Searched => IconName::Network,
+        NetworkDiscovery::BackendMissing | NetworkDiscovery::ServiceStopped => IconName::Warning,
+    }
 }
 
 fn body(app: &App, found: NetworkDiscovery, retry: El) -> El {

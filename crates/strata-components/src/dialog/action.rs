@@ -1158,19 +1158,14 @@ pub(super) fn icon_box_side(look: &Look) -> f32 {
 }
 
 fn icon_box(look: &Look, header_icon: &HeaderIcon, danger: bool) -> El {
-    let kit = &look.kit;
-    let c = &kit.c;
+    let c = &look.kit.c;
     let (fill, border, ink) = if danger {
         (c.danger.bg, c.danger.border, c.danger.icon)
     } else {
-        (
-            kit.alpha(look.fill.highlight, look.fill.highlight.a * 0.64),
-            kit.alpha(c.bg_accent, c.bg_accent.a * 0.24),
-            c.icon_accent,
-        )
+        accent_tile(look)
     };
     let glyph = match header_icon {
-        HeaderIcon::Name(name) => return icon_tile(look, *name, (fill, border, ink)),
+        HeaderIcon::Name(name) => icon(look.icon(*name), look.icon_size.lg).color(ink),
         HeaderIcon::Entry(entry_icon) => {
             let entry = Entry::new(EntryId::new(0), "", entry_icon.kind, &entry_icon.icon)
                 .maybe_glyph(entry_icon.glyph.as_ref().map(OwnedGlyph::as_glyph))
@@ -1181,10 +1176,22 @@ fn icon_box(look: &Look, header_icon: &HeaderIcon, danger: bool) -> El {
     tile(look, (fill, border), glyph)
 }
 
-/// The header's icon box outside a dialog, in its fill, border and icon colours.
-pub fn icon_tile(look: &Look, glyph: IconName, (fill, border, ink): (Color, Color, Color)) -> El {
+/// A dialog header's icon box, for use outside a dialog.
+pub fn icon_tile(look: &Look, glyph: IconName) -> El {
+    let (fill, border, ink) = accent_tile(look);
     let glyph = icon(look.icon(glyph), look.icon_size.lg).color(ink);
     tile(look, (fill, border), glyph)
+}
+
+/// The fill, border and icon colour.
+fn accent_tile(look: &Look) -> (Color, Color, Color) {
+    let kit = &look.kit;
+    let c = &kit.c;
+    (
+        kit.alpha(look.fill.highlight, look.fill.highlight.a * 0.64),
+        kit.alpha(c.bg_accent, c.bg_accent.a * 0.24),
+        c.icon_accent,
+    )
 }
 
 fn tile(look: &Look, (fill, border): (Color, Color), glyph: El) -> El {
