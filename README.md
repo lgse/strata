@@ -427,8 +427,8 @@ sudo pacman -S --needed bubblewrap ffmpeg ffmpegthumbnailer fontconfig \
   vulkan-icd-loader wayland
 # On an X11 session:
 sudo pacman -S --needed libx11 libxcursor libxi libxkbcommon-x11
-# Optional SMB, AppImage icon, and broader camera RAW support:
-sudo pacman -S --needed gvfs-smb imagemagick libraw dcraw squashfs-tools
+# Optional network device discovery, SMB, AppImage icon, and broader camera RAW support:
+sudo pacman -S --needed gvfs-dnssd gvfs-smb imagemagick libraw dcraw squashfs-tools
 ```
 
 On Fedora (prefer the [COPR package](#fedora), which installs these itself):

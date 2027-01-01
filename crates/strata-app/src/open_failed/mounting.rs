@@ -13,6 +13,7 @@ use strata_fs::{
     },
 };
 
+use super::MountScope;
 use crate::{
     App,
     connect_server::{self, recent},
@@ -36,16 +37,13 @@ type AfterMount = Box<dyn FnOnce(&mut App, &mut Tx)>;
 
 enum MountGoal {
     Navigate {
-        generation: u64,
         connect_attempt: Option<(u64, gio::Cancellable)>,
     },
     Descend {
         parent_depth: usize,
-        parent_location: Option<Location>,
     },
     RetryColumn {
         depth: usize,
-        column_location: Location,
     },
     Run(AfterMount),
 }
@@ -67,23 +65,9 @@ impl PendingMount {
         if self.cancellable.is_cancelled() {
             return false;
         }
-        match &self.goal {
-            MountGoal::Navigate {
-                connect_attempt: Some((id, _)),
-                ..
-            } => connect_server::is_waiting_for(app, *id),
-            MountGoal::Navigate { generation, .. } => {
-                app.browser.navigation_generation() == *generation
-            }
-            MountGoal::Descend {
-                parent_depth,
-                parent_location,
-            } => app.browser.location_at(*parent_depth) == *parent_location,
-            MountGoal::RetryColumn {
-                depth,
-                column_location,
-            } => app.browser.location_at(*depth).as_ref() == Some(column_location),
-            MountGoal::Run(_) => true,
+        match self.connect_attempt_id() {
+            Some(id) => connect_server::is_waiting_for(app, id),
+            None => super::active_mount_is_current(app, &self.cancellable),
         }
     }
 
@@ -95,7 +79,6 @@ impl PendingMount {
         match &self.goal {
             MountGoal::Navigate {
                 connect_attempt: Some((id, _)),
-                ..
             } => Some(*id),
             _ => None,
         }
@@ -108,19 +91,16 @@ pub(super) fn mount_then_navigate(app: &mut App, location: Location, strategy: M
     let generation = app.browser.navigation_generation();
     let cancellable = match &connect_attempt {
         Some((_, cancellable)) => {
-            super::track_active_mount(app, cancellable.clone(), None);
+            super::track_active_mount(app, cancellable.clone(), MountScope::Open);
             cancellable.clone()
         }
-        None => super::replace_active_mount(app, Some(generation)),
+        None => super::replace_active_mount(app, MountScope::Navigation(generation)),
     };
     let mount = PendingMount {
         location,
         strategy,
         cancellable,
-        goal: MountGoal::Navigate {
-            generation,
-            connect_attempt,
-        },
+        goal: MountGoal::Navigate { connect_attempt },
     };
     start_mount(app, mount, credentials);
 }
@@ -131,29 +111,31 @@ pub(super) fn mount_then_descend(
     location: Location,
     strategy: MountStrategy,
 ) {
-    let cancellable = super::replace_active_mount(app, None);
+    let parent = MountScope::Column {
+        depth: parent_depth,
+        location: app.browser.location_at(parent_depth),
+    };
+    let cancellable = super::replace_active_mount(app, parent);
     let mount = PendingMount {
         location,
         strategy,
         cancellable,
-        goal: MountGoal::Descend {
-            parent_depth,
-            parent_location: app.browser.location_at(parent_depth),
-        },
+        goal: MountGoal::Descend { parent_depth },
     };
     start_mount(app, mount, None);
 }
 
 pub(super) fn mount_then_retry_column(app: &mut App, depth: usize, location: Location) {
-    let cancellable = super::replace_active_mount(app, None);
+    let column = MountScope::Column {
+        depth,
+        location: Some(location.clone()),
+    };
+    let cancellable = super::replace_active_mount(app, column);
     let mount = PendingMount {
-        location: location.clone(),
+        location,
         strategy: MountStrategy::EnclosingVolume,
         cancellable,
-        goal: MountGoal::RetryColumn {
-            depth,
-            column_location: location,
-        },
+        goal: MountGoal::RetryColumn { depth },
     };
     start_mount(app, mount, None);
 }
@@ -165,7 +147,7 @@ pub(crate) fn mount_then(
     location: Location,
     then: impl FnOnce(&mut App, &mut Tx) + 'static,
 ) {
-    let cancellable = super::replace_active_mount(app, None);
+    let cancellable = super::replace_active_mount(app, MountScope::Open);
     let mount = PendingMount {
         location,
         strategy: MountStrategy::EnclosingVolume,
@@ -308,9 +290,7 @@ fn complete_mount_success(
         recent::record(&target, recent::Opened::Elsewhere);
     }
     match mount.goal {
-        MountGoal::Navigate {
-            connect_attempt, ..
-        } => {
+        MountGoal::Navigate { connect_attempt } => {
             let already_active = app
                 .browser
                 .active_location()
@@ -344,7 +324,7 @@ fn complete_mount_success(
             }
             shell::settle(app, tx);
         }
-        MountGoal::Descend { parent_depth, .. } => {
+        MountGoal::Descend { parent_depth } => {
             shell::publish(app);
             close_unmounted_child(&app.browser, parent_depth, &target);
             app.browser.descend(parent_depth, target.clone());
@@ -356,7 +336,7 @@ fn complete_mount_success(
             );
             shell::settle(app, tx);
         }
-        MountGoal::RetryColumn { depth, .. } => complete_retry_column(app, depth, &target, tx),
+        MountGoal::RetryColumn { depth } => complete_retry_column(app, depth, &target, tx),
         MountGoal::Run(then) => then(app, tx),
     }
 }
