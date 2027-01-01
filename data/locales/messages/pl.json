@@ -644,6 +644,7 @@
   "Refusing to extract through the symbolic link “%{path}”": "Odmowa rozpakowania poprzez dowiązanie symboliczne „%{path}”",
   "Remote preview exceeds the %{limit} download limit": "Zdalny podgląd przekracza limit pobierania %{limit}",
   "Remove %{name}": "Usuń %{name}",
+  "Remove %{name} from recent servers": "Usuń %{name} z ostatnich serwerów",
   "Remove exclusion %{item}": "Usuń wykluczenie %{item}",
   "Rename the focused item": "Zmień nazwę zaznaczonego elementu",
   "Rename the focused item in the footer": "Zmień nazwę zaznaczonego elementu w stopce",

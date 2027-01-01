@@ -644,6 +644,7 @@
   "Refusing to extract through the symbolic link “%{path}”": "Uitpakken via symbolische koppeling ‘%{path}’ geweigerd",
   "Remote preview exceeds the %{limit} download limit": "Het externe voorbeeld overschrijdt de downloadlimiet van %{limit}",
   "Remove %{name}": "%{name} verwijderen",
+  "Remove %{name} from recent servers": "%{name} uit recente servers verwijderen",
   "Remove exclusion %{item}": "Uitsluiting %{item} verwijderen",
   "Rename the focused item": "Het gemarkeerde item hernoemen",
   "Rename the focused item in the footer": "Het gemarkeerde item in de onderbalk hernoemen",

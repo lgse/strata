@@ -984,6 +984,7 @@
   "Confirm replacing %{name}": "確認取代 %{name}",
   "Install %{name}": "安裝 %{name}",
   "Remove %{name}": "移除 %{name}",
+  "Remove %{name} from recent servers": "從最近使用的伺服器中移除 %{name}",
   "The change failed: %{error}": "變更失敗：%{error}",
   "Update %{name}": "更新 %{name}",
   "Enable %{name}": "啟用 %{name}",

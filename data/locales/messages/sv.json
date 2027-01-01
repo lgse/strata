@@ -644,6 +644,7 @@
   "Refusing to extract through the symbolic link “%{path}”": "Packar inte upp genom den symboliska länken ”%{path}”",
   "Remote preview exceeds the %{limit} download limit": "Fjärrförhandsgranskningen överskrider nedladdningsgränsen på %{limit}",
   "Remove %{name}": "Ta bort %{name}",
+  "Remove %{name} from recent servers": "Ta bort %{name} från senaste servrar",
   "Remove exclusion %{item}": "Ta bort undantaget %{item}",
   "Rename the focused item": "Byt namn på det fokuserade objektet",
   "Rename the focused item in the footer": "Byt namn på det fokuserade objektet i sidfoten",

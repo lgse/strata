@@ -17,6 +17,7 @@ use strata_fs::{
 
 use crate::{
     App,
+    connect_server::recent,
     mount_prompts::operation::{BoundOperation, OperationOptions, question_kind_for},
     shell,
     slots::{Frame, Listener, Part, Place, Setup, TabKey, WeakLater},
@@ -629,10 +630,14 @@ async fn query_kind_inner(context: ProbeContext<'_>) -> Result<Kind, glib::Error
     loop {
         match query_type(&context).await {
             Ok(file_type) => {
-                return Ok(match file_type {
+                let kind = match file_type {
                     gio::FileType::Directory | gio::FileType::Mountable => Kind::Folder,
                     _ => Kind::Item,
-                });
+                };
+                if mounted {
+                    record_server(context.location, &kind);
+                }
+                return Ok(kind);
             }
             Err(error) if !mounted && error.matches(gio::IOErrorEnum::NotMounted) => {
                 mounted = true;
@@ -646,6 +651,16 @@ async fn query_kind_inner(context: ProbeContext<'_>) -> Result<Kind, glib::Error
                 };
             }
         }
+    }
+}
+
+fn record_server(location: &Location, kind: &Kind) {
+    let folder = match kind {
+        Kind::Folder => Some(location.clone()),
+        Kind::Item => location.parent(),
+    };
+    if let Some(folder) = folder {
+        recent::record(&folder, recent::Opened::Elsewhere);
     }
 }
 

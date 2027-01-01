@@ -644,6 +644,7 @@
   "Refusing to extract through the symbolic link “%{path}”": "„%{path}” szimbolikus hivatkozáson keresztüli kibontás visszautasítása",
   "Remote preview exceeds the %{limit} download limit": "A távoli előnézet meghaladja a(z) %{limit} letöltési korlátot",
   "Remove %{name}": "%{name} eltávolítása",
+  "Remove %{name} from recent servers": "%{name} eltávolítása a legutóbbi kiszolgálók közül",
   "Remove exclusion %{item}": "%{item} kizárásának eltávolítása",
   "Rename the focused item": "Fókuszban lévő elem átnevezése",
   "Rename the focused item in the footer": "Fókuszban lévő elem átnevezése a láblécben",

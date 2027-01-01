@@ -644,6 +644,7 @@
   "Refusing to extract through the symbolic link “%{path}”": "심볼릭 링크 “%{path}”을(를) 거치는 압축 풀기를 거부했습니다",
   "Remote preview exceeds the %{limit} download limit": "원격 미리 보기가 다운로드 한도 %{limit}을(를) 초과합니다",
   "Remove %{name}": "%{name} 제거",
+  "Remove %{name} from recent servers": "최근 서버에서 %{name} 제거",
   "Remove exclusion %{item}": "제외 항목 %{item} 제거",
   "Rename the focused item": "포커스된 항목 이름 바꾸기",
   "Rename the focused item in the footer": "바닥글에서 포커스된 항목 이름 바꾸기",

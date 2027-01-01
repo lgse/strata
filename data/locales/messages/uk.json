@@ -644,6 +644,7 @@
   "Refusing to extract through the symbolic link “%{path}”": "Відхилено розпакування через символічне посилання «%{path}»",
   "Remote preview exceeds the %{limit} download limit": "Віддалений перегляд перевищує обмеження завантаження %{limit}",
   "Remove %{name}": "Вилучити %{name}",
+  "Remove %{name} from recent servers": "Вилучити %{name} з нещодавніх серверів",
   "Remove exclusion %{item}": "Прибрати виняток %{item}",
   "Rename the focused item": "Перейменувати елемент у фокусі",
   "Rename the focused item in the footer": "Перейменувати елемент у фокусі на нижній панелі",

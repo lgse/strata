@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
 
+pub(crate) mod recent;
+mod recent_list;
 mod view;
 
 use std::path::PathBuf;
@@ -47,6 +49,7 @@ pub(super) struct Form {
     pub(super) connecting: bool,
     pub(super) error: Option<String>,
     pub(super) attempt: u64,
+    pub(super) recent: Vec<Location>,
     pending: Option<Pending>,
 }
 
@@ -59,6 +62,7 @@ impl Form {
             connecting: false,
             error: None,
             attempt: 0,
+            recent: Vec::new(),
             pending: None,
         }
     }
@@ -162,8 +166,7 @@ fn poll_pending(app: &mut App, clock: f64, tx: &mut Tx) -> bool {
             form.connecting = false;
             form.error = Some(message);
             form.attempt += 1;
-            form.address.focused = true;
-            tx.focus_when_shown(view::address_key(form.generation), false);
+            focus_address(form, tx);
             true
         }
         None => false,
@@ -194,9 +197,22 @@ fn connect_to_server(app: &mut App, _: &Call<'_>, _: &mut Tx) -> Outcome {
     cancel_waiting(app);
     let state = &mut app.connect_server;
     state.opened += 1;
-    state.form = Some(Form::new(state.opened));
+    let generation = state.opened;
+    state.form = Some(Form::new(generation));
     state.open = true;
+    recent_list::show(app, generation);
     Outcome::Ran
+}
+
+fn idle_form(app: &mut App) -> Option<&mut Form> {
+    let state = &mut app.connect_server;
+    let open = state.open;
+    state.form.as_mut().filter(|form| open && !form.connecting)
+}
+
+fn focus_address(form: &mut Form, tx: &mut Tx) {
+    form.address.focused = true;
+    tx.focus_when_shown(view::address_key(form.generation), false);
 }
 
 pub(crate) fn start_mount_attempt(app: &mut App) -> Option<(u64, gio::Cancellable)> {
@@ -304,8 +320,7 @@ pub(crate) fn fail_attempt(
     } else {
         form.connecting = false;
         form.error = None;
-        form.address.focused = true;
-        tx.focus_when_shown(view::address_key(form.generation), false);
+        focus_address(form, tx);
     }
     true
 }
@@ -399,6 +414,7 @@ fn settle_reveal(app: &mut App, column: &Location, revealed: &Location, tx: &mut
 }
 
 fn complete_open(app: &mut App, location: Location, pin: bool, tx: &mut Tx) {
+    recent::record(&location, recent::Opened::FromDialog);
     if pin {
         pin_location(shell::window_later(app), location);
     }
