@@ -2047,7 +2047,8 @@ install_desktop_entry() {
     for kind in "${kinds[@]}"; do
       kind=${kind#"${kind%%[![:space:]]*}"}
       kind=${kind%"${kind##*[![:space:]]}"}
-      [[ -n $kind ]] || continue
+      # A malformed entry could break the sed expression below.
+      [[ $kind =~ ^[[:alnum:].+_-]+/[[:alnum:].+_-]+$ ]] || continue
       case " $seen " in
         *" $kind "*) continue ;;
       esac

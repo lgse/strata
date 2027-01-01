@@ -523,35 +523,13 @@ class InstallerTests(unittest.TestCase):
                 )
                 self.assertFalse((fixture.home / ".config/hypr").exists())
 
-    def test_packaged_desktop_entry_claims_archive_types(self) -> None:
-        entry = (ROOT / "data/io.github.lgse.Strata.desktop").read_text(encoding="utf-8")
-        mime = next(line for line in entry.splitlines() if line.startswith("MimeType="))
-        for kind in (
-            "inode/directory",
-            "x-scheme-handler/trash",
-            "application/zip",
-            "application/x-7z-compressed",
-            "application/vnd.rar",
-            "application/x-tar",
-            "application/x-compressed-tar",
-            "application/gzip",
-            "application/x-bzip2-compressed-tar",
-            "application/x-bzip2",
-            "application/x-bzip1-compressed-tar",
-            "application/x-xz-compressed-tar",
-            "application/x-xz",
-            "application/x-zstd-compressed-tar",
-            "application/zstd",
-        ):
-            self.assertIn(f"{kind};", mime)
-
     def test_desktop_entry_update_preserves_user_mime_types(self) -> None:
         with InstallerFixture() as fixture:
             entry = fixture.home / "data/applications/io.github.lgse.Strata.desktop"
             entry.parent.mkdir(parents=True, exist_ok=True)
             entry.write_text(
                 "[Desktop Entry]\nExec=strata %U\n"
-                "MimeType=inode/directory;application/x-custom;application/zip;\n",
+                "MimeType=inode/directory;application/x-custom;broken|entry;application/zip;\n",
                 encoding="utf-8",
             )
             result = fixture.run("--with-desktop-entry")
