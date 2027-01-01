@@ -140,13 +140,23 @@ pub fn anchor_size(look: &Look) -> f32 {
     look.slots.scroll.anchor_size.unwrap_or(22.0)
 }
 
-/// The trough's corner radius: `scroll.trough.radius`, else 2 (Strata's `border-radius: 2px`).
+/// The bars' corner radius at 100 % roundness.
+const BASE_BAR_RADIUS: f32 = 2.0;
+
+/// The trough's corner radius: `scroll.trough.radius`, else 2 at the look's roundness.
 pub fn trough_radius(look: &Look) -> f32 {
-    look.slots.scroll.trough_radius.unwrap_or(2.0)
+    look.slots
+        .scroll
+        .trough_radius
+        .unwrap_or_else(|| look.round(BASE_BAR_RADIUS))
 }
 
+/// The thumb's corner radius: `scroll.thumb.radius`, else 2 at the look's roundness.
 pub fn thumb_radius(look: &Look) -> f32 {
-    look.slots.scroll.thumb_radius.unwrap_or(2.0)
+    look.slots
+        .scroll
+        .thumb_radius
+        .unwrap_or_else(|| look.round(BASE_BAR_RADIUS))
 }
 
 /// The autoscroll anchor's border width: `scroll.anchor.border_width`, else 1.
