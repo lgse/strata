@@ -24,7 +24,7 @@ use rune::{Key, Mods, Tx};
 use strata_core::model::{EntryKind, FileEntry, Location};
 use strata_desktop::keys::{
     Binding, Key as DK, Map,
-    bindings::{DOWN, ENTER, ESCAPE},
+    bindings::{DOWN, ENTER, ESCAPE, SORT_BY_SIZE},
 };
 
 use super::{
@@ -529,6 +529,7 @@ fn run_chooser_hosted() {
                         ENTER,
                         vec![Binding::plain(DK::Return), Binding::plain(DK::o)],
                     ),
+                    (SORT_BY_SIZE, vec![Binding::plain(DK::F9)]),
                 ] {
                     s.keymap.set_bindings(Map::Default, cmd, bs);
                 }
@@ -556,6 +557,10 @@ fn run_chooser_hosted() {
             a.chooser.active.as_mut().unwrap().name.focused = false;
             tx.focus(crate::shell::view_focus(a).unwrap().to_owned(), true);
         });
+        let sort = |h: &Offscreen| h.app().browser().requested_column_preferences(0);
+        let before = sort(&h);
+        key(&mut h, Key::Function(9));
+        assert_eq!(sort(&h), before, "a direct sort key in the chooser");
         key(&mut h, Key::Home);
         let cur = |h: &Offscreen| h.app().browser().focused_entry().map(|e| e.display_name);
         let first = cur(&h);
