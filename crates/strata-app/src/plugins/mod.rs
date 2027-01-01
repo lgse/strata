@@ -1421,6 +1421,13 @@ fn shared(plugins_enabled: bool) -> Rc<PluginService> {
 
 /// Starts the plugin workers at process startup, so their discovery runs beside the setup of the
 /// first window rather than ahead of it.
+#[cfg_attr(
+    not(feature = "plugins"),
+    expect(
+        dead_code,
+        reason = "plugin workers are not started when the plugins feature is disabled"
+    )
+)]
 pub(crate) fn start(plugins_enabled: bool) {
     let _ = shared(plugins_enabled);
 }

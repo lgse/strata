@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 
-use std::{ffi::OsString, path::PathBuf, rc::Rc};
+#[cfg(feature = "plugins")]
+use std::path::PathBuf;
+use std::{ffi::OsString, rc::Rc};
 
 use rune::Tx;
 use strata_components::controls::settings_search::{
@@ -19,13 +21,16 @@ use strata_fs::services::{
     ActionStoreError,
 };
 
+#[cfg(feature = "plugins")]
 use strata_plugin_ir::{PluginDescriptor, PluginHealth, PluginManifest, PluginSource};
 
 use super::{
     Availability, CUSTOM_ACTIONS, IndexInputs, IndexStamp, KEYBOARD_SHORTCUTS, TARGETS,
     build_index, build_index_in, section_heading,
 };
-use crate::settings_dialog::{actions, keyboard, plugins};
+#[cfg(feature = "plugins")]
+use crate::settings_dialog::plugins;
+use crate::settings_dialog::{actions, keyboard};
 
 struct Harness {
     search: SettingsSearchState,
@@ -66,7 +71,7 @@ fn action(id: &str, name: &str, desc: Option<&str>) -> Rc<ActionHandle> {
     )).unwrap();
     Rc::new(ActionHandle {
         definition: def,
-        directory: PathBuf::from(format!("/tmp/actions/{id}")),
+        directory: std::path::PathBuf::from(format!("/tmp/actions/{id}")),
         availability: ActionAvailability::Available(ActionProgram::Command {
             program: OsString::from("/usr/bin/true"),
             arguments: Vec::new(),
@@ -190,6 +195,10 @@ fn shortcuts_availability_aliases_localized_headings_and_actions_index_match_and
             assert!(!s.shows_row(&h, hidden), "{q}");
         }
     }
+    assert_eq!(
+        idx.pages.iter().any(|page| page.key == "plugins"),
+        cfg!(feature = "plugins")
+    );
     let (_, h_prt) = query(&idx, "Printer Mark");
     assert!(
         s.shows_page(&h_prt, "keyboard")
@@ -312,9 +321,11 @@ fn shortcuts_availability_aliases_localized_headings_and_actions_index_match_and
     ));
 }
 
+#[cfg(feature = "plugins")]
 const GIT_STATUS_MANIFEST: &str =
     include_str!("../../../../../data/plugins/strata.git-status/manifest.toml");
 
+#[cfg(feature = "plugins")]
 fn descriptor_from_toml(source: PluginSource, toml_src: &str) -> PluginDescriptor {
     let manifest = PluginManifest::from_toml_str(toml_src).expect("valid manifest");
     let settings = manifest.defaults.clone();
@@ -331,6 +342,7 @@ fn descriptor_from_toml(source: PluginSource, toml_src: &str) -> PluginDescripto
     }
 }
 
+#[cfg(feature = "plugins")]
 #[test]
 fn bundled_and_user_annotation_plugins_index_localized_and_fallback_keywords() {
     crate::startup::install_key_library().unwrap();
@@ -419,6 +431,7 @@ type = "bool"
     assert!(!s.shows_row(&h_fr_chip, &user_chip_row));
 }
 
+#[cfg(feature = "plugins")]
 #[test]
 fn sidebar_plugin_indexes_kind_sections_and_unix_http_keywords() {
     crate::startup::install_key_library().unwrap();
@@ -470,6 +483,7 @@ allowed_paths = ["/localapi/v0/status"]
     }
 }
 
+#[cfg(feature = "plugins")]
 #[test]
 fn a_user_plugin_is_found_by_its_own_translation_and_by_its_english_text() {
     crate::startup::install_key_library().unwrap();

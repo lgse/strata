@@ -49,7 +49,7 @@ impl ServicePaths {
     /// sidebar section would depend on what the machine has installed.
     pub(super) fn standard() -> Self {
         let hosted_test = cfg!(test);
-        if !hosted_test {
+        if !hosted_test && cfg!(feature = "plugins") {
             restore_missing_bundled_plugins();
         }
         Self {
@@ -98,10 +98,26 @@ pub(super) struct ServiceWorkers {
 
 pub(super) fn spawn(start: &Start<'_>) -> ServiceWorkers {
     let descriptors = Arc::new(DescriptorStore::empty());
-    let (worker_tx, worker_handle) = spawn_preview(start, &descriptors);
     let active_cancel = Arc::new(ActiveJobCancel::new(start.globally_enabled));
-    let (annotator_tx, annotator_handle) = spawn_annotations(start, &descriptors, &active_cancel);
     let sidebar_cancel = Arc::new(SidebarCancel::new(start.globally_enabled));
+    if !cfg!(feature = "plugins") {
+        descriptors.update_preview(Vec::new());
+        descriptors.update_annotations(Vec::new());
+        descriptors.update_sidebar(Vec::new());
+        return ServiceWorkers {
+            descriptors,
+            active_cancel,
+            sidebar_cancel,
+            worker_tx: std::sync::mpsc::channel().0,
+            worker_handle: None,
+            annotator_tx: std::sync::mpsc::channel().0,
+            annotator_handle: None,
+            sidebar_tx: std::sync::mpsc::channel().0,
+            sidebar_handle: None,
+        };
+    }
+    let (worker_tx, worker_handle) = spawn_preview(start, &descriptors);
+    let (annotator_tx, annotator_handle) = spawn_annotations(start, &descriptors, &active_cancel);
     let (sidebar_tx, sidebar_handle) = spawn_sidebar(start, &descriptors, &sidebar_cancel);
     // A worker that could not start never publishes, and the list would wait for it for good.
     if worker_handle.is_none() {

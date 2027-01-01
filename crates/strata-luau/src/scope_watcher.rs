@@ -14,27 +14,11 @@ use notify::event::ModifyKind;
 use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 
 use crate::error::LuauError;
-
-pub const DEFAULT_SCOPE_DEBOUNCE: Duration = Duration::from_millis(150);
-/// Hard upper bound on simultaneously watched scope roots (LRU-evicted beyond this).
-pub const MAX_WATCHED_SCOPE_ROOTS: usize = 16;
-pub const DEFAULT_MAX_RECURSIVE_DIRS: usize = 256;
+pub use crate::types::{
+    DEFAULT_MAX_RECURSIVE_DIRS, DEFAULT_SCOPE_DEBOUNCE, MAX_WATCHED_SCOPE_ROOTS, ScopeWatchSpec,
+};
 
 const MAX_DEBOUNCE_LATENCY: Duration = Duration::from_millis(500);
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ScopeWatchSpec {
-    /// Canonical scope root identifier echoed back on invalidation.
-    pub scope_root: PathBuf,
-    /// Directories watched non-recursively (catches atomic file renames inside each dir).
-    pub non_recursive_dirs: Vec<PathBuf>,
-    /// Directory trees walked breadth-first up to `max_recursive_dirs` (catches nested subdirs).
-    pub recursive_dirs: Vec<PathBuf>,
-    /// File or directory prefixes whose changes invalidate `scope_root`.
-    pub match_paths: Vec<PathBuf>,
-    /// Hard cap on watched directories inside `recursive_dirs` for this scope (`0` = default 256).
-    pub max_recursive_dirs: usize,
-}
 
 impl ScopeWatchSpec {
     fn effective_max_recursive_dirs(&self) -> usize {

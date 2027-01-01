@@ -802,11 +802,17 @@ fn build_index_in(
         IndexPage::new("general", translate_plain(locale, "General")).keywords(&settings_words),
         IndexPage::new("theme", translate_plain(locale, "Appearance")).keywords(&settings_words),
         IndexPage::new("actions", translate_plain(locale, "Actions")).keywords(&settings_words),
-        IndexPage::new("plugins", translate_plain(locale, "Plugins")).keywords(&settings_words),
+    ];
+    if cfg!(feature = "plugins") {
+        pages.push(
+            IndexPage::new("plugins", translate_plain(locale, "Plugins")).keywords(&settings_words),
+        );
+    }
+    pages.extend([
         IndexPage::new("keyboard", translate_plain(locale, "Keyboard")).keywords(&settings_words),
         IndexPage::new("integrations", translate_plain(locale, "Integrations"))
             .keywords(&settings_words),
-    ];
+    ]);
     if updater_enabled() {
         pages.push(
             IndexPage::new("updates", translate_plain(locale, "Updates")).keywords(&settings_words),
@@ -858,7 +864,9 @@ fn build_index_in(
     if let Some(catalog) = catalog {
         append_custom_actions(&mut rows, locale, catalog);
     }
-    if let Some(plugins) = plugins {
+    if cfg!(feature = "plugins")
+        && let Some(plugins) = plugins
+    {
         append_plugins(&mut rows, locale, plugins);
     }
     for target in super::keyboard::search_targets(keymap, catalog) {
@@ -1141,6 +1149,7 @@ fn target_available(target: &TargetDef, avail: &Availability) -> bool {
         "release" => updater_enabled() && avail.update_release,
         "notes" => updater_enabled() && avail.update_notes,
         _ if target.page == "updates" => updater_enabled(),
+        _ if target.page == "plugins" => cfg!(feature = "plugins"),
         _ => true,
     }
 }

@@ -232,7 +232,11 @@ impl PageId {
 }
 
 fn entry_shown(entry: &NavEntry) -> bool {
-    entry.id != PageId::Updates || updater_enabled()
+    match entry.id {
+        PageId::Updates => updater_enabled(),
+        PageId::Plugins => cfg!(feature = "plugins"),
+        _ => true,
+    }
 }
 
 pub(crate) struct SettingsDialog {
@@ -604,6 +608,9 @@ pub(crate) fn open_diagnostics_tx(app: &mut App, tx: &mut Tx) {
 }
 
 pub(crate) fn open_plugins_settings_tx(app: &mut App, plugin_id: Option<&str>, tx: &mut Tx) {
+    if !cfg!(feature = "plugins") {
+        return;
+    }
     // A previous Settings search can hide the plugin that reported a preview error.
     if plugin_id.is_some() && app.settings_dialog.search.searching() {
         app.settings_dialog.search.set_text("");
@@ -621,7 +628,7 @@ pub(crate) fn open_plugins_settings_tx(app: &mut App, plugin_id: Option<&str>, t
 
 /// Opens the page that lists what `notice` is about.
 pub(crate) fn open_extras_updates_tx(app: &mut App, notice: ExtrasNotice, tx: &mut Tx) {
-    let page = if notice.plugins > 0 {
+    let page = if notice.plugins > 0 && cfg!(feature = "plugins") {
         PageId::Plugins
     } else {
         PageId::Integrations

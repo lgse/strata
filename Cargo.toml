@@ -89,7 +89,7 @@ zstd = "0.14.3"
 strata-core = { version = "0.0.0", path = "crates/strata-core", default-features = false }
 strata-desktop = { version = "0.0.0", path = "crates/strata-desktop", default-features = false }
 strata-fs = { version = "0.0.0", path = "crates/strata-fs", default-features = false }
-strata-luau = { version = "0.0.0", path = "crates/strata-luau" }
+strata-luau = { version = "0.0.0", path = "crates/strata-luau", default-features = false }
 strata-plugin-ir = { version = "0.0.0", path = "crates/strata-plugin-ir" }
 strata-preview = { version = "0.0.0", path = "crates/strata-preview", default-features = false }
 strata-qa = { version = "0.0.0", path = "crates/strata-qa" }
@@ -149,9 +149,10 @@ categories = ["filesystem", "gui"]
 workspace = true
 
 [features]
-default = ["online", "previews", "rar"]
+default = ["online", "previews", "plugins", "rar"]
 online = ["strata-app/online"]
 previews = ["strata-app/previews"]
+plugins = ["strata-app/plugins"]
 rar = ["strata-app/rar"]
 # The scripted `--qa` launch mode. Never in releases.
 qa = ["strata-app/qa"]

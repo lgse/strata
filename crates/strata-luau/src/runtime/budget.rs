@@ -6,10 +6,10 @@ use std::time::{Duration, Instant};
 
 use mlua::{Lua, VmState};
 
-pub const ANNOTATE_INTERRUPT_BUDGET: Duration = Duration::from_millis(500);
-pub const ANNOTATE_WALL_CLOCK_BUDGET: Duration = Duration::from_millis(10_000);
-pub const SIDEBAR_INTERRUPT_BUDGET: Duration = Duration::from_millis(500);
-pub const SIDEBAR_WALL_CLOCK_BUDGET: Duration = Duration::from_millis(8_000);
+pub use crate::types::{
+    ANNOTATE_INTERRUPT_BUDGET, ANNOTATE_WALL_CLOCK_BUDGET, SIDEBAR_INTERRUPT_BUDGET,
+    SIDEBAR_WALL_CLOCK_BUDGET,
+};
 
 #[derive(Debug, Default)]
 struct BudgetState {

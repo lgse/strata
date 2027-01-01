@@ -289,6 +289,7 @@ fn open(arguments: Vec<OsString>, service: bool) -> Result<i32, String> {
     leave_launch_folder();
     spawn_stale_portal_refresh();
     let ui = startup::UiThread::claim()?;
+    #[cfg(feature = "plugins")]
     crate::plugins::start(settings.preferences().plugins_enabled);
     crate::settings_dialog::schedule_rollback_cleanup();
     application::attach(primary);
@@ -309,6 +310,7 @@ fn portal() -> Result<(), String> {
     gvfs::load_default_vfs();
     leave_launch_folder();
     let ui = startup::UiThread::claim()?;
+    #[cfg(feature = "plugins")]
     crate::plugins::start(settings.preferences().plugins_enabled);
     host::portal::run(ui, settings)
 }
