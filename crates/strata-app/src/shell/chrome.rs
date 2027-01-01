@@ -663,7 +663,10 @@ fn body(app: &App, sidebar: Option<El>, files: Option<El>) -> El {
     let files_col = col().key(BODY_FILES).grow(1.0).min_w(0.0).min_h(0.0);
     let files = pane::paint(&app.look, files_col, files.is_none())
         .children(files)
-        .children(crate::application::argument_overlay(app))
+        .children(
+            crate::application::argument_overlay(app)
+                .or_else(|| crate::open_failed::connecting_overlay(app)),
+        )
         .children(crate::sidebar::unlock_argument::overlay(app));
     let mut beside = row().key("body-beside").w_full().grow(1.0).min_h(0.0);
     if let Some(backdrop) = pane::backdrop(&app.look) {
