@@ -149,6 +149,7 @@
   "Append photos as the device lists them; not necessarily chronological. Selecting this reloads the library.": "Append photos as the device lists them; not necessarily chronological. Selecting this reloads the library.",
   "Applications": "Applications",
   "Apply / cancel it": "Apply / cancel it",
+  "Archive has too many items to extract": "Archive has too many items to extract",
   "Archive declared size (%{claimed}) exceeds the free space at the destination (%{available})": "Archive declared size (%{claimed}) exceeds the free space at the destination (%{available})",
   "Archive destination must be a local path": "Archive destination must be a local path",
   "Archive entry has no file name": "Archive entry has no file name",

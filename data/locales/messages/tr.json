@@ -149,6 +149,7 @@
   "Append photos as the device lists them; not necessarily chronological. Selecting this reloads the library.": "Fotoğrafları aygıtın listelediği sırayla ekleyin; sıra zorunlu olarak kronolojik değildir. Bunu seçmek kitaplığı yeniden yükler.",
   "Applications": "Uygulamalar",
   "Apply / cancel it": "Uygula / iptal et",
+  "Archive has too many items to extract": "Arşivde çıkarılamayacak kadar çok öğe var",
   "Archive declared size (%{claimed}) exceeds the free space at the destination (%{available})": "Arşivin bildirilen boyutu (%{claimed}) hedefteki boş alanı (%{available}) aşıyor",
   "Archive destination must be a local path": "Arşiv hedefi yerel bir yol olmalıdır",
   "Archive entry has no file name": "Arşiv girdisinin dosya adı yok",
