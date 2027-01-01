@@ -17,6 +17,8 @@ use crate::{
     sidebar::{self, NetworkShare},
 };
 
+pub(crate) mod discovery;
+
 /// Navigation moves the focus from keys that start with `surface-` into the listing.
 const PANEL: &str = "surface-network";
 const CLEAR: &str = "surface-network-clear";
@@ -137,7 +139,7 @@ pub(crate) fn panel(app: &App, location: &Location, depth: usize) -> Option<El> 
 }
 
 /// Where the panel's text starts, for what is drawn under it.
-pub(crate) fn text_inset(look: &Look) -> f32 {
+fn text_inset(look: &Look) -> f32 {
     look.space.md + look.space.sm
 }
 

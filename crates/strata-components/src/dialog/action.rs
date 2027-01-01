@@ -1170,7 +1170,7 @@ fn icon_box(look: &Look, header_icon: &HeaderIcon, danger: bool) -> El {
         )
     };
     let glyph = match header_icon {
-        HeaderIcon::Name(name) => icon(look.icon(*name), look.icon_size.lg).color(ink),
+        HeaderIcon::Name(name) => return icon_tile(look, *name, (fill, border, ink)),
         HeaderIcon::Entry(entry_icon) => {
             let entry = Entry::new(EntryId::new(0), "", entry_icon.kind, &entry_icon.icon)
                 .maybe_glyph(entry_icon.glyph.as_ref().map(OwnedGlyph::as_glyph))
@@ -1178,6 +1178,16 @@ fn icon_box(look: &Look, header_icon: &HeaderIcon, danger: bool) -> El {
             entry_glyph(look, entry, look.icon_size.lg, ink)
         }
     };
+    tile(look, (fill, border), glyph)
+}
+
+/// The header's icon box outside a dialog, in its fill, border and icon colours.
+pub fn icon_tile(look: &Look, glyph: IconName, (fill, border, ink): (Color, Color, Color)) -> El {
+    let glyph = icon(look.icon(glyph), look.icon_size.lg).color(ink);
+    tile(look, (fill, border), glyph)
+}
+
+fn tile(look: &Look, (fill, border): (Color, Color), glyph: El) -> El {
     let side = icon_box_side(look) + 2.0;
     el().size(side, side)
         .radius(look.round(ICON_BOX_RADIUS))

@@ -125,6 +125,7 @@ slots::parts! {
     customize: customize::Customize,
     compress: compress::Compress,
     connect_server: connect_server::ConnectServer,
+    discovery: network_page::discovery::Discovery,
     undo: undo::Undo,
     new_item: new_item::NewItem,
     trash: trash::Trash,

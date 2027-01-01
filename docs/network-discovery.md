@@ -9,15 +9,25 @@ empty folder, so Strata checks for them when the folder is empty.
 
 | Page or dialog | Cause |
 | --- | --- |
-| No network devices were found. Some servers don’t advertise themselves… | Discovery works, and nothing answered |
-| No network devices were found. Finding devices… requires GVfs’s DNS-SD backend… | Neither `dns-sd` nor `wsdd` is among GVfs's schemes. `gvfs-smb` alone finds only SMB1 workgroups |
-| Network discovery is off because the Avahi service isn’t running… | The DNS-SD backend is installed, but nothing owns `org.freedesktop.Avahi` on the system bus |
+| **No devices found**: Some servers don’t advertise themselves… | Discovery works, and nothing answered |
+| **No devices found**: Finding devices… needs a GVfs backend that isn’t installed… | Neither `dns-sd` nor `wsdd` is among GVfs's schemes. `gvfs-smb` alone finds only SMB1 workgroups |
+| **Network discovery is off**: The Avahi service isn’t running… | The DNS-SD backend is installed, but nothing owns `org.freedesktop.Avahi` on the system bus |
 | Network discovery isn’t available because GVfs’s network backend isn’t installed or running… | GVfs cannot open `network:///` |
 | Network discovery failed or was blocked… | The folder failed to load, or gave no answer in time |
 
 Each one names the shortcut for the address bar, which works without discovery.
-The pages also have **Retry**. A firewall that drops discovery traffic cannot be
-told apart from a network without devices, so the first message mentions it.
+The pages also have **Retry**. The first three are cards, and the second and third
+offer a command to copy:
+
+- The missing backend is `gvfs-dnssd` on Arch and `gvfs-backends` on Debian, Ubuntu
+  and openSUSE; Fedora's `gvfs` includes it. On other distributions the card only
+  names the packages. GVfs looks for backends when it starts, so a new one works
+  after logging out and back in, not after **Retry**.
+- Avahi starts with `sudo systemctl enable --now avahi-daemon`, and **Retry** then
+  finds devices. Without systemd the card only names the service.
+
+A firewall that drops discovery traffic cannot be told apart from a network without
+devices, so the first message mentions it.
 
 GVfs answers the first read before any device has replied. Strata keeps an empty
 folder loading for up to 1.5 seconds while it looks again; devices that answer

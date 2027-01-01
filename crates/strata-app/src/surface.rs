@@ -8,13 +8,15 @@ use strata_components::{
     dialog::{form, outline_button, outline_button_with_icon},
 };
 use strata_core::{i18n::tr, model::Location};
-use strata_fs::services::{NetworkDiscovery, is_network_root};
+use strata_fs::services::is_network_root;
 use strata_kit::{icons::IconName, look::Look};
 
 use crate::{
     App, buttons,
     listing::{Column, Load},
-    location, network_page, shell,
+    location,
+    network_page::{self, discovery},
+    shell,
 };
 
 pub(crate) const GRACE: Duration = Duration::from_millis(150);
@@ -35,7 +37,7 @@ pub(crate) enum Status<'a> {
     Loading(&'a str),
     /// Finished reading with no entries: rendered as the empty-directory message.
     Empty(&'a str),
-    /// The Network folder holds nothing: rendered as the reason, with Retry.
+    /// The Network folder holds nothing: rendered as a card with the reason and Retry.
     Undiscovered(String),
     /// Failed to read: rendered as the error message with Retry (and optional Administrator) actions.
     Failed(String),
@@ -62,8 +64,6 @@ pub(crate) enum Page {
 
 const MESSAGE_EM: f32 = 0.95;
 const PAGE_GAP: f32 = 8.0;
-/// Keeps the reason an empty Network folder gives readable in a wide pane.
-const REASON_WIDTH: f32 = 520.0;
 /// `.retry-button`'s top margin.
 const ACTION_MARGIN: f32 = 4.0;
 /// `.directory-feedback`'s padding.
@@ -146,9 +146,7 @@ impl Surface {
             Load::Failed(message) => Some(Status::Failed(unreadable(message))),
             _ if reading(listing) && announced => Some(Status::Loading(&self.loading)),
             _ if reading(listing) => Some(Status::Pending),
-            _ if network => Some(Status::Undiscovered(location::labels::with_address_hint(
-                &NetworkDiscovery::last().message(),
-            ))),
+            _ if network => Some(Status::Undiscovered(discovery::described())),
             _ => Some(Status::Empty(&self.empty)),
         }
     }
@@ -176,16 +174,7 @@ fn unreadable(message: &str) -> String {
     .into_owned()
 }
 
-/// An empty Network folder's reason sits under the servers listed there, when there are any.
-fn sits_under_servers(app: &App, status: &Status<'_>, depth: Option<usize>) -> bool {
-    let Some(depth) = depth.filter(|_| matches!(status, Status::Undiscovered(_))) else {
-        return false;
-    };
-    let location = app.browser.location_at(depth);
-    location.is_some_and(|location| network_page::shows(app, &location, depth))
-}
-
-fn message(look: &Look, page: Page, status: &Status<'_>, under_servers: bool) -> El {
+fn message(look: &Look, page: Page, status: &Status<'_>) -> El {
     let c = &look.kit.c;
     let column = page == Page::Column;
     let colour = match (status, column) {
@@ -193,63 +182,58 @@ fn message(look: &Look, page: Page, status: &Status<'_>, under_servers: bool) ->
         (_, true) => c.text_muted,
         (_, false) => c.text_base,
     };
-    let reason = matches!(status, Status::Undiscovered(_));
-    let justify = match under_servers {
-        false if column || reason => Align::Center,
-        _ => Align::Start,
-    };
-    let message = text(status.description().into_owned())
+    text(status.description().into_owned())
         .font(form::font(look, MESSAGE_EM))
         .color(colour)
-        .align(justify)
-        .wrap();
-    if reason {
-        message.max_w(REASON_WIDTH)
-    } else {
-        message
-    }
+        .align(if column { Align::Center } else { Align::Start })
+        .wrap()
 }
 
 /// The page of an empty or failed listing. `depth` is the column that Retry reads again.
 pub(crate) fn drawn(app: &App, surface: &Surface, status: &Status<'_>, depth: Option<usize>) -> El {
     let look = &app.look;
-    let under_servers = sits_under_servers(app, status, depth);
-    let page = col().w_full().gap(PAGE_GAP);
-    let page = if under_servers {
-        page.px(network_page::text_inset(look)).items_start()
-    } else {
-        let pad = match surface.page {
-            Page::Column => COLUMN_PAD,
-            Page::Pane => 0.0,
-        };
-        page.h_full().padding(pad).items_center().justify_center()
+    if let (Status::Undiscovered(_), Some(depth)) = (status, depth) {
+        let location = app.browser.location_at(depth);
+        let under_servers =
+            location.is_some_and(|location| network_page::shows(app, &location, depth));
+        let retry = retry_button(look, surface, depth);
+        return discovery::page(app, surface.page, under_servers, retry);
+    }
+    let pad = match surface.page {
+        Page::Column => COLUMN_PAD,
+        Page::Pane => 0.0,
     };
-    let page = page.child(message(look, surface.page, status, under_servers));
-    let retries = matches!(status, Status::Undiscovered(_) | Status::Failed(_));
-    let Some(depth) = depth.filter(|_| retries) else {
+    let page = col()
+        .w_full()
+        .h_full()
+        .padding(pad)
+        .gap(PAGE_GAP)
+        .items_center()
+        .justify_center()
+        .child(message(look, surface.page, status));
+    let Some(depth) = depth.filter(|_| matches!(status, Status::Failed(_))) else {
         return page;
     };
-    let placed = |key: String, button: El| buttons::on_return(key, button).mt(ACTION_MARGIN);
-    let page = match administrator(app, depth) {
-        Some(_) => page.child(placed(
-            format!("surface-administrator-{depth}"),
-            outline_button(
-                look,
-                surface.administrator.clone(),
-                move |app: &mut App, tx| open_as_administrator(app, depth, tx),
-            ),
-        )),
-        None => page,
-    };
-    page.child(placed(
-        format!("surface-retry-{depth}"),
-        outline_button_with_icon(
+    let administrator = administrator(app, depth).map(|_| {
+        let open = outline_button(
             look,
-            IconName::Refresh,
-            surface.retry.clone(),
-            move |app: &mut App, tx| retry(app, depth, tx),
-        ),
-    ))
+            surface.administrator.clone(),
+            move |app: &mut App, tx| open_as_administrator(app, depth, tx),
+        );
+        buttons::on_return(format!("surface-administrator-{depth}"), open).mt(ACTION_MARGIN)
+    });
+    page.children(administrator)
+        .child(retry_button(look, surface, depth).mt(ACTION_MARGIN))
+}
+
+fn retry_button(look: &Look, surface: &Surface, depth: usize) -> El {
+    let retry = outline_button_with_icon(
+        look,
+        IconName::Refresh,
+        surface.retry.clone(),
+        move |app: &mut App, tx| retry(app, depth, tx),
+    );
+    buttons::on_return(format!("surface-retry-{depth}"), retry)
 }
 
 pub(crate) fn failed(listing: &Column, depth: usize) -> Option<usize> {

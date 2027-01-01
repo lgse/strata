@@ -37,7 +37,7 @@ use crate::{
 
 mod actions;
 mod appearance_page;
-mod controls;
+pub(crate) mod controls;
 mod date_pattern;
 mod desktop_integration;
 mod diagnostics;
