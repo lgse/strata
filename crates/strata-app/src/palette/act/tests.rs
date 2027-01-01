@@ -126,6 +126,11 @@ fn open_provider_target_waits_clears_on_file_switch_and_is_applied_once() {
         );
         provider.answer_text(2, "one\ntwo\nthree\nfour\n");
         idle(&mut h);
+        assert_eq!(
+            h.runtime().selected_text().as_deref(),
+            Some("three"),
+            "the preview selects the target line"
+        );
         assert_eq!(crate::preview::pending_target_for_test(h.app()), None);
 
         // A later reload of the same file does not get the old target again.
