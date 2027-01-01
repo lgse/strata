@@ -937,8 +937,12 @@ fn write_desktop_entry(
     }
     let template = fs::read_to_string(&staged_entry)
         .map_err(|error| crate::services::io_error_message(&error))?;
-    fs::write(entry_path, desktop_entry_with_exec(&template, executable))
-        .map_err(|error| crate::services::io_error_message(&error))
+    let existing = fs::read_to_string(entry_path).unwrap_or_default();
+    fs::write(
+        entry_path,
+        desktop_entry_with_existing(&template, &existing, executable),
+    )
+    .map_err(|error| crate::services::io_error_message(&error))
 }
 
 fn write_application_icon(package_dir: &Path, data_home: &Path) -> Result<(), String> {
@@ -953,26 +957,70 @@ fn write_application_icon(package_dir: &Path, data_home: &Path) -> Result<(), St
         .map_err(|error| crate::services::io_error_message(&error))
 }
 
+#[cfg(test)]
 fn desktop_entry_with_exec(template: &str, executable: &Path) -> String {
+    desktop_entry_with_mime(template, None, executable)
+}
+
+/// Refreshes the entry while keeping MIME types the user added to the installed entry.
+fn desktop_entry_with_existing(template: &str, existing: &str, executable: &Path) -> String {
+    let mime_types = merge_mime_types(template, existing);
+    desktop_entry_with_mime(template, mime_types.as_deref(), executable)
+}
+
+fn desktop_entry_with_mime(template: &str, mime_types: Option<&str>, executable: &Path) -> String {
     let program = desktop_exec_argument(&executable.display().to_string());
 
     let mut entry = String::with_capacity(template.len() + program.len());
     for line in template.lines() {
-        match line.strip_prefix("Exec=") {
-            Some(command) => {
-                let field_codes = command.split_once(' ').map_or("", |(_program, rest)| rest);
-                entry.push_str("Exec=");
-                entry.push_str(&program);
-                if !field_codes.is_empty() {
-                    entry.push(' ');
-                    entry.push_str(field_codes);
-                }
+        if let Some(command) = line.strip_prefix("Exec=") {
+            let field_codes = command.split_once(' ').map_or("", |(_program, rest)| rest);
+            entry.push_str("Exec=");
+            entry.push_str(&program);
+            if !field_codes.is_empty() {
+                entry.push(' ');
+                entry.push_str(field_codes);
             }
-            None => entry.push_str(line),
+        } else if line.starts_with("MimeType=")
+            && let Some(types) = mime_types
+        {
+            entry.push_str("MimeType=");
+            entry.push_str(types);
+            entry.push(';');
+        } else {
+            entry.push_str(line);
         }
         entry.push('\n');
     }
     entry
+}
+
+/// Existing MIME types first, followed by any the release adds, without duplicates.
+fn merge_mime_types(template: &str, existing: &str) -> Option<String> {
+    if !template.lines().any(|line| line.starts_with("MimeType=")) {
+        return None;
+    }
+    let mut merged: Vec<String> = Vec::new();
+    for kind in entry_mime_types(existing)
+        .into_iter()
+        .chain(entry_mime_types(template))
+    {
+        if !merged.iter().any(|seen| seen.eq_ignore_ascii_case(&kind)) {
+            merged.push(kind);
+        }
+    }
+    Some(merged.join(";"))
+}
+
+fn entry_mime_types(entry: &str) -> Vec<String> {
+    entry
+        .lines()
+        .filter_map(|line| line.strip_prefix("MimeType="))
+        .flat_map(|value| value.split(';'))
+        .map(str::trim)
+        .filter(|kind| !kind.is_empty())
+        .map(str::to_owned)
+        .collect()
 }
 
 /// Encodes an Exec argument, then applies desktop-entry string-value escaping.
