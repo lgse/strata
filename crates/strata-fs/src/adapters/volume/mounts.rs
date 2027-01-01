@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: MIT
 
 mod local_block;
+mod native_network;
 #[cfg(test)]
 mod tests;
 
 pub use local_block::LocalBlockMount;
+pub use native_network::NativeNetworkMount;
 use std::{
     ffi::OsString,
     os::unix::ffi::OsStringExt,
