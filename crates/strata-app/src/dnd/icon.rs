@@ -46,12 +46,13 @@ impl PreviewSpec {
         let icon = look
             .icon_named(key)
             .unwrap_or_else(|| look.icon(IconName::File));
+        let category = entries.first().and_then(crate::entry_icon::entry_category);
         let (canvas, front) = layout_for(count);
         let badge_fill = look.kit.c.bg_accent;
         Self {
             icon,
             count,
-            icon_color: look.kit.c.icon_accent,
+            icon_color: look.file_icon_color(category, look.kit.c.icon_accent),
             shadow_color: look.kit.c.text_base.alpha(SHADOW_ALPHA),
             badge_fill,
             badge_border: look.kit.c.surface_raised,

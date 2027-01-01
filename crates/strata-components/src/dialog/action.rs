@@ -359,6 +359,7 @@ fn autofocus_button<S: 'static>(el: El, key: &str, show_ring: bool) -> El {
 pub struct EntryIcon {
     pub kind: EntryKind,
     pub icon: String,
+    pub icon_category: Option<strata_kit::icons::FileCategory>,
     pub glyph: Option<OwnedGlyph>,
     pub color: Option<Color>,
 }
@@ -368,9 +369,18 @@ impl EntryIcon {
         Self {
             kind,
             icon: icon.into(),
+            icon_category: None,
             glyph: None,
             color: None,
         }
+    }
+
+    pub fn maybe_icon_category(
+        mut self,
+        category: Option<strata_kit::icons::FileCategory>,
+    ) -> Self {
+        self.icon_category = category;
+        self
     }
 
     pub fn glyph(mut self, glyph: OwnedGlyph) -> Self {
@@ -1168,6 +1178,7 @@ fn icon_box(look: &Look, header_icon: &HeaderIcon, danger: bool) -> El {
         HeaderIcon::Name(name) => icon(look.icon(*name), look.icon_size.lg).color(ink),
         HeaderIcon::Entry(entry_icon) => {
             let entry = Entry::new(EntryId::new(0), "", entry_icon.kind, &entry_icon.icon)
+                .maybe_icon_category(entry_icon.icon_category)
                 .maybe_glyph(entry_icon.glyph.as_ref().map(OwnedGlyph::as_glyph))
                 .maybe_color(entry_icon.color);
             entry_glyph(look, entry, look.icon_size.lg, ink)

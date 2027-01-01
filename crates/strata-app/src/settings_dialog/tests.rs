@@ -525,6 +525,10 @@ fn run_appearance_controls(mut host: Offscreen) {
     click(&mut host, "settings-choice-font-weight-opt-4");
     assert_eq!(host.app().look.kit.ty.ui.weight, regular + 300.0);
 
+    click(&mut host, "settings-choice-file-icon-colors-toggle");
+    click(&mut host, "settings-choice-file-icon-colors-opt-2");
+    assert!(host.app().look.category_icons && host.app().look.icons.name == "lucide");
+
     strata_core::storage::writer::flush_at_exit();
     let raw = std::fs::read_to_string(strata_desktop::settings::settings_path()).unwrap();
     let p = strata_desktop::settings::parse_preferences(&raw).unwrap();
@@ -533,6 +537,10 @@ fn run_appearance_controls(mut host: Offscreen) {
     assert_eq!(
         p.interface_font_weight,
         strata_desktop::settings::FontWeight::BOLD
+    );
+    assert_eq!(
+        p.file_icon_colors,
+        strata_desktop::settings::FileIconColors::Category
     );
 }
 

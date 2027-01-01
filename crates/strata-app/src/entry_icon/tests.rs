@@ -4,14 +4,15 @@ use std::path::PathBuf;
 
 use strata_core::model::{EntryKind, FileEntry, Location, MetadataValue as MV};
 use strata_kit::{
-    icons::{catppuccin as ctp, lucide},
+    icons::{FileCategory, catppuccin as ctp, lucide},
     look::Look,
 };
 
 use super::{
     BOX, COG, DISC, DOCUMENTS, EXTENSION_GROUPS, FILE_ARCHIVE, FILE_AUDIO, FILE_SPREADSHEET,
     FILE_TERMINAL, FILE_TYPE, FILENAME_AFFIX_PATTERNS, FILENAME_ICONS, FOLDER, FOLDER_LOCK,
-    KEY_ROUND, PICTURES, VIDEOS, X, catppuccin, entry_icon, icon_for_name,
+    KEY_ROUND, PICTURES, VIDEOS, X, category_for_name, catppuccin, entry_category, entry_icon,
+    icon_for_name,
 };
 
 fn entry(name: &str, kind: EntryKind, listable: MV<bool>) -> FileEntry {
@@ -121,5 +122,46 @@ fn icon_resolution_catalog_completeness_and_coloring() {
             && !l.contains("currentColor")
             && d != l
             && t.contains("currentColor")
+    );
+}
+
+#[test]
+fn file_categories_cover_documents_code_media_archives_and_leave_unknowns_plain() {
+    use FileCategory::{Archives, Audio, Code, Documents, Images, Spreadsheets, Video};
+
+    for (name, want) in [
+        ("notes.txt", Some(Documents)),
+        ("AGENTS.md", Some(Documents)),
+        ("report.PDF", Some(Documents)),
+        ("main.rs", Some(Code)),
+        ("Cargo.toml", Some(Code)),
+        ("data.json", Some(Code)),
+        ("script.py", Some(Code)),
+        ("data.csv", Some(Spreadsheets)),
+        ("book.xlsx", Some(Spreadsheets)),
+        ("archive.tar.gz", Some(Archives)),
+        ("photo.png", Some(Images)),
+        ("song.mp3", Some(Audio)),
+        ("clip.mp4", Some(Video)),
+        ("mystery.zqj", None),
+        ("noextension", None),
+    ] {
+        assert_eq!(category_for_name(name), want, "{name}");
+    }
+    assert_eq!(
+        entry_category(&entry("notes.txt", EntryKind::File, MV::Unknown)),
+        Some(Documents)
+    );
+    assert_eq!(
+        entry_category(&entry("dir", EntryKind::Directory, MV::Known(true))),
+        None
+    );
+    assert_eq!(
+        entry_category(&entry("root", EntryKind::Directory, MV::Known(false))),
+        None
+    );
+    assert_eq!(
+        entry_category(&entry("bad", EntryKind::SymbolicLink, MV::Unknown)),
+        None
     );
 }

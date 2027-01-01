@@ -6,6 +6,7 @@ use crate::tokens::Token;
 use crate::look::Look;
 
 pub mod card;
+pub mod category;
 pub mod collection;
 pub mod columns;
 pub mod footer;
@@ -25,6 +26,7 @@ mod tests;
 #[derive(Clone, Debug, Default)]
 #[non_exhaustive]
 pub struct Slots {
+    pub category: category::Category,
     pub collection: collection::Collection,
     pub columns: columns::Columns,
     pub footer: footer::Footer,
@@ -39,6 +41,7 @@ pub struct Slots {
 }
 
 pub const TOKENS: &[(&str, &[Token])] = &[
+    ("category", category::TOKENS),
     ("collection", collection::TOKENS),
     ("columns", columns::TOKENS),
     ("footer", footer::TOKENS),

@@ -3,6 +3,8 @@
 use std::cmp::Ordering;
 use std::collections::HashMap;
 
+use strata_kit::icons::FileCategory;
+
 #[cfg(test)]
 mod tests;
 
@@ -128,6 +130,8 @@ pub struct Entry<'a> {
     pub icon: &'a str,
     /// The thumbnail key, if the entry can have a thumbnail.
     pub thumbnail: Option<ThumbKey>,
+    /// Picks the icon's colour while category colours are on.
+    pub icon_category: Option<FileCategory>,
     /// A custom icon or emoji worn over `Entry::icon`.
     pub glyph: Option<EntryGlyph<'a>>,
     /// A custom colour worn over the view's default icon colour.
@@ -146,6 +150,7 @@ impl<'a> Entry<'a> {
             kind,
             icon,
             thumbnail: None,
+            icon_category: None,
             glyph: None,
             color: None,
             hidden: false,
@@ -175,6 +180,12 @@ impl<'a> Entry<'a> {
     /// The same entry, with thumbnail key `key`.
     pub const fn thumbnail(mut self, key: ThumbKey) -> Self {
         self.thumbnail = Some(key);
+        self
+    }
+
+    /// The same entry, coloured by `category` when `Some`.
+    pub const fn maybe_icon_category(mut self, category: Option<FileCategory>) -> Self {
+        self.icon_category = category;
         self
     }
 
@@ -249,6 +260,8 @@ pub struct ListEntry {
     pub icon: String,
     /// The thumbnail key, if any.
     pub thumbnail: Option<ThumbKey>,
+    /// Picks the icon's colour while category colours are on.
+    pub icon_category: Option<FileCategory>,
     /// A custom icon or emoji, if any; see [`Entry::glyph`].
     pub glyph: Option<OwnedGlyph>,
     /// A custom icon colour, if any; see [`Entry::color`].
@@ -271,10 +284,17 @@ impl ListEntry {
             kind,
             icon: icon.into(),
             thumbnail: None,
+            icon_category: None,
             glyph: None,
             color: None,
             hidden: false,
         }
+    }
+
+    /// The same entry, coloured by `category` when `Some`.
+    pub fn maybe_icon_category(mut self, category: Option<FileCategory>) -> Self {
+        self.icon_category = category;
+        self
     }
 }
 
@@ -345,6 +365,7 @@ impl EntrySource for ListSource {
         let e = &self.entries[index];
         let entry = Entry::new(e.id, &e.name, e.kind, &e.icon)
             .hidden(e.hidden)
+            .maybe_icon_category(e.icon_category)
             .maybe_glyph(e.glyph.as_ref().map(OwnedGlyph::as_glyph))
             .maybe_color(e.color);
         match e.thumbnail {

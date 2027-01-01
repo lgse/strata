@@ -974,7 +974,7 @@ fn file_icons_section(ctx: PageCtx<'_>, menu_layer: &mut Vec<El>) -> Option<El> 
                 RowSpec::new(
                     "file-icon-colors",
                     "File icon colors",
-                    "Brand colors use each file type's own palette; theme colors use the accent.",
+                    "Brand colors use each file type's own palette; theme colors use the accent; category colors distinguish file types.",
                 ),
                 menu,
             ),
@@ -1014,6 +1014,7 @@ fn file_icon_colors_menu(ctx: PageCtx<'_>, menu_layer: &mut Vec<El>) -> El {
     let choices = [
         ("Brand colors", FileIconColors::Brand),
         ("Theme colors", FileIconColors::Theme),
+        ("Category colors", FileIconColors::Category),
     ];
     let current = choices
         .iter()

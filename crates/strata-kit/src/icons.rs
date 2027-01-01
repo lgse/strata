@@ -43,6 +43,30 @@ pub fn catalogs() -> [IconSet; 2] {
     [lucide::SET, catppuccin::SET]
 }
 
+/// A broad file-type icon category used by the optional category colour palette.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum FileCategory {
+    Documents,
+    Code,
+    Spreadsheets,
+    Archives,
+    Images,
+    Audio,
+    Video,
+}
+
+impl FileCategory {
+    pub const ALL: [FileCategory; 7] = [
+        FileCategory::Documents,
+        FileCategory::Code,
+        FileCategory::Spreadsheets,
+        FileCategory::Archives,
+        FileCategory::Images,
+        FileCategory::Audio,
+        FileCategory::Video,
+    ];
+}
+
 pub const PLACEHOLDER: IconSet = IconSet {
     name: "placeholder",
     icon: placeholder,

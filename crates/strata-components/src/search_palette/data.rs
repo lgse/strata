@@ -5,7 +5,7 @@
 use std::ops::Range;
 
 use rune::Color;
-use strata_kit::icons::IconName;
+use strata_kit::icons::{FileCategory, IconName};
 
 use crate::contract::{OwnedGlyph, ThumbKey};
 
@@ -24,6 +24,8 @@ pub struct PaletteItem {
     /// The row's icon, drawn under the thumbnail while one loads.
     pub icon: IconName,
     pub icon_key: Option<String>,
+    /// Picks the icon's colour while category colours are on.
+    pub icon_category: Option<FileCategory>,
     /// A custom icon or emoji worn over `icon` / `icon_key`.
     pub glyph: Option<OwnedGlyph>,
     /// A custom colour worn over the default icon colour.
@@ -44,6 +46,7 @@ impl PaletteItem {
             snippet: None,
             icon: IconName::File,
             icon_key: None,
+            icon_category: None,
             glyph: None,
             color: None,
             thumb: None,
@@ -77,6 +80,18 @@ impl PaletteItem {
     /// The same result with catalog icon key `key`.
     pub fn icon_key(mut self, key: impl Into<String>) -> Self {
         self.icon_key = Some(key.into());
+        self
+    }
+
+    /// The same result coloured by `category` when category colours are enabled.
+    pub fn icon_category(mut self, category: FileCategory) -> Self {
+        self.icon_category = Some(category);
+        self
+    }
+
+    /// The same result coloured by `category` when `Some`.
+    pub fn maybe_icon_category(mut self, category: Option<FileCategory>) -> Self {
+        self.icon_category = category;
         self
     }
 

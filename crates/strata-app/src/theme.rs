@@ -509,8 +509,9 @@ impl ThemeEngine {
         }
         look.icons = match saved.file_icon_colors {
             FileIconColors::Brand => catppuccin::for_background(dark_bg),
-            FileIconColors::Theme => lucide::SET,
+            FileIconColors::Theme | FileIconColors::Category => lucide::SET,
         };
+        look.category_icons = saved.file_icon_colors == FileIconColors::Category;
         look
     }
 

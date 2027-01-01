@@ -549,6 +549,7 @@ fn row_picture<S>(
         .filter(|key| look.icon_named(key).is_some())
         .unwrap_or_else(|| fallback.id());
     let entry = Entry::new(EntryId::new(0), &item.label, kind, icon_key)
+        .maybe_icon_category(item.icon_category)
         .maybe_glyph(item.glyph.as_ref().map(OwnedGlyph::as_glyph))
         .maybe_color(item.color);
     let icon_pts = look.icon_size.lg;
@@ -781,5 +782,6 @@ fn look_key(look: &Look) -> u64 {
     look.icons.name.hash(&mut h);
     (look.icons.icon as usize).hash(&mut h);
     (look.icons.named as usize).hash(&mut h);
+    strata_kit::slots::category::version(look).hash(&mut h);
     h.finish()
 }

@@ -120,7 +120,11 @@ fn preview(look: &Look, shown: &Shown<'_>) -> El {
     } else {
         crate::entry_icon::icon_for_name(&shown.item.name)
     };
+    let icon_category = (!shown.item.folder)
+        .then(|| crate::entry_icon::category_for_name(&shown.item.name))
+        .flatten();
     let entry = Entry::new(EntryId::new(0), &shown.item.name, kind, icon_key)
+        .maybe_icon_category(icon_category)
         .maybe_color(shown.color.and_then(color_of))
         .maybe_glyph(saved.as_ref().map(SavedGlyph::as_entry));
     let glyph = entry_glyph(look, entry, PREVIEW, k.c.icon_accent);
