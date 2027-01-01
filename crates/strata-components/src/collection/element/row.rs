@@ -770,9 +770,7 @@ fn finish_item<S: 'static>(
     if frame.per_line > 1 || frame.grouped {
         outer = outer.position_in_set(rcx.index + 1, frame.len);
     }
-    if rcx.state.unavailable {
-        outer = outer.aria_disabled(true);
-    }
+    outer = outer.aria_disabled(rcx.state.unavailable);
     if let Some(description) = cfg.describe.as_ref().and_then(|d| (d.build)(s, rcx)) {
         outer = outer.description(description);
     }
