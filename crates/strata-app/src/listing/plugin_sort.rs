@@ -16,6 +16,7 @@ pub(crate) struct PluginSortPlan {
     pub(crate) direction: SortDirection,
     pub(crate) default_sort_rank: Option<f64>,
     pub(crate) folders_first: bool,
+    pub(crate) hidden_last: bool,
     pub(crate) name_comparison: NameComparison,
     pub(crate) annotation: Option<Arc<ComposedDirectoryAnnotation>>,
 }
@@ -36,6 +37,7 @@ impl PartialEq for PluginSortPlan {
             && self.direction == other.direction
             && self.default_sort_rank.map(f64::to_bits) == other.default_sort_rank.map(f64::to_bits)
             && self.folders_first == other.folders_first
+            && self.hidden_last == other.hidden_last
             && self.name_comparison == other.name_comparison
             && match (&self.annotation, &other.annotation) {
                 (Some(a), Some(b)) => Arc::ptr_eq(a, b) || a == b,
@@ -97,7 +99,8 @@ impl<'a> Prepared<'a> {
 }
 
 fn compare_prepared(left: &Prepared<'_>, right: &Prepared<'_>, plan: &PluginSortPlan) -> Ordering {
-    compare_ranks(left.rank, right.rank, plan.direction)
+    compare_hidden_last(left, right, plan.hidden_last)
+        .then_with(|| compare_ranks(left.rank, right.rank, plan.direction))
         .then_with(|| compare_sort_texts(left, right, plan.direction))
         .then_with(|| compare_folders_first(left, right, plan.folders_first))
         .then_with(|| compare_names(left, right, plan.name_comparison))
@@ -153,6 +156,13 @@ fn sort_text_for(cell: Option<&ColumnCell>, fallback_to_text: bool) -> Option<&s
                 .then_some(cell.text.as_str())
                 .filter(|s| !s.is_empty())
         })
+}
+
+fn compare_hidden_last(left: &Prepared<'_>, right: &Prepared<'_>, hidden_last: bool) -> Ordering {
+    if !hidden_last {
+        return Ordering::Equal;
+    }
+    left.row.is_hidden().cmp(&right.row.is_hidden())
 }
 
 fn compare_folders_first(

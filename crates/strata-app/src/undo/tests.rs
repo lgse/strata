@@ -137,7 +137,7 @@ fn paste_as_symlink_undoes_and_restores_replaced_file() {
             assert!(
                 host.run_until(PATIENCE, |h| {
                     fs::symlink_metadata(&link).is_ok_and(|m| m.file_type().is_symlink())
-                        && !h.app().browser().has_foreground_operation()
+                        && h.app().browser().pending_undo_copy().is_some()
                 }),
                 "symlink was not created"
             );
@@ -163,7 +163,7 @@ fn paste_as_symlink_undoes_and_restores_replaced_file() {
             assert!(
                 host.run_until(PATIENCE, |h| {
                     fs::symlink_metadata(&existing).is_ok_and(|m| m.file_type().is_symlink())
-                        && !h.app().browser().has_foreground_operation()
+                        && h.app().browser().pending_undo_merge().is_some()
                 }),
                 "replace did not create the symlink"
             );

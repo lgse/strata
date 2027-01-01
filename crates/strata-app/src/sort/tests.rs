@@ -22,6 +22,7 @@ const MODULE: &str = "sort::tests";
 const NAME: &str = "sort-field-name";
 const SIZE: &str = "sort-field-size";
 const FOLDERS_FIRST: &str = "sort-folders-first";
+const HIDDEN_LAST: &str = "sort-hidden-last";
 
 fn node<'a>(tree: &'a Value, key: &str) -> Option<&'a Value> {
     view::all(tree, &|n| n["key"] == key).into_iter().next()
@@ -170,6 +171,17 @@ fn test_sort_views(mut host: Offscreen) {
             .column_preferences(depth)
             .is_some_and(|p| p.folders_first != before)
     }));
+    click(&mut host, HIDDEN_LAST);
+    assert!(
+        host.run_until(PATIENCE, |h| {
+            h.app()
+                .browser()
+                .column_preferences(depth)
+                .is_some_and(|p| p.hidden_last)
+                && shell::preferences(h.app()).hidden_last
+        }),
+        "the menu row re-sorts the column and saves the choice"
+    );
     click(&mut host, "sort-reset");
     assert!(
         host.run_until(PATIENCE, |h| !drawn(h, "sort-reset"))
@@ -270,12 +282,14 @@ fn test_recent(mut host: Offscreen) {
             assert!(host.run_until(PATIENCE, |h| sorted_by(h, 0) == Some(sort)));
             idle(&mut host);
         }
-        assert!(
-            is_disabled(&host, FOLDERS_FIRST)
-                && !super::menu::stops(host.app())
-                    .iter()
-                    .any(|stop| stop.as_ref() == FOLDERS_FIRST)
-        );
+        for row in [FOLDERS_FIRST, HIDDEN_LAST] {
+            assert!(
+                is_disabled(&host, row)
+                    && !super::menu::stops(host.app())
+                        .iter()
+                        .any(|stop| stop.as_ref() == row)
+            );
+        }
     }
     click(&mut host, "sort-field-recency");
     assert!(

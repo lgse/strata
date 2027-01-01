@@ -225,6 +225,32 @@ fn loading_preferred_grouping_and_reload_invariants() {
         st.install_snapshot(RequestId(1), es);
         assert_eq!(fill_focus(&st, 0), landed(&st, exp));
     }
+    // Hidden entries follow every group in the column but stay inside their own group on screen.
+    for (show_hidden, direction, exp) in [
+        (true, 1, ".a.json"),
+        (true, -1, "z.pdf"),
+        (false, 1, "z.pdf"),
+        (false, -1, "z.pdf"),
+    ] {
+        let mut st = NavigationState::with_preferences(ViewPreferences {
+            show_hidden,
+            hidden_last: true,
+            ..type_asc
+        });
+        st.set_type_grouping(true);
+        st.navigate(loc("/docs"), RequestId(1));
+        let dotted = FileEntry {
+            kind: EntryKind::File,
+            ..hidden("/docs/.a.json", ".a.json")
+        };
+        st.apply_batch(RequestId(1), vec![dotted, file("/docs/z.pdf", "z.pdf")]);
+        assert_eq!(col_names(&st, 0), ["z.pdf", ".a.json"]);
+        let landed = st.move_selection(direction).map(|(_, p)| p);
+        assert_eq!(
+            landed.map(|p| st.columns[0].entries[p].display_name.as_str()),
+            Some(exp)
+        );
+    }
     let mut b = NavigationState::default();
     b.set_type_grouping(true);
     b.navigate(loc("/docs"), RequestId(1));

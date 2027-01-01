@@ -158,8 +158,12 @@ Layout constants live in `crates/strata-components/src/preview_drawer/` and
    focused column still does not move. Deleting the focused entry mirrors and
    reveals whatever takes its place, folder or file, even when the pointer
    started the deletion.
-4. **Files with no preview and empty selections** keep the "No preview for this
-   selection" placeholder in Columns and Icons. List hides the drawer instead.
+4. **A local file nothing can render still opens the preview**, in every view:
+   its details and a "No visual preview" card, or a preview plugin that takes
+   it, such as Hex Inspector. So the drawer never comes and goes between files.
+   Empty selections, broken links, and remote files Strata cannot read in place
+   keep the "No preview for this selection" placeholder in Columns and Icons.
+   List hides the drawer instead.
 5. **When the focused column does move.** Only when the user descends or
    ascends with **Right**, **Left**, or **Enter**, or clicks a folder into its
    column, and that column does not fit beside the reserved slot, or when the
@@ -233,7 +237,8 @@ A file chooser has no shelf drawer.
 
 Icons reserves the slot while the drawer is enabled so the grid does not reflow
 between selections; a folder shows the placeholder. List hides the drawer on a
-folder or unsupported file and keeps its horizontal scroll origin. Neither view
+folder, and on a file with no preview (see rule 4 above), and keeps its
+horizontal scroll origin. Neither view
 has trailing columns, so the right-pane rules above do not apply.
 
 ## Pointer presses

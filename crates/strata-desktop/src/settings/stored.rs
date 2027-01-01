@@ -75,6 +75,7 @@ pub fn sort_preferences(preferences: &Preferences) -> ViewPreferences {
     ViewPreferences {
         show_hidden: preferences.show_hidden,
         folders_first: preferences.folders_first,
+        hidden_last: preferences.hidden_last,
         sort_key: sorting.0,
         sort_direction: sorting.1,
         name_comparison: crate::model::NameComparison {

@@ -54,6 +54,7 @@ pub(crate) struct Labels {
     alphabetical: String,
     case_sensitive: String,
     folders_first: String,
+    hidden_last: String,
     make_default: String,
     reset: String,
     device_order_description: String,
@@ -71,6 +72,7 @@ impl Labels {
             alphabetical: tr("Alphabetical"),
             case_sensitive: tr("Case-sensitive names"),
             folders_first: tr("Folders first"),
+            hidden_last: tr("Hidden files last"),
             make_default: tr("Make default"),
             reset: tr("Reset to default sort"),
             device_order_description: tr(

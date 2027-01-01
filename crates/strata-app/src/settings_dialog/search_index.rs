@@ -107,6 +107,13 @@ const TARGETS: &[TargetDef] = &[
         "browsing keyboard navigation focus sidebar toolbar",
     ),
     row!(
+        "touchpad-scroll-speed",
+        "general",
+        "browsing",
+        "Touchpad scroll speed",
+        "browsing touchpad trackpad scroll scrolling speed sensitivity two finger gesture fast slow",
+    ),
+    row!(
         "columns-sizes",
         "general",
         "browsing",
@@ -161,6 +168,13 @@ const TARGETS: &[TargetDef] = &[
         "browsing",
         "Default sort",
         "browsing sort order name size modified type ascending descending",
+    ),
+    row!(
+        "hidden-last",
+        "general",
+        "browsing",
+        "Hidden files last",
+        "browsing sort order hidden files dotfiles bottom end after visible",
     ),
     row!(
         "forget-folder-views",

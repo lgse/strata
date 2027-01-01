@@ -335,17 +335,15 @@ fn preview_i_search_hit_paging_and_tab_round_trip_across_views() {
                     while h.turn() {}
                 }
 
-                // 2. `i` on non-previewable/broken link, Space no preview, `i` open/close, Tab with preview.
-                for name in ["package.deb", "broken_link"] {
-                    h.runtime().update(|a, _| a.tenxer.flash.clear());
-                    while h.turn() {}
-                    select_named(&mut h, name);
-                    k(&mut h, "i");
-                    assert!(
-                        !crate::preview::is_open(h.app())
-                            && flash(&h).as_deref() == Some("Nothing to preview")
-                    );
-                }
+                // 2. `i` on a broken link, Space no preview, `i` open/close, Tab with preview.
+                h.runtime().update(|a, _| a.tenxer.flash.clear());
+                while h.turn() {}
+                select_named(&mut h, "broken_link");
+                k(&mut h, "i");
+                assert!(
+                    !crate::preview::is_open(h.app())
+                        && flash(&h).as_deref() == Some("Nothing to preview")
+                );
                 select_named(&mut h, "notes.txt");
                 k(&mut h, " ");
                 assert!(!crate::preview::is_open(h.app()));
