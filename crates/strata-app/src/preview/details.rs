@@ -6,64 +6,74 @@ use strata_kit::look::Look;
 
 use crate::{
     App,
-    raw_details::{self, RawLoad, RawRows},
+    file_details::{self, DetailsLoad, FileDetails},
     slots::Later,
 };
 
 const LABEL_WIDTH: f32 = 128.0;
 
 #[derive(Default)]
-pub(super) struct RawSection {
+pub(super) struct DetailsSection {
     generation: u64,
-    rows: Option<Box<RawRows>>,
-    load: Option<RawLoad>,
+    details: Option<FileDetails>,
+    load: Option<DetailsLoad>,
 }
 
-impl RawSection {
+impl DetailsSection {
     pub(super) fn clear(&mut self) {
         if let Some(mut load) = self.load.take() {
             load.cancel();
         }
-        self.rows = None;
+        self.details = None;
     }
 
     pub(super) fn load(&mut self, entry: &FileEntry, later: Later<App>) {
         self.clear();
-        if !raw_details::supports(entry) {
+        let Some(pending) = FileDetails::pending(entry) else {
             return;
-        }
+        };
         self.generation = self.generation.wrapping_add(1);
         let generation = self.generation;
-        self.rows = Some(Box::new(raw_details::default_rows()));
+        self.details = Some(pending.clone());
         let path = entry.local_thumbnail_path().map(ToOwned::to_owned);
-        self.load = Some(raw_details::spawn(path, later, move |app, metadata| {
-            let section = &mut app.preview.raw;
-            if section.generation != generation || section.rows.is_none() {
-                return false;
-            }
-            section.rows = Some(Box::new(raw_details::rows(&metadata)));
-            true
-        }));
+        self.load = Some(file_details::spawn(
+            pending,
+            path,
+            later,
+            move |app, details| {
+                let section = &mut app.preview.details;
+                if section.generation != generation || section.details.is_none() {
+                    return false;
+                }
+                section.details = Some(details);
+                true
+            },
+        ));
     }
 
     pub(super) fn wrap_body(&self, look: &Look, body: El) -> El {
-        let Some(rows) = &self.rows else {
+        let rows = self
+            .details
+            .as_ref()
+            .map(FileDetails::rows)
+            .unwrap_or_default();
+        if rows.is_empty() {
             return body;
-        };
+        }
         let footer = col()
-            .key("preview-raw-footer")
+            .key("preview-details-footer")
             .w_full()
             .px(look.space.lg)
             .py(look.space.md)
             .border_sides([1.0, 0.0, 0.0, 0.0], look.kit.c.border_muted)
-            .child(raw_details::section_el(
+            .child(file_details::section_el(
                 look,
-                "preview-raw-details",
-                rows,
+                "preview-details",
+                &rows,
                 LABEL_WIDTH,
             ));
         col()
-            .key("preview-raw-stack")
+            .key("preview-details-stack")
             .w_full()
             .h_full()
             .child(col().w_full().grow(1.0).min_h(0.0).child(body))

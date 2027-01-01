@@ -20,6 +20,7 @@ pub(crate) enum Kind {
     Pdf,
     Video,
     AppImage,
+    Executable,
     EmbeddedModel(ModelFormat),
     RenderedModel,
     Cover(CoverFormat),
@@ -27,7 +28,15 @@ pub(crate) enum Kind {
 
 impl Kind {
     pub(crate) fn heavy(self) -> bool {
-        !matches!(self, Self::Camera | Self::Image | Self::AppImage)
+        !matches!(
+            self,
+            Self::Camera | Self::Image | Self::AppImage | Self::Executable
+        )
+    }
+
+    /// Never read from a remote location.
+    pub(crate) fn local_only(self) -> bool {
+        matches!(self, Self::RenderedModel | Self::Executable)
     }
 }
 
@@ -62,6 +71,7 @@ pub(crate) fn of(path: &Path) -> Option<Kind> {
         "fcstd" => Some(Kind::EmbeddedModel(ModelFormat::FreeCad)),
         "gcode" | "gco" | "bgcode" => Some(Kind::EmbeddedModel(ModelFormat::Gcode)),
         "appimage" => Some(Kind::AppImage),
+        "exe" => Some(Kind::Executable),
         "mp4" | "mkv" | "webm" | "mov" | "avi" | "m4v" | "mpeg" | "mpg" | "ogv" => {
             Some(Kind::Video)
         }
@@ -107,6 +117,7 @@ pub(crate) fn render(
         Kind::Pdf => ParseOperation::ThumbnailPdf,
         Kind::Video => ParseOperation::ThumbnailVideo,
         Kind::AppImage => ParseOperation::ThumbnailAppImage,
+        Kind::Executable => ParseOperation::ThumbnailExecutable,
         Kind::EmbeddedModel(format) => ParseOperation::ThumbnailModel(format),
         Kind::Cover(format) => ParseOperation::ThumbnailCover(format),
     };

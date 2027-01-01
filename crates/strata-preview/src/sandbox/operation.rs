@@ -207,6 +207,7 @@ pub enum ParseOperation {
     ThumbnailPdf,
     ThumbnailVideo,
     ThumbnailAppImage,
+    ThumbnailExecutable,
     ThumbnailModel(ModelFormat),
     ThumbnailCover(CoverFormat),
     PreviewCover(CoverFormat),
@@ -225,6 +226,7 @@ pub enum ParseOperation {
     },
     MediaMetadata,
     RawMetadata,
+    ExecutableMetadata,
     PreviewWorkbook,
     PreviewDocument(DocumentFormat),
     PreviewPdf(PdfRenderSize),
@@ -253,6 +255,7 @@ impl ParseOperation {
             Self::ThumbnailPdf => "thumbnail-pdf",
             Self::ThumbnailVideo => "thumbnail-video",
             Self::ThumbnailAppImage => "thumbnail-appimage",
+            Self::ThumbnailExecutable => "thumbnail-executable",
             Self::ThumbnailModel(_) => "thumbnail-model",
             Self::ThumbnailCover(_) => "thumbnail-cover",
             Self::PreviewCover(_) => "preview-cover",
@@ -268,6 +271,7 @@ impl ParseOperation {
             Self::DocumentMath { display: false } => "document-inline-math",
             Self::MediaMetadata => "media-metadata",
             Self::RawMetadata => "raw-metadata",
+            Self::ExecutableMetadata => "executable-metadata",
             Self::PreviewWorkbook => "preview-workbook",
             Self::PreviewDocument(_) => "preview-document",
             Self::PreviewPdf(_) => "preview-pdf",
@@ -314,6 +318,7 @@ impl ParseOperation {
             Self::MediaMetadata
                 | Self::AudioTags
                 | Self::RawMetadata
+                | Self::ExecutableMetadata
                 | Self::PreviewWorkbook
                 | Self::PreviewDocument(_)
                 | Self::PreviewPdfText
@@ -337,6 +342,7 @@ impl ParseOperation {
             | Self::ThumbnailPdf
             | Self::ThumbnailVideo
             | Self::ThumbnailAppImage
+            | Self::ThumbnailExecutable
             | Self::ThumbnailModel(_)
             | Self::ThumbnailCover(_) => Some((256, 256, 256 * 256)),
             Self::PreviewCover(_) | Self::AudioCover => Some((800, 800, 800 * 800)),
@@ -369,6 +375,7 @@ impl ParseOperation {
             | Self::AudioTags
             | Self::MediaMetadata
             | Self::RawMetadata
+            | Self::ExecutableMetadata
             | Self::PreviewWorkbook
             | Self::PreviewDocument(_)
             | Self::PreviewPdfText
@@ -412,6 +419,7 @@ impl ParseOperation {
             }
             Self::ThumbnailVideo
             | Self::ThumbnailAppImage
+            | Self::ThumbnailExecutable
             | Self::PreviewMedia(_)
             | Self::PreviewAudio(_)
             | Self::AudioPeaks
@@ -419,6 +427,7 @@ impl ParseOperation {
             | Self::AudioTags
             | Self::AudioCover
             | Self::MediaMetadata
+            | Self::ExecutableMetadata
             | Self::ArchiveList { .. } => None,
         }
     }

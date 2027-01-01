@@ -215,7 +215,7 @@ pub struct AudioTags {
     pub track_total: Option<u32>,
 }
 
-fn display_text(value: &str) -> Option<String> {
+pub(super) fn display_text(value: &str) -> Option<String> {
     let mut text = String::new();
     for word in value
         .chars()

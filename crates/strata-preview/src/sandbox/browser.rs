@@ -286,6 +286,7 @@ pub fn thumbnail(
         ParseOperation::ThumbnailPdf => Operation::Pdf,
         ParseOperation::ThumbnailVideo => Operation::Video,
         ParseOperation::ThumbnailAppImage => Operation::AppImage,
+        ParseOperation::ThumbnailExecutable => Operation::Executable,
         ParseOperation::ThumbnailModel(ModelFormat::ThreeMf) => Operation::ThreeMfThumbnail,
         ParseOperation::ThumbnailModel(ModelFormat::FreeCad) => Operation::FreeCadThumbnail,
         ParseOperation::ThumbnailModel(ModelFormat::Gcode) => Operation::GcodeThumbnail,
@@ -363,6 +364,7 @@ fn parse_operation(operation: Operation) -> ParseOperation {
         Operation::Pdf => ParseOperation::ThumbnailPdf,
         Operation::Video => ParseOperation::ThumbnailVideo,
         Operation::AppImage => ParseOperation::ThumbnailAppImage,
+        Operation::Executable => ParseOperation::ThumbnailExecutable,
         Operation::ThreeMfThumbnail => ParseOperation::ThumbnailModel(ModelFormat::ThreeMf),
         Operation::FreeCadThumbnail => ParseOperation::ThumbnailModel(ModelFormat::FreeCad),
         Operation::GcodeThumbnail => ParseOperation::ThumbnailModel(ModelFormat::Gcode),
@@ -516,7 +518,10 @@ fn check_input_size(operation: Operation, size: u64, metadata_only: bool) -> Res
     if metadata_only
         || matches!(
             operation,
-            Operation::Video | Operation::AppImage | Operation::GcodeThumbnail
+            Operation::Video
+                | Operation::AppImage
+                | Operation::Executable
+                | Operation::GcodeThumbnail
         )
     {
         return Ok(());

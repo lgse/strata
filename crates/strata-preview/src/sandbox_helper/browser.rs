@@ -4,7 +4,7 @@
 use std::path::Path;
 
 use super::{
-    appimage, document_media, model,
+    appimage, document_media, executable, model,
     pdf::render_pdf_thumbnail,
     raster::{image_dimensions, render_camera_raw, render_camera_raw_preview, render_raster},
     raw_metadata, read_media_metadata, render_media, svg_source, video_stream_metadata,
@@ -72,6 +72,7 @@ fn thumbnail(input: &Path, operation: Operation) -> Option<Result<Vec<u8>, Strin
         Operation::Pdf => render_pdf_thumbnail(input, 256),
         Operation::Video => render_media(input, 256),
         Operation::AppImage => appimage::render(input, 256),
+        Operation::Executable => executable::render(input, 256),
         _ => {
             let format = model_format(operation)?;
             model::thumbnail(input, format, (256, 256), &|_| {})

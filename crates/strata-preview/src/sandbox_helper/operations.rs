@@ -4,7 +4,7 @@
 use std::{fs, io::Write as _, os::fd::RawFd, path::Path};
 
 use super::{
-    appimage, archive_cover, document_media, image_conversion, media, model, pdf,
+    appimage, archive_cover, document_media, executable, image_conversion, media, model, pdf,
     raster::{render_camera_raw, render_camera_raw_preview, render_raw},
     raw_metadata, render_media, route, run_archive_list, write_media_metadata,
 };
@@ -71,6 +71,9 @@ const WRITES: &[(&[&str], Write)] = &[
     }),
     (&["raw-metadata"], |request| {
         write_output(request.output, raw_metadata::read(request.input)?)
+    }),
+    (&["executable-metadata"], |request| {
+        write_output(request.output, executable::metadata(request.input)?)
     }),
     (&["archive-list"], |request| {
         run_archive_list(
@@ -220,6 +223,9 @@ const RENDERS: &[(&[&str], Render)] = &[
     (&["audio-cover"], audio_cover),
     (&["thumbnail-appimage"], |request| {
         Ok(appimage::render(request.input, request.thumbnail_edge()?)?.into())
+    }),
+    (&["thumbnail-executable"], |request| {
+        Ok(executable::render(request.input, request.thumbnail_edge()?)?.into())
     }),
     (&["thumbnail-model"], model_thumbnail),
     (&["thumbnail-cover"], |request| {

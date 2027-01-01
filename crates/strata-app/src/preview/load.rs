@@ -381,7 +381,7 @@ fn start_request_with_options(
     app.preview.header_source = Some((entry.clone(), None));
     app.preview.header = identity_for(&app.look, &entry, None);
     let later = app.preview.loader.later.clone();
-    app.preview.raw.load(&entry, later);
+    app.preview.details.load(&entry, later);
     let focus_archive = std::mem::replace(&mut app.preview.loader.focus_archive_on_ready, false);
     app.preview.loader.cancel();
     let model_palette = model::palette(&app.look);

@@ -54,6 +54,8 @@ mod drive_dialogs;
 mod drive_ops;
 mod drop_dialog;
 mod error_dialog;
+mod executable_details;
+mod file_details;
 mod file_providers;
 mod filter;
 mod footer;

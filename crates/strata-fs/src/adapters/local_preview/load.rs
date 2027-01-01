@@ -19,7 +19,10 @@ use crate::{
         local_operations::{ArchiveListingStatus, decode_archive_listing},
     },
     model::{FileEntry, MetadataValue},
-    sandbox::{Cancellation, DocumentFormat, MediaPreviewBackend, ParseOperation, ParseOutput},
+    sandbox::{
+        Cancellation, DocumentFormat, MediaPreviewBackend, ParseOperation, ParseOutput,
+        executable_metadata::is_program,
+    },
     services::{
         ArchiveFormat, DocumentLayout, MediaPreviewSize, ModelFormat, ModelRender, Preview,
         PreviewContent, PreviewEvent, PreviewRequest, SandboxedMedia, content_family,
@@ -591,9 +594,17 @@ impl PreviewLoad {
             | PreviewContent::Rendered { .. }
             | PreviewContent::Rasterized { .. }
             | PreviewContent::SandboxedMedia { .. }
-            | PreviewContent::Archive { .. }
-            | PreviewContent::Unsupported => None,
+            | PreviewContent::Archive { .. } => None,
+            PreviewContent::Unsupported => self.program_icon_operation(),
         }
+    }
+
+    fn program_icon_operation(&self) -> Option<ParseOperation> {
+        self.entry
+            .location
+            .native_path()
+            .filter(|path| is_program(path))
+            .map(|_| ParseOperation::ThumbnailExecutable)
     }
 
     fn render_plan(&self) -> Option<RenderPlan> {
@@ -668,6 +679,18 @@ impl PreviewLoad {
                 if message == crate::services::model_preview::NO_GCODE_THUMBNAIL
                     && self.sample_is_text() == Some(true)
         )
+    }
+
+    /// A program without a usable icon keeps the plain preview beside its details.
+    fn missing_program_icon<E>(
+        rendered: &Result<Result<ParseOutput, String>, E>,
+        plan: &RenderPlan,
+    ) -> bool {
+        matches!(plan.operation, ParseOperation::ThumbnailExecutable)
+            && matches!(
+                rendered,
+                Ok(Err(message)) if message != crate::services::file_activity::HELD_FOR_OPERATION
+            )
     }
 
     fn decode_render(
@@ -768,6 +791,8 @@ impl PreviewLoad {
         self.content = if self.missing_gcode_thumbnail(&rendered, &plan) {
             let (content, truncated) = self.read_text().await?;
             PreviewContent::Text { content, truncated }
+        } else if Self::missing_program_icon(&rendered, &plan) {
+            PreviewContent::Unsupported
         } else {
             self.decode_render(rendered, &plan, &path, modified)?
         };
