@@ -187,7 +187,6 @@ impl PaletteState {
         out
     }
 
-    /// Whether the active mode offers more than one search source.
     pub(crate) fn has_provider_choices(&self) -> bool {
         self.mode
             .as_ref()

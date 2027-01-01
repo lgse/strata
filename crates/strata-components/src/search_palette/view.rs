@@ -281,7 +281,6 @@ fn source_switcher<S: 'static>(cx: &Ctx<S>, look: &Look, mode: &PaletteMode) -> 
         )
 }
 
-/// The spinner while the query runs, named by the mode's busy words.
 fn busy_spinner<S>(cx: &Ctx<S>, look: &Look, mode: &PaletteMode) -> El {
     let k = &look.kit;
     el().key(format!("{}-busy", cx.key))

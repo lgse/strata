@@ -10,7 +10,6 @@ pub const MAX_SEARCH_LOCATION_BYTES: usize = 256;
 pub const MAX_SEARCH_SNIPPET_BYTES: usize = 512;
 pub const MAX_SEARCH_LABEL_BYTES: usize = 48;
 
-/// A single search result returned by a search provider plugin.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct SearchResult {
     /// Absolute native path of the matched file or directory.
@@ -21,7 +20,6 @@ pub struct SearchResult {
     /// Optional sanitized text excerpt surrounding the match.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub snippet: Option<String>,
-    /// Whether the matched path is a directory.
     #[serde(default)]
     pub is_directory: bool,
 }

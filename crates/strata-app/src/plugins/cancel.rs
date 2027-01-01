@@ -103,7 +103,6 @@ fn cancel_if<K, G>(state: &JobCancelState<K, G>, matches: impl FnOnce(&K) -> boo
     }
 }
 
-/// Clears the running job when the hook returns.
 pub(crate) struct JobGuard<K, G> {
     cancel: Arc<JobCancel<K, G>>,
     flag: Arc<AtomicBool>,

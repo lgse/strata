@@ -63,7 +63,6 @@ impl PaletteItem {
         self
     }
 
-    /// The same result with a `snippet` line.
     pub fn snippet(mut self, snippet: impl Into<String>) -> Self {
         self.snippet = Some(snippet.into());
         self
