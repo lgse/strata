@@ -41,12 +41,13 @@ fn unshare_available() -> bool {
         .is_ok_and(|status| status.success())
 }
 
-fn assert_device_boundary_refusal() -> Result<(), Box<dyn Error>> {
+fn assert_nested_subvolume_is_deleted_like_rm_rf() -> Result<(), Box<dyn Error>> {
     let root = tempfile::tempdir()?;
     let tree = root.path().join("tree");
     let subvol = tree.join("sub/subvol");
-    fs::create_dir_all(&subvol)?;
-    fs::write(subvol.join("sentinel"), b"keep")?;
+    fs::create_dir_all(subvol.join("inner"))?;
+    fs::write(subvol.join("sentinel"), b"delete")?;
+    fs::write(subvol.join("inner/file.txt"), b"delete")?;
     let _scope = FsQuirks::install(
         &subvol,
         Quirks {
@@ -55,32 +56,13 @@ fn assert_device_boundary_refusal() -> Result<(), Box<dyn Error>> {
         },
     );
     let events = delete_and_wait(vec![directory_entry(&tree)], true);
-    let Some(OperationEvent::CompletedWithErrors {
-        message,
-        blocker,
-        deleted_locations,
-        ..
-    }) = events.last()
-    else {
-        panic!("expected CompletedWithErrors, got {events:?}");
-    };
-    assert!(deleted_locations.is_empty());
     assert!(
-        message.contains("tree/sub/subvol: The folder is a mount point or a separate volume"),
-        "{message}"
+        matches!(events.last(), Some(OperationEvent::Deleted { .. })),
+        "{events:?}"
     );
-    assert!(!message.contains("changed"), "{message}");
-    assert_eq!(
-        *blocker,
-        Some(crate::services::DeleteBlocker {
-            root: tree.clone(),
-            child: "sub/subvol".into(),
-            one_of_several: false,
-            permission_denied: false,
-        })
-    );
-    assert_eq!(fs::read(subvol.join("sentinel"))?, b"keep");
+    assert!(!tree.exists());
 
+    fs::create_dir_all(&subvol)?;
     perm_del(subvol.clone(), None)?;
     assert!(!subvol.exists());
 
@@ -115,9 +97,10 @@ fn assert_xdev_open_refusal() -> Result<(), Box<dyn Error>> {
 }
 
 #[test]
-fn permanent_delete_refuses_to_cross_mount_and_device_boundaries() -> Result<(), Box<dyn Error>> {
+fn permanent_delete_deletes_nested_subvolumes_and_refuses_mount_boundaries()
+-> Result<(), Box<dyn Error>> {
     let _serial = serial()?;
-    assert_device_boundary_refusal()?;
+    assert_nested_subvolume_is_deleted_like_rm_rf()?;
     assert_xdev_open_refusal()?;
     if unshare_available() {
         let inner = "adapters::local_operations::tests::deletion::mounts::bind_mount_boundary_in_mount_namespace";
@@ -138,7 +121,7 @@ fn permanent_delete_refuses_to_cross_mount_and_device_boundaries() -> Result<(),
 }
 
 #[test]
-#[ignore = "run by permanent_delete_refuses_to_cross_mount_and_device_boundaries"]
+#[ignore = "run by permanent_delete_deletes_nested_subvolumes_and_refuses_mount_boundaries"]
 fn bind_mount_boundary_in_mount_namespace() -> Result<(), Box<dyn Error>> {
     if std::env::var_os(MOUNT_BOUNDARY_CHILD).is_none() {
         return Ok(());

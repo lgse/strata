@@ -136,7 +136,7 @@
   "adapters::local_operations::tests::copy::recursive_and_staged::staged_publication_fallbacks_races_swaps_and_read_only_xattrs": 0.01,
   "adapters::local_operations::tests::copy::recursive_and_staged::staged_remote_file_copy_and_special_files": 0.01,
   "adapters::local_operations::tests::create_entry::entry_creation_collisions_length_and_mount_refusals": 0.08,
-  "adapters::local_operations::tests::deletion::mounts::permanent_delete_refuses_to_cross_mount_and_device_boundaries": 0.03,
+  "adapters::local_operations::tests::deletion::mounts::permanent_delete_deletes_nested_subvolumes_and_refuses_mount_boundaries": 0.03,
   "adapters::local_operations::tests::deletion::open_files::open_file_leftovers_wait_and_report_holders_per_mount": 0.05,
   "adapters::local_operations::tests::deletion::open_files::open_file_shared_budget_error_precedence_and_sparing": 0.05,
   "adapters::local_operations::tests::deletion::open_files::smb_folders_are_removed_without_an_open_handle_of_ours": 0.01,
