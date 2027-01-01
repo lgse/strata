@@ -170,6 +170,13 @@ const TARGETS: &[TargetDef] = &[
         "browsing sort order name size modified type ascending descending",
     ),
     row!(
+        "hidden-last",
+        "general",
+        "browsing",
+        "Hidden files last",
+        "browsing sort order hidden files dotfiles bottom end after visible",
+    ),
+    row!(
         "forget-folder-views",
         "general",
         "browsing",

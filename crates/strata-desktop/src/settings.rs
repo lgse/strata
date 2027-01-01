@@ -304,6 +304,8 @@ pub struct Preferences {
     pub language: crate::i18n::Language,
     #[serde(default = "default_enabled")]
     pub folders_first: bool,
+    #[serde(default)]
+    pub hidden_last: bool,
     #[serde(default = "default_sort_key")]
     pub sort_key: String,
     #[serde(default = "default_sort_direction")]

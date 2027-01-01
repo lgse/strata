@@ -445,6 +445,7 @@ fn folder_view_rows(ctx: PageCtx<'_>, menu_layer: &mut Vec<El>) -> Vec<Option<El
             ),
             sort_controls,
         ),
+        hidden_last_row(ctx),
         option_row(
             ctx,
             RowSpec::new(
@@ -455,6 +456,23 @@ fn folder_view_rows(ctx: PageCtx<'_>, menu_layer: &mut Vec<El>) -> Vec<Option<El
             buttons::on_return("settings-forget-folder-views", clear),
         ),
     ]
+}
+
+fn hidden_last_row(ctx: PageCtx<'_>) -> Option<El> {
+    switch_row(
+        ctx,
+        RowSpec::new(
+            "hidden-last",
+            "Hidden files last",
+            "When hidden files are shown, list them after everything else.",
+        ),
+        shell::preferences(ctx.app).hidden_last,
+        |app, on, _| {
+            shell::saved(app).change(|s| s.hidden_last = on);
+            let sort = sort_preferences(shell::preferences(app));
+            shell::sync_default_preferences(app, sort);
+        },
+    )
 }
 
 fn default_view_menu(ctx: PageCtx<'_>, menu_layer: &mut Vec<El>) -> El {

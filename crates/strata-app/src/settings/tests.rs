@@ -16,6 +16,7 @@ use crate::{
     commands::{self, On},
     host::offscreen::Offscreen,
     portal::{ChooserKind, ChooserRequest},
+    settings_dialog::tests::click,
     shell,
     startup::{self, UiThread},
     test_support::{PATIENCE, fixture, in_own_process, send_key},
@@ -318,6 +319,41 @@ fn arrow_navigation_scoped_applies_at_startup_and_toggles_live_across_windows() 
             send_key(&mut first, left);
             while first.turn() {}
             assert_eq!(focused(&mut first).as_deref(), Some(crate::columns::VIEW));
+        },
+    );
+}
+
+#[test]
+fn hidden_files_last_switch_resorts_every_window_and_the_chooser() {
+    in_proc(
+        "hidden_files_last_switch_resorts_every_window_and_the_chooser",
+        || {
+            write_settings("mode = \"theme\"\ntheme = \"tokyo-night\"\nshow_hidden = true\n");
+            let folder = tempfile::tempdir().unwrap();
+            for name in [".env", "notes.txt"] {
+                std::fs::write(folder.path().join(name), name).unwrap();
+            }
+            let ui = UiThread::claim().unwrap();
+            let mut first = Offscreen::new(ui, startup::load_settings());
+            let mut second = Offscreen::new(ui, shell::share_settings(first.app()));
+            let mut chooser = open_chooser(ui, shell::share_settings(first.app()), folder.path());
+            let lists = |h: &Offscreen, expected: [&str; 2]| {
+                h.app().browser().with_column_entries(0, |entries| {
+                    entries.iter().map(|e| e.display_name.as_str()).eq(expected)
+                }) == Some(true)
+            };
+            for h in [&mut first, &mut second, &mut chooser] {
+                h.app().open(Location::local(folder.path()));
+                wait(h, |h| lists(h, [".env", "notes.txt"]));
+            }
+
+            click(&mut first, "header-settings");
+            for expected in [["notes.txt", ".env"], [".env", "notes.txt"]] {
+                click(&mut first, "settings-switch-hidden-last");
+                for h in [&mut first, &mut second, &mut chooser] {
+                    wait(h, |h| lists(h, expected));
+                }
+            }
         },
     );
 }

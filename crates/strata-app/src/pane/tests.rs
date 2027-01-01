@@ -380,6 +380,7 @@ fn plugin_sort_defers_while_gesture_active_and_preserves_cursor_by_entry_id() {
         direction: SortDirection::Descending,
         default_sort_rank: None,
         folders_first: false,
+        hidden_last: false,
         name_comparison: NameComparison::default(),
         annotation: Some(Arc::new(ComposedDirectoryAnnotation {
             columns: Vec::new(),
