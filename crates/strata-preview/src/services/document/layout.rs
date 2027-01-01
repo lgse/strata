@@ -124,7 +124,7 @@ impl StyledBuilder {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "previews"))]
 pub(super) fn append_styled_text(
     output: &mut String,
     spans: &mut Vec<DocumentSpan>,

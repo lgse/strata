@@ -3,16 +3,21 @@
 pub mod camera_preview;
 mod document;
 pub mod document_media;
+#[cfg(feature = "previews")]
 pub mod docx;
+#[cfg(feature = "previews")]
 pub mod epub;
 pub mod image_conversion;
 mod log_tail;
 pub mod model_preview;
+#[cfg(feature = "previews")]
 pub(crate) mod odt;
+#[cfg(feature = "previews")]
 pub(crate) mod office;
 mod preview;
 pub mod rich_text;
 pub mod route_preview;
+#[cfg(feature = "previews")]
 pub(crate) mod rtf;
 pub mod table;
 

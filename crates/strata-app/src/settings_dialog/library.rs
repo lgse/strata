@@ -74,7 +74,7 @@ pub(super) fn toolbar(ctx: PageCtx<'_>, spec: Toolbar) -> El {
         .flex_wrap()
         .child(spec.status)
         .children(extras::update_all(app, spec.page).map(|button| button.min_h(height)))
-        .child(extras::load_button(app).min_h(height));
+        .children(extras::load_button(app).map(|button| button.min_h(height)));
     let top = if ctx.layout.compact_content {
         col()
             .gap(10.0)

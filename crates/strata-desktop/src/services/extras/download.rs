@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 
-use std::{collections::BTreeMap, fmt, io::Read as _, time::Duration};
+use std::{collections::BTreeMap, fmt};
+#[cfg(feature = "online")]
+use std::{io::Read as _, time::Duration};
 
 use sha2::{Digest as _, Sha256};
 
@@ -10,11 +12,16 @@ use crate::services::{integration_catalog, network_error::NetworkError};
 /// GitHub redirects this to the asset of the newest release.
 const INDEX_URL: &str = "https://github.com/lgse/strata-extras/releases/latest/download/index.json";
 const FILES_URL: &str = "https://raw.githubusercontent.com/lgse/strata-extras";
+#[cfg(feature = "online")]
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+#[cfg(feature = "online")]
 const MAX_INDEX_BYTES: u64 = 8 * 1024 * 1024;
 pub(super) const MAX_FILE_BYTES: u64 = 1024 * 1024;
+#[cfg(feature = "online")]
 const MAX_ENTRY_BYTES: usize = 16 * 1024 * 1024;
+#[cfg(feature = "online")]
 const NOT_FOUND: u16 = 404;
+#[cfg(feature = "online")]
 const NOT_MODIFIED: u16 = 304;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -40,6 +47,13 @@ impl fmt::Display for ExtrasError {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(
+    not(feature = "online"),
+    expect(
+        dead_code,
+        reason = "online fetch variants are only constructed with the online feature"
+    )
+)]
 pub(super) enum IndexFetch {
     /// `json` is the index as downloaded, for the cache to read back.
     Fetched {
@@ -75,6 +89,7 @@ impl ExtrasSource {
     }
 
     /// Refuses to be redirected from HTTPS to plain HTTP.
+    #[cfg(feature = "online")]
     fn agent(&self) -> ureq::Agent {
         ureq::Agent::config_builder()
             .timeout_global(Some(REQUEST_TIMEOUT))
@@ -88,6 +103,14 @@ impl ExtrasSource {
     }
 
     /// Blocks on the network.
+    #[cfg(not(feature = "online"))]
+    pub(super) fn fetch_index(&self, _etag: Option<&str>) -> Result<IndexFetch, ExtrasError> {
+        let _ = (&self.index_url, &self.files_url);
+        Ok(IndexFetch::Missing)
+    }
+
+    /// Blocks on the network.
+    #[cfg(feature = "online")]
     pub(super) fn fetch_index(&self, etag: Option<&str>) -> Result<IndexFetch, ExtrasError> {
         let mut request = self
             .agent()
@@ -122,6 +145,20 @@ impl ExtrasSource {
 
     /// Downloads every file of `entry`, blocking on the network, and checks each against the
     /// index.
+    #[cfg(not(feature = "online"))]
+    pub fn fetch_files(
+        &self,
+        _index: &Index,
+        _entry: &Entry,
+    ) -> Result<BTreeMap<String, Vec<u8>>, ExtrasError> {
+        Err(ExtrasError::Network(NetworkError::Reason {
+            message: "Online features are disabled in this build.".to_owned(),
+        }))
+    }
+
+    /// Downloads every file of `entry`, blocking on the network, and checks each against the
+    /// index.
+    #[cfg(feature = "online")]
     pub fn fetch_files(
         &self,
         index: &Index,
@@ -175,11 +212,13 @@ impl ExtrasSource {
     }
 }
 
+#[cfg(feature = "online")]
 fn network(error: &ureq::Error) -> ExtrasError {
     ExtrasError::Network(NetworkError::from_ureq(error))
 }
 
 /// `None` when the body is longer than `limit`.
+#[cfg(feature = "online")]
 fn read_body(
     response: &mut ureq::http::Response<ureq::Body>,
     limit: u64,
@@ -201,5 +240,5 @@ pub(super) fn hex_digest(bytes: &[u8]) -> String {
         .collect()
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "online"))]
 mod tests;

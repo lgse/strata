@@ -856,6 +856,10 @@ const TENXER_VIEW: &[Shortcut] = &[
         Chord(shown![SORT_BY, SORT_BY_FOLDERS_FIRST]),
         "Folders first",
     ),
+    row(
+        Chord(shown![SORT_BY, SORT_BY_HIDDEN_LAST]),
+        "Hidden files last",
+    ),
     row(VIEW_MODES, "Switch to Columns, Icons, or List"),
     row(TEXT_SIZE, "Increase / decrease / reset text size"),
 ];

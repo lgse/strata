@@ -14,7 +14,7 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
-use super::{lock_saves, read_state_file, settings_path};
+use super::{lock_saves, read_state_file};
 use crate::storage::{
     file_stamp,
     writer::{self, Policy},
@@ -235,9 +235,7 @@ impl PluginsConfig {
 }
 
 fn config_root() -> PathBuf {
-    settings_path()
-        .parent()
-        .map_or_else(crate::storage::config_directory, Path::to_path_buf)
+    crate::storage::config_directory()
 }
 
 /// User plugins directory (`$XDG_CONFIG_HOME/strata/plugins`).

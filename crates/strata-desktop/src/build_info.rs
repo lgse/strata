@@ -22,11 +22,18 @@ pub fn build_kind() -> BuildKind {
 }
 
 pub fn updater_enabled() -> bool {
-    #[cfg(any(test, feature = "test-support"))]
-    if UPDATER_DISABLED_FOR_TEST.load(std::sync::atomic::Ordering::Relaxed) {
-        return false;
+    #[cfg(not(feature = "online"))]
+    {
+        false
     }
-    !cfg!(strata_updater_disabled)
+    #[cfg(feature = "online")]
+    {
+        #[cfg(any(test, feature = "test-support"))]
+        if UPDATER_DISABLED_FOR_TEST.load(std::sync::atomic::Ordering::Relaxed) {
+            return false;
+        }
+        !cfg!(strata_updater_disabled)
+    }
 }
 
 #[cfg(any(test, feature = "test-support"))]

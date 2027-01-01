@@ -165,8 +165,14 @@ takes the same options, plus `udiskieUnlock.enable`:
 | Option | Default | Effect |
 | --- | --- | --- |
 | `enable` | `false` | Installs Strata. On NixOS it also turns on `services.gvfs` for network shares and `services.udisks2` for disks, unless you set them yourself. |
-| `package` | the flake's package | The package to install and to take the integration files from. |
-| `rarSupport` | `false` | Builds with the non-free UnRAR library. Your nixpkgs must allow unfree software, and Strata compiles locally. |
+| `features.online` | `true` | Compiles in-app update checks, online Extras downloads, and HTTP URL downloads in the file chooser. Disabling this drops `ureq` and `aws-lc`. |
+| `features.previews` | `true` | Compiles rich document/media previews (PDF, Office, spreadsheets, LaTeX, Mermaid, SVG, 3D models, routes, and external ffmpeg/ImageMagick/libraw helpers). Basic text, code, and raster image previews stay available when off. |
+| `features.plugins` | `true` | Compiles the embedded Luau plugin runtime (`mlua`) and bundled plugins. |
+| `features.rar` / `rarSupport` | `false` | Builds with the non-free UnRAR library. Your nixpkgs must allow unfree software, and Strata compiles locally. |
+| `package` | the flake's package | Base package to install. Defaults to `packages.<system>.default` (or `strata-minimal` when `online`, `previews`, `plugins`, and `rar` are all `false`), or builds locally for custom feature combinations. |
+| `finalPackage` *(read-only)* | wrapped `package` | Final package after wrapping `package` with default `STRATA_CONFIG` / `STRATA_THEMES_DIR` paths when `settings` or `themes` are set. |
+| `settings` | `{ }` | Declarative `settings.toml` attribute set, generated in the Nix store and passed via `STRATA_CONFIG` (no Home Manager required). |
+| `themes` | `{ }` | Declarative custom themes (`<name>.toml` attrsets or file paths/derivations), installed into a Nix store directory and passed via `STRATA_THEMES_DIR` (replaces `~/.config/strata/themes`). |
 | `fileChooserPortal.enable` | `false` | Makes Strata the file chooser of portal-aware applications. |
 | `fileChooserPortal.fallbackBackends` | `[ "*" ]` | The portal backends listed after `strata`; `*` accepts any installed one. |
 | `fileManagerService.enable` | `false` | Makes Strata answer "Open file location" as `org.freedesktop.FileManager1`. Leave it off when the desktop's own file manager should keep that name. |
@@ -1075,22 +1081,26 @@ The preview sandbox needs bubblewrap 0.7.0 or newer. Ubuntu 22.04 packages 0.6.1
 PDF, and media previews and thumbnails show **Preview unavailable** there until
 `/usr/bin/bwrap` is a newer version.
 
-### Builds without RAR support
+### Builds without RAR support (and minimal builds)
 
 The default `rar` Cargo feature embeds RARLAB's non-free UnRAR implementation.
 Official releases and AUR builds retain RAR extraction and CBR cover previews.
-Packagers who cannot distribute UnRAR can exclude it with:
+Packagers who cannot distribute UnRAR can exclude it while keeping online features,
+rich previews, and plugins with:
 
 ```bash
-cargo build --locked --release --no-default-features
+cargo build --locked --release --no-default-features --features online,previews,plugins
 ```
 
 This build does not compile or link `unrar` or `unrar_sys`. RAR files are not
 offered for extraction, and CBR cover previews report that RAR support is disabled.
 ZIP, 7z, TAR, CBZ, and EPUB support is unchanged. Use `--features rar` to opt back
-in; `--all-features` also enables UnRAR. The source lockfile and license notices
-still describe the optional dependency; they do not mean it is linked into the
-feature-disabled binary. See [third-party notices](THIRD_PARTY_LICENSES.md#unrar).
+in; `--all-features` also enables UnRAR. To also omit online networking (`ureq`),
+rich document/media preview parsers, and the Luau plugin runtime (`mlua`), build
+with `--no-default-features` alone (or any subset of `online`, `previews`,
+`plugins`, `rar`). The source lockfile and license notices still describe the
+optional dependencies; they do not mean they are linked into a feature-disabled
+binary. See [third-party notices](THIRD_PARTY_LICENSES.md#unrar).
 
 ### Builds without the in-app updater
 

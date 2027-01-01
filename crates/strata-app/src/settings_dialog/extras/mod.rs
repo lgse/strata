@@ -232,7 +232,9 @@ pub(super) fn refresh_installed(app: &mut App) {
 
 /// The plugins of the community list, with how it files each.
 pub(super) fn offered_plugins(app: &App) -> impl Iterator<Item = (&Entry, &PluginListing)> {
-    let index = app.settings_dialog.extras.index.as_ref();
+    let index = cfg!(feature = "online")
+        .then_some(app.settings_dialog.extras.index.as_ref())
+        .flatten();
     let entries = index.into_iter().flat_map(|index| &index.entries);
     entries.filter_map(|entry| match &entry.kind {
         Kind::Plugin(listing) => Some((entry, listing)),
@@ -249,7 +251,9 @@ pub(super) fn plugin_listing<'a>(app: &'a App, id: &str) -> Option<&'a PluginLis
 
 /// The integrations of the community list, with the category it files each under.
 pub(super) fn offered_integrations(app: &App) -> impl Iterator<Item = (&Entry, Category)> {
-    let index = app.settings_dialog.extras.index.as_ref();
+    let index = cfg!(feature = "online")
+        .then_some(app.settings_dialog.extras.index.as_ref())
+        .flatten();
     let entries = index.into_iter().flat_map(|index| &index.entries);
     entries.filter_map(|entry| match &entry.kind {
         Kind::Integration(info) => Some((entry, info.category)),
@@ -280,7 +284,8 @@ pub(super) fn integration_message<'a>(app: &'a App, id: &str) -> Option<&'a Stri
 /// Whether a page downloads the list when it opens: the user left checking for updates on,
 /// which is what tells Strata it may ask GitHub unasked.
 fn loads_unasked(app: &App) -> bool {
-    app.settings_dialog.extras.loads_unasked
+    cfg!(feature = "online")
+        && app.settings_dialog.extras.loads_unasked
         && shell::preferences(app).check_for_updates
         && !super::updates::qa_mode_active()
 }

@@ -170,9 +170,11 @@ fn run_sample_checks(samples: &Samples, has: &impl Fn(&str) -> bool, send: &impl
     send(workers(sandbox::browser::worker_support, || {
         render_pooled(&samples.image, ParseOperation::ThumbnailImage)
     }));
-    send(sample_check(CheckId::PdfThumbnails, || {
-        render_pooled(&samples.pdf, ParseOperation::ThumbnailPdf)
-    }));
+    if cfg!(feature = "previews") {
+        send(sample_check(CheckId::PdfThumbnails, || {
+            render_pooled(&samples.pdf, ParseOperation::ThumbnailPdf)
+        }));
+    }
     send(video_thumbnails(
         has("ffmpeg"),
         has("ffmpegthumbnailer"),
@@ -192,7 +194,9 @@ fn send_sample_creation_failure(error: &std::io::Error, send: &impl Fn(Check)) {
         CheckId::VideoThumbnails,
         CheckId::MediaPreviews,
     ] {
-        send(Check::not_run(id).with_detail(error.clone()));
+        if id != CheckId::PdfThumbnails || cfg!(feature = "previews") {
+            send(Check::not_run(id).with_detail(error.clone()));
+        }
     }
 }
 

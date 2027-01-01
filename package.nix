@@ -30,6 +30,9 @@
   util-linux,
   coreutils,
   xdg-utils,
+  onlineSupport ? true,
+  previewsSupport ? true,
+  pluginsSupport ? true,
   rarSupport ? false,
   buildCommit ? null,
 }:
@@ -38,14 +41,16 @@ let
   runeVersion = manifest.workspace.dependencies.rune.version;
   minimumRust = manifest.workspace.package.rust-version;
   helpers = [
-    ffmpeg
-    ffmpegthumbnailer
-    imagemagick
-    libraw
     squashfsTools
     util-linux
     coreutils
     fontconfig
+  ]
+  ++ lib.optionals previewsSupport [
+    ffmpeg
+    ffmpegthumbnailer
+    imagemagick
+    libraw
   ];
   # Loaded at run time, by name: the window system's client libraries, the GPU loader,
   # Fontconfig, and the sound servers' client libraries.
@@ -105,14 +110,18 @@ rustPlatform.buildRustPackage (finalAttrs: {
     # Rune, Darkline and their patched forks are git dependencies, pinned by rev in the lock.
     allowBuiltinFetchGit = true;
   };
-  buildNoDefaultFeatures = !rarSupport;
+  buildNoDefaultFeatures = true;
+  buildFeatures =
+    lib.optional onlineSupport "online"
+    ++ lib.optional previewsSupport "previews"
+    ++ lib.optional pluginsSupport "plugins"
+    ++ lib.optional rarSupport "rar";
 
   nativeBuildInputs = [
     pkg-config
     wrapGAppsNoGuiHook
   ];
-  buildInputs = [
-    aws-lc
+  buildInputs = lib.optional onlineSupport aws-lc ++ [
     glib
     gdk-pixbuf
     gsettings-desktop-schemas
@@ -151,7 +160,7 @@ rustPlatform.buildRustPackage (finalAttrs: {
       "$out/share/strata/io.github.lgse.Strata.FileManager1.service"
     substituteInPlace "$out/share/strata/io.github.lgse.Strata.FileManager1.service" \
       --replace-fail /usr/bin/strata "$out/bin/strata"
-    cp -r data/plugins "$out/share/strata/plugins"
+    ${lib.optionalString pluginsSupport ''cp -r data/plugins "$out/share/strata/plugins"''}
     install -Dm644 ${./nix/install-source.toml} "$out/share/strata/install-source.toml"
     install -Dm644 LICENSE "$out/share/licenses/strata/LICENSE"
     install -Dm644 THIRD_PARTY_LICENSES.md "$out/share/licenses/strata/THIRD_PARTY_LICENSES.md"

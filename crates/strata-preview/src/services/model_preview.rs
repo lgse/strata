@@ -6,6 +6,13 @@ use super::MediaPreviewSize;
 
 // Input and geometry limits are independent; neither is a resident-memory budget.
 pub(crate) const MAX_MODEL_INPUT_BYTES: u64 = 128 * 1024 * 1024;
+#[cfg_attr(
+    not(feature = "previews"),
+    expect(
+        dead_code,
+        reason = "3D model rendering is gated behind the previews feature"
+    )
+)]
 pub(crate) const MAX_MODEL_XML_BYTES: u64 = 128 * 1024 * 1024;
 pub const MAX_3MF_ARCHIVE_ENTRIES: usize = 256;
 pub const MAX_FREECAD_ARCHIVE_ENTRIES: usize = 4096;
@@ -14,6 +21,13 @@ pub const MAX_3MF_BUILD_ITEMS: usize = 1024;
 pub const MAX_3MF_COMPONENT_DEPTH: usize = 16;
 pub const MAX_3MF_RELATIONSHIPS_BYTES: u64 = 64 * 1024;
 pub(crate) const MAX_MODEL_TRIANGLES: usize = 2_000_000;
+#[cfg_attr(
+    not(feature = "previews"),
+    expect(
+        dead_code,
+        reason = "3D model rendering is gated behind the previews feature"
+    )
+)]
 pub(crate) const MAX_MODEL_VERTICES: usize = 2_000_000;
 pub const MAX_MODEL_COMPONENT_REFERENCES: usize = 100_000;
 pub const MAX_MODEL_COMPONENT_EXPANSIONS: usize = 100_000;

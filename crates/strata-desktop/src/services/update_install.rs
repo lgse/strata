@@ -6,11 +6,7 @@ use std::{
     os::unix::fs::MetadataExt as _,
     path::{Path, PathBuf},
     process::Command,
-    sync::{
-        Arc,
-        atomic::{AtomicU8, Ordering},
-        mpsc::{self, Receiver, Sender},
-    },
+    sync::mpsc::{self, Receiver, Sender},
     time::{Duration, Instant},
 };
 
@@ -20,6 +16,9 @@ use crate::services::{InstallSource, Provider, ensure_self_managed, installed_ex
 
 use super::network_error::NetworkError;
 use super::release_channel::Version;
+pub use super::update_types::{
+    InstallCancel, InstallRequest, UpdateInstall, UpdateMethod, rollback_path,
+};
 
 mod archive;
 mod command;
@@ -45,21 +44,7 @@ const OS_RELEASE: &str = "/etc/os-release";
 const PACKAGE_NAME: &str = "strata";
 const REPOSITORY_DATABASE_LIMIT: u64 = 4 * 1024 * 1024;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum UpdateMethod {
-    InPlace,
-    Aur,
-    Omarchy,
-    Pacman,
-    /// A package Strata cannot update or start an update for: it only reports a release.
-    Notify,
-}
-
 impl UpdateMethod {
-    pub fn is_package_managed(self) -> bool {
-        self != Self::InPlace
-    }
-
     fn for_provider(provider: Provider) -> Self {
         match provider {
             Provider::Aur => Self::Aur,
@@ -68,58 +53,7 @@ impl UpdateMethod {
     }
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum UpdateInstall {
-    Downloading {
-        downloaded: u64,
-        total: Option<u64>,
-    },
-    Verifying,
-    Installing,
-    /// Cancellation is no longer possible.
-    Finalizing,
-    Installed,
-    Cancelled,
-    Failed(String),
-}
-
-const INSTALL_OPEN: u8 = 0;
-const INSTALL_CANCELLED: u8 = 1;
-const INSTALL_COMMITTED: u8 = 2;
-
-/// Cancellation and commitment to replacement are mutually exclusive.
-#[derive(Clone, Debug, Default)]
-pub struct InstallCancel(Arc<AtomicU8>);
-
 impl InstallCancel {
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    /// Returns false if replacement is already committed and cannot stop.
-    pub fn cancel(&self) -> bool {
-        self.settle(INSTALL_CANCELLED)
-    }
-
-    /// Returns false if cancellation won the race; the binary must not be replaced.
-    pub fn try_commit(&self) -> bool {
-        self.settle(INSTALL_COMMITTED)
-    }
-
-    pub fn is_cancelled(&self) -> bool {
-        self.0.load(Ordering::Acquire) == INSTALL_CANCELLED
-    }
-
-    fn settle(&self, state: u8) -> bool {
-        match self
-            .0
-            .compare_exchange(INSTALL_OPEN, state, Ordering::AcqRel, Ordering::Acquire)
-        {
-            Ok(_) => true,
-            Err(current) => current == state,
-        }
-    }
-
     fn check(&self) -> Result<(), InstallStop> {
         if self.is_cancelled() {
             return Err(InstallStop::Cancelled);
@@ -138,13 +72,6 @@ impl From<String> for InstallStop {
     fn from(message: String) -> Self {
         Self::Failed(message)
     }
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct InstallRequest {
-    pub tag: String,
-    pub asset_name: String,
-    pub advertised_url: String,
 }
 
 fn verified_download_url(request: &InstallRequest) -> Result<String, String> {
@@ -676,10 +603,6 @@ fn prepare_release_binary(
     cancel.check()?;
     let staged = stage_verified_binary(&package.join("strata"), workdir)?;
     Ok((package, staged))
-}
-
-pub fn rollback_path(exe_dir: &Path) -> PathBuf {
-    exe_dir.join(".strata-update-rollback")
 }
 
 fn stage_rollback(current_exe: &Path, exe_dir: &Path) -> Result<PathBuf, String> {

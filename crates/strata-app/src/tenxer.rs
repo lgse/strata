@@ -33,6 +33,7 @@ mod prompts;
 mod tests;
 mod verbs;
 
+pub(crate) use chords::complete_sort;
 pub(crate) use prompts::{
     PromptKind, finish_filter_descent, has_pending_filter_descent, open_shelf_transfer,
 };
@@ -152,6 +153,7 @@ fn sort_options() -> Vec<(String, String)> {
         (bindings::SORT_BY_ALPHABETICAL, "Alphabetical"),
         (bindings::SORT_BY_CASE_SENSITIVE, "Case-sensitive names"),
         (bindings::SORT_BY_FOLDERS_FIRST, "Folders first"),
+        (bindings::SORT_BY_HIDDEN_LAST, "Hidden files last"),
     ];
     let mut rows: Vec<_> = steps
         .into_iter()

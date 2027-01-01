@@ -291,6 +291,13 @@ impl Saving {
             };
         }
         let path = settings_path();
+        if crate::storage::is_config_read_only(&path) {
+            return Commit {
+                changed,
+                save: None,
+                problem: None,
+            };
+        }
         if self.load_failure.is_some() {
             return Commit {
                 changed,
