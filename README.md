@@ -778,7 +778,7 @@ should be isolated and reversible.
 
 Press <kbd>Ctrl</kbd>+<kbd>L</kbd>, enter an address such as `smb://server/share` or `sftp://user@host:2222/path`, and press <kbd>Enter</kbd>. Strata uses GIO/GVfs and prompts for credentials when required. Remote protocols need their GVfs backend installed; distributions split these up differently, so check yours for the SMB backend (`gvfs-smb` on Arch) and the SFTP backend (part of `gvfs` on Arch, `gvfs-backends` on Debian and Ubuntu).
 
-**Connect to server…**, in the context menu of **Network** in the sidebar, lists the servers you connected to most recently; see [Recent servers](docs/network-discovery.md#recent-servers).
+**Network** in the sidebar lists the servers you are connected to and the ones you connected to most recently, above the devices it finds on your network. **Connect to server…**, in its context menu, lists the recent ones too; see [Connected and recent servers](docs/network-discovery.md#connected-and-recent-servers).
 
 Open folders on network shares, including these, are checked every few seconds while a window shows them, and re-read when another computer changed them; see [Changes made elsewhere](docs/filesystem-compatibility.md#changes-made-elsewhere).
 

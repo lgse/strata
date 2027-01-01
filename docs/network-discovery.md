@@ -28,17 +28,28 @@ running, and never starts it.
 [dropped connections](remote-sftp.md#dropped-connections) work the same for
 every network share.
 
-## Recent servers
+## Connected and recent servers
 
-**Connect to server…**, in the context menu of **Network**, lists the last ten
-servers that connected, newest first. Pressing one connects to it again, its
-**×** removes it, and **Clear** empties the list.
+**Network** lists servers above the devices it finds, in every view:
 
-A server joins the list however it was opened: from the dialog, a pin, a link, a
-restored tab or **Network**. Failed and cancelled connections do not. SMB and AFP
-list each share on its own, and the other schemes each combination of user, host
-and port. An address entered in the dialog replaces the one listed for the same
-server, while a folder opened elsewhere only moves its server to the top.
+- **Connected** holds the network shares that are mounted now, whichever program
+  mounted them. The button at the end of a row disconnects that server.
+- **Recent servers** holds the last ten servers that connected, newest first,
+  without the ones listed as connected. Pressing one connects to it again, its
+  **×** removes it, and **Clear** empties the list.
+- **Available** holds the devices that advertise themselves.
+
+Neither list shows while the folder is filtered or in the file chooser.
+**Connect to server…**, in the context menu of **Network** in the sidebar, lists
+the recent servers too, connected or not.
+
+A server joins the recent ones however it was opened: from the dialog, a pin, a
+link, a restored tab or **Network**. Failed and cancelled connections do not. SMB
+and AFP list each share on its own, and the other schemes each combination of
+user, host and port. An address entered in the dialog replaces the one listed for
+the same server, while a folder opened elsewhere only moves its server to the top.
+A connected server opens at its recent address, or at the top of the share
+without one.
 
 The list is kept in `$XDG_STATE_HOME/strata/recent-servers.toml` (normally
 `~/.local/state/strata/recent-servers.toml`), not in `settings.toml`. It holds
