@@ -86,11 +86,9 @@ impl BarLook {
     }
 
     pub fn listing(look: &Look) -> Self {
-        let thumb_width = tokens::listing_thumb_width(look);
         Self {
             thickness: tokens::listing_width(look),
-            thumb_width,
-            thumb_radius: thumb_width / 2.0,
+            thumb_width: tokens::listing_thumb_width(look),
             ends: tokens::listing_end_inset(look),
             trough: tokens::trough_at(look, tokens::listing_trough_opacity(look)),
             trough_hover: tokens::trough_at(look, tokens::listing_hover_opacity(look)),
