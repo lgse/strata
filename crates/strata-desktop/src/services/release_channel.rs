@@ -196,6 +196,10 @@ impl PartialEq for Version {
 
 impl Eq for Version {}
 
+#[cfg_attr(
+    not(feature = "online"),
+    expect(dead_code, reason = "only used by online update checks")
+)]
 #[derive(Clone, Debug)]
 pub struct ReleaseSummary {
     pub tag: String,
@@ -207,6 +211,10 @@ pub struct ReleaseSummary {
     pub notes: String,
 }
 
+#[cfg_attr(
+    all(not(test), not(feature = "online")),
+    expect(dead_code, reason = "only used by online update checks")
+)]
 pub fn is_eligible(channel: Channel, release: &ReleaseSummary) -> bool {
     if release.draft || release.download_url.is_none() {
         return false;
@@ -218,6 +226,10 @@ pub fn is_eligible(channel: Channel, release: &ReleaseSummary) -> bool {
     }
 }
 
+#[cfg_attr(
+    all(not(test), not(feature = "online")),
+    expect(dead_code, reason = "only used by online update checks")
+)]
 pub fn best_update<'a>(
     channel: Channel,
     installed: &Version,
@@ -230,6 +242,10 @@ pub fn best_update<'a>(
     (&candidate.version > installed).then_some(candidate)
 }
 
+#[cfg_attr(
+    all(not(test), not(feature = "online")),
+    expect(dead_code, reason = "only used by online update checks")
+)]
 pub fn installable_releases(channel: Channel, releases: &[ReleaseSummary]) -> Vec<&ReleaseSummary> {
     let mut eligible: Vec<_> = releases
         .iter()
@@ -240,6 +256,10 @@ pub fn installable_releases(channel: Channel, releases: &[ReleaseSummary]) -> Ve
     eligible
 }
 
+#[cfg_attr(
+    all(not(test), not(feature = "online")),
+    expect(dead_code, reason = "only used by online update checks")
+)]
 pub fn rollback_target(releases: &[ReleaseSummary]) -> Option<&ReleaseSummary> {
     // `is_eligible(Stable, ..)` already asserts `version.prerelease.is_none()`
     // (alongside GitHub's own `prerelease` flag), so no separate check is

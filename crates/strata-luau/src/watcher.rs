@@ -12,13 +12,7 @@ use strata_plugin_ir::{LOCALES_DIR, locale_of_file};
 
 use crate::error::LuauError;
 use crate::runtime::{PluginManager, load_manifest_file};
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ReloadEvent {
-    pub path: PathBuf,
-    pub plugin_dir: Option<PathBuf>,
-    pub plugin_id: Option<String>,
-}
+pub use crate::types::ReloadEvent;
 
 pub struct PluginWatcher {
     _watcher: RecommendedWatcher,

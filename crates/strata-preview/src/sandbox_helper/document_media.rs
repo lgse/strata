@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: MIT
 
+#[cfg(feature = "previews")]
 use resvg::{tiny_skia, usvg, usvg::roxmltree};
+use std::path::Path;
+#[cfg(feature = "previews")]
 use std::{
     collections::{HashMap, HashSet},
     ffi::OsString,
     fs,
     os::unix::ffi::OsStringExt,
-    path::{Path, PathBuf},
+    path::PathBuf,
     process::Command,
     sync::{
         Arc,
@@ -21,6 +24,7 @@ pub(super) struct RenderedImage {
 
 pub(super) fn image_with_size(path: &Path, edge: u32) -> Result<RenderedImage, String> {
     // Other loaders accept SVG dialects resvg rejects.
+    #[cfg(feature = "previews")]
     if let Some(source) = super::svg_source(path)
         && let Ok(rendered) = svg(&source, edge)
     {
@@ -40,6 +44,7 @@ pub(super) fn image(path: &Path, edge: u32) -> Result<Vec<u8>, String> {
     image_with_size(path, edge).map(|rendered| rendered.png)
 }
 
+#[cfg(feature = "previews")]
 pub(super) fn mermaid(path: &Path) -> Result<Vec<u8>, String> {
     let source = fs::read_to_string(path).map_err(|error| error.to_string())?;
     if source.len() > crate::services::document_media::DIAGRAM_INPUT_LIMIT
@@ -54,13 +59,17 @@ pub(super) fn mermaid(path: &Path) -> Result<Vec<u8>, String> {
     svg(&source, 800).map(|rendered| rendered.png)
 }
 
+#[cfg(feature = "previews")]
 const INVALID_EQUATION: &str = "Invalid or unsupported LaTeX equation";
 /// RaTeX draws each glyph as its own outline, about 2.5 KiB apiece, so the largest equation the
 /// input limit allows needs more room than a Mermaid diagram.
+#[cfg(feature = "previews")]
 const EQUATION_SVG_LIMIT: usize = 8 * 1024 * 1024;
 /// Rules and box borders are 0.04 em thick; a `\colorbox` fill is at least 0.6 em each way.
+#[cfg(feature = "previews")]
 const FILL_MIN_EM: f64 = 0.2;
 
+#[cfg(feature = "previews")]
 pub(super) fn math(path: &Path, display: bool) -> Result<Vec<u8>, String> {
     let source = fs::read_to_string(path).map_err(|error| error.to_string())?;
     if source.len() > crate::services::document_media::MATH_INPUT_LIMIT {
@@ -106,6 +115,7 @@ pub(super) fn math(path: &Path, display: bool) -> Result<Vec<u8>, String> {
 /// Rewrites what a document preview has no use for and RaTeX would reject or draw: `\label`
 /// (nothing here can refer to it), the equation numbers of the numbered environments (RaTeX
 /// restarts them at 1 in every block), and `\mbox`, which it does not know.
+#[cfg(feature = "previews")]
 fn plain_tex(source: &str) -> String {
     let mut tex = String::with_capacity(source.len());
     let mut rest = source;
@@ -130,6 +140,7 @@ fn plain_tex(source: &str) -> String {
 
 /// Scripts whose letters join or reorder. RaTeX places each character of `\text` on its own, so
 /// these come out unshaped; the source reads better.
+#[cfg(feature = "previews")]
 fn needs_shaping(c: char) -> bool {
     matches!(
         c,
@@ -145,6 +156,7 @@ fn needs_shaping(c: char) -> bool {
 
 /// The app tints an equation to the theme by brightness, so an author's colours would only make
 /// parts of it faint. Draw everything in one colour and leave out coloured fills.
+#[cfg(feature = "previews")]
 fn drop_colour(list: &mut ratex_types::display_item::DisplayList) {
     use ratex_types::display_item::DisplayItem;
     list.items.retain(|item| {
@@ -159,6 +171,7 @@ fn drop_colour(list: &mut ratex_types::display_item::DisplayList) {
     }
 }
 
+#[cfg(feature = "previews")]
 fn svg_options() -> usvg::Options<'static> {
     usvg::Options {
         image_href_resolver: usvg::ImageHrefResolver {
@@ -169,18 +182,21 @@ fn svg_options() -> usvg::Options<'static> {
     }
 }
 
+#[cfg(feature = "previews")]
 pub(super) fn svg_dimensions(source: &str) -> Option<(i32, i32)> {
     let tree = usvg::Tree::from_str(source, &svg_options()).ok()?;
     let size = tree.size();
     Some((size.width().round() as i32, size.height().round() as i32))
 }
 
+#[cfg(feature = "previews")]
 pub(super) struct RenderedSvg {
     pub png: Vec<u8>,
     pub width: i32,
     pub height: i32,
 }
 
+#[cfg(feature = "previews")]
 pub(super) fn svg(source: &str, edge: u32) -> Result<RenderedSvg, String> {
     let mut options = svg_options();
     let tree = if source.contains("<text") {
@@ -242,10 +258,14 @@ pub(super) fn svg(source: &str, edge: u32) -> Result<RenderedSvg, String> {
     })
 }
 
+#[cfg(feature = "previews")]
 const FONT_FILE_LIMIT: usize = 32;
+#[cfg(feature = "previews")]
 const FONT_LIST_LIMIT: u64 = 4 * 1024 * 1024;
+#[cfg(feature = "previews")]
 const FONT_FAMILY_LIMIT: usize = 16;
 
+#[cfg(feature = "previews")]
 const GENERIC_FAMILIES: &[&[&str]] = &[
     &[
         "DejaVu Sans",
@@ -270,6 +290,7 @@ const GENERIC_FAMILIES: &[&[&str]] = &[
     ],
 ];
 
+#[cfg(feature = "previews")]
 fn load_text_fonts(xml: &roxmltree::Document<'_>, options: &mut usvg::Options) {
     if let Some(paths) = resolve_font_files(svg_font_families(xml)) {
         for path in paths {
@@ -284,6 +305,7 @@ fn load_text_fonts(xml: &roxmltree::Document<'_>, options: &mut usvg::Options) {
     options.font_resolver.select_fallback = glyph_fallback();
 }
 
+#[cfg(feature = "previews")]
 fn glyph_fallback() -> usvg::FallbackSelectionFn<'static> {
     // Bound subprocesses per document, not per character in untrusted text.
     const MAX_MATCHES: usize = 4;
@@ -307,6 +329,7 @@ fn glyph_fallback() -> usvg::FallbackSelectionFn<'static> {
     })
 }
 
+#[cfg(feature = "previews")]
 fn font_for_char(c: char) -> Option<PathBuf> {
     let output = super::bounded_output(
         Command::new("fc-match").args(["--format", "%{file}", &format!(":charset={:x}", c as u32)]),
@@ -315,6 +338,7 @@ fn font_for_char(c: char) -> Option<PathBuf> {
     super::process::successful_stdout(output).map(|bytes| OsString::from_vec(bytes).into())
 }
 
+#[cfg(feature = "previews")]
 fn resolve_font_files(mut wanted: Vec<String>) -> Option<Vec<PathBuf>> {
     let output = super::bounded_output(
         Command::new("fc-list").args(["--format", "%{file}\t%{family}\n"]),
@@ -365,6 +389,7 @@ fn resolve_font_files(mut wanted: Vec<String>) -> Option<Vec<PathBuf>> {
     (!paths.is_empty()).then_some(paths)
 }
 
+#[cfg(feature = "previews")]
 fn svg_font_families(xml: &roxmltree::Document<'_>) -> Vec<String> {
     let mut families = Vec::new();
     for node in xml.descendants().filter(|node| node.is_element()) {
@@ -397,5 +422,5 @@ fn svg_font_families(xml: &roxmltree::Document<'_>) -> Vec<String> {
     families
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "previews"))]
 mod tests;

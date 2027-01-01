@@ -7,7 +7,10 @@ use std::{
     path::PathBuf,
 };
 
-use super::{LinkPolicy, MAX_LINK_HOPS, atomic_write, atomic_write_config, atomic_write_with};
+use super::{
+    LinkPolicy, MAX_LINK_HOPS, atomic_write, atomic_write_config, atomic_write_with,
+    is_path_read_only, resolve_override_path,
+};
 
 #[test]
 fn atomic_write_handles_failures_modes_and_strict_rejections() -> io::Result<()> {
@@ -169,5 +172,30 @@ fn config_write_follows_chained_links_preserves_mode_and_rejects_unsafe_links() 
                 .starts_with(&format!("symlink target {}: ", t.display()))
         );
     }
+    Ok(())
+}
+
+#[test]
+fn path_override_resolution_and_read_only_detection() -> io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let rel = resolve_override_path(PathBuf::from("settings.toml"));
+    assert!(rel.is_absolute() && rel.ends_with("settings.toml"));
+    let abs = dir.path().join("settings.toml");
+    assert_eq!(resolve_override_path(abs.clone()), abs);
+
+    fs::write(&abs, b"browser_mode = \"columns\"\n")?;
+    assert!(!is_path_read_only(&abs));
+
+    fs::set_permissions(&abs, fs::Permissions::from_mode(0o444))?;
+    assert!(is_path_read_only(&abs));
+    fs::set_permissions(&abs, fs::Permissions::from_mode(0o644))?;
+
+    let ro_dir = dir.path().join("ro-store");
+    fs::create_dir(&ro_dir)?;
+    fs::set_permissions(&ro_dir, fs::Permissions::from_mode(0o555))?;
+    let missing_inside_ro = ro_dir.join("missing.toml");
+    let ro_missing = is_path_read_only(&missing_inside_ro);
+    fs::set_permissions(&ro_dir, fs::Permissions::from_mode(0o755))?;
+    assert!(ro_missing);
     Ok(())
 }

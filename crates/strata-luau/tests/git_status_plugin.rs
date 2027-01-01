@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+#![cfg(feature = "luau")]
 
 use std::collections::{BTreeMap, HashMap};
 use std::fs;

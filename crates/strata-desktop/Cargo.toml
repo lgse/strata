@@ -13,6 +13,10 @@ publish = false
 workspace = true
 
 [features]
+default = ["online", "previews", "rar"]
+online = ["dep:ureq", "strata-fs/online"]
+previews = ["strata-fs/previews", "strata-preview/previews"]
+rar = ["strata-core/rar", "strata-fs/rar", "strata-preview/rar"]
 # Test-only items that other crates' tests use. Never in a release build.
 test-support = [
     "strata-core/test-support",
@@ -44,7 +48,7 @@ tar.workspace = true
 tempfile.workspace = true
 toml.workspace = true
 tracing.workspace = true
-ureq.workspace = true
+ureq = { workspace = true, optional = true }
 # Not the workspace's entry: that one has the default features, which this does not need.
 xkbcommon = { version = "0.9.0", default-features = false, optional = true }
 zstd.workspace = true

@@ -9,12 +9,42 @@ let
   inherit (pkgs) lib;
   system = pkgs.stdenv.hostPlatform.system;
   strata = self.packages.${system}.default;
+  strataMinimal = self.packages.${system}.strata-minimal;
   everything = {
     programs.strata = {
       enable = true;
       fileChooserPortal.enable = true;
       fileManagerService.enable = true;
       defaultFileManager = true;
+    };
+  };
+  minimalConfigured = {
+    programs.strata = {
+      enable = true;
+      features = {
+        online = false;
+        previews = false;
+        plugins = false;
+      };
+      settings = {
+        browser_mode = "columns";
+        terminal = "ghostty";
+      };
+      themes = {
+        inline-dark = {
+          name = "Inline Dark";
+          background = "#161616";
+          surface = "#262626";
+          accent = "#78a9ff";
+          border = "#393939";
+          text = "#f2f4f8";
+        };
+        from-drv = pkgs.writeText "from-drv.toml" ''
+          name = "From Derivation"
+        '';
+      };
+      fileChooserPortal.enable = true;
+      fileManagerService.enable = true;
     };
   };
   chooser = "org.freedesktop.impl.portal.FileChooser";
@@ -28,6 +58,19 @@ let
         everything
         {
           # A container needs no boot loader or root file system to evaluate.
+          boot.isContainer = true;
+          system.stateVersion = lib.trivial.release;
+        }
+      ];
+    }).config;
+
+  nixosMinimal =
+    (nixpkgs.lib.nixosSystem {
+      inherit system;
+      modules = [
+        self.nixosModules.default
+        minimalConfigured
+        {
           boot.isContainer = true;
           system.stateVersion = lib.trivial.release;
         }
@@ -48,6 +91,31 @@ let
     type = lib.types.listOf lib.types.package;
     default = [ ];
   };
+  homeStubOptions = {
+    options = {
+      home.packages = packages;
+      dbus.packages = packages;
+      xdg.portal = {
+        enable = lib.mkEnableOption "portals";
+        extraPortals = packages;
+        config = lib.mkOption {
+          type = lib.types.attrsOf (lib.types.attrsOf backends);
+          default = { };
+        };
+      };
+      xdg.mimeApps = {
+        enable = lib.mkEnableOption "mimeapps.list";
+        defaultApplications = lib.mkOption {
+          type = lib.types.attrsOf (lib.types.listOf lib.types.str);
+          default = { };
+        };
+      };
+      services.udiskie = {
+        enable = lib.mkEnableOption "udiskie";
+        settings = anything;
+      };
+    };
+  };
   home =
     (lib.evalModules {
       specialArgs = { inherit pkgs; };
@@ -55,31 +123,17 @@ let
         self.homeManagerModules.default
         everything
         { programs.strata.udiskieUnlock.enable = true; }
-        {
-          options = {
-            home.packages = packages;
-            dbus.packages = packages;
-            xdg.portal = {
-              enable = lib.mkEnableOption "portals";
-              extraPortals = packages;
-              config = lib.mkOption {
-                type = lib.types.attrsOf (lib.types.attrsOf backends);
-                default = { };
-              };
-            };
-            xdg.mimeApps = {
-              enable = lib.mkEnableOption "mimeapps.list";
-              defaultApplications = lib.mkOption {
-                type = lib.types.attrsOf (lib.types.listOf lib.types.str);
-                default = { };
-              };
-            };
-            services.udiskie = {
-              enable = lib.mkEnableOption "udiskie";
-              settings = anything;
-            };
-          };
-        }
+        homeStubOptions
+      ];
+    }).config;
+  homeMinimal =
+    (lib.evalModules {
+      specialArgs = { inherit pkgs; };
+      modules = [
+        self.homeManagerModules.default
+        minimalConfigured
+        { programs.strata.udiskieUnlock.enable = true; }
+        homeStubOptions
       ];
     }).config;
 
@@ -93,6 +147,13 @@ let
       lib.elem strata.fileManagerService nixos.services.dbus.packages;
     "NixOS makes Strata the folder handler" =
       nixos.xdg.mime.defaultApplications."inode/directory" == desktopId;
+    "NixOS minimal features select strata-minimal" =
+      nixosMinimal.programs.strata.package == strataMinimal;
+    "NixOS settings/themes wrap finalPackage" =
+      nixosMinimal.programs.strata.finalPackage != strataMinimal
+      && lib.elem nixosMinimal.programs.strata.finalPackage nixosMinimal.environment.systemPackages
+      && lib.elem nixosMinimal.programs.strata.finalPackage.fileChooserPortal nixosMinimal.xdg.portal.extraPortals
+      && lib.elem nixosMinimal.programs.strata.finalPackage.fileManagerService nixosMinimal.services.dbus.packages;
     "Home Manager installs the package" = lib.elem strata home.home.packages;
     "Home Manager registers the chooser portal" =
       lib.elem strata.fileChooserPortal home.xdg.portal.extraPortals
@@ -106,6 +167,15 @@ let
       home.services.udiskie.enable
       && lib.head home.services.udiskie.settings.program_options.event_hook == lib.getExe strata
       && !(lib.head home.services.udiskie.settings.device_config).automount;
+    "Home Manager minimal features select strata-minimal and wrap finalPackage" =
+      homeMinimal.programs.strata.package == strataMinimal
+      && homeMinimal.programs.strata.finalPackage != strataMinimal
+      && lib.elem homeMinimal.programs.strata.finalPackage homeMinimal.home.packages
+      && lib.elem homeMinimal.programs.strata.finalPackage.fileChooserPortal homeMinimal.xdg.portal.extraPortals
+      && lib.elem homeMinimal.programs.strata.finalPackage.fileManagerService homeMinimal.dbus.packages
+      &&
+        lib.head homeMinimal.services.udiskie.settings.program_options.event_hook
+        == lib.getExe homeMinimal.programs.strata.finalPackage;
   };
   failed = lib.attrNames (lib.filterAttrs (_: held: !held) expectations);
 in

@@ -1,9 +1,13 @@
 // SPDX-License-Identifier: MIT
 
+#[cfg(feature = "previews")]
 mod excel;
 
-use std::{ffi::OsStr, fs::File, io::BufReader, path::Path};
+use std::{ffi::OsStr, path::Path};
+#[cfg(feature = "previews")]
+use std::{fs::File, io::BufReader};
 
+#[cfg(feature = "previews")]
 use calamine::{Data, Reader, Sheets, Xlsx, XlsxError};
 use serde::{Deserialize, Serialize};
 
@@ -23,22 +27,30 @@ pub struct TableData {
 }
 
 pub fn is_workbook(content_type: &str, name: &OsStr) -> bool {
-    if Path::new(name)
-        .extension()
-        .and_then(OsStr::to_str)
-        .is_some_and(|ext| matches!(ext.to_ascii_lowercase().as_str(), "csv" | "tsv"))
+    #[cfg(not(feature = "previews"))]
     {
-        return false;
+        let _ = (content_type, name);
+        false
     }
-    matches!(
-        content_type,
-        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-            | "application/vnd.ms-excel"
-            | "application/vnd.oasis.opendocument.spreadsheet"
-    ) || Path::new(name)
-        .extension()
-        .and_then(OsStr::to_str)
-        .is_some_and(|ext| matches!(ext.to_ascii_lowercase().as_str(), "xlsx" | "xls" | "ods"))
+    #[cfg(feature = "previews")]
+    {
+        if Path::new(name)
+            .extension()
+            .and_then(OsStr::to_str)
+            .is_some_and(|ext| matches!(ext.to_ascii_lowercase().as_str(), "csv" | "tsv"))
+        {
+            return false;
+        }
+        matches!(
+            content_type,
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                | "application/vnd.ms-excel"
+                | "application/vnd.oasis.opendocument.spreadsheet"
+        ) || Path::new(name)
+            .extension()
+            .and_then(OsStr::to_str)
+            .is_some_and(|ext| matches!(ext.to_ascii_lowercase().as_str(), "xlsx" | "xls" | "ods"))
+    }
 }
 
 impl TableData {
@@ -155,8 +167,14 @@ fn push_row(
     !table.truncated
 }
 
+#[cfg(not(feature = "previews"))]
+pub fn read_workbook(_path: &Path) -> Result<TableData, String> {
+    Err("Rich previews are disabled in this build.".into())
+}
+
 // Called only by the resource-limited sandbox helper: outside XLSX, obtaining a calamine
 // range may decompress and allocate the entire worksheet before output budgets apply.
+#[cfg(feature = "previews")]
 pub fn read_workbook(path: &Path) -> Result<TableData, String> {
     if std::fs::metadata(path).map_err(|e| e.to_string())?.len() > WORKBOOK_BYTE_LIMIT {
         return Err("Workbook is too large to preview safely".into());
@@ -192,14 +210,17 @@ pub fn read_workbook(path: &Path) -> Result<TableData, String> {
     Ok(table)
 }
 
+#[cfg(feature = "previews")]
 type Position = (u32, u32);
 
 /// A worksheet's filled cells in row order, read only until they exceed the preview budgets.
+#[cfg(feature = "previews")]
 struct SparseCells {
     cells: Vec<(Position, Data)>,
     truncated: bool,
 }
 
+#[cfg(feature = "previews")]
 impl SparseCells {
     fn read(book: &mut Xlsx<BufReader<File>>, sheet: &str) -> Result<Self, String> {
         let mut sparse = Self {

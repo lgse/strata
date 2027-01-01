@@ -6,8 +6,17 @@ pub mod integration_catalog;
 pub mod package_manager;
 mod release_channel;
 pub mod templates;
+#[cfg(feature = "online")]
 pub mod update_check;
+#[cfg(not(feature = "online"))]
+#[path = "update_check_stub.rs"]
+pub mod update_check;
+#[cfg(feature = "online")]
 mod update_install;
+#[cfg(not(feature = "online"))]
+#[path = "update_install_stub.rs"]
+mod update_install;
+mod update_types;
 
 pub(crate) use strata_fs::services::*;
 

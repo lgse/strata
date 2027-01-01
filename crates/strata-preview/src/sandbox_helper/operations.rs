@@ -1,16 +1,20 @@
 // SPDX-License-Identifier: MIT
 //! The helper's file-producing operations, looked up by their argument name.
 
-use std::{fs, io::Write as _, os::fd::RawFd, path::Path};
+#[cfg(feature = "previews")]
+use std::io::Write as _;
+use std::{fs, os::fd::RawFd, path::Path};
 
 use super::{
-    appimage, archive_cover, document_media, executable, image_conversion, media, model, pdf,
+    appimage, archive_cover, document_media, executable, image_conversion, media,
     raster::{render_camera_raw, render_camera_raw_preview, render_raw},
-    raw_metadata, render_media, route, run_archive_list, write_media_metadata,
+    raw_metadata, render_media, run_archive_list, write_media_metadata,
 };
-use crate::sandbox::{
-    CoverFormat, DocumentFormat, ImageRenderEdge, MAX_OUTPUT_BYTES, MediaPreviewBackend,
-};
+#[cfg(feature = "previews")]
+use super::{model, pdf, route};
+use crate::sandbox::{CoverFormat, ImageRenderEdge, MediaPreviewBackend};
+#[cfg(feature = "previews")]
+use crate::sandbox::{DocumentFormat, MAX_OUTPUT_BYTES};
 
 /// One parsed `[operation, input, output, value, media_backend]` invocation.
 pub(super) struct Request<'a> {
@@ -38,11 +42,13 @@ impl Request<'_> {
         Ok(CoverFormat::from_argument(self.value).ok_or("Invalid cover format")?)
     }
 
+    #[cfg(feature = "previews")]
     fn sibling(&self, name: &str) -> std::path::PathBuf {
         self.output.with_file_name(name)
     }
 
     /// Leaves the message beside the output so the parent can show it verbatim.
+    #[cfg(feature = "previews")]
     fn report<T>(&self, result: Result<T, String>) -> Result<T, String> {
         result.inspect_err(|message| {
             let _ = fs::write(self.sibling("result.error"), message.as_bytes());
@@ -63,9 +69,17 @@ const WRITES: &[(&[&str], Write)] = &[
     (&["audio-tags"], |request| {
         write_output(request.output, media::audio_tags(request.input)?)
     }),
+    #[cfg(feature = "previews")]
     (&["preview-workbook"], preview_workbook),
+    #[cfg(feature = "previews")]
     (&["preview-document"], preview_document),
+    #[cfg(feature = "previews")]
     (&["preview-pdf-text"], preview_pdf_text),
+    #[cfg(not(feature = "previews"))]
+    (
+        &["preview-workbook", "preview-document", "preview-pdf-text"],
+        previews_disabled,
+    ),
     (&["media-metadata"], |request| {
         write_media_metadata(request.input, request.output)
     }),
@@ -129,6 +143,12 @@ fn video_storyboard(request: &Request<'_>) -> Result<(), String> {
     media::run_storyboard(request.input, request.output, cell_edge)
 }
 
+#[cfg(not(feature = "previews"))]
+fn previews_disabled<T>(_request: &Request<'_>) -> Result<T, String> {
+    Err("Rich previews are disabled in this build.".to_owned())
+}
+
+#[cfg(feature = "previews")]
 fn write_bounded_json(
     output: &Path,
     value: &impl serde::Serialize,
@@ -141,11 +161,13 @@ fn write_bounded_json(
     fs::write(output, bytes).map_err(|e| e.to_string())
 }
 
+#[cfg(feature = "previews")]
 fn preview_workbook(request: &Request<'_>) -> Result<(), String> {
     let table = crate::services::table::read_workbook(request.input)?;
     write_bounded_json(request.output, &table, "Table output budget exceeded")
 }
 
+#[cfg(feature = "previews")]
 fn preview_document(request: &Request<'_>) -> Result<(), String> {
     use crate::services::{docx, epub, odt, office};
     let format = DocumentFormat::from_argument(request.value).ok_or("Invalid document format")?;
@@ -160,6 +182,7 @@ fn preview_document(request: &Request<'_>) -> Result<(), String> {
     write_bounded_json(request.output, &document, "Document output budget exceeded")
 }
 
+#[cfg(feature = "previews")]
 fn preview_pdf_text(request: &Request<'_>) -> Result<(), String> {
     let index = pdf::extract_text(request.input, request.output)?;
     write_bounded_json(
@@ -214,6 +237,7 @@ const RENDERS: &[(&[&str], Render)] = &[
         Ok(render_camera_raw(request.input, request.thumbnail_edge()?)?.into())
     }),
     (&["preview-raw"], preview_raw),
+    #[cfg(feature = "previews")]
     (&["thumbnail-pdf"], |request| {
         Ok(pdf::render_pdf_thumbnail(request.input, request.thumbnail_edge()?)?.into())
     }),
@@ -227,6 +251,7 @@ const RENDERS: &[(&[&str], Render)] = &[
     (&["thumbnail-executable"], |request| {
         Ok(executable::render(request.input)?.into())
     }),
+    #[cfg(feature = "previews")]
     (&["thumbnail-model"], model_thumbnail),
     (&["thumbnail-cover"], |request| {
         Ok(archive_cover::thumbnail(request.input, request.cover_format()?)?.into())
@@ -236,23 +261,45 @@ const RENDERS: &[(&[&str], Render)] = &[
     }),
     (&["preview-image", "document-image"], preview_image),
     (&["preview-image-at"], preview_image_at),
+    #[cfg(feature = "previews")]
     (&["document-embedded-image"], preview_embedded_image),
+    #[cfg(feature = "previews")]
     (&["document-mermaid"], |request| {
         Ok(document_media::mermaid(request.input)?.into())
     }),
+    #[cfg(feature = "previews")]
     (&["document-math"], |request| {
         Ok(document_media::math(request.input, true)?.into())
     }),
+    #[cfg(feature = "previews")]
     (&["document-inline-math"], |request| {
         Ok(document_media::math(request.input, false)?.into())
     }),
+    #[cfg(feature = "previews")]
     (&["preview-pdf"], preview_pdf),
+    #[cfg(feature = "previews")]
     (&["preview-route"], |request| {
         Ok(request
             .report(route::render(request.input, request.value))?
             .into())
     }),
+    #[cfg(feature = "previews")]
     (&["preview-model"], preview_model),
+    #[cfg(not(feature = "previews"))]
+    (
+        &[
+            "thumbnail-pdf",
+            "thumbnail-model",
+            "document-embedded-image",
+            "document-mermaid",
+            "document-math",
+            "document-inline-math",
+            "preview-pdf",
+            "preview-route",
+            "preview-model",
+        ],
+        previews_disabled,
+    ),
 ];
 
 fn size_metadata(size: Option<(i32, i32)>) -> Option<String> {
@@ -281,6 +328,7 @@ fn image_preview(request: &Request<'_>, edge: u32) -> Result<Rendered, String> {
     })
 }
 
+#[cfg(feature = "previews")]
 fn preview_embedded_image(request: &Request<'_>) -> Result<Rendered, String> {
     use crate::services::{epub, odt, office};
     let (format, index) = request
@@ -337,12 +385,14 @@ fn audio_cover(request: &Request<'_>) -> Result<Rendered, String> {
     .into())
 }
 
+#[cfg(feature = "previews")]
 fn model_thumbnail(request: &Request<'_>) -> Result<Rendered, String> {
     let format =
         crate::services::ModelFormat::from_argument(request.value).ok_or("Invalid model format")?;
     Ok(model::thumbnail(request.input, format, (256, 256), &|_| {})?.into())
 }
 
+#[cfg(feature = "previews")]
 fn preview_pdf(request: &Request<'_>) -> Result<Rendered, String> {
     let (png, metadata, text_layer) = pdf::preview(request.input, request.output, request.value)?;
     Ok(Rendered {
@@ -352,6 +402,7 @@ fn preview_pdf(request: &Request<'_>) -> Result<Rendered, String> {
     })
 }
 
+#[cfg(feature = "previews")]
 fn write_model_progress(output: &Path, stage: crate::services::ModelPreviewStage) {
     let Ok(bytes) = serde_json::to_vec(&stage) else {
         return;
@@ -362,6 +413,7 @@ fn write_model_progress(output: &Path, stage: crate::services::ModelPreviewStage
     }
 }
 
+#[cfg(feature = "previews")]
 fn preview_model(request: &Request<'_>) -> Result<Rendered, String> {
     let progress = |stage| write_model_progress(request.output, stage);
     let rendered = request.report(model::render_reporting(

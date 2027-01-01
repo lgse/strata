@@ -17,10 +17,24 @@ pub(crate) enum Kind {
     Camera,
     Image,
     RawImage,
+    #[cfg_attr(
+        all(not(test), not(feature = "previews")),
+        expect(
+            dead_code,
+            reason = "PDF thumbnails are gated behind the previews feature"
+        )
+    )]
     Pdf,
     Video,
     AppImage,
     Executable,
+    #[cfg_attr(
+        not(feature = "previews"),
+        expect(
+            dead_code,
+            reason = "3D model thumbnails are gated behind the previews feature"
+        )
+    )]
     EmbeddedModel(ModelFormat),
     RenderedModel,
     Cover(CoverFormat),
@@ -64,10 +78,15 @@ pub(crate) fn of(path: &Path) -> Option<Kind> {
     match extension {
         "png" | "jpg" | "jpeg" | "webp" | "gif" | "bmp" | "tif" | "tiff" | "svg" | "heic"
         | "heif" | "avif" | "jxl" | "psd" | "psb" => Some(Kind::Image),
+        #[cfg(feature = "previews")]
         "pdf" => Some(Kind::Pdf),
+        #[cfg(feature = "previews")]
         "stl" => Some(Kind::RenderedModel),
+        #[cfg(feature = "previews")]
         "3mf" => Some(Kind::EmbeddedModel(ModelFormat::ThreeMf)),
+        #[cfg(feature = "previews")]
         "fcstd" => Some(Kind::EmbeddedModel(ModelFormat::FreeCad)),
+        #[cfg(feature = "previews")]
         "gcode" | "gco" | "bgcode" => Some(Kind::EmbeddedModel(ModelFormat::Gcode)),
         "appimage" => Some(Kind::AppImage),
         "exe" => Some(Kind::Executable),

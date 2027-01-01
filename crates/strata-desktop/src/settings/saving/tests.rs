@@ -498,3 +498,46 @@ fn window_button_defaults_and_explicit_overrides_across_desktops() {
         );
     }
 }
+
+#[test]
+fn read_only_config_override_skips_writes_and_keeps_plugins_in_user_config() {
+    use std::os::unix::fs::PermissionsExt;
+
+    const PATH: &str = "settings::saving::tests::read_only_config_override_skips_writes_and_keeps_plugins_in_user_config";
+    let tmp = tempfile::tempdir().expect("ok");
+    let store_cfg = tmp.path().join("store-settings.toml");
+    if std::env::var_os("STRATA_CONFIG").is_none() {
+        fs::write(&store_cfg, "show_hidden = true\n").expect("ok");
+        fs::set_permissions(&store_cfg, fs::Permissions::from_mode(0o444)).expect("ok");
+    }
+    let xdg_config = tmp.path().join("xdg-config");
+    crate::test_support::in_own_process_with(
+        PATH,
+        [
+            ("XDG_CONFIG_HOME", xdg_config.into_os_string()),
+            ("STRATA_CONFIG", store_cfg.clone().into_os_string()),
+        ],
+        || {
+            let (mut prefs, mut saving) = load();
+            assert!(prefs.show_hidden);
+            prefs.show_hidden = false;
+            let commit = saving.commit(&prefs);
+            assert!(commit.changed && commit.save.is_none() && commit.problem.is_none());
+            let user_config = crate::storage::config_directory();
+            assert_eq!(
+                crate::settings::plugins::plugins_dir(),
+                user_config.join("plugins")
+            );
+            assert_eq!(
+                crate::settings::plugins::plugins_config_path(),
+                user_config.join("plugins.toml")
+            );
+        },
+    );
+    if std::env::var_os("STRATA_CONFIG").is_none() {
+        assert_eq!(
+            fs::read_to_string(&store_cfg).expect("ok"),
+            "show_hidden = true\n"
+        );
+    }
+}
