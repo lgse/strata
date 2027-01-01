@@ -130,7 +130,7 @@ fn bind_mount_boundary_in_mount_namespace() -> Result<(), Box<dyn Error>> {
     let root = tempfile::tempdir()?;
     let outside = root.path().join("outside");
     let tree = root.path().join("tree");
-    let nested_mnt = tree.join("mnt");
+    let nested_mnt = tree.join("sub/mnt");
     let direct_mnt = root.path().join("direct_mnt");
     let tmpfs_tree = root.path().join("tmpfs_tree");
     let tmpfs_mnt = tmpfs_tree.join("mnt");
@@ -152,14 +152,14 @@ fn bind_mount_boundary_in_mount_namespace() -> Result<(), Box<dyn Error>> {
         panic!("expected CompletedWithErrors, got {events:?}");
     };
     assert!(
-        message.contains("tree/mnt: The folder is a mount point or a separate volume"),
+        message.contains("tree/sub/mnt: The folder is a mount point or a separate volume"),
         "{message}"
     );
     assert_eq!(
         *blocker,
         Some(crate::services::DeleteBlocker {
             root: tree.clone(),
-            child: "mnt".into(),
+            child: "sub/mnt".into(),
             one_of_several: false,
             permission_denied: false,
         })
