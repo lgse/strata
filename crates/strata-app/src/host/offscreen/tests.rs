@@ -119,7 +119,7 @@ fn saved_settings_reach_the_browser_and_the_language() {
             std::fs::create_dir_all(&dir).unwrap();
             std::fs::write(
                 dir.join("settings.toml"),
-                "mode = \"theme\"\ntheme = \"tokyo-night\"\nlanguage = \"fr\"\nshow_hidden = true\nfolders_first = false\nsort_key = \"size\"\nsort_direction = \"descending\"\nnatural_sort = false\ncase_sensitive_sort = true\nunit_system = 7\n",
+                "mode = \"theme\"\ntheme = \"tokyo-night\"\nlanguage = \"fr\"\nshow_hidden = true\nfolders_first = false\nhidden_last = true\nsort_key = \"size\"\nsort_direction = \"descending\"\nnatural_sort = false\ncase_sensitive_sort = true\nunit_system = 7\n",
             ).unwrap();
         },
         |host| {
@@ -128,6 +128,7 @@ fn saved_settings_reach_the_browser_and_the_language() {
                 ViewPreferences {
                     show_hidden: true,
                     folders_first: false,
+                    hidden_last: true,
                     sort_key: SortKey::Size,
                     sort_direction: SortDirection::Descending,
                     name_comparison: NameComparison {

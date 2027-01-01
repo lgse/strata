@@ -88,6 +88,7 @@ impl NavigationState {
             return Some(preferences);
         }
         preferences.folders_first = self.preferences.folders_first;
+        preferences.hidden_last = self.preferences.hidden_last;
         match self.folder_sort(&column.location) {
             FolderSort::Saved(sort_key, sort_direction, comparison) => {
                 preferences.set_sort_options((sort_key, sort_direction, comparison));
@@ -133,6 +134,7 @@ impl NavigationState {
         let preferences = if recent {
             ViewPreferences {
                 folders_first: false,
+                hidden_last: false,
                 ..preferences
             }
         } else {
@@ -167,6 +169,7 @@ pub(super) fn preferences_for_location(
 ) -> ViewPreferences {
     if location.is_recent_root() {
         preferences.folders_first = false;
+        preferences.hidden_last = false;
         preferences.sort_key = SortKey::Recency;
         preferences.sort_direction = SortDirection::Descending;
     } else if location.is_camera_photo_root() {

@@ -51,6 +51,8 @@ fn recent_sorting_locality_rescan_live_retirements_and_bulk_reload() {
         ["new-file", "old-file", "old-dir"]
     );
     assert!(!browser.toggle_folders_first(0));
+    browser.toggle_hidden_last(0);
+    assert!(!browser.preferences().hidden_last);
 
     browser.set_sort(0, SortKey::Recency, SortDirection::Ascending);
     pump_until(|| finish_count(&events) == 1);

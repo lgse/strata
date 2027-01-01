@@ -40,6 +40,7 @@
     "show_hidden": false,
     "text_size": "medium",
     "folders_first": true,
+    "hidden_last": false,
     "sort_key": "name",
     "sort_direction": "ascending",
     "check_for_updates": false,

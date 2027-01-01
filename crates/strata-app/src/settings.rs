@@ -701,6 +701,7 @@ impl Saved {
         self.change(|preferences| {
             preferences.show_hidden = view.show_hidden;
             preferences.folders_first = view.folders_first;
+            preferences.hidden_last = view.hidden_last;
             store_sort(preferences, view.sort_options());
         });
     }

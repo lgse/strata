@@ -349,6 +349,7 @@ fn plugin_sort_orders_by_rank_default_rank_text_folders_and_preserves_index_on_a
         direction: SortDirection::Descending,
         default_sort_rank: Some(20.0),
         folders_first: true,
+        hidden_last: false,
         name_comparison: NameComparison::default(),
         annotation: Some(ann.clone()),
     };
@@ -439,6 +440,7 @@ fn plugin_sort_orders_by_rank_default_rank_text_folders_and_preserves_index_on_a
             direction: dir,
             default_sort_rank: None,
             folders_first: false,
+            hidden_last: false,
             name_comparison: NameComparison::default(),
             annotation: Some(sparse_ann.clone()),
         }));
@@ -448,6 +450,41 @@ fn plugin_sort_orders_by_rank_default_rank_text_folders_and_preserves_index_on_a
     assert!(c.set_plugin_sort(None));
     assert!(c.is_grouped());
     assert!(!c.group_runs().is_empty());
+}
+
+#[test]
+fn plugin_sort_keeps_hidden_entries_last_over_rank_in_both_directions() {
+    use crate::listing::PluginSortPlan;
+    use strata_core::model::{NameComparison, SortDirection};
+
+    let ids = Ids::default();
+    let col_id = "plugin:strata.git-status:status";
+    let annotation = ranked_annotation(
+        col_id,
+        &[
+            (".env", Some(50.0), None),
+            ("a.txt", Some(10.0), None),
+            ("b.txt", Some(70.0), None),
+        ],
+    );
+    for (direction, hidden_last, expected) in [
+        (SortDirection::Ascending, false, ["a.txt", ".env", "b.txt"]),
+        (SortDirection::Ascending, true, ["a.txt", "b.txt", ".env"]),
+        (SortDirection::Descending, true, ["b.txt", "a.txt", ".env"]),
+    ] {
+        let mut c = col(&ids, &[".env", "a.txt", "b.txt"]);
+        c.set_show_hidden(true);
+        assert!(c.set_plugin_sort(Some(PluginSortPlan {
+            column_id: col_id.to_owned(),
+            direction,
+            default_sort_rank: None,
+            folders_first: true,
+            hidden_last,
+            name_comparison: NameComparison::default(),
+            annotation: Some(annotation.clone()),
+        })));
+        assert_eq!(shown(&c), expected, "{direction:?} {hidden_last}");
+    }
 }
 
 #[test]
@@ -463,6 +500,7 @@ fn plugin_sort_name_tie_break_is_natural_and_case_insensitive() {
         direction: SortDirection::Descending,
         default_sort_rank: None,
         folders_first: false,
+        hidden_last: false,
         name_comparison: NameComparison::default(),
         annotation: Some(ranked_annotation(col_id, &[])),
     })));
@@ -494,6 +532,7 @@ fn plugin_sort_name_tie_break_is_natural_and_case_insensitive() {
             direction: SortDirection::Ascending,
             default_sort_rank: None,
             folders_first: false,
+            hidden_last: false,
             name_comparison: comparison,
             annotation: Some(ranked_annotation(col_id, &[])),
         })));
@@ -506,6 +545,7 @@ fn plugin_sort_name_tie_break_is_natural_and_case_insensitive() {
         direction: SortDirection::Ascending,
         default_sort_rank: None,
         folders_first: false,
+        hidden_last: false,
         name_comparison: NameComparison::default(),
         annotation: Some(ranked_annotation(col_id, &[])),
     })));
@@ -525,6 +565,7 @@ fn refill_file_to_folder_resorts_under_plugin_sort_folders_first() {
         direction: SortDirection::Descending,
         default_sort_rank: Some(20.0),
         folders_first: true,
+        hidden_last: false,
         name_comparison: NameComparison::default(),
         annotation: Some(ranked_annotation(col_id, &[])),
     };

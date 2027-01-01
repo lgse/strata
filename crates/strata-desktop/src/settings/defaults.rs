@@ -76,6 +76,7 @@ impl Default for Preferences {
             interface_renderer: InterfaceRenderer::default(),
             language: crate::i18n::Language::default(),
             folders_first: true,
+            hidden_last: false,
             sort_key: default_sort_key(),
             sort_direction: default_sort_direction(),
             natural_sort: true,

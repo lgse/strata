@@ -149,6 +149,7 @@ fn hits_mut_applies_plugin_sort_updates_and_drop_hits_restores_sorted_column() {
         direction: SortDirection::Descending,
         default_sort_rank: Some(20.0),
         folders_first: false,
+        hidden_last: false,
         name_comparison: NameComparison::default(),
         annotation: Some(Arc::new(ComposedDirectoryAnnotation {
             columns: Vec::new(),

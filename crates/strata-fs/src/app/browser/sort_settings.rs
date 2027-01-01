@@ -24,7 +24,9 @@ impl Browser {
             .location_at(depth)
             .is_some_and(|location| location.is_recent_root())
         {
-            preferences.folders_first = self.preferences.get().folders_first;
+            let defaults = self.preferences.get();
+            preferences.folders_first = defaults.folders_first;
+            preferences.hidden_last = defaults.hidden_last;
         }
         Some(preferences)
     }
@@ -144,14 +146,25 @@ impl Browser {
 
     /// Recent never lists folders first, whatever its sort. Returns whether the setting changed.
     pub fn toggle_folders_first(self: &Rc<Self>, depth: usize) -> bool {
-        if self
-            .location_at(depth)
-            .is_none_or(|location| location.is_recent_root())
-        {
+        if !self.sections_apply(depth) {
             return false;
         }
         self.set_folders_first(depth, !self.preferences.get().folders_first);
         true
+    }
+
+    /// Application-wide like folders-first, and unused in Recent for the same reason.
+    pub fn toggle_hidden_last(self: &Rc<Self>, depth: usize) {
+        if !self.sections_apply(depth) {
+            return;
+        }
+        self.update_defaults(|defaults| defaults.hidden_last = !defaults.hidden_last);
+        self.resync_column_sorts_from(Some(depth));
+    }
+
+    fn sections_apply(&self, depth: usize) -> bool {
+        self.location_at(depth)
+            .is_some_and(|location| !location.is_recent_root())
     }
 
     pub(super) fn update_defaults(&self, change: impl FnOnce(&mut ViewPreferences)) {
@@ -177,8 +190,8 @@ impl Browser {
         if previous != preferences {
             self.notify_preferences_observers();
         }
-        if (previous.sort_options(), previous.folders_first)
-            != (preferences.sort_options(), preferences.folders_first)
+        if previous.sort_options() != preferences.sort_options()
+            || sections_differ(previous, preferences)
         {
             self.resync_column_sorts();
         }
@@ -225,6 +238,7 @@ impl Browser {
                     move |preferences| {
                         preferences.set_sort_options(requested.sort_options());
                         preferences.folders_first = requested.folders_first;
+                        preferences.hidden_last = requested.hidden_last;
                     },
                 );
             }
@@ -347,7 +361,7 @@ impl Browser {
             update(&mut preferences);
             if preferences.sort_key == SortKey::Unsorted
                 && (previous.sort_key != SortKey::Unsorted
-                    || previous.folders_first != preferences.folders_first)
+                    || sections_differ(previous, preferences))
             {
                 drop(state);
                 self.reload_discovery_order(SortPass {
@@ -410,4 +424,8 @@ impl Browser {
             self.finish_sorting(depth);
         }
     }
+}
+
+fn sections_differ(left: ViewPreferences, right: ViewPreferences) -> bool {
+    (left.folders_first, left.hidden_last) != (right.folders_first, right.hidden_last)
 }

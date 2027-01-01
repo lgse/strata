@@ -3,7 +3,7 @@
 use std::{cmp::Ordering, rc::Rc};
 
 use crate::{
-    model::{SortDirection, SortKey, ViewPreferences},
+    model::{FileEntry, SortDirection, SortKey, ViewPreferences},
     services::{FOLDER_TYPE_NAME, OTHER_TYPE_NAME, entry_type_description_for_name},
 };
 
@@ -57,14 +57,23 @@ impl ColumnState {
     }
 
     pub(super) fn first_displayed_entry(&self) -> Option<usize> {
-        // A type sort already lists the entries in group order.
-        if !self.shows_type_groups() || self.preferences.sort_key == SortKey::Type {
+        if self.lists_in_displayed_order() {
             return self.first_visible();
+        }
+        if self.preferences.sort_key == SortKey::Type {
+            return self.extreme_in_groups(Ordering::Less, |_| true);
         }
         // Under any other sort the Folder group comes first, so a listed folder
         // spares a type lookup for every entry.
         self.first_visible_folder()
             .or_else(|| self.first_in_file_groups())
+    }
+
+    /// A type sort lists the entries in group order, unless hidden ones come after every group.
+    fn lists_in_displayed_order(&self) -> bool {
+        !self.shows_type_groups()
+            || (self.preferences.sort_key == SortKey::Type
+                && !(self.preferences.hidden_last && self.preferences.show_hidden))
     }
 
     fn first_visible_folder(&self) -> Option<usize> {
@@ -74,25 +83,32 @@ impl ColumnState {
     }
 
     pub(super) fn last_displayed_entry(&self) -> Option<usize> {
-        if !self.shows_type_groups() || self.preferences.sort_key == SortKey::Type {
+        if self.lists_in_displayed_order() {
             return self.last_visible();
+        }
+        if self.preferences.sort_key == SortKey::Type {
+            return self.extreme_in_groups(Ordering::Greater, |_| true);
         }
         // The Folder group comes first, so with no files the last folder is last.
         self.last_in_file_groups().or_else(|| self.last_visible())
     }
 
     fn first_in_file_groups(&self) -> Option<usize> {
-        self.extreme_in_file_groups(Ordering::Less)
+        self.extreme_in_groups(Ordering::Less, |entry| !entry.is_directory())
     }
 
     fn last_in_file_groups(&self) -> Option<usize> {
-        self.extreme_in_file_groups(Ordering::Greater)
+        self.extreme_in_groups(Ordering::Greater, |entry| !entry.is_directory())
     }
 
-    fn extreme_in_file_groups(&self, target: Ordering) -> Option<usize> {
+    fn extreme_in_groups(
+        &self,
+        target: Ordering,
+        considers: impl Fn(&FileEntry) -> bool,
+    ) -> Option<usize> {
         let mut tracker = GroupExtreme::new(target, self.preferences);
         for (position, entry) in self.entries.iter().enumerate() {
-            if !entry.is_directory() && self.shows(entry) {
+            if considers(entry) && self.shows(entry) {
                 let desc = entry_type_description_for_name(entry.kind, &entry.display_name);
                 tracker.consider(position, desc);
             }

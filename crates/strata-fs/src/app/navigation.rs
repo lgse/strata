@@ -44,6 +44,7 @@ use location_set::LocationSet;
 pub(crate) use metadata::sort_metadata_missing;
 #[cfg(test)]
 use monitored::insert_monitored_entry;
+pub(in crate::app) use ordering::sort_section;
 pub use ordering::{compare_display_names, sort_entries};
 use ordering::{compare_entries, merge_entries};
 use selection::SelectedLocations;

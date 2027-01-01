@@ -3,7 +3,7 @@
 use std::{rc::Rc, sync::Arc};
 
 use crate::{
-    app::navigation::sort_entries,
+    app::navigation::{sort_entries, sort_section},
     model::{FileEntry, SortKey, ViewPreferences},
     services::{DirectoryChange, RequestId},
 };
@@ -319,41 +319,38 @@ fn prove_unique_locations(
     if !all_native_children_named_by_leaf(entries, first_parent) {
         return None;
     }
-    if !preferences.folders_first {
-        return Some(no_adjacent_duplicate_locations(entries));
-    }
-    prove_partitioned_unique(entries)
+    prove_sections_unique(entries, preferences)
 }
 
-fn prove_partitioned_unique(entries: &[Arc<FileEntry>]) -> Option<bool> {
-    let dirs = entries.partition_point(|entry| entry.is_directory());
-    let (dir_slice, file_slice) = entries.split_at(dirs);
-    if !(no_adjacent_duplicate_locations(dir_slice) && no_adjacent_duplicate_locations(file_slice))
+fn prove_sections_unique(entries: &[Arc<FileEntry>], preferences: ViewPreferences) -> Option<bool> {
+    let mut sections: Vec<_> = entries
+        .chunk_by(|left, right| sort_section(left, preferences) == sort_section(right, preferences))
+        .collect();
+    if !sections
+        .iter()
+        .all(|section| no_adjacent_duplicate_locations(section))
     {
         return Some(false);
     }
-    if dir_slice.is_empty() || file_slice.is_empty() {
-        return Some(true);
-    }
-    disjoint_locations(dir_slice, file_slice)
+    sections.sort_unstable_by_key(|section| std::cmp::Reverse(section.len()));
+    let (largest, others) = sections.split_first()?;
+    disjoint_locations(largest, others)
 }
 
-fn disjoint_locations(left: &[Arc<FileEntry>], right: &[Arc<FileEntry>]) -> Option<bool> {
-    let (smaller, larger) = if left.len() <= right.len() {
-        (left, right)
-    } else {
-        (right, left)
-    };
-    if smaller.len() > 4096 {
+/// Whether no location in `others` repeats in another section.
+fn disjoint_locations(largest: &[Arc<FileEntry>], others: &[&[Arc<FileEntry>]]) -> Option<bool> {
+    if others.is_empty() {
+        return Some(true);
+    }
+    if others.iter().map(|section| section.len()).sum::<usize>() > 4096 {
         return None;
     }
-    let small_set: std::collections::HashSet<&crate::model::Location> =
-        smaller.iter().map(|entry| &entry.location).collect();
-    Some(
-        larger
-            .iter()
-            .all(|entry| !small_set.contains(&entry.location)),
-    )
+    let mut seen = std::collections::HashSet::new();
+    let others_unique = others
+        .iter()
+        .flat_map(|section| section.iter())
+        .all(|entry| seen.insert(&entry.location));
+    Some(others_unique && largest.iter().all(|entry| !seen.contains(&entry.location)))
 }
 
 fn all_native_children_named_by_leaf(entries: &[Arc<FileEntry>], parent: &std::path::Path) -> bool {

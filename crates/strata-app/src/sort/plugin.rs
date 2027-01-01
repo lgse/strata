@@ -429,6 +429,7 @@ fn build_plan(
         direction: active.direction,
         default_sort_rank: col.default_sort_rank,
         folders_first: prefs.folders_first,
+        hidden_last: prefs.hidden_last,
         name_comparison: active.name_comparison.unwrap_or(prefs.name_comparison),
         annotation: Some(ann),
     })
