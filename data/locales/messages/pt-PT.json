@@ -149,6 +149,7 @@
   "Append photos as the device lists them; not necessarily chronological. Selecting this reloads the library.": "Adiciona as fotografias pela ordem em que o dispositivo as apresenta, que não é necessariamente cronológica. Selecionar esta opção recarrega a biblioteca.",
   "Applications": "Aplicações",
   "Apply / cancel it": "Aplicar / cancelar",
+  "Archive has too many items to extract": "O arquivo tem demasiados itens para extrair",
   "Archive declared size (%{claimed}) exceeds the free space at the destination (%{available})": "O tamanho declarado do arquivo (%{claimed}) excede o espaço livre no destino (%{available})",
   "Archive destination must be a local path": "O destino do arquivo tem de ser um caminho local",
   "Archive entry has no file name": "O item do arquivo não tem nome de ficheiro",
