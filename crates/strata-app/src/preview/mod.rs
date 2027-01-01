@@ -5,6 +5,7 @@ use std::{cell::RefCell, path::Path, rc::Rc, time::Duration};
 use rune::{El, Tx};
 use strata_components::preview_drawer::{
     DocumentView, DrawerIntent, DrawerRules, DrawerState, HeaderInfo, HostedPreview, PreviewDrawer,
+    PreviewTarget,
 };
 use strata_core::{
     i18n::tr,
@@ -79,6 +80,8 @@ pub(crate) struct Preview {
     current_depth: Option<usize>,
     header_source: Option<(FileEntry, Option<String>)>,
     content_focus: ContentFocus,
+    /// A search-result target waiting for the viewer to finish loading (applied once).
+    pending_target: Option<PreviewTarget>,
     owns_focus: bool,
     focus_handoff: Option<FocusHandoff>,
     tab_shown: bool,
@@ -184,6 +187,29 @@ impl Preview {
     pub(crate) fn is_enabled_for_test(&self) -> bool {
         self.enabled
     }
+}
+
+#[cfg(test)]
+pub(crate) fn pending_target_for_test(app: &App) -> Option<PreviewTarget> {
+    app.preview.pending_target
+}
+
+#[cfg(test)]
+pub(crate) fn reload_keeping_view_for_test(app: &mut App, entry: FileEntry) {
+    load::reload_keeping_view(app, entry);
+}
+
+#[cfg(test)]
+pub(crate) fn set_provider_for_test(
+    app: &mut App,
+    provider: Rc<dyn strata_fs::services::PreviewProvider>,
+) {
+    app.preview.loader.set_provider(provider);
+}
+
+#[cfg(test)]
+pub(crate) fn current_entry_for_test(app: &App) -> Option<FileEntry> {
+    app.preview.current.clone()
 }
 
 #[cfg(test)]
@@ -469,6 +495,7 @@ impl Part for Preview {
             current_depth: None,
             header_source: None,
             content_focus: ContentFocus::None,
+            pending_target: None,
             owns_focus: false,
             focus_handoff: None,
             tab_shown: false,
@@ -1380,6 +1407,18 @@ pub(crate) fn clear_search_target(app: &mut App, tx: &mut Tx) {
 
 /// Opens the preview drawer for a file chosen in the search palette when `search_open_files_directly` is off.
 pub(crate) fn show_search_file(app: &mut App, location: Location, name: String, tx: &mut Tx) {
+    show_search_file_at(app, location, name, None, tx);
+}
+
+/// Opens the preview drawer for a search result and optionally jumps to `target` once its
+/// viewer is ready.
+pub(crate) fn show_search_file_at(
+    app: &mut App,
+    location: Location,
+    name: String,
+    target: Option<PreviewTarget>,
+    tx: &mut Tx,
+) {
     let native_name = location.file_name().unwrap_or_default();
     let entry = FileEntry {
         location,
@@ -1400,7 +1439,7 @@ pub(crate) fn show_search_file(app: &mut App, location: Location, name: String, 
         recent_uri: None,
     };
     let _ = session::uncover(app, tx);
-    session::show(app, entry, app.browser.active_depth(), tx);
+    session::show_with_target(app, entry, app.browser.active_depth(), target, tx);
 }
 
 pub(crate) fn show_entry(app: &mut App, entry: FileEntry, depth: Option<usize>, tx: &mut Tx) {

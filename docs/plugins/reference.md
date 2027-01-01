@@ -413,7 +413,7 @@ All Rust `None` and JSON `null` values serialize to Luau `nil`.
 | `M.annotate_directory` | `(ctx: DirectoryAnnotateCtx) -> DirectoryAnnotation?` | 500 ms CPU / 10,000 ms wall *(cancellable)* | Annotation hook (`kinds = ["annotations"]`, `api_version >= 2`). Runs on `strata-luau-annotator`. Return a `DirectoryAnnotation` table or `nil` to contribute no annotations. |
 | `M.sidebar_items` | `(ctx: SidebarRefreshCtx) -> SidebarSnapshot?` | 500 ms CPU / 8,000 ms wall *(cancellable)* | Sidebar refresh hook (`kinds = ["sidebar"]`, `api_version >= 3`). Runs on `strata-luau-sidebar`. Read plugin settings via `strata.config.get()`. Return a `SidebarSnapshot` table or `nil`. |
 | `M.on_sidebar_action` | `(ctx: SidebarActionCtx) -> SidebarActionResult?` | 500 ms CPU / 8,000 ms wall *(cancellable)* | Optional sidebar context-menu callback invoked for actions with `kind = "callback"`. Return `{ refresh?, copy_text?, open_uri? }` or `nil`. |
-| `M.search` | `(query: string) -> SearchResults?` | 500 ms CPU / 8,000 ms wall *(cancellable)* | Search provider hook (`kinds = ["search"]`, `api_version >= 4`; required for that kind). Runs on `strata-luau-search` only when the user searches with this provider selected. Return `{ results = { { path, location?, snippet?, is_directory? }, ... } }` (or the bare array) with at most **100** results (`path` must be absolute with no `.`/`..` components; `location` a string <= 256 B; `snippet` <= 512 B) or `nil`. See [the search contract](#search-plugin-contract-msearch-api_version--4). |
+| `M.search` | `(query: string) -> SearchResults?` | 500 ms CPU / 8,000 ms wall *(cancellable)* | Search provider hook (`kinds = ["search"]`, `api_version >= 4`; required for that kind). Runs on `strata-luau-search` only when the user searches with this provider selected. Return `{ results = { { path, location?, target?, snippet?, is_directory? }, ... } }` (or the bare array) with at most **100** results (`path` must be absolute with no `.`/`..` components; `location` a string <= 256 B; `target` one of `{ page = 1..100000 }`, `{ line = 1..10000000, column = 1..10000000? }`, or `{ time = 0..10000000 }`; `snippet` <= 512 B) or `nil`. See [the search contract](#search-plugin-contract-msearch-api_version--4). |
 
 ### Directory annotations contract (`M.annotate_directory`)
 
@@ -532,9 +532,18 @@ Search plugins receive only the trimmed query string and return `nil` or a resul
 	results = {                          -- max 100 results; more is an error
 		{
 			path = "/abs/path/file.pdf", -- required absolute path
-			location = "page 4",         -- optional string, <= 256 B
+			location = "page 4",         -- optional display string, <= 256 B
+			target = { page = 4 },       -- optional: { page } | { line, column? } | { time }
 			snippet = "matched text…",   -- optional string, <= 512 B
 			is_directory = false,        -- optional, default false
+		},
+		{
+			path = "/abs/path/src/main.rs",
+			target = { line = 120, column = 8 },
+		},
+		{
+			path = "/abs/path/media/talk.mkv",
+			target = { time = 754.5 },   -- seconds
 		},
 	},
 }
@@ -547,6 +556,7 @@ A search hook cannot start programs (the search worker binds no `[process]` poli
 - `M.search` runs on demand on `strata-luau-search` with a **500 ms** CPU interrupt budget and an **8,000 ms** wall-clock budget; it is called only while the user searches with that provider selected, never in the background.
 - A plugin whose `kinds` include `"search"` must define `M.search`; without it every query fails with `plugin declares kind "search" but defines no M.search`.
 - A hook that raises an error or runs out of budget shows that error in the palette. The plugin then follows the general [error containment](#pre-builtin-vs-post-builtin-preview-dispatch-order) rule: later queries answer that the provider is not available, and it is missing from Ctrl+K the next time the palette opens, until the plugin is reloaded. Wrap `strata.unix_http.get` in `pcall`, as below, so an indexer that is not running gives no results instead.
+- `target` is a machine-readable destination for the preview: give exactly one of `page` (`1..=100000`), `line` (`1..=10000000`, optionally with `column` from `1..=10000000`), or `time` (finite seconds, `0..=10000000`). Unknown keys, combining target kinds (including `column` without `line`), non-integer page/line/column values, wrong types, and out-of-range values fail the query. PDF opens at the requested page, text/code previews reveal and select the line, and audio/video seek to the time once the player is ready. Document, sheet, image, and plugin previews ignore an unsupported target; video and audio opened outside Strata start at a time target; page and line targets open normally. When `location` is absent and `target` is set, the row shows a localized `page 4`, `line 120`, or clock `12:34`; an explicit `location` still wins for display.
 - Invalid results fail the query with an error: a relative, empty, or over-long path (`<= 4,096` B), a path with a `.` or `..` component (paths are rejected, never normalized, because a lexical `..` fold disagrees with the filesystem across symbolic links), a `location` over 256 bytes, a `snippet` over 512 bytes, a field of the wrong type, or more than 100 results. Control characters and bidi formatting characters (embeddings, overrides, isolates and the `U+061C`/`U+200E`/`U+200F` marks) are rejected in `path` and `location`; zero-width joiners and other format characters stay allowed because emoji sequences and several scripts need them, and stripped from `snippet` (which keeps `\t` and `\n`).
 - Providers that query an external indexer declare `capabilities = ["unix_http"]` and allowlist the socket and the exact request path in `[unix_http]`; the query itself travels in the request's [`query`](#strataunix_httpgetrequest---unixhttpresponse) table, never in the path. The provider label shown in Ctrl+K comes from `[search].label`.
 
@@ -596,6 +606,7 @@ function M.search(query: string): SearchResults?
 				table.insert(results, {
 					path = hit.path,
 					location = if hit.page ~= nil then "page " .. tostring(hit.page) else nil,
+					target = if hit.page ~= nil then { page = hit.page } else nil,
 					snippet = if type(hit.excerpt) == "string" then hit.excerpt else nil,
 					is_directory = false,
 				})

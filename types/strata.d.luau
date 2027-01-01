@@ -697,13 +697,29 @@ export type SidebarPlugin = {
 -- Search Provider Plugin Types (`api_version = 4`)
 --------------------------------------------------------------------------------
 
+export type SearchTarget = {
+	--- PDF page, 1..=100000. Give exactly one of `page`, `line`, or `time`.
+	page: number?,
+	--- Source line, 1..=10000000. Must be paired only with an optional `column`.
+	line: number?,
+	--- Optional 1-based source column, 1..=10000000. Requires `line`.
+	column: number?,
+	--- Media position in seconds, finite and 0..=10000000.
+	time: number?,
+}
+
 export type SearchResult = {
 	--- Absolute path to the matching file or folder, with no `.` or `..` components and no
 	--- control or bidi formatting characters (overrides, isolates, directional marks).
 	path: string,
-	--- Optional in-file location, such as a page or line (a string of up to 256 bytes; use
-	--- `tostring` for numbers). Control and bidi formatting characters are rejected.
+	--- Optional in-file location shown on the row; when absent, the row shows text derived
+	--- from `target` (a string of up to 256 bytes; use `tostring` for numbers). Control and
+	--- bidi formatting characters are rejected.
 	location: string?,
+	--- Optional machine-readable destination opened in the preview: exactly one of
+	--- `{ page = n }`, `{ line = n, column = n? }`, or `{ time = seconds }`. Unknown or
+	--- extra keys and out-of-range values fail the query.
+	target: SearchTarget?,
 	--- Optional matched text preview (up to 512 bytes). Control and bidi formatting characters
 	--- other than tab and newline are stripped.
 	snippet: string?,

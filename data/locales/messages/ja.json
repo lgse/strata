@@ -1267,5 +1267,7 @@
   "The server requires a client certificate, which Strata can’t provide.": "サーバーがクライアント証明書を要求していますが、Strata は提供できません。",
   "A secure connection couldn’t be established. Check that the server supports FTPS or HTTPS for WebDAV.": "安全な接続を確立できませんでした。サーバーが FTPS、または WebDAV の場合は HTTPS に対応しているか確認してください。",
   "Matches Omarchy's window corners. A change here applies only to %{theme}.": "Omarchy のウィンドウの角に合わせています。ここでの変更は %{theme} にのみ適用されます。",
-  "Overridden for %{theme}. Reset to match the theme.": "%{theme} 用に上書きされています。リセットするとテーマに合わせます。"
+  "Overridden for %{theme}. Reset to match the theme.": "%{theme} 用に上書きされています。リセットするとテーマに合わせます。",
+  "page %{page}": "%{page} ページ",
+  "line %{line}": "%{line} 行"
 }
