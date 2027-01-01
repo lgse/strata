@@ -439,7 +439,7 @@ sudo dnf install bubblewrap ffmpeg-free ffmpegthumbnailer fontconfig \
   pulseaudio-libs vulkan-loader
 # On an X11 session:
 sudo dnf install libX11 libXcursor libXi libxkbcommon-x11
-# Optional network device discovery, SMB, AppImage icon, and broader camera RAW support:
+# Optional SMB, AppImage icon, and broader camera RAW support:
 sudo dnf install gvfs-smb ImageMagick LibRaw dcraw squashfs-tools
 ```
 

@@ -24,11 +24,9 @@ folder loading for up to 1.5 seconds while it looks again; devices that answer
 later appear on their own. Strata only asks the system bus whether Avahi is
 running, and never starts it.
 
-## Connecting
-
-A location that takes more than a second to open shows **Connecting to location…**
-over the files, from any view and however it was opened. The folder underneath stays
-usable, and **Cancel** stops the connection and stays there.
+When a location takes more than a second to open, **Connecting to location…** shows
+over the files until it opens. **Cancel** stops the connection and leaves the current
+folder open. Connect to Server shows its progress in its own dialog.
 
 [Disconnecting](remote-sftp.md#disconnecting) and
 [dropped connections](remote-sftp.md#dropped-connections) work the same for
