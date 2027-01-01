@@ -19,21 +19,21 @@ use strata_preview::sandbox::{
 use super::Dialog;
 use crate::{
     App,
-    raw_details::{self, RawLoad, RawRows},
+    file_details::{self, DetailsLoad, FileDetails},
     slots::Later,
 };
 
 pub(super) enum Section {
     None,
     Media(Vec<(&'static str, String)>),
-    Raw(Box<RawRows>),
+    Details(FileDetails),
 }
 
 #[derive(Default)]
 pub(super) enum ActiveLoad {
     #[default]
     None,
-    Raw(RawLoad),
+    Details(DetailsLoad),
     Media {
         cancel: Cancellation,
         task: glib::JoinHandle<()>,
@@ -44,7 +44,7 @@ impl ActiveLoad {
     pub(super) fn abort(&mut self) {
         match std::mem::take(self) {
             Self::None => {}
-            Self::Raw(mut load) => load.cancel(),
+            Self::Details(mut load) => load.cancel(),
             Self::Media { cancel, task } => {
                 cancel.cancel();
                 task.abort();
@@ -62,19 +62,12 @@ pub(super) fn start(
     let Some(entry) = entry.filter(|_| !is_directory) else {
         return (Section::None, ActiveLoad::None);
     };
-    if raw_details::supports(entry) {
+    if let Some(pending) = FileDetails::pending(entry) {
         let path = entry.local_thumbnail_path().map(ToOwned::to_owned);
-        let load = raw_details::spawn(path, later, move |app, metadata| {
-            apply_section(
-                app,
-                generation,
-                Section::Raw(Box::new(raw_details::rows(&metadata))),
-            )
+        let load = file_details::spawn(pending.clone(), path, later, move |app, details| {
+            apply_section(app, generation, Section::Details(details))
         });
-        return (
-            Section::Raw(Box::new(raw_details::default_rows())),
-            ActiveLoad::Raw(load),
-        );
+        return (Section::Details(pending), ActiveLoad::Details(load));
     }
     let Some(path) = entry.local_thumbnail_path().map(ToOwned::to_owned) else {
         return (Section::None, ActiveLoad::None);

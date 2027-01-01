@@ -13,7 +13,7 @@ use std::{
     thread,
 };
 
-use super::{ParseOperation, metadata, raw_metadata};
+use super::{ParseOperation, executable_metadata, metadata, raw_metadata};
 
 pub(super) static NEXT_DIRECTORY: AtomicU64 = AtomicU64::new(1);
 
@@ -50,6 +50,9 @@ pub(super) fn valid_output(operation: ParseOperation, data: &[u8]) -> bool {
         }
         ParseOperation::PreviewPdfText => crate::services::PdfTextIndex::from_json(data).is_ok(),
         ParseOperation::RawMetadata => raw_metadata::RawMetadata::from_json(data).is_ok(),
+        ParseOperation::ExecutableMetadata => {
+            executable_metadata::ExecutableMetadata::from_json(data).is_ok()
+        }
         ParseOperation::AudioTags => metadata::AudioTags::from_json(data).is_ok(),
         ParseOperation::MediaMetadata => {
             data.len() as u64 <= metadata::MAX_METADATA_BYTES

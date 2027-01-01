@@ -660,6 +660,22 @@ RAW preview labels remain in place during selection debounce and metadata loadin
 only their values reset to `N/A` and update when inspection completes.
 Detailed RAW inspection does not run for browser thumbnails.
 
+Windows programs (`.exe`) and libraries (`.dll`) show **Product name, File
+description, File version, Company name, Format, Architecture, Subsystem, DLL,
+and Built** in the same two places. Only fields the file fills in are listed, so a
+file that is not a PE image, such as a DOS program or a renamed script, shows
+none. Without a version string, File version comes from the numeric version
+field. Built is the linker's timestamp; it is left out when it is zero, in the
+future, or a content hash, which reproducible builds mark in their debug
+directory. Remote programs are not downloaded for an icon or details.
+
+A program's icon is its thumbnail and its preview: the largest usable image of
+the first icon group, which is the one Windows shows. Without one, the thumbnail
+stays the file icon and the preview says there is none. Strata reads the headers,
+the resource tree and those resources itself, inside the sandbox, with bounded
+offsets and sizes (at most 4 MiB a resource). It never runs the program, and needs
+no extra package.
+
 ## Incremental media playback
 
 ```text

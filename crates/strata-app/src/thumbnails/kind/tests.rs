@@ -22,6 +22,7 @@ fn extensions_map_to_kinds() {
         ),
         ("job.bgcode", Some(Kind::EmbeddedModel(ModelFormat::Gcode))),
         ("tool.AppImage", Some(Kind::AppImage)),
+        ("Setup.EXE", Some(Kind::Executable)),
         ("clip.webm", Some(Kind::Video)),
         ("song.flac", Some(Kind::Video)),
         ("notes.txt", None),

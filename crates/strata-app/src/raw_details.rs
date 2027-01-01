@@ -1,31 +1,19 @@
 // SPDX-License-Identifier: MIT
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-use rune::{El, Tx, col, row, text};
-use strata_components::dialog::keep_words_whole;
 use strata_core::{i18n::tr, model::FileEntry};
-use strata_kit::{look::Look, typography};
-use strata_preview::sandbox::{
-    self, Cancellation, MediaPreviewBackend, ParseOperation, raw_metadata::RawMetadata,
-};
+use strata_preview::sandbox::raw_metadata::{RawMetadata, is_raw};
 
-use crate::{App, slots::Later};
-
-pub(crate) type RawRows = [(&'static str, String); 7];
+use crate::file_details::Rows;
 
 pub(crate) fn supports(entry: &FileEntry) -> bool {
     !entry.is_directory()
-        && (sandbox::raw_metadata::is_raw(Path::new(&entry.native_name))
-            || sandbox::raw_metadata::is_raw(Path::new(&entry.display_name)))
+        && (is_raw(Path::new(&entry.native_name)) || is_raw(Path::new(&entry.display_name)))
 }
 
-pub(crate) fn default_rows() -> RawRows {
-    rows(&RawMetadata::default())
-}
-
-pub(crate) fn rows(metadata: &RawMetadata) -> RawRows {
-    [
+pub(crate) fn rows(metadata: &RawMetadata) -> Rows {
+    vec![
         (
             "DIMENSIONS",
             available(dimensions_text(metadata.dimensions)),
@@ -87,97 +75,6 @@ fn shutter_speed_text(value: f64) -> String {
 
 fn gps_text((latitude, longitude): (f64, f64)) -> String {
     format!("{latitude:.6}, {longitude:.6}")
-}
-
-pub(crate) struct RawLoad {
-    cancel: Cancellation,
-    task: Option<glib::JoinHandle<()>>,
-}
-
-impl RawLoad {
-    pub(crate) fn cancel(&mut self) {
-        self.cancel.cancel();
-        if let Some(handle) = self.task.take() {
-            handle.abort();
-        }
-    }
-}
-
-impl Drop for RawLoad {
-    fn drop(&mut self) {
-        self.cancel();
-    }
-}
-
-pub(crate) fn spawn(
-    path: Option<PathBuf>,
-    later: Later<App>,
-    apply: impl FnOnce(&mut App, RawMetadata) -> bool + 'static,
-) -> RawLoad {
-    let cancel = Cancellation::default();
-    let Some(path) = path else {
-        return RawLoad { cancel, task: None };
-    };
-    let task_cancel = cancel.clone();
-    let task = glib::MainContext::default().spawn_local(async move {
-        let worker_cancel = task_cancel.clone();
-        let result = gio::spawn_blocking(move || {
-            sandbox::parse(
-                &path,
-                ParseOperation::RawMetadata,
-                0,
-                MediaPreviewBackend::Software,
-                &worker_cancel,
-            )
-            .and_then(|output| RawMetadata::from_json(&output.data))
-        })
-        .await;
-        if task_cancel.is_cancelled() {
-            return;
-        }
-        let metadata = result.ok().and_then(Result::ok).unwrap_or_default();
-        later.then(move |app: &mut App, _: &mut Tx| apply(app, metadata));
-    });
-    RawLoad {
-        cancel,
-        task: Some(task),
-    }
-}
-
-pub(crate) fn section_el(look: &Look, key: &str, values: &RawRows, label_width: f32) -> El {
-    let kit = &look.kit;
-    let heading_offset =
-        ((typography::line_of(kit.ty.ui) - typography::line_of(look.ty.heading)) * 0.5).max(0.0);
-    let mut section = col().key(key.to_owned()).w_full().gap(look.space.xs);
-    for (name, value) in values {
-        let heading = tr(name);
-        let line = row()
-            .w_full()
-            .gap(look.space.md)
-            .items_start()
-            .child(
-                text(heading.clone())
-                    .label(heading.clone())
-                    .font(look.ty.heading)
-                    .color(kit.c.text_muted)
-                    .w(label_width)
-                    .mt(heading_offset),
-            )
-            .child(
-                text(keep_words_whole(value))
-                    .label(value.clone())
-                    .description(heading)
-                    .font(kit.ty.ui)
-                    .color(kit.c.text_base)
-                    .selectable(true)
-                    .selection_color(kit.selection())
-                    .grow(1.0)
-                    .min_w(0.0)
-                    .wrap(),
-            );
-        section = section.child(line);
-    }
-    section
 }
 
 #[cfg(test)]

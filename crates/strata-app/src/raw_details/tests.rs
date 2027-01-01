@@ -4,10 +4,13 @@ use rune::{Env, Key, KeyEvent, Mods, Runtime};
 use strata_kit::look::Look;
 use strata_preview::sandbox::raw_metadata::RawMetadata;
 
-use super::{RawRows, default_rows, rows, section_el};
-use crate::test_support::{
-    hosted_after,
-    view::{all, text},
+use super::rows;
+use crate::{
+    file_details::{Rows, section_el},
+    test_support::{
+        hosted_after,
+        view::{all, text},
+    },
 };
 
 fn sample() -> RawMetadata {
@@ -22,7 +25,7 @@ fn sample() -> RawMetadata {
     }
 }
 
-fn make_rt(populated: RawRows) -> Runtime<RawRows> {
+fn make_rt(populated: Rows) -> Runtime<Rows> {
     Runtime::new(
         populated,
         |r, _| section_el(&Look::fallback(true), "raw-section", r, 128.0),
@@ -33,7 +36,12 @@ fn make_rt(populated: RawRows) -> Runtime<RawRows> {
 
 fn check_french(_: crate::host::offscreen::Offscreen) {
     let fr_na = rust_i18n::t!("N/A", locale = "fr");
-    assert!(fr_na != "N/A" && default_rows().iter().all(|(_, v)| v == fr_na.as_ref()));
+    assert!(
+        fr_na != "N/A"
+            && rows(&RawMetadata::default())
+                .iter()
+                .all(|(_, v)| v == fr_na.as_ref())
+    );
 
     let populated = rows(&sample());
     assert_eq!(

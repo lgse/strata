@@ -15,6 +15,7 @@ use strata_fs::services::{PreviewContent, SecretString, file_activity};
 
 mod archive;
 pub(crate) use archive::ARCHIVE_KEY;
+mod details;
 mod document;
 mod follow;
 mod image;
@@ -30,7 +31,6 @@ mod pdf;
 mod pictures;
 mod plugin;
 mod plugin_load;
-mod raw;
 mod route;
 mod session;
 mod sheet;
@@ -67,7 +67,7 @@ pub(crate) struct Preview {
     drawer: DrawerState,
     viewer: Viewer,
     detached: viewer::Detached,
-    raw: raw::RawSection,
+    details: details::DetailsSection,
     header: HeaderInfo,
     loader: Loader,
     document_view: DocumentView,
@@ -457,7 +457,7 @@ impl Part for Preview {
             drawer,
             viewer: Viewer::Empty,
             detached: viewer::Detached::default(),
-            raw: raw::RawSection::default(),
+            details: details::DetailsSection::default(),
             header: HeaderInfo::default(),
             loader,
             document_view: DocumentView::Rendered,
@@ -568,7 +568,7 @@ impl Part for Preview {
         app.preview.loader.focus_archive_on_ready = false;
         app.preview.loader.reset_held_retry();
         app.preview.loader.cancel();
-        app.preview.raw.clear();
+        app.preview.details.clear();
         app.preview.media_checks.stop();
         app.preview.stepped = None;
         app.preview.outgoing_audio_art = None;
@@ -766,7 +766,7 @@ fn wrap(app: &App, files: El, frame: &mut Frame<'_, App>) -> El {
             // Keep the slot mounted while a fresh load waits on its 120 ms spinner delay.
             rune::el().key("preview-awaiting").w_full().h_full()
         });
-        drawer = drawer.content(app.preview.raw.wrap_body(&app.look, body));
+        drawer = drawer.content(app.preview.details.wrap_body(&app.look, body));
     } else if app.preview.reserves_empty_preview(app) {
         drawer = drawer
             .header(HeaderInfo::new(tr("Preview")))
@@ -1434,6 +1434,7 @@ pub(crate) fn entry_supports_quick_preview(entry: &FileEntry) -> bool {
     if strata_fs::services::is_model(entry)
         || strata_fs::services::route_preview::RouteFormat::for_name(&entry.native_name).is_some()
         || strata_preview::sandbox::CoverFormat::for_name(&entry.native_name).is_some()
+        || crate::executable_details::supports(entry)
     {
         return entry.location.native_path().is_some();
     }
