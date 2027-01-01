@@ -223,6 +223,7 @@ const NAMES: &[(Command, &str)] = &[
     (SORT_BY_ALPHABETICAL, "Alphabetical"),
     (SORT_BY_CASE_SENSITIVE, "Case-sensitive names"),
     (SORT_BY_FOLDERS_FIRST, "Folders first"),
+    (SORT_BY_HIDDEN_LAST, "Hidden files last"),
     (COPY_AS, "Copy chord"),
     (COPY_AS_PATH, "Copy path (copy chord)"),
     (COPY_AS_NAME, "Copy name"),
