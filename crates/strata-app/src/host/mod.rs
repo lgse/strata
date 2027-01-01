@@ -11,6 +11,7 @@ mod monitor;
 #[cfg(any(test, feature = "qa"))]
 pub(crate) mod offscreen;
 pub(crate) mod portal;
+pub(crate) mod preview_window;
 pub(crate) mod queues;
 pub(crate) mod windowed;
 

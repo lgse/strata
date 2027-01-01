@@ -69,6 +69,10 @@ pub(super) fn toggle_panel(
     depth: Option<usize>,
     tx: &mut Tx,
 ) {
+    if super::uses_window(app) {
+        toggle(app, entry, depth, tx);
+        return;
+    }
     if uncover(app, tx) {
         return;
     }
@@ -95,6 +99,25 @@ pub(super) fn uncover(app: &mut App, tx: &mut Tx) -> bool {
 }
 
 pub(super) fn toggle(app: &mut App, entry: Option<FileEntry>, depth: Option<usize>, tx: &mut Tx) {
+    if super::uses_window(app) {
+        let id = shell::window_id(app);
+        if super::window::is_open_for(id) {
+            super::window::close_for_browser(id);
+            return;
+        }
+        if let Some(target) = preview_target(entry) {
+            super::window::open_or_update(
+                app,
+                super::window::WindowSelection::Supported {
+                    entry: target,
+                    depth,
+                },
+                false,
+                tx,
+            );
+        }
+        return;
+    }
     if uncover(app, tx) {
         return;
     }

@@ -882,7 +882,7 @@ pub(crate) fn spring_open(app: &mut App, depth: usize, id: EntryId, tx: &mut Tx)
 fn clicked<V: SinglePane>(app: &App, depth: usize, id: EntryId) {
     let settings = shell::preferences(app);
     let modes = crate::clicks::for_chooser(V::clicks(settings), app.browser.is_chooser_mode());
-    if crate::clicks::one_click_files(modes) || !settings.single_click_previews {
+    if crate::clicks::one_click_files(modes) || !crate::preview::single_click_enabled(app) {
         return;
     }
     let Some(position) = pane::<V>(app).position(depth, id) else {

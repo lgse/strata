@@ -2,8 +2,36 @@
 
 use std::path::{Path, PathBuf};
 
-use super::{Preferences, is_valid_send_to_relative_path};
-use crate::settings::parse_preferences;
+use super::{Preferences, PreviewDestination, is_valid_send_to_relative_path};
+use crate::settings::{parse_preferences, salvage_preferences};
+
+#[test]
+fn preview_destination_round_trips_and_salvages_invalid_values() {
+    assert_eq!(
+        Preferences::default().preview_destination,
+        PreviewDestination::Panel
+    );
+    let saved = Preferences {
+        preview_destination: PreviewDestination::Window,
+        ..Preferences::default()
+    };
+    let text = toml::to_string(&saved).expect("serializes");
+    assert!(text.contains("preview_destination = \"window\""), "{text}");
+    assert_eq!(
+        parse_preferences(&text)
+            .expect("parses")
+            .preview_destination,
+        PreviewDestination::Window
+    );
+
+    let table: toml::Table =
+        toml::from_str("preview_destination = \"floating\"\nsingle_click_previews = false\n")
+            .expect("parses table");
+    let (salvaged, repaired) = salvage_preferences(table);
+    assert_eq!(salvaged.preview_destination, PreviewDestination::Panel);
+    assert!(!salvaged.single_click_previews);
+    assert!(repaired.contains("preview_destination"));
+}
 
 #[test]
 fn window_size_round_trips_and_drops_non_positive_extents() {

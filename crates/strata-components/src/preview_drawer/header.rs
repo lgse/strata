@@ -74,6 +74,16 @@ struct HeaderControls {
     width: f32,
 }
 
+pub(super) struct WindowHeaderControls {
+    pub el: El,
+    pub width: f32,
+}
+
+struct HandleOptions {
+    available_width: f32,
+    spacious: bool,
+}
+
 pub(super) fn header<S: 'static>(
     shared: &Shared<S>,
     st: &DrawerState,
@@ -82,9 +92,18 @@ pub(super) fn header<S: 'static>(
 ) -> El {
     let k = &look.kit;
     let labels = &shared.labels;
-    let controls = header_controls(shared, st, layout.parts, look);
-    let handle_room = available_handle_width(layout.width, &controls, look);
-    let handle = header_handle(layout.parts, &labels.detail_descriptions, handle_room, look);
+    let controls = header_controls(shared, (st, layout.parts, true), look);
+    let bar_pad = look.space.md + look.space.sm;
+    let handle_room = available_handle_width(layout.width, &controls, bar_pad, look);
+    let handle = header_handle(
+        layout.parts,
+        &labels.detail_descriptions,
+        HandleOptions {
+            available_width: handle_room,
+            spacious: false,
+        },
+        look,
+    );
 
     let mut bar = row()
         .key("preview-header")
@@ -113,19 +132,88 @@ pub(super) fn header<S: 'static>(
     bar
 }
 
-fn available_handle_width(pane_width: f32, controls: &HeaderControls, look: &Look) -> f32 {
+pub(super) struct WindowHeaderLayout<'a, S> {
+    pub parts: &'a Parts<'a, S>,
+    pub width: f32,
+    pub controls: Option<WindowHeaderControls>,
+}
+
+pub(super) fn window_header<S: 'static>(
+    shared: &Shared<S>,
+    st: &DrawerState,
+    layout: WindowHeaderLayout<'_, S>,
+    look: &Look,
+) -> El {
+    let k = &look.kit;
+    let labels = &shared.labels;
+    let controls = header_controls(shared, (st, layout.parts, false), look);
+    let has_actions = !controls.els.is_empty();
+    let sep_width = if has_actions && layout.controls.is_some() {
+        1.0 + 2.0 * look.space.xxs + look.space.xs
+    } else {
+        0.0
+    };
+    let trailing_width = layout
+        .controls
+        .as_ref()
+        .map_or(0.0, |c| c.width + look.space.xs + sep_width);
+    let bar_pad = 2.0 * look.space.md + trailing_width;
+    let handle_room = available_handle_width(layout.width, &controls, bar_pad, look);
+    let handle = header_handle(
+        layout.parts,
+        &labels.detail_descriptions,
+        HandleOptions {
+            available_width: handle_room,
+            spacious: true,
+        },
+        look,
+    );
+
+    let mut bar = row()
+        .key("preview-header")
+        .w_full()
+        .min_h(look.frame.bar + 2.0 * look.space.sm)
+        .py(look.space.sm)
+        .pl(look.space.md)
+        .pr(look.space.md)
+        .gap(look.space.xs)
+        .items_center()
+        .border_sides([0.0, 0.0, 1.0, 0.0], k.c.border_base)
+        .window_drag()
+        .child(handle)
+        .children(controls.els);
+    if let Some(window_controls) = layout.controls {
+        if has_actions {
+            bar = bar.child(
+                el().key("preview-window-controls-sep")
+                    .w(1.0)
+                    .h(look.icon_size.md)
+                    .mx(look.space.xxs)
+                    .fill(k.c.border_base)
+                    .a11y_hidden(),
+            );
+        }
+        bar = bar.child(window_controls.el);
+    }
+    bar
+}
+
+fn available_handle_width(
+    pane_width: f32,
+    controls: &HeaderControls,
+    pad_and_trailing: f32,
+    look: &Look,
+) -> f32 {
     if pane_width <= 0.0 {
         return f32::INFINITY;
     }
-    let bar_pad = look.space.md + look.space.sm;
     let bar_gaps = controls.els.len() as f32 * look.space.xs;
-    (pane_width - bar_pad - controls.width - bar_gaps).max(0.0)
+    (pane_width - pad_and_trailing - controls.width - bar_gaps).max(0.0)
 }
 
 fn header_controls<S: 'static>(
     shared: &Shared<S>,
-    st: &DrawerState,
-    parts: &Parts<'_, S>,
+    (st, parts, include_close): (&DrawerState, &Parts<'_, S>, bool),
     look: &Look,
 ) -> HeaderControls {
     let caps = parts.caps;
@@ -156,7 +244,9 @@ fn header_controls<S: 'static>(
     if let Some(on) = caps.wrap {
         push(wrap_button(shared, on, look), look.frame.control);
     }
-    push(close_button(shared, look), look.frame.control);
+    if include_close {
+        push(close_button(shared, look), look.frame.control);
+    }
     HeaderControls { els, width }
 }
 
@@ -280,9 +370,11 @@ fn close_button<S: 'static>(shared: &Shared<S>, look: &Look) -> El {
 fn header_handle<S: 'static>(
     parts: &Parts<'_, S>,
     descriptions: &[String; 3],
-    available_width: f32,
+    opts: HandleOptions,
     look: &Look,
 ) -> El {
+    let available_width = opts.available_width;
+    let spacious = opts.spacious;
     let k = &look.kit;
     let info = parts.header;
     let icon_slot = look.icon_size.md + look.space.sm;
@@ -306,6 +398,9 @@ fn header_handle<S: 'static>(
         available_width
     };
     let mut heading = col().grow(1.0).min_w(0.0).clip_soft(0.0);
+    if spacious {
+        heading = heading.gap(2.0);
+    }
     if !info.title.is_empty() {
         heading = heading.child(
             text(info.title.clone())

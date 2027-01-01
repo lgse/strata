@@ -1062,7 +1062,7 @@ pub(crate) fn hit_intent(
             if let Some(entry) = app.filter.found.get(id).cloned() {
                 if entry.is_directory() {
                     open_hit(app, depth, *id, tx);
-                } else if shell::preferences(app).single_click_previews
+                } else if crate::preview::single_click_enabled(app)
                     && !crate::preview::one_click_files_in_shown_view(app)
                     && crate::preview::entry_supports_quick_preview(&entry)
                 {
