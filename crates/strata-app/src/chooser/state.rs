@@ -96,13 +96,16 @@ impl ActiveChooser {
         let (filters, filter_selected) =
             normalize_portal_filters(&request.filters, request.current_filter.as_ref());
         source.set_filter(filter_selected.and_then(|idx| filters.get(idx)).cloned());
-        source.directory_only.set(matches!(
+        let chooses_folder = matches!(
             &request.kind,
             ChooserKind::Open {
                 directory: true,
                 ..
             }
-        ));
+        );
+        source
+            .directory_only
+            .set(chooses_folder && !source.shows_unselectable_files());
         let (has_name, name, name_placeholder, filename_source) = build_name_state(&request.kind);
         let choices = build_choices(&request.choices);
         let read_only = matches!(

@@ -7,6 +7,7 @@ mod path_input;
 mod sidebar;
 mod tenxer_hints;
 mod tenxer_tab;
+mod transfer_files;
 
 use std::{
     cell::RefCell,
@@ -148,6 +149,15 @@ fn spawn_chooser(
     req: ChooserRequest,
     limit: Option<PathBuf>,
 ) -> (Offscreen, Chosen) {
+    spawn_chooser_over(ui, mode, extra, req, ChooserFileSource::new(limit))
+}
+fn spawn_chooser_over(
+    ui: UiThread,
+    mode: &str,
+    extra: &str,
+    req: ChooserRequest,
+    source: Rc<ChooserFileSource>,
+) -> (Offscreen, Chosen) {
     let cfg = strata_core::storage::config_directory().join("settings.toml");
     std::fs::create_dir_all(cfg.parent().unwrap()).unwrap();
     std::fs::write(
@@ -160,11 +170,7 @@ fn spawn_chooser(
     let slot = chosen.clone();
     let cb: Box<dyn FnOnce(Result<SelectedResult, PortalError>)> =
         Box::new(move |r| *slot.borrow_mut() = Some(r));
-    let app = App::new_chooser(
-        &ui,
-        startup::load_settings(),
-        (req, ChooserFileSource::new(limit), None, cb),
-    );
+    let app = App::new_chooser(&ui, startup::load_settings(), (req, source, None, cb));
     let mut h = Offscreen::from_app(ui, app, (1200.0, 800.0));
     h.app().open(Location::local(&initial));
     assert!(h.run_until(PATIENCE, |h| {

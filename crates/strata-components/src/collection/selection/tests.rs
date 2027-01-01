@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 
 use super::*;
-use crate::contract::{EntryKind, ListEntry, ListSource};
+use crate::contract::{Entry, EntryKind, ListEntry, ListSource};
 
 mod property;
 
@@ -27,6 +27,39 @@ fn anchor(sel: &Selection) -> Option<u64> {
 }
 fn remove(s: &mut ListSource, gone: &[u64]) {
     s.retain(|e| !gone.contains(&e.id.get()));
+}
+
+struct OddOnly(ListSource);
+
+impl EntrySource for OddOnly {
+    fn len(&self) -> usize {
+        self.0.len()
+    }
+    fn id_at(&self, index: usize) -> EntryId {
+        self.0.id_at(index)
+    }
+    fn index_of(&self, id: EntryId) -> Option<usize> {
+        self.0.index_of(id)
+    }
+    fn is_selectable(&self, index: usize) -> bool {
+        index % 2 == 1
+    }
+    fn entry(&self, index: usize) -> Entry<'_> {
+        self.0.entry(index)
+    }
+}
+
+#[test]
+fn picking_an_unselectable_entry_moves_the_cursor_and_selects_nothing() {
+    let s = OddOnly(listing(4));
+    let mut sel = Selection::new();
+    sel.select_only(&s, 1);
+    assert!(sel.select_only(&s, 2).selection);
+    assert!(sel.is_empty() && cursor(&sel) == Some(2));
+    sel.select_only(&s, 3);
+    assert_eq!(sel.selected_ids(&s), [id(3)]);
+    sel.auto_select(&s, 0);
+    assert!(sel.is_empty() && !sel.is_provisional() && cursor(&sel) == Some(0));
 }
 
 #[test]
