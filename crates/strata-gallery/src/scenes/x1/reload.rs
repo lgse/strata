@@ -47,7 +47,7 @@ pub fn params(desktop: &Desktop) -> LookParams {
 }
 
 pub fn build(theme: &Theme, desktop: &Desktop, overrides: &Overrides) -> Look {
-    theme.resolve_look(&params(desktop), overrides)
+    overrides.applied(theme.look().with_params(&params(desktop)))
 }
 
 pub fn read(bytes: Option<&[u8]>) -> (Overrides, bool) {

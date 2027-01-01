@@ -149,7 +149,6 @@
   "Append photos as the device lists them; not necessarily chronological. Selecting this reloads the library.": "Thêm ảnh theo thứ tự thiết bị liệt kê, không nhất thiết theo thời gian. Chọn tùy chọn này sẽ tải lại thư viện.",
   "Applications": "Ứng dụng",
   "Apply / cancel it": "Áp dụng / hủy",
-  "Archive has too many items to extract": "Tệp nén có quá nhiều mục để giải nén",
   "Archive declared size (%{claimed}) exceeds the free space at the destination (%{available})": "Kích thước khai báo của tệp nén (%{claimed}) vượt quá dung lượng trống tại đích (%{available})",
   "Archive destination must be a local path": "Đích của tệp nén phải là đường dẫn cục bộ",
   "Archive entry has no file name": "Mục trong tệp nén không có tên tệp",

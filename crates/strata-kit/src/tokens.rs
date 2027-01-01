@@ -421,13 +421,6 @@ const RADII: &[Token] = {
                                xl: _,
                            }| {};
     &[
-        Token::number(
-            "radius.scale",
-            0.0,
-            2.0,
-            |l| l.roundness,
-            Look::set_roundness,
-        ),
         Token::length("radius.xs", |l| l.kit.radius.xs, |l, v| l.kit.radius.xs = v),
         Token::length(
             "radius.sm",

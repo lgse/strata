@@ -149,7 +149,6 @@
   "Append photos as the device lists them; not necessarily chronological. Selecting this reloads the library.": "Добавлять фотографии в порядке, указанном устройством, который может не быть хронологическим. При выборе библиотека загрузится заново.",
   "Applications": "Приложения",
   "Apply / cancel it": "Применить / отменить",
-  "Archive has too many items to extract": "В архиве слишком много элементов для извлечения",
   "Archive declared size (%{claimed}) exceeds the free space at the destination (%{available})": "Заявленный размер архива (%{claimed}) превышает свободное место в месте назначения (%{available})",
   "Archive destination must be a local path": "Место назначения архива должно быть локальным путём",
   "Archive entry has no file name": "У элемента архива нет имени файла",

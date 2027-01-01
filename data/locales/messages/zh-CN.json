@@ -149,7 +149,6 @@
   "Append photos as the device lists them; not necessarily chronological. Selecting this reloads the library.": "按设备列出的顺序排列照片，不一定按时间先后。选择此项会重新加载照片库。",
   "Applications": "应用",
   "Apply / cancel it": "确认 / 取消",
-  "Archive has too many items to extract": "压缩文件中的项目过多，无法解压",
   "Archive declared size (%{claimed}) exceeds the free space at the destination (%{available})": "压缩文件声明的大小（%{claimed}）超出目标位置的可用空间（%{available}）",
   "Archive destination must be a local path": "压缩文件的保存位置必须是本地路径",
   "Archive entry has no file name": "压缩文件条目没有文件名",

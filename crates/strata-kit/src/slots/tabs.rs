@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: MIT
 
-use rune::{Color, El};
+use rune::Color;
 
-use super::card::{Card, card_tokens};
 use crate::look::Look;
 use crate::tokens::Token;
 
@@ -20,7 +19,6 @@ pub const DEFAULT_MAX_WIDTH: f32 = 224.0;
 #[derive(Clone, Debug, Default)]
 #[non_exhaustive]
 pub struct Tabs {
-    pub card: Card,
     pub tab_height: Option<f32>,
     pub pill_height: Option<f32>,
     pub tab_gap: Option<f32>,
@@ -117,40 +115,6 @@ pub fn badge_text(look: &Look) -> Color {
     look.slots.tabs.badge_text.unwrap_or(look.kit.c.text_accent)
 }
 
-/// The space added around the bar's contents.
-pub fn card_padding(look: &Look) -> f32 {
-    look.slots.tabs.card.padding.unwrap_or(0.0)
-}
-
-pub fn card_fill(look: &Look) -> Color {
-    look.slots
-        .tabs
-        .card
-        .fill
-        .unwrap_or_else(|| strip_fill(look))
-}
-
-pub fn card_border(look: &Look) -> Color {
-    look.slots
-        .tabs
-        .card
-        .border
-        .unwrap_or_else(|| look.transparency.frosted_border(look.kit.c.border_base))
-}
-
-/// The line under the bar. `None` once the card draws its own edge.
-pub fn line(look: &Look) -> Option<Color> {
-    (!look.slots.tabs.card.has_edge()).then(|| card_border(look))
-}
-
-/// Paints `bar` as a card and stands it in a column.
-pub fn frame(look: &Look, bar: El) -> El {
-    look.slots
-        .tabs
-        .card
-        .top_bar(look, bar, card_fill(look), card_border(look))
-}
-
 pub const TOKENS: &[Token] = &[
     Token::length("tabs.tab.height", tab_height, |l, v| {
         l.slots.tabs.tab_height = Some(v)
@@ -192,5 +156,3 @@ pub const TOKENS: &[Token] = &[
         l.slots.tabs.badge_text = Some(v)
     }),
 ];
-
-pub const CARD_TOKENS: &[Token] = card_tokens!(tabs, "tabs", card_padding, card_fill, card_border);

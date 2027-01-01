@@ -48,8 +48,6 @@ pub enum Problem {
     Reference { name: &'static str, target: String },
     /// `light` or `dark` somewhere other than a table at the top of the file.
     Scope(String),
-    /// Unknown layout preset.
-    Layout,
 }
 
 impl fmt::Display for OverrideError {
@@ -125,7 +123,6 @@ impl fmt::Display for Problem {
                     "`{name}` refers to `@{target}`, which isn't a colour token"
                 )
             }
-            Problem::Layout => f.write_str("`layout` takes `default`, `floating` or `framed`"),
             Problem::Scope(key) => write!(
                 f,
                 "`{key}` is a scope: write it as a table at the top of the file, [{key}]"

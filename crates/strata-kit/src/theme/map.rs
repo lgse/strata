@@ -6,41 +6,21 @@ use super::color::{Rgba8, contrast, readable};
 use super::colors::{Colors, Theme};
 use super::syntax;
 use crate::look::{Fills, Look};
-use crate::overrides::Overrides;
-use crate::shape::LookParams;
 
 #[cfg(test)]
 mod tests;
 
 impl Theme {
-    fn base_look(&self) -> Look {
+    pub fn look(&self) -> Look {
         Look {
             snow: self.snow,
             ..look(&self.colors)
         }
     }
 
-    pub fn look(&self) -> Look {
-        let mut look = self.base_look();
-        self.tokens.apply(&mut look);
-        look
-    }
-
-    /// The theme's look with `params` applied before the theme's own `[tokens]`.
-    pub fn look_with_params(&self, params: &LookParams) -> Look {
-        self.resolve_look(params, &Overrides::default())
-    }
-
-    /// Rebuild from the palette on each change, including switches between layouts.
-    pub fn resolve_look(&self, params: &LookParams, overrides: &Overrides) -> Look {
-        let mut look = self.base_look().with_params(params);
-        overrides.apply_over(&mut look, &self.tokens);
-        look
-    }
-
     /// The theme's kit, as [`Theme::look`] holds it.
     pub fn kit(&self) -> Kit {
-        self.look().kit
+        kit(&self.colors)
     }
 }
 

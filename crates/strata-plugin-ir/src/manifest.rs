@@ -26,12 +26,6 @@ pub const CURRENT_PLUGIN_API_VERSION: u32 = 3;
 
 pub const MAX_SCHEMA_DEPTH: usize = 4;
 
-pub const MAX_MANIFEST_BYTES: usize = 64 * 1024;
-
-pub const MAX_PREVIEW_MATCHER_ENTRIES: usize = 256;
-
-pub const MAX_PREVIEW_MATCHER_ENTRY_BYTES: usize = 256;
-
 #[derive(Debug, Error)]
 pub enum ManifestError {
     #[error("invalid manifest TOML: {message}")]
@@ -465,11 +459,6 @@ pub struct PluginManifest {
 impl PluginManifest {
     /// Parses and validates a manifest from a TOML string.
     pub fn from_toml_str(src: &str) -> Result<Self, ManifestError> {
-        if src.len() > MAX_MANIFEST_BYTES {
-            return Err(ManifestError::Parse {
-                message: format!("manifest exceeds maximum size ({MAX_MANIFEST_BYTES} bytes)"),
-            });
-        }
         let manifest: Self = toml::from_str(src).map_err(|err| ManifestError::Parse {
             message: err.to_string(),
         })?;
@@ -637,13 +626,6 @@ fn validate_preview_matcher(
             "[preview] must specify at least one extension, mime_type, or filename_glob",
         ));
     }
-    validate_preview_list(plugin_id, "[preview].extensions", &matcher.extensions)?;
-    validate_preview_list(plugin_id, "[preview].mime_types", &matcher.mime_types)?;
-    validate_preview_list(
-        plugin_id,
-        "[preview].filename_globs",
-        &matcher.filename_globs,
-    )?;
     if matcher
         .extensions
         .iter()
@@ -664,29 +646,6 @@ fn validate_preview_matcher(
         return Err(validation_err(
             plugin_id,
             "[preview].filename_globs entries must not be empty",
-        ));
-    }
-    Ok(())
-}
-
-fn validate_preview_list(
-    plugin_id: &str,
-    field: &str,
-    entries: &[String],
-) -> Result<(), ManifestError> {
-    if entries.len() > MAX_PREVIEW_MATCHER_ENTRIES {
-        return Err(validation_err(
-            plugin_id,
-            format!("{field} may contain at most {MAX_PREVIEW_MATCHER_ENTRIES} entries"),
-        ));
-    }
-    if entries
-        .iter()
-        .any(|entry| entry.len() > MAX_PREVIEW_MATCHER_ENTRY_BYTES)
-    {
-        return Err(validation_err(
-            plugin_id,
-            format!("{field} entries must be at most {MAX_PREVIEW_MATCHER_ENTRY_BYTES} bytes"),
         ));
     }
     Ok(())

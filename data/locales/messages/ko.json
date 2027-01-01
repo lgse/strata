@@ -149,7 +149,6 @@
   "Append photos as the device lists them; not necessarily chronological. Selecting this reloads the library.": "장치에 표시되는 순서대로 사진을 추가합니다. 시간순이 아닐 수 있습니다. 선택하면 라이브러리를 다시 불러옵니다.",
   "Applications": "애플리케이션",
   "Apply / cancel it": "적용 / 취소",
-  "Archive has too many items to extract": "압축 파일에 항목이 너무 많아 풀 수 없습니다",
   "Archive declared size (%{claimed}) exceeds the free space at the destination (%{available})": "압축 파일에 선언된 크기(%{claimed})가 대상의 여유 공간(%{available})을 초과합니다",
   "Archive destination must be a local path": "압축 파일 대상은 로컬 경로여야 합니다",
   "Archive entry has no file name": "압축 파일 항목에 파일 이름이 없습니다",

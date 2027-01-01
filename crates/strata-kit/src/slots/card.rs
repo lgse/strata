@@ -79,12 +79,6 @@ impl Card {
         el
     }
 
-    /// Keep the shadow of a top bar above the next child in the window column.
-    pub(super) fn top_bar(&self, look: &Look, bar: El, fill: Color, border: Color) -> El {
-        self.stack(look, self.paint(bar, fill, border))
-            .paint_order(i16::from(self.casts_shadow()))
-    }
-
     /// Stands the painted `el` in a row, as tall as the row, with its margin and shadow around it.
     pub fn place(&self, look: &Look, el: El) -> El {
         let [top, right, bottom, left] = self.margin();
@@ -133,91 +127,6 @@ impl Card {
             .fold(holder, El::box_shadow)
             .shadow_outside()
             .child(el.grow(1.0))
-    }
-}
-
-/// Shared by every palette. Only supply missing slots, leaving user values and
-/// density-dependent row heights intact. Unset bar fills inherit the live surface.
-pub(crate) fn floating_defaults(look: &mut Look) {
-    let k = &look.kit;
-    let gap = look.space.md;
-    let border = look.transparency.frosted_border(k.c.border_base);
-    let edge = k.alpha(border, border.a * if k.dark { 0.45 } else { 0.55 });
-    let line = k.alpha(border, border.a * 0.25);
-    let bar = look.round(24.0).min(look.frame.bar / 2.0);
-    let panel = look.round(26.0);
-    let decorate = |card: &mut Card, margin, padding, radius| {
-        card.margin.get_or_insert(margin);
-        card.padding.get_or_insert(padding);
-        card.radius.get_or_insert(radius);
-        card.border.get_or_insert(edge);
-        card.elevation.get_or_insert(1.0);
-    };
-    let s = &mut look.slots;
-    for card in [&mut s.header.card, &mut s.tabs.card] {
-        decorate(card, [gap, gap, 0.0, gap], look.space.xxs, bar);
-    }
-    decorate(
-        &mut s.footer.card,
-        [0.0, gap, gap, gap],
-        look.space.xxs,
-        bar,
-    );
-    decorate(&mut s.sidebar.card, [gap, 0.0, gap, gap], gap, panel);
-    decorate(&mut s.pane.card, [gap; 4], look.space.xs, panel);
-    s.pane.card.fill.get_or_insert(k.c.bg_deep);
-    for fill in [&mut s.pane.header_fill, &mut s.list.heading_fill] {
-        fill.get_or_insert(Color::TRANSPARENT);
-    }
-    for border in [&mut s.pane.header_border, &mut s.list.heading_border] {
-        border.get_or_insert(line);
-    }
-    s.sidebar.row_padding.get_or_insert(look.space.sm);
-    s.sidebar.selected_weight.get_or_insert(600.0);
-}
-
-/// A single framed work area. Leave the surrounding bars and sidebar attached.
-pub(crate) fn framed_defaults(look: &mut Look) {
-    let radius = look.round(20.0);
-    let k = &look.kit;
-    let s = &mut look.slots;
-    let gap = look.space.md;
-    let rule = k.alpha(k.c.border_base, k.c.border_base.a * 0.55);
-    let page = &mut s.pane.card;
-    page.margin.get_or_insert([gap, look.space.lg, gap, gap]);
-    page.padding.get_or_insert(gap);
-    page.radius.get_or_insert(radius);
-    page.border.get_or_insert(rule);
-    page.fill.get_or_insert(k.c.bg_deep);
-    s.pane.header_fill.get_or_insert(Color::TRANSPARENT);
-    s.pane.header_border.get_or_insert(Color::TRANSPARENT);
-    s.list
-        .heading_fill
-        .get_or_insert(k.alpha(k.c.text_base, 0.035));
-    s.list.heading_border.get_or_insert(rule);
-
-    // The pane and sidebar already share a backdrop in translucent windows.
-    if look.transparency.enabled && page.floats() {
-        s.sidebar.card.fill.get_or_insert(Color::TRANSPARENT);
-    } else {
-        s.sidebar.card.fill.get_or_insert(k.c.bg_base);
-    }
-    s.sidebar.card.padding.get_or_insert(gap);
-    s.sidebar.row_gap.get_or_insert(look.space.sm);
-    s.sidebar.row_padding.get_or_insert(gap);
-    s.sidebar.selected_weight.get_or_insert(600.0);
-    s.tabs.strip_fill.get_or_insert(k.c.bg_base);
-    s.header.card.fill.get_or_insert(k.c.bg_base);
-    s.footer.card.fill.get_or_insert(k.c.bg_base);
-    for card in [
-        &mut s.tabs.card,
-        &mut s.header.card,
-        &mut s.footer.card,
-        &mut s.sidebar.card,
-    ] {
-        if card.border_width.is_none() {
-            card.border.get_or_insert(Color::TRANSPARENT);
-        }
     }
 }
 

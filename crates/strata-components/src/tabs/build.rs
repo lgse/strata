@@ -53,7 +53,6 @@ pub struct BrowserTabs<'a, S: 'static> {
     tear: bool,
     badges: bool,
     new_tab: bool,
-    trailing: Option<El>,
     labels: TabsLabels,
     words: TabWords,
     emit: Emit<S>,
@@ -80,7 +79,6 @@ impl<'a, S: 'static> BrowserTabs<'a, S> {
             tear: false,
             badges: false,
             new_tab: true,
-            trailing: None,
             labels: TabsLabels::default(),
             words: TabWords::default(),
             emit: Rc::new(|_, _, _| {}),
@@ -135,11 +133,6 @@ impl<'a, S: 'static> BrowserTabs<'a, S> {
         self
     }
 
-    pub fn trailing(mut self, trailing: Option<El>) -> Self {
-        self.trailing = trailing;
-        self
-    }
-
     pub fn labels(mut self, labels: TabsLabels) -> Self {
         self.labels = labels;
         self
@@ -163,7 +156,7 @@ impl<'a, S: 'static> BrowserTabs<'a, S> {
         self.assemble(look, cx, Some(layer))
     }
 
-    fn assemble(mut self, look: &Look, cx: &mut Cx<S>, mut layer: Option<&mut Vec<El>>) -> El {
+    fn assemble(self, look: &Look, cx: &mut Cx<S>, mut layer: Option<&mut Vec<El>>) -> El {
         let key = self.state.key().to_owned();
         let scroll_k = scroll_key(&key);
         let list_k = format!("{key}-list");
@@ -213,13 +206,11 @@ impl<'a, S: 'static> BrowserTabs<'a, S> {
             tab_els.insert(at, incoming_marker(&list_k, band_h, look));
         }
 
-        let trailing = self.trailing.take();
         self.build_band(
             BandParts {
                 list_k,
                 tab_els,
                 new_btn,
-                trailing,
                 trailing_gap,
                 fade,
             },
@@ -271,25 +262,24 @@ impl<'a, S: 'static> BrowserTabs<'a, S> {
             drops::opener(sc.zones, DropSite::Strip),
         );
 
-        let pad = slot::card_padding(look);
-        let band = row()
+        let hairline = el()
+            .key("hairline")
+            .pin(Some(0.0), None, Some(0.0), Some(0.0))
+            .h(1.0)
+            .fill(look.kit.c.border_base)
+            .a11y_hidden();
+
+        row()
             .key(format!("{}-band", sc.key))
             .w_full()
-            .h(sc.band_h + 2.0 * pad)
-            .pl(pad)
-            .pr(crate::header::trailing_inset(look) + pad)
+            .h(sc.band_h)
+            .pl(0.0)
+            .pr(crate::header::trailing_inset(look))
             .gap(look.space.sm)
             .items_center()
-            .children(slot::line(look).map(|line| {
-                el().key("hairline")
-                    .pin(Some(0.0), None, Some(0.0), Some(0.0))
-                    .h(1.0)
-                    .fill(line)
-                    .a11y_hidden()
-            }))
+            .fill(slot::strip_fill(look))
+            .child(hairline)
             .child(root)
-            .children(parts.trailing);
-        slot::frame(look, band)
     }
 
     fn drop_ctx(&self) -> Ctx<S> {
@@ -535,7 +525,6 @@ struct BandParts {
     list_k: String,
     tab_els: Vec<El>,
     new_btn: Option<El>,
-    trailing: Option<El>,
     trailing_gap: f32,
     fade: f32,
 }
@@ -590,7 +579,7 @@ fn torn_ghost<S: 'static>(spec: GhostSpec<'_>, sc: &StripCtx<'_, S>) -> El {
         .gap(look.space.sm)
         .items_center()
         .radius(radius)
-        .fill(slot::card_fill(look))
+        .fill(slot::strip_fill(look))
         .anchored(
             format!("{}-anchor", sc.key),
             Side::Bottom,
@@ -755,7 +744,7 @@ fn apply_tab_surface(tab: El, drop_accepting: bool, lifted: bool, look: &Look) -
     if drop_accepting {
         tab.fill(slot::drop_fill(look)).radius(radius)
     } else if lifted {
-        tab.fill(slot::card_fill(look)).radius(radius).child(
+        tab.fill(slot::strip_fill(look)).radius(radius).child(
             el().key("drag-ground")
                 .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
                 .radius(radius)

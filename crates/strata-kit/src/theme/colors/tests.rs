@@ -23,7 +23,6 @@ fn appearance_thresholds_and_utf8_locations() {
             },
             source: Source::Custom,
             snow: false,
-            tokens: Overrides::default(),
         }
     };
     assert!(theme_on("#e0e0e0").is_light() && !theme_on("#a0a0a0").is_light());

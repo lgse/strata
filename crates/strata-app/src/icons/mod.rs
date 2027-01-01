@@ -22,7 +22,7 @@ mod part;
 pub(crate) mod size;
 pub(crate) mod view;
 
-pub(crate) use part::{drop_thumbs, tick_active};
+pub(crate) use part::tick_active;
 
 pub(crate) const VIEW: &str = "icons";
 

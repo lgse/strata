@@ -149,7 +149,6 @@
   "Append photos as the device lists them; not necessarily chronological. Selecting this reloads the library.": "Додавати фотографії в тому порядку, у якому їх надає пристрій; він не обов'язково хронологічний. Вибір цього параметра перезавантажує бібліотеку.",
   "Applications": "Програми",
   "Apply / cancel it": "Застосувати / скасувати",
-  "Archive has too many items to extract": "Архів містить забагато елементів для видобування",
   "Archive declared size (%{claimed}) exceeds the free space at the destination (%{available})": "Заявлений розмір архіву (%{claimed}) перевищує вільне місце в місці призначення (%{available})",
   "Archive destination must be a local path": "Місце призначення архіву має бути локальним шляхом",
   "Archive entry has no file name": "Запис архіву не має назви файлу",

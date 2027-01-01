@@ -828,7 +828,6 @@ fn leave(app: &mut App, tx: &mut Tx) {
     let owned = parts.active().any(|part| (part.keyboard)(app).is_some());
     let focus = tx.focused().filter(|key| !owned && parts.in_panes(key));
     app.window.here.focus = focus.map(str::to_owned);
-    crate::thumbnails::drop_all_views(app);
     for part in parts.active() {
         (part.tab_hidden)(app, tx);
     }

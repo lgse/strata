@@ -149,7 +149,6 @@
   "Append photos as the device lists them; not necessarily chronological. Selecting this reloads the library.": "Voeg foto's toe in de volgorde van het apparaat; dat is niet altijd chronologisch. Als je dit kiest, wordt de bibliotheek opnieuw geladen.",
   "Applications": "Toepassingen",
   "Apply / cancel it": "Toepassen / annuleren",
-  "Archive has too many items to extract": "Het archief bevat te veel items om uit te pakken",
   "Archive declared size (%{claimed}) exceeds the free space at the destination (%{available})": "De opgegeven grootte van het archief (%{claimed}) is groter dan de vrije ruimte op de bestemming (%{available})",
   "Archive destination must be a local path": "De bestemming van het archief moet een lokaal pad zijn",
   "Archive entry has no file name": "Een item in het archief heeft geen bestandsnaam",

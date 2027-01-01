@@ -149,7 +149,6 @@
   "Append photos as the device lists them; not necessarily chronological. Selecting this reloads the library.": "Fotografie se přidávají v pořadí, v jakém je hlásí zařízení, tedy ne nutně podle času. Výběrem se knihovna načte znovu.",
   "Applications": "Aplikace",
   "Apply / cancel it": "Použít / zrušit",
-  "Archive has too many items to extract": "Archiv obsahuje příliš mnoho položek k rozbalení",
   "Archive declared size (%{claimed}) exceeds the free space at the destination (%{available})": "Velikost uvedená v archivu (%{claimed}) přesahuje volné místo v cíli (%{available})",
   "Archive destination must be a local path": "Cíl archivu musí být místní cesta",
   "Archive entry has no file name": "Položka archivu nemá název souboru",

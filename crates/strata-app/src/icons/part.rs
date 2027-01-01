@@ -31,10 +31,6 @@ fn thumbnail_parts(app: &mut App) -> (&mut Viewer, &mut ThumbnailStore) {
     (&mut app.icons.thumbs, app.window.thumbnails_mut())
 }
 
-pub(crate) fn drop_thumbs(app: &mut App) {
-    crate::thumbnails::drop_viewer(app, thumbnail_parts);
-}
-
 /// Where entry `id` of the folder shown is in the browser.
 pub(super) fn locate(app: &App, id: EntryId) -> Option<(usize, usize)> {
     let pane = &app.icons.single.pane;

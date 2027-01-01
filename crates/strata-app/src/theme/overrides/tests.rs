@@ -109,14 +109,13 @@ fn overrides_apply_across_theme_modes() {
             .unwrap();
             fs::write(
                 overrides_path(),
-                "layout = \"floating\"\nradius.md = 13\nglow.on = false\ncolor.border_focus = \"#ff9e64\"\n[dark]\ncolor.bg_base = \"#101018\"\n[light]\ncolor.bg_base = \"#f5f5fa\"\n",
+                "radius.md = 13\nglow.on = false\ncolor.border_focus = \"#ff9e64\"\n[dark]\ncolor.bg_base = \"#101018\"\n[light]\ncolor.bg_base = \"#f5f5fa\"\n",
             ).unwrap();
             first.runtime().update(|a: &mut App, tx| {
                 assert!(shell::reload_overrides(a));
                 assert!(shell::reload_omarchy(a));
                 shell::follow_look_tx(a, tx);
             });
-            assert!(first.app().look.slots.tabs.card.floats());
             assert_eq!(
                 (
                     first.app().look.kit.radius.md,
@@ -130,7 +129,6 @@ fn overrides_apply_across_theme_modes() {
                 shell::saved(a).change(|p| p.theme = "catppuccin-latte".into());
                 shell::follow_look_tx(a, tx);
             });
-            assert!(first.app().look.slots.tabs.card.floats());
             assert_eq!(first.app().look.kit.c.bg_base, rgb(0xf5, 0xf5, 0xfa));
 
             let mut prev = shell::themes(first.app())
@@ -142,7 +140,6 @@ fn overrides_apply_across_theme_modes() {
                 shell::saved(a).set_theme_preview(prev);
                 shell::follow_look_tx(a, tx);
             });
-            assert!(first.app().look.slots.tabs.card.floats());
             assert_eq!(
                 (
                     first.app().look.kit.c.bg_accent,
@@ -156,7 +153,6 @@ fn overrides_apply_across_theme_modes() {
                 shell::saved(a).change(|p| p.mode = "omarchy".into());
                 shell::follow_look_tx(a, tx);
             });
-            assert!(first.app().look.slots.tabs.card.floats());
             assert_eq!(
                 (
                     first.app().look.kit.c.bg_accent,

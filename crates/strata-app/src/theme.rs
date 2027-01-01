@@ -75,17 +75,14 @@ const SYSTEM_THEME_PAIRS: &[(&str, &str)] = &[
         "gruvbox-material-light-medium",
     ),
     ("horizon-dark", "horizon-light"),
-    ("letterpress", "letterpress-light"),
     ("material-darker", "material-lighter"),
     ("neovim-dark", "neovim-light"),
-    ("noctalia", "noctalia-light"),
     ("nord", "nord-light"),
     ("onedark-dark", "one-light"),
     ("oxocarbon-dark", "oxocarbon-light"),
     ("papercolor-dark", "papercolor-light"),
     ("rose-pine", "rose-pine-dawn"),
     ("solarized-dark", "solarized-light"),
-    ("tidal", "tidal-light"),
     ("tomorrow-night", "tomorrow"),
 ];
 
@@ -502,8 +499,8 @@ impl ThemeEngine {
             transparency,
             ..LookParams::default()
         };
-        let mut look = theme.resolve_look(&params, &self.overrides);
-        if saved.scrollbar_expand_on_hover && look.slots.scroll.hover_width.is_none() {
+        let mut look = theme.look().with_params(&params);
+        if saved.scrollbar_expand_on_hover {
             let hover_width = u16::try_from(saved.scrollbar_hover_width.get()).unwrap_or(u16::MAX);
             look.slots.scroll.hover_width = Some(f32::from(hover_width));
         }
@@ -511,6 +508,7 @@ impl ThemeEngine {
             FileIconColors::Brand => catppuccin::for_background(dark_bg),
             FileIconColors::Theme => lucide::SET,
         };
+        self.overrides.apply(&mut look);
         look
     }
 

@@ -106,11 +106,6 @@ fn parts(app: &mut App) -> (&mut Viewer, &mut ThumbnailStore) {
     (&mut app.list.thumbs.viewer, app.window.thumbnails_mut())
 }
 
-pub(crate) fn drop_thumbs(app: &mut App) {
-    app.list.thumbs.synced = Synced::default();
-    crate::thumbnails::drop_viewer(app, parts);
-}
-
 pub(super) fn poll(app: &mut App, clock: f64, tx: &mut Tx) -> bool {
     let step = app.list.thumbs.step(&app.look, app.list.size.chosen);
     let shows_hits = app.filter.pane.shows();

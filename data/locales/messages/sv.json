@@ -149,7 +149,6 @@
   "Append photos as the device lists them; not necessarily chronological. Selecting this reloads the library.": "Lägg till foton i den ordning enheten listar dem; inte nödvändigtvis kronologiskt. Om du väljer det här laddas biblioteket om.",
   "Applications": "Program",
   "Apply / cancel it": "Verkställ / avbryt",
-  "Archive has too many items to extract": "Arkivet innehåller för många objekt för att packas upp",
   "Archive declared size (%{claimed}) exceeds the free space at the destination (%{available})": "Arkivets angivna storlek (%{claimed}) överstiger det lediga utrymmet på målet (%{available})",
   "Archive destination must be a local path": "Arkivmålet måste vara en lokal sökväg",
   "Archive entry has no file name": "Arkivposten saknar filnamn",

@@ -132,7 +132,6 @@ fn a_bar_line_keeps_the_frosted_minimum_until_it_has_its_own_colour() {
     tokens::set(&mut look, "color.border_base", clear).unwrap();
     for name in [
         "header.card.border",
-        "tabs.card.border",
         "footer.card.border",
         "pane.header.border",
     ] {
@@ -143,12 +142,4 @@ fn a_bar_line_keeps_the_frosted_minimum_until_it_has_its_own_colour() {
         tokens::set(&mut look, name, clear).unwrap();
         assert_eq!(tokens::get(&look, name), Ok(clear), "{name}");
     }
-
-    let mut look = Look::fallback(false);
-    assert!(super::tabs::line(&look).is_some());
-    let strip = Value::Color(rune::Color::srgb(0x334c66));
-    tokens::set(&mut look, "tabs.strip.fill", strip).unwrap();
-    assert_eq!(tokens::get(&look, "tabs.card.fill"), Ok(strip));
-    tokens::set(&mut look, "tabs.card.radius", Value::Length(12.0)).unwrap();
-    assert!(super::tabs::line(&look).is_none());
 }

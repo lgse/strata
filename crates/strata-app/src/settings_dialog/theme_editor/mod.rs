@@ -465,19 +465,12 @@ fn on_color_close(app: &mut App, field: ColorField, changed: bool) {
 fn apply_live_preview(app: &mut App, tx: &mut Tx) {
     let colors = app.settings_dialog.theme_editor.draft_colors();
     let name = app.settings_dialog.theme_editor.name.text.trim().to_owned();
-    let (tokens, snow) = match &app.settings_dialog.theme_editor.mode {
-        EditorMode::Edit { id } => shell::themes(app)
-            .custom_theme(id)
-            .map_or_else(Default::default, |theme| (theme.tokens.clone(), theme.snow)),
-        EditorMode::Create => Default::default(),
-    };
     let theme = Theme {
         id: "__preview__".to_owned(),
         name,
         colors,
         source: Source::Custom,
-        snow,
-        tokens,
+        snow: false,
     };
     let handle = shell::saved(app).preview_handle();
     let generation = shell::saved(app).set_theme_preview(theme);

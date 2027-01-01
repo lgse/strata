@@ -149,7 +149,6 @@
   "Append photos as the device lists them; not necessarily chronological. Selecting this reloads the library.": "Fényképek hozzáfűzése úgy, ahogy az eszköz felsorolja őket; nem feltétlenül időrendben. Ennek kiválasztása újratölti a könyvtárat.",
   "Applications": "Alkalmazások",
   "Apply / cancel it": "Alkalmaz / megszakítás",
-  "Archive has too many items to extract": "Az archívum túl sok elemet tartalmaz a kibontáshoz",
   "Archive declared size (%{claimed}) exceeds the free space at the destination (%{available})": "Az archívum megadott mérete (%{claimed}) meghaladja a célhelyen rendelkezésre álló szabad helyet (%{available})",
   "Archive destination must be a local path": "Az archívum céljának helyi útvonalnak kell lennie",
   "Archive entry has no file name": "Az archívumbejegyzésnek nincs fájlneve",

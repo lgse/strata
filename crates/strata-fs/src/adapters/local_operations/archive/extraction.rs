@@ -36,10 +36,6 @@ mod tests;
 /// Linux `PATH_MAX` less its terminating NUL; longer symlink targets are refused.
 pub(super) const MAX_SYMLINK_TARGET_BYTES: u64 = 4095;
 
-/// Bounds the per-member state a session keeps. Far above the preview's entry limit, which
-/// ordinary source trees and backups exceed.
-const MAX_EXTRACTED_MEMBERS: usize = 1_000_000;
-
 pub(super) enum MemberContent<'a> {
     Directory,
     File(&'a mut dyn Read, Option<u64>),
@@ -180,7 +176,6 @@ pub(super) struct ExtractionSession<'a> {
     roots: Vec<PathBuf>,
     seen_roots: HashSet<PathBuf>,
     completed: Vec<PathBuf>,
-    member_count: usize,
     /// Directory-only leftovers can be discarded after a failed password attempt.
     has_content: bool,
     interrupted: Option<InterruptedMember>,
@@ -239,7 +234,6 @@ impl<'a> ExtractionSession<'a> {
             roots: Vec::new(),
             seen_roots: HashSet::new(),
             completed: Vec::new(),
-            member_count: 0,
             has_content: false,
             interrupted: None,
             written: 0,
@@ -380,12 +374,6 @@ impl<'a> ExtractionSession<'a> {
             self.skip_member();
             return Ok(());
         };
-        if self.member_count >= MAX_EXTRACTED_MEMBERS {
-            return Err(archive_failed(rust_i18n::t!(
-                "Archive has too many items to extract"
-            )));
-        }
-        self.member_count += 1;
         let name = name.as_ref().to_string_lossy();
         if let Err(error) = self.check_cancelled() {
             self.interrupted = Some(InterruptedMember::NotAttempted(self.resolver.known(path)));
@@ -454,7 +442,6 @@ impl<'a> ExtractionSession<'a> {
                                 unheld @ Unmade::Unheld(_) => match staging.open_extracted(&target)
                                 {
                                     Ok(Some((mut source, size))) => {
-                                        self.member_count = self.member_count.saturating_sub(1);
                                         return self.extract_member(
                                             &member,
                                             MemberContent::File(&mut source, Some(size)),

@@ -5,7 +5,7 @@ use std::sync::OnceLock;
 use toml::de::DeValue;
 
 use super::color::readable;
-use super::colors::{Location, Source, Theme, parse_document, read_theme};
+use super::colors::{Location, Source, Theme, parse_document, read_snow, read_table};
 
 #[cfg(test)]
 mod tests;
@@ -46,14 +46,16 @@ pub(crate) fn parse(src: &str) -> Result<Vec<Theme>, String> {
         let Some(DeValue::String(id)) = table.get("id").map(|v| v.get_ref()) else {
             return Err(format!("line {line}: a theme needs a string `id`"));
         };
-        let mut theme = read_theme(id, Source::Bundled, src, table).map_err(|e| e.to_string())?;
-        if let Some(first) = theme.tokens.errors().first() {
-            return Err(format!("theme `{id}`: {first}"));
-        }
-        let colors = &mut theme.colors;
+        let (name, mut colors) = read_table(src, table).map_err(|e| e.to_string())?;
         let dim = readable(colors.dim_text, &[colors.background], colors.text, 4.5);
         colors.dim_text = readable(dim, &[colors.surface], colors.text, 3.0);
-        themes.push(theme);
+        themes.push(Theme {
+            id: id.to_string(),
+            name,
+            colors,
+            source: Source::Bundled,
+            snow: read_snow(src, table).map_err(|e| e.to_string())?,
+        });
     }
     themes.sort_by_key(|t| t.name.to_lowercase());
     Ok(themes)

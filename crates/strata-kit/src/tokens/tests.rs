@@ -39,13 +39,10 @@ fn is_slot(name: &str) -> bool {
         .any(|(_, ts)| ts.iter().any(|t| t.name() == name))
 }
 
-/// An unset slot token follows the kit, an unset rail token the full sidebar, and an unset
-/// tab card fill the strip fill.
+/// An unset slot token follows the kit, and an unset rail token the full sidebar.
 fn follows(token: &str, written: &str) -> bool {
-    (written == "radius.scale" && token.starts_with("radius."))
-        || (is_slot(token) && !is_slot(written))
+    (is_slot(token) && !is_slot(written))
         || (token.starts_with("sidebar.rail.") && written.starts_with("sidebar."))
-        || (token == "tabs.card.fill" && written == "tabs.strip.fill")
 }
 
 #[test]

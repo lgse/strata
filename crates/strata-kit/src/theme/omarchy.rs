@@ -5,7 +5,6 @@ use toml::de::{DeTable, DeValue};
 use super::color::{Rgba8, blend, contrast, luminance, readable, toward};
 use super::colors::{Colors, DEFAULT_DANGER, Source, SourceColors, Theme};
 use super::syntax::{Palette, resolve_over};
-use crate::overrides::Overrides;
 
 #[cfg(test)]
 mod tests;
@@ -96,7 +95,6 @@ pub fn theme(name: &str, colors_toml: &str, variant: Variant) -> Option<Theme> {
         colors,
         source: Source::Omarchy,
         snow: false,
-        tokens: Overrides::default(),
     })
 }
 

@@ -202,12 +202,6 @@ pub(crate) fn sync_metric_radii(look: &mut Look) {
 }
 
 impl Look {
-    pub(crate) fn set_roundness(&mut self, factor: f32) {
-        self.roundness = factor;
-        self.kit.radius = scale_radii(BASE_RADIUS, factor);
-        sync_metric_radii(self);
-    }
-
     pub fn apply_params(&mut self, params: &LookParams) {
         let root = typography::root_px(params.text_size, params.text_scale);
         let text_factor = typography::factor(root);
@@ -219,7 +213,9 @@ impl Look {
             params.content_density,
             text_factor,
         );
-        self.set_roundness(factor(params.roundness));
+        let factor = factor(params.roundness);
+        self.roundness = factor;
+        self.kit.radius = scale_radii(BASE_RADIUS, factor);
         self.kit.metrics.button = scaled_button_metrics(&self.kit, text_factor);
         self.kit.metrics.icon_button = scaled_icon_button_metrics(&self.kit, text_factor);
         self.kit.metrics.popup_row = scaled_popup_row_metrics(&self.kit, text_factor);
