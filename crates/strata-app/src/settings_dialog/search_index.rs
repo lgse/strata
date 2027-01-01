@@ -107,6 +107,13 @@ const TARGETS: &[TargetDef] = &[
         "browsing keyboard navigation focus sidebar toolbar",
     ),
     row!(
+        "touchpad-scroll-speed",
+        "general",
+        "browsing",
+        "Touchpad scroll speed",
+        "browsing touchpad trackpad scroll scrolling speed sensitivity two finger gesture fast slow",
+    ),
+    row!(
         "columns-sizes",
         "general",
         "browsing",

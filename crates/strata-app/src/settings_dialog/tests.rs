@@ -446,6 +446,15 @@ htest!(
 );
 fn run_appearance_controls(mut host: Offscreen) {
     click(&mut host, "header-settings");
+    type_number(
+        &mut host,
+        "settings-touchpad-scroll-speed-field",
+        "480",
+        Key::Enter,
+    );
+    idle(&mut host);
+    let multiplier = host.runtime_ref().trackpad_scroll_multiplier();
+    assert!((multiplier - 4.8).abs() < f32::EPSILON);
     click(&mut host, "settings-nav-theme");
     let subs = [
         "settings-background-transparency",
@@ -520,6 +529,7 @@ fn run_appearance_controls(mut host: Offscreen) {
     let raw = std::fs::read_to_string(strata_desktop::settings::settings_path()).unwrap();
     let p = strata_desktop::settings::parse_preferences(&raw).unwrap();
     assert!(!p.scrollbar_expand_on_hover && p.scrollbar_hover_width.get() == 14);
+    assert_eq!(p.touchpad_scroll_speed.percent(), 480);
     assert_eq!(
         p.interface_font_weight,
         strata_desktop::settings::FontWeight::BOLD

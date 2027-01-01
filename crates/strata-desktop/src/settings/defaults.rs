@@ -71,6 +71,7 @@ impl Default for Preferences {
             corner_roundness: default_corner_roundness(),
             scrollbar_expand_on_hover: true,
             scrollbar_hover_width: ScrollbarHoverWidth::default(),
+            touchpad_scroll_speed: TouchpadScrollSpeed::default(),
             interface_font: None,
             interface_font_weight: FontWeight::default(),
             interface_renderer: InterfaceRenderer::default(),
