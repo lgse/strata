@@ -884,6 +884,8 @@
   "Type a full path here": "Введите здесь полный путь",
   "Type a path": "Введите путь",
   "Type to search Home and mounted drives\nFuzzy matching · try a name or path fragment": "Введите текст для поиска в домашней папке и на подключённых дисках\nНечёткое совпадение · попробуйте часть имени или пути",
+  "Type to search with %{provider}": "Введите текст для поиска через %{provider}",
+  "Results come from the %{provider} plugin": "Результаты предоставляет плагин %{provider}",
   "Unable to check folder": "Не удалось проверить папку",
   "Unable to determine the selected file type": "Не удалось определить тип выбранного файла",
   "Unable to determine the trash volume because the mount table is unavailable": "Не удалось определить том корзины: таблица монтирования недоступна",
@@ -1265,5 +1267,7 @@
   "The server requires a client certificate, which Strata can’t provide.": "Сервер требует клиентский сертификат, который Strata предоставить не может.",
   "A secure connection couldn’t be established. Check that the server supports FTPS or HTTPS for WebDAV.": "Не удалось установить защищённое подключение. Убедитесь, что сервер поддерживает FTPS или HTTPS для WebDAV.",
   "Matches Omarchy's window corners. A change here applies only to %{theme}.": "Соответствует углам окон Omarchy. Изменение здесь применяется только к теме %{theme}.",
-  "Overridden for %{theme}. Reset to match the theme.": "Переопределено для темы %{theme}. Сбросьте, чтобы значение соответствовало теме."
+  "Overridden for %{theme}. Reset to match the theme.": "Переопределено для темы %{theme}. Сбросьте, чтобы значение соответствовало теме.",
+  "page %{page}": "стр. %{page}",
+  "line %{line}": "строка %{line}"
 }

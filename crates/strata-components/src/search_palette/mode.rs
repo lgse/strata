@@ -43,6 +43,12 @@ impl Hint {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PaletteProvider {
+    pub id: String,
+    pub label: String,
+}
+
 #[derive(Clone, Debug)]
 pub struct PaletteMode {
     pub kind: ResultKind,
@@ -71,6 +77,15 @@ pub struct PaletteMode {
     pub hints: Vec<Hint>,
     /// What assistive technology hears for `n` results (a hidden polite live region).
     pub count: fn(usize) -> String,
+    /// Search sources the host offers, the built-in one included. One entry or fewer hides
+    /// the switcher.
+    pub providers: Vec<PaletteProvider>,
+    /// Index into `providers` of the active source.
+    pub active_provider: usize,
+    /// The switcher control's accessible name.
+    pub provider_label: String,
+    /// Whether result rows show a snippet line and reserve height for it.
+    pub snippets: bool,
 }
 
 fn english_count(n: usize) -> String {
@@ -118,6 +133,10 @@ impl PaletteMode {
             partial: "Partial results".to_owned(),
             hints: hints(),
             count: english_count,
+            providers: Vec::new(),
+            active_provider: 0,
+            provider_label: String::new(),
+            snippets: false,
         }
     }
 
@@ -138,6 +157,18 @@ impl PaletteMode {
             partial: "Partial results".to_owned(),
             hints: hints(),
             count: english_count,
+            providers: Vec::new(),
+            active_provider: 0,
+            provider_label: String::new(),
+            snippets: false,
         }
+    }
+
+    pub fn active_provider(&self) -> Option<&PaletteProvider> {
+        self.providers.get(self.active_provider)
+    }
+
+    pub fn has_provider_choices(&self) -> bool {
+        self.providers.len() > 1
     }
 }

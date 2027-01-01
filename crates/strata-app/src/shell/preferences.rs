@@ -162,6 +162,13 @@ pub(crate) fn follow_look_tx(app: &mut App, tx: &mut Tx) {
     crate::preview::sync_theme(app);
 }
 
+pub(super) fn sync_touchpad_scroll_speed(app: &mut App, tx: &mut Tx) {
+    let speed = preferences(app).touchpad_scroll_speed;
+    if app.window.applied_touchpad_speed.replace(speed) != Some(speed) {
+        tx.set_trackpad_scroll_multiplier(speed.multiplier());
+    }
+}
+
 pub(crate) fn sync_live_preferences(app: &mut App, tx: &mut Tx) {
     let saved = preferences(app);
     let plugins_enabled = saved.plugins_enabled;

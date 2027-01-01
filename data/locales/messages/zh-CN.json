@@ -884,6 +884,8 @@
   "Type a full path here": "请在此处输入完整路径",
   "Type a path": "输入路径",
   "Type to search Home and mounted drives\nFuzzy matching · try a name or path fragment": "输入以搜索主文件夹和已挂载的驱动器\n模糊匹配 · 可输入名称或部分路径",
+  "Type to search with %{provider}": "输入以使用 %{provider} 搜索",
+  "Results come from the %{provider} plugin": "结果来自 %{provider} 插件",
   "Unable to check folder": "无法检查文件夹",
   "Unable to determine the selected file type": "无法确定所选文件的类型",
   "Unable to determine the trash volume because the mount table is unavailable": "挂载表不可用，无法确定回收站所在的卷",
@@ -1265,5 +1267,7 @@
   "The server requires a client certificate, which Strata can’t provide.": "服务器要求提供客户端证书，但 Strata 无法提供。",
   "A secure connection couldn’t be established. Check that the server supports FTPS or HTTPS for WebDAV.": "无法建立安全连接。请检查服务器是否支持 FTPS，或 WebDAV 所需的 HTTPS。",
   "Matches Omarchy's window corners. A change here applies only to %{theme}.": "与 Omarchy 的窗口圆角一致。此处的更改仅适用于 %{theme}。",
-  "Overridden for %{theme}. Reset to match the theme.": "已为 %{theme} 单独设置。重置即可与主题保持一致。"
+  "Overridden for %{theme}. Reset to match the theme.": "已为 %{theme} 单独设置。重置即可与主题保持一致。",
+  "page %{page}": "第 %{page} 页",
+  "line %{line}": "第 %{line} 行"
 }

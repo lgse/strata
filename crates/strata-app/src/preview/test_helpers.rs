@@ -1,12 +1,35 @@
 // SPDX-License-Identifier: MIT
 
+use std::rc::Rc;
+
 use rune::Tx;
+use strata_components::preview_drawer::PreviewTarget;
+use strata_core::model::FileEntry;
 
 use super::{
     ContentFocus, archive, arm_focus_handoff, load, pdf,
     viewer::{self, Viewer},
 };
 use crate::App;
+
+pub(crate) fn pending_target_for_test(app: &App) -> Option<PreviewTarget> {
+    app.preview.pending_target
+}
+
+pub(crate) fn reload_keeping_view_for_test(app: &mut App, entry: FileEntry) {
+    load::reload_keeping_view(app, entry);
+}
+
+pub(crate) fn set_provider_for_test(
+    app: &mut App,
+    provider: Rc<dyn strata_fs::services::PreviewProvider>,
+) {
+    app.preview.loader.set_provider(provider);
+}
+
+pub(crate) fn current_entry_for_test(app: &App) -> Option<FileEntry> {
+    app.preview.current.clone()
+}
 
 pub(crate) fn find_query_for_test(app: &App) -> &str {
     app.preview.drawer.find_query()

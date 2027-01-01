@@ -18,7 +18,7 @@ use strata_kit::look::Look;
 use crate::contract::{Dnd, DragSource};
 
 pub(crate) use header::{Action as HeaderAction, action_button as header_action_button};
-pub use hosted::{DocumentView, FindStatus, HostedPreview, NoPreview};
+pub use hosted::{DocumentView, FindStatus, HostedPreview, NoPreview, PreviewTarget};
 pub use layout::{
     Arrangement, ColumnsFit, DrawerRules, RightPane, Solved, columns_reserved_width, right_pane,
     solve,

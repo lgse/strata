@@ -884,6 +884,8 @@
   "Type a full path here": "Typ hier een volledig pad",
   "Type a path": "Typ een pad",
   "Type to search Home and mounted drives\nFuzzy matching · try a name or path fragment": "Typ om in je persoonlijke map en gekoppelde schijven te zoeken\nZoekt bij benadering · probeer een naam of deel van een pad",
+  "Type to search with %{provider}": "Typ om te zoeken met %{provider}",
+  "Results come from the %{provider} plugin": "De resultaten komen van de plug-in %{provider}",
   "Unable to check folder": "Kan map niet controleren",
   "Unable to determine the selected file type": "Kan het type van het geselecteerde bestand niet bepalen",
   "Unable to determine the trash volume because the mount table is unavailable": "Kan het volume van de prullenbak niet bepalen omdat de koppeltabel niet beschikbaar is",
@@ -1265,5 +1267,7 @@
   "The server requires a client certificate, which Strata can’t provide.": "De server vereist een clientcertificaat, en dat kan Strata niet leveren.",
   "A secure connection couldn’t be established. Check that the server supports FTPS or HTTPS for WebDAV.": "Er kon geen beveiligde verbinding worden gemaakt. Controleer of de server FTPS ondersteunt, of HTTPS voor WebDAV.",
   "Matches Omarchy's window corners. A change here applies only to %{theme}.": "Komt overeen met de vensterhoeken van Omarchy. Een wijziging hier geldt alleen voor %{theme}.",
-  "Overridden for %{theme}. Reset to match the theme.": "Aangepast voor %{theme}. Herstel om het thema te volgen."
+  "Overridden for %{theme}. Reset to match the theme.": "Aangepast voor %{theme}. Herstel om het thema te volgen.",
+  "page %{page}": "pagina %{page}",
+  "line %{line}": "regel %{line}"
 }

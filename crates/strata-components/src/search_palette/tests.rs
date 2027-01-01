@@ -495,3 +495,111 @@ fn field_menu_and_context_menu_keys_keep_result_row_right_click_separate() {
         );
     }
 }
+
+fn name_and_value(rt: &Runtime<Host>, k: &str) -> (Option<String>, Option<String>) {
+    let mut stack = vec![rt.accessibility_json()];
+    while let Some(v) = stack.pop() {
+        if v["key"] == k {
+            let text = |field: &str| v[field].as_str().map(str::to_owned);
+            return (text("name"), text("value"));
+        }
+        stack.extend(v["children"].as_array().into_iter().flatten().cloned());
+    }
+    panic!("missing a11y {k}");
+}
+
+fn asked_sources(heard: &[PaletteIntent]) -> Vec<String> {
+    heard
+        .iter()
+        .filter_map(|i| match i {
+            PaletteIntent::Provider { id } => Some(id.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn provider_switcher_cycles_both_ways_names_the_source_and_describes_snippets() {
+    let mut mode = search();
+    mode.providers = ["Name search", "Documents", "Mail"]
+        .iter()
+        .enumerate()
+        .map(|(i, label)| PaletteProvider {
+            id: if i == 0 {
+                String::new()
+            } else {
+                format!("acme.{i}")
+            },
+            label: (*label).into(),
+        })
+        .collect();
+    mode.provider_label = "Search source".into();
+    let mut state = PaletteState::new();
+    let _ = state.open(mode.clone());
+    let g = query(&state.set_query("budget")).generation;
+    let _ = state.deliver(
+        Answer::new(g, items(&["report.md"])).done(),
+        &mut Tx::default(),
+    );
+    let mut rt = Runtime::new(
+        Host::new(state),
+        host_view,
+        (960.0, 640.0),
+        Env::new(false, 1.0),
+    );
+    rt.frame(0.0);
+    assert_eq!(
+        name_and_value(&rt, "p-provider"),
+        (Some("Search source".into()), Some("Name search".into())),
+        "the switcher says the active source"
+    );
+    rt.key(KeyEvent::from(Key::Tab));
+    rt.frame(1.0 / 60.0);
+    let shift = Mods {
+        shift: true,
+        ..Default::default()
+    };
+    rt.key(KeyEvent {
+        key: Key::Tab,
+        mods: shift,
+    });
+    rt.frame(2.0 / 60.0);
+    assert_eq!(
+        asked_sources(&rt.state.heard),
+        ["acme.1", "acme.2"],
+        "Tab asks for the next source, Shift+Tab wraps back to the last"
+    );
+
+    let mut switched = mode;
+    switched.active_provider = 1;
+    switched.snippets = true;
+    rt.update(move |h, tx| {
+        let asked = query(&h.palette.set_mode(switched));
+        assert_eq!(asked.text, "budget");
+        assert!(h.palette.items().is_empty());
+        let _ = h.palette.deliver(
+            Answer::new(
+                asked.generation,
+                vec![
+                    PaletteItem::new("report.md", "report.md", "/home/u/report.md")
+                        .snippet("quarterly budget"),
+                ],
+            )
+            .done(),
+            tx,
+        );
+    });
+    rt.frame(3.0 / 60.0);
+    assert_eq!(
+        name_and_value(&rt, "p-provider").1.as_deref(),
+        Some("Documents")
+    );
+    let (role, name, description, _) = find_a11y(&rt, &option_key("p", "report.md"));
+    assert_eq!(role.as_deref(), Some("list-box-option"));
+    assert_eq!(name.as_deref(), Some("/home/u/report.md"));
+    assert_eq!(
+        description.as_deref(),
+        Some("quarterly budget"),
+        "the snippet describes its row"
+    );
+}

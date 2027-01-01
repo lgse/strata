@@ -14,7 +14,7 @@ use super::gutter::{self, GutterDrag, RowHighlights};
 use super::rows::Rows;
 use crate::code_view::highlight::{CodeDoc, Highlighter, Source};
 use crate::document_view::Folded;
-use crate::preview_drawer::{DocumentView, FindStatus, HostedPreview};
+use crate::preview_drawer::{DocumentView, FindStatus, HostedPreview, PreviewTarget};
 use crate::scroll::Bar;
 use crate::scroll::position::{Position, PositionSync};
 
@@ -369,6 +369,35 @@ impl CodeState {
         self.highlights.clear();
         self.caret = Some((0, self.content.rows.text.len()));
         tx.select_all_text(self.list_key());
+    }
+
+    /// Reveals and selects 1-based `line`. Returns false when there is no such line.
+    pub fn reveal_line(&mut self, line: usize, tx: &mut Tx) -> bool {
+        let lines = self.content.rows.lines();
+        if line == 0 || line > lines {
+            return false;
+        }
+        let line_index = line - 1;
+        let rows = &self.content.rows;
+        let start = rows.line_start(line_index);
+        let mut end = rows.line_end(line_index);
+        if end > start && rows.text.as_bytes().get(end - 1) == Some(&b'\n') {
+            end -= 1;
+        }
+        if end > start && rows.text.as_bytes().get(end - 1) == Some(&b'\r') {
+            end -= 1;
+        }
+        let row_index = rows.row_at(start);
+        let row = rows.row(row_index);
+        let a = start.saturating_sub(row.start);
+        let b = end.min(row.end).saturating_sub(row.start);
+        self.pending.push(Request::Clear);
+        self.on_pointer_press();
+        let key = self.row_key(row_index);
+        self.pending.push(Request::Reveal(key.clone()));
+        self.pending.push(Request::Select(format!("{key}/t"), a..b));
+        tx.wake_after(std::time::Duration::ZERO);
+        true
     }
 
     /// Scrolls the viewport to the start (`end == false`) or end (`end == true`) of the text.
@@ -786,5 +815,14 @@ impl HostedPreview for CodeState {
         self.query.clear();
         self.found = Found::default();
         self.current = None;
+    }
+
+    fn jump_to(&mut self, target: PreviewTarget, tx: &mut Tx) -> bool {
+        match target {
+            PreviewTarget::Line { line, .. } => {
+                usize::try_from(line).is_ok_and(|line| self.reveal_line(line, tx))
+            }
+            PreviewTarget::Page(_) | PreviewTarget::Time(_) => false,
+        }
     }
 }

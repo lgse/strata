@@ -22,7 +22,7 @@ use crate::listing::shown_topics;
 
 pub const MIN_SUPPORTED_PLUGIN_API_VERSION: u32 = 1;
 
-pub const CURRENT_PLUGIN_API_VERSION: u32 = 3;
+pub const CURRENT_PLUGIN_API_VERSION: u32 = 4;
 
 pub const MAX_SCHEMA_DEPTH: usize = 4;
 
@@ -61,6 +61,9 @@ pub enum PluginKind {
     /// Sidebar section and navigable item provider (`api_version >= 3`).
     #[serde(alias = "Sidebar")]
     Sidebar,
+    /// Search result provider (`api_version >= 4`).
+    #[serde(alias = "Search")]
+    Search,
 }
 
 /// Host capabilities declared in `manifest.toml` and enforced by `strata-luau`.
@@ -325,6 +328,14 @@ pub struct SidebarManifest {
     pub sections: Vec<SidebarSectionDeclaration>,
 }
 
+/// Metadata for `[search]` manifests (`api_version >= 4`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SearchManifest {
+    /// Display label shown in the search UI (`<= 48` bytes, no control characters).
+    pub label: String,
+}
+
 /// Read-only local Unix-socket HTTP GET allowlist declared under `[unix_http]` (`api_version >= 3`).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -455,6 +466,9 @@ pub struct PluginManifest {
     /// Local Unix-socket HTTP GET allowlist policy (`[unix_http]`, `api_version >= 3`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unix_http: Option<UnixHttpPolicy>,
+    /// Search provider metadata (`[search]`, `api_version >= 4`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub search: Option<SearchManifest>,
     /// Default configuration table merged beneath user overrides.
     #[serde(default)]
     pub defaults: serde_json::Map<String, serde_json::Value>,
@@ -510,6 +524,7 @@ impl PluginManifest {
         validate_schema_defaults(&self.id, &self.settings_schema, &self.defaults)?;
         validate_ext::validate_annotations_and_process(self)?;
         validate_ext::validate_sidebar_and_unix_http(self)?;
+        validate_ext::validate_search_manifest(self)?;
         Ok(())
     }
 

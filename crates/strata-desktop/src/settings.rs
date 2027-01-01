@@ -39,6 +39,7 @@ mod scrollbar_hover_width;
 pub mod sidebar_sections;
 mod stored;
 mod text_size;
+mod touchpad_scroll_speed;
 mod transparency;
 pub mod trashed;
 
@@ -101,6 +102,7 @@ pub use stored::{
     store_sort,
 };
 pub use text_size::TextSize;
+pub use touchpad_scroll_speed::TouchpadScrollSpeed;
 pub use transparency::{
     DEFAULT_BACKGROUND_TRANSPARENCY, DEFAULT_RAISED_SURFACE_TRANSPARENCY,
     DEFAULT_UNFOCUSED_TRANSPARENCY_MULTIPLIER, MAX_SURFACE_TRANSPARENCY,
@@ -300,6 +302,8 @@ pub struct Preferences {
     pub scrollbar_expand_on_hover: bool,
     #[serde(default)]
     pub scrollbar_hover_width: ScrollbarHoverWidth,
+    #[serde(default)]
+    pub touchpad_scroll_speed: TouchpadScrollSpeed,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub interface_font: Option<String>,
     #[serde(default)]
@@ -310,6 +314,8 @@ pub struct Preferences {
     pub language: crate::i18n::Language,
     #[serde(default = "default_enabled")]
     pub folders_first: bool,
+    #[serde(default)]
+    pub hidden_last: bool,
     #[serde(default = "default_sort_key")]
     pub sort_key: String,
     #[serde(default = "default_sort_direction")]

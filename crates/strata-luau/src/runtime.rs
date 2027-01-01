@@ -19,8 +19,8 @@ use strata_plugin_ir::{
     Capability, DirectoryAnnotateCtx, DirectoryAnnotation, ExtraMessages,
     MAX_ANNOTATE_INPUT_ENTRIES, PanelCtx, PanelPreview, PluginDescriptor, PluginFindStatus,
     PluginHealth, PluginKeyEvent, PluginKind, PluginManifest, PluginMetrics, PluginPreviewOutput,
-    PluginSource, PreviewCtx, PreviewFileInfo, SidebarActionCtx, SidebarActionResult,
-    SidebarRefreshCtx, SidebarSnapshot,
+    PluginSource, PreviewCtx, PreviewFileInfo, SearchResponse, SidebarActionCtx,
+    SidebarActionResult, SidebarRefreshCtx, SidebarSnapshot,
 };
 
 use crate::api::{
@@ -34,15 +34,17 @@ use crate::locales;
 
 pub use budget::{
     ANNOTATE_INTERRUPT_BUDGET, ANNOTATE_WALL_CLOCK_BUDGET, HostPauseGuard, InterruptBudget,
-    SIDEBAR_INTERRUPT_BUDGET, SIDEBAR_WALL_CLOCK_BUDGET,
+    SEARCH_INTERRUPT_BUDGET, SEARCH_WALL_CLOCK_BUDGET, SIDEBAR_INTERRUPT_BUDGET,
+    SIDEBAR_WALL_CLOCK_BUDGET,
 };
 pub use check::{check_plugin_dir, check_plugin_load};
 use sandbox::{VmFailure, spawn_plugin_vm};
 use session::{
-    AnnotateInvocation, SidebarActionInvocation, SidebarItemsInvocation, invoke_annotate_directory,
-    invoke_can_preview, invoke_on_action, invoke_on_close, invoke_on_config_change, invoke_on_find,
-    invoke_on_find_end, invoke_on_find_step, invoke_on_key, invoke_on_sidebar_action,
-    invoke_open_preview, invoke_render_panel, invoke_sidebar_items, set_active_file,
+    AnnotateInvocation, SearchInvocation, SidebarActionInvocation, SidebarItemsInvocation,
+    invoke_annotate_directory, invoke_can_preview, invoke_on_action, invoke_on_close,
+    invoke_on_config_change, invoke_on_find, invoke_on_find_end, invoke_on_find_step,
+    invoke_on_key, invoke_on_sidebar_action, invoke_open_preview, invoke_render_panel,
+    invoke_search, invoke_sidebar_items, set_active_file,
 };
 
 pub const MEMORY_LIMIT_BYTES: usize = 32 * 1024 * 1024;
@@ -153,6 +155,8 @@ pub struct PluginManager {
     annotate_wall_clock_budget: Duration,
     sidebar_budget: Duration,
     sidebar_wall_clock_budget: Duration,
+    search_budget: Duration,
+    search_wall_clock_budget: Duration,
     manifests_only: bool,
     plugins: BTreeMap<String, PluginInstance>,
     discovery_options: BTreeMap<String, PluginLoadOptions>,
@@ -170,6 +174,8 @@ impl PluginManager {
             annotate_wall_clock_budget: ANNOTATE_WALL_CLOCK_BUDGET,
             sidebar_budget: SIDEBAR_INTERRUPT_BUDGET,
             sidebar_wall_clock_budget: SIDEBAR_WALL_CLOCK_BUDGET,
+            search_budget: SEARCH_INTERRUPT_BUDGET,
+            search_wall_clock_budget: SEARCH_WALL_CLOCK_BUDGET,
             manifests_only: false,
             plugins: BTreeMap::new(),
             discovery_options: BTreeMap::new(),
@@ -209,6 +215,18 @@ impl PluginManager {
     #[must_use]
     pub fn with_sidebar_wall_clock_budget(mut self, budget: Duration) -> Self {
         self.sidebar_wall_clock_budget = budget;
+        self
+    }
+
+    #[must_use]
+    pub fn with_search_budget(mut self, budget: Duration) -> Self {
+        self.search_budget = budget;
+        self
+    }
+
+    #[must_use]
+    pub fn with_search_wall_clock_budget(mut self, budget: Duration) -> Self {
+        self.search_wall_clock_budget = budget;
         self
     }
 
@@ -256,7 +274,7 @@ impl PluginManager {
     /// Discovers plugins matching `kind_filter` across `roots`.
     ///
     /// Invalid manifests are recorded and returned only when `kind_filter` is `None` or
-    /// `Some(PluginKind::Preview)` so sibling annotator/sidebar workers never duplicate
+    /// `Some(PluginKind::Preview)` so sibling annotator/sidebar/search workers never duplicate
     /// broken-manifest diagnostics already owned by the primary worker. VMs are
     /// instantiated only for plugins declaring `kind_filter` when specified.
     pub fn discover_dirs_for_kind(
@@ -878,6 +896,60 @@ impl PluginManager {
         }
     }
 
+    pub fn search(
+        &mut self,
+        id: &str,
+        query: &str,
+        cancel: Arc<AtomicBool>,
+    ) -> Result<Option<SearchResponse>, LuauError> {
+        let cpu_budget = self.search_budget;
+        let wall_clock_budget = self.search_wall_clock_budget;
+        let inst = self.active_instance_mut(id)?;
+        if !inst.manifest.has_kind(PluginKind::Search) {
+            return Ok(None);
+        }
+
+        let merged_config = inst.merged_settings();
+        {
+            let mut cfg_guard = inst
+                .shared_config
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            *cfg_guard = merged_config;
+        }
+
+        let Some(lua) = inst.lua.as_ref() else {
+            return Ok(None);
+        };
+
+        let _http_guard = inst.unix_http_limit.enter(MAX_UNIX_HTTP_CALLS_PER_HOOK);
+        let outcome = invoke_search(
+            lua,
+            SearchInvocation {
+                budget_tracker: &inst.interrupt_budget,
+                cpu_budget,
+                wall_clock_budget,
+                query,
+                cancel,
+            },
+        );
+        drop(_http_guard);
+
+        match outcome {
+            Ok((response, elapsed_us)) => {
+                inst.metrics.search_queries += 1;
+                inst.metrics.last_search_us = elapsed_us;
+                Ok(response)
+            }
+            Err(failure) => {
+                if !matches!(failure, VmFailure::Cancelled) {
+                    inst.record_failure(&failure);
+                }
+                Err(failure.into_luau_error(id))
+            }
+        }
+    }
+
     pub fn on_sidebar_action(
         &mut self,
         id: &str,
@@ -1106,6 +1178,7 @@ impl PluginManager {
             process: None,
             sidebar: None,
             unix_http: None,
+            search: None,
             defaults: serde_json::Map::new(),
             settings_schema: Vec::new(),
         };
@@ -1279,5 +1352,7 @@ fn collect_sorted_subdirs(root: &Path) -> Result<Vec<PathBuf>, LuauError> {
 mod tests;
 #[cfg(test)]
 mod tests_annotations;
+#[cfg(test)]
+mod tests_search;
 #[cfg(test)]
 mod tests_sidebar;

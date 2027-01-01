@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 
 use rune::{Key, Mods};
-use strata_core::model::Location;
+use strata_core::model::{EntryKind, Location};
 use strata_fs::services::{
     DocumentLayout, DocumentUnit, DocumentUnitKind, PreviewContent, SearchItem,
 };
@@ -10,9 +10,9 @@ use super::*;
 use crate::{
     filter,
     host::offscreen::Offscreen,
-    preview::session,
+    preview::{entry_supports_quick_preview, session},
     shell,
-    test_support::{PATIENCE, send_key},
+    test_support::{PATIENCE, remote::remote_file_entry, send_key},
 };
 
 const PLACEHOLDER: &str = "No preview for this selection";
@@ -541,3 +541,54 @@ hosted_test!(
         }
     }
 );
+
+hosted_test!(list_keeps_the_drawer_on_files_nothing_can_render, |h| {
+    let dir = listed_with(&mut h, &[("package.deb", "\x00\x01\x02")]);
+    let package = Location::local(dir.path().join("package.deb"));
+    let shows_card = |h: &Offscreen| {
+        previews(h, &package)
+            && h.app().preview.drawer.is_open()
+            && matches!(h.app().preview.viewer, Viewer::Message { .. })
+    };
+    switch_view(&mut h, "list");
+
+    let row = mounted_row(&mut h, &dir, "package.deb");
+    click_at(&mut h, row[0] + row[2] / 2.0, row[1] + row[3] / 2.0);
+    wait_until(&mut h, shows_card);
+
+    select(&mut h, &Location::local(dir.path().join("todo.txt")));
+    wait_for_code_preview(&mut h);
+    select(&mut h, &package);
+    assert!(h.app().preview.drawer.is_open());
+    wait_until(&mut h, shows_card);
+});
+
+#[test]
+fn local_files_always_preview_and_remote_files_only_when_readable() {
+    let entry = |location: Location, name: &str, kind| {
+        let mut entry = remote_file_entry(location, name);
+        entry.kind = kind;
+        entry
+    };
+    for (name, remote) in [
+        ("photo.png", true),
+        ("notes.txt", true),
+        ("package.deb", false),
+        ("paper.pdf", false),
+        ("letter.docx", false),
+        ("setup.exe", false),
+    ] {
+        let local = Location::local(format!("/files/{name}"));
+        let shared = Location::uri(format!("sftp://server/files/{name}"));
+        for (location, kind, expected) in [
+            (local.clone(), EntryKind::File, true),
+            (local.clone(), EntryKind::FileSymbolicLink, true),
+            (local.clone(), EntryKind::SymbolicLink, false),
+            (local, EntryKind::Other, false),
+            (shared, EntryKind::File, remote),
+        ] {
+            let entry = entry(location, name, kind);
+            assert_eq!(entry_supports_quick_preview(&entry), expected, "{entry:?}");
+        }
+    }
+}

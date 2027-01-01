@@ -884,6 +884,8 @@
   "Type a full path here": "Napište sem celou cestu",
   "Type a path": "Zadejte cestu",
   "Type to search Home and mounted drives\nFuzzy matching · try a name or path fragment": "Pište a prohledejte domovskou složku i připojené disky\nPřibližné hledání · zkuste název nebo část cesty",
+  "Type to search with %{provider}": "Pište a hledejte pomocí %{provider}",
+  "Results come from the %{provider} plugin": "Výsledky poskytuje zásuvný modul %{provider}",
   "Unable to check folder": "Složku nelze zkontrolovat",
   "Unable to determine the selected file type": "Typ vybraného souboru nelze určit",
   "Unable to determine the trash volume because the mount table is unavailable": "Svazek koše nelze určit, protože tabulka připojení není k dispozici",
@@ -1265,5 +1267,7 @@
   "The server requires a client certificate, which Strata can’t provide.": "Server vyžaduje klientský certifikát, který Strata nemůže poskytnout.",
   "A secure connection couldn’t be established. Check that the server supports FTPS or HTTPS for WebDAV.": "Zabezpečené připojení se nepodařilo navázat. Zkontrolujte, zda server podporuje FTPS, nebo u WebDAV protokol HTTPS.",
   "Matches Omarchy's window corners. A change here applies only to %{theme}.": "Odpovídá rohům oken v Omarchy. Změna se zde použije jen pro motiv %{theme}.",
-  "Overridden for %{theme}. Reset to match the theme.": "Pro motiv %{theme} je nastavena vlastní hodnota. Obnovením se znovu převezme z motivu."
+  "Overridden for %{theme}. Reset to match the theme.": "Pro motiv %{theme} je nastavena vlastní hodnota. Obnovením se znovu převezme z motivu.",
+  "page %{page}": "stránka %{page}",
+  "line %{line}": "řádek %{line}"
 }

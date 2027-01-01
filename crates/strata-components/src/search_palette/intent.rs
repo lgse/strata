@@ -35,6 +35,9 @@ pub enum By {
 #[non_exhaustive]
 pub enum PaletteIntent {
     Query(PaletteQuery),
+    Provider {
+        id: String,
+    },
     Open {
         id: String,
         new_tab: bool,

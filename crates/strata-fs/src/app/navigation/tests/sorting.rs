@@ -212,6 +212,35 @@ fn name_type_extension_time_media_and_unsorted_ordering() {
     assert_eq!(s_names(&uns, up), exp_u);
     assert_eq!(names(&merged_batches(&uns, up)), exp_u);
     assert_eq!(names(&one_by_one(&uns, up)), exp_u);
+
+    let dotted = [
+        hidden("/fixture/.a", ".a"),
+        f("z.txt"),
+        d("dir"),
+        FileEntry {
+            kind: EntryKind::File,
+            ..hidden("/fixture/.b", ".b")
+        },
+        f("m.txt"),
+    ];
+    for (key, desc, ff, exp) in [
+        (Name, false, true, ["dir", "m.txt", "z.txt", ".a", ".b"]),
+        (Name, true, true, ["dir", "z.txt", "m.txt", ".a", ".b"]),
+        (Name, true, false, ["z.txt", "m.txt", "dir", ".b", ".a"]),
+        (Unsorted, false, true, ["dir", "z.txt", "m.txt", ".a", ".b"]),
+        (
+            Unsorted,
+            false,
+            false,
+            ["z.txt", "dir", "m.txt", ".a", ".b"],
+        ),
+    ] {
+        let p = ViewPreferences {
+            hidden_last: true,
+            ..vp(key, desc, ff)
+        };
+        assert_eq!(s_names(&dotted, p), exp, "{p:?}");
+    }
 }
 
 #[test]
@@ -254,6 +283,7 @@ fn keyed_sort_batch_merge_monitor_and_parallel_sort_match_reference() {
             FileEntry {
                 kind,
                 size,
+                is_hidden: i % 5 < 2,
                 created_unix_seconds: t.clone(),
                 recent_unix_seconds: t.clone(),
                 modified_unix_seconds: t,
@@ -275,8 +305,13 @@ fn keyed_sort_batch_merge_monitor_and_parallel_sort_match_reference() {
     ] {
         for desc in [false, true] {
             for (nat, cs) in [(true, false), (false, false), (true, true), (false, true)] {
-                for ff in [false, true] {
-                    let p = vp_cmp(key, desc, ff, nat, cs);
+                for (ff, hidden_last) in
+                    [(false, false), (true, false), (false, true), (true, true)]
+                {
+                    let p = ViewPreferences {
+                        hidden_last,
+                        ..vp_cmp(key, desc, ff, nat, cs)
+                    };
                     let mut exp = es.clone();
                     exp.sort_by(|l, r| compare_entries(l, r, p));
                     assert_eq!(

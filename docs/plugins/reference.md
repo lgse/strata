@@ -1,6 +1,6 @@
 # Strata Luau Plugin Reference Guide
 
-This document is the normative, implementation-verified reference for authoring Strata `.luau` preview, directory-annotation, and sidebar plugins (`api_version = 1..=3`).
+This document is the normative, implementation-verified reference for authoring Strata `.luau` preview, directory-annotation, sidebar, and search plugins (`api_version = 1..=4`).
 
 For an overview and bundled plugin catalog, see [Strata Plugins](README.md). For a hands-on tutorial building a plugin from scratch, see the [Plugin Walkthrough](walkthrough.md).
 
@@ -24,20 +24,21 @@ For an overview and bundled plugin catalog, see [Strata Plugins](README.md). For
 | Constant / Symbol | Value | Purpose |
 | --- | --- | --- |
 | `MIN_SUPPORTED_PLUGIN_API_VERSION` | `1` | Lowest `manifest.toml` `api_version` accepted by Strata |
-| `CURRENT_PLUGIN_API_VERSION` | `3` | Current `manifest.toml` `api_version` and runtime contract |
-| `strata.api_version` | `3` | Integer exposed at runtime for Luau feature detection |
+| `CURRENT_PLUGIN_API_VERSION` | `4` | Current `manifest.toml` `api_version` and runtime contract |
+| `strata.api_version` | `4` | Integer exposed at runtime for Luau feature detection |
 
-Every `manifest.toml` **must** declare `api_version` as a positive integer within `1..=3` (`MIN_SUPPORTED_PLUGIN_API_VERSION..=CURRENT_PLUGIN_API_VERSION`).
+Every `manifest.toml` **must** declare `api_version` as a positive integer within `1..=4` (`MIN_SUPPORTED_PLUGIN_API_VERSION..=CURRENT_PLUGIN_API_VERSION`).
 
 - **Version-gated manifest features:**
   - `"annotations"` in `kinds` requires `api_version >= 2`.
   - `"sidebar"` in `kinds` requires `api_version >= 3`.
   - `"unix_http"` in `capabilities` requires `api_version >= 3`.
+  - `"search"` in `kinds` requires `api_version >= 4`.
   - Existing `api_version = 1` preview and `api_version = 2` annotation plugins continue to load unchanged. Note that `[process]` is gated on `"process"` in `capabilities` (not on `api_version`), and `type = "color"` in `[[settings_schema]]` is accepted across all supported API versions.
-- **Compatibility & error isolation:** A missing `api_version` fails TOML parsing; an unsupported integer fails semantic validation with the supported range (`1..=3`). Only the offending plugin transitions to `PluginHealth::Error` (recorded by the preview worker under its directory basename with `version = "0.0.0"`, `api_version = 0`) so it remains visible for inspection in **Settings → Plugins** without blocking other plugins.
+- **Compatibility & error isolation:** A missing `api_version` fails TOML parsing; an unsupported integer fails semantic validation with the supported range (`1..=4`). Only the offending plugin transitions to `PluginHealth::Error` (recorded by the preview worker under its directory basename with `version = "0.0.0"`, `api_version = 0`) so it remains visible for inspection in **Settings → Plugins** without blocking other plugins.
 - **Forward feature detection:** Plugins can inspect `strata.api_version` at runtime before relying on features introduced in newer revisions.
-- **Global plugin switch:** `Preferences::plugins_enabled` in `settings.toml` (default `true`, toggled in **Settings → Plugins → Enable plugins**) globally enables or disables **preview, annotation, and sidebar** plugins live across all windows. While it is off no plugin code runs (no entry script, hook, or timer): installed plugins stay listed in **Settings → Plugins** from their manifests with `Disabled` health, and turning the switch on loads them without a restart.
-- **Startup loading:** Each worker discovers and loads its own plugins on its thread after Strata starts, so a slow entry script or plugin directory never delays the first window. Until a worker has published its plugins, Strata behaves as if none of that kind were installed: a preview uses the built-in viewer and reloads once a matching plugin arrives, and plugin columns, badges, and sidebar sections appear when their worker is ready.
+- **Global plugin switch:** `Preferences::plugins_enabled` in `settings.toml` (default `true`, toggled in **Settings → Plugins → Enable plugins**) globally enables or disables **preview, annotation, sidebar, and search** plugins live across all windows. While it is off no plugin code runs (no entry script, hook, or timer): installed plugins stay listed in **Settings → Plugins** from their manifests with `Disabled` health, and turning the switch on loads them without a restart.
+- **Startup loading:** Each worker discovers and loads its own plugins on its thread after Strata starts, so a slow entry script or plugin directory never delays the first window. Until a worker has published its plugins, Strata behaves as if none of that kind were installed: a preview uses the built-in viewer and reloads once a matching plugin arrives, plugin columns, badges, and sidebar sections appear when their worker is ready, and a search provider joins the Ctrl+K source switcher once the search worker (`strata-luau-search`) is ready.
 
 ### Discovery paths & override precedence
 
@@ -76,7 +77,7 @@ Whenever the plugin is loaded or hot-reloaded, its manifest is compared with the
 
 When Strata opens an XDG Desktop Portal file chooser window:
 
-- It refreshes `settings.toml`, `plugins.toml`, and plugin manifests from disk across all three plugin workers (preview, annotator, sidebar), waiting up to **500 ms per worker** (`PORTAL_RELOAD_WAIT`).
+- It refreshes `settings.toml`, `plugins.toml`, and plugin manifests from disk across all four plugin workers (preview, annotator, sidebar, search), waiting up to **500 ms per worker** (`PORTAL_RELOAD_WAIT`).
 - Plugin previews run normally inside chooser windows; the **Open Settings** button on plugin error cards is omitted in chooser mode.
 - In chooser (`local_only`) mode, sidebar plugin items with a non-`file://` `uri` are filtered out (items with `uri = nil` remain visible), non-`file://` `open_uri` context-menu actions are omitted, and `SidebarActionResult.open_uri` rejects non-`file://` URIs.
 
@@ -92,8 +93,8 @@ Strata runs a recursive filesystem watcher (`notify`) on the **user plugins dire
 - **Directory reattachment:** Tracks the `(dev, ino)` identity of the user plugins directory on each poll; if the folder is created after startup, deleted, or replaced, the watcher reattaches automatically and runs a full rediscovery.
 - **Hot-reload lifecycle:**
   - Editing an existing preview plugin's `manifest.toml` or `.luau` files closes its active preview session, cancels its pending timers, spawns a fresh Luau VM, refreshes **Settings → Plugins**, and reloads any open preview drawer showing or matching that plugin.
-  - Editing a valid non-preview plugin (annotations and/or sidebar only) reloads that plugin on its respective worker without interrupting active preview sessions.
-  - Adding a new preview plugin directory (or an invalid manifest) or removing any plugin's `manifest.toml` triggers a full rediscovery across all workers and roots; adding a valid annotations-only or sidebar-only plugin rediscovers only on the matching non-preview worker(s).
+  - Editing a valid non-preview plugin (annotations, sidebar, and/or search only) reloads that plugin on its respective worker without interrupting active preview sessions.
+  - Adding a new preview plugin directory (or an invalid manifest) or removing any plugin's `manifest.toml` triggers a full rediscovery across all workers and roots; adding a valid annotation-, sidebar-, or search-only plugin rediscovers only on the matching non-preview worker(s).
   - Manual reloads are also available via each plugin's **Reload** button and the global **Reload plugins** button in **Settings → Plugins**.
 
 #### Annotation scope watcher (`ScopeWatcher`)
@@ -118,18 +119,19 @@ The whole file is limited to **64 KiB** (`MAX_MANIFEST_BYTES`).
 | `id` | `string` | Yes | — | Non-empty ASCII matching `[A-Za-z0-9._-]`; cannot be `"."` or `".."`. |
 | `name` | `string` | Yes | — | Non-empty after trimming whitespace. Displayed in Settings and error cards. |
 | `version` | `string` | Yes | — | Non-empty after trimming whitespace. |
-| `api_version` | `integer` (`u32`) | Yes | — | Must be in `1..=3`. `"annotations"` requires `>= 2`; `"sidebar"` and `"unix_http"` require `>= 3`. |
+| `api_version` | `integer` (`u32`) | Yes | — | Must be in `1..=4`. `"annotations"` requires `>= 2`; `"sidebar"` and `"unix_http"` require `>= 3`; `"search"` requires `>= 4`. |
 | `default_enabled` | `boolean` | No | `false` | Initial enabled state for **Bundled** plugins when `plugins.toml` has no explicit override (ignored for user plugins). |
 | `description` | `string` | No | `""` | Short summary shown in Settings → Plugins (UI falls back to `id` if empty). |
 | `category` | `string` | No | `"other"` | Where Settings → Plugins files the plugin: `"developer"`, `"network"`, `"media"`, `"documents"`, `"security"`, `"system"`, or `"other"`. A value this Strata does not know is filed under `"other"`, never a manifest error. Strata 1.5 and older refuse a manifest with this key, so a plugin published in the community list leaves it out; the list names its category. |
 | `topics` | `string[]` | No | `[]` | Up to 5 words that Settings → Plugins shows in the plugin's drawer, searches, and filters by. Each is 1–24 lowercase ASCII letters, digits, or hyphens, starting and ending with a letter or digit. Topics that do not fit, repeats, and any past the fifth are left out, never a manifest error. The same note about Strata 1.5 and older applies. |
 | `entry` | `string` | No | `"init.luau"` | Non-empty trimmed relative POSIX path inside the plugin directory. Rejects NUL bytes, `\`, absolute paths, `..`, paths without a normal component, and symlinks escaping the plugin directory. |
-| `kinds` | `string[]` | Yes *(non-empty)* | `[]` *(fails validation if empty)* | Supported values: `"preview"` (alias `"Preview"`), `"annotations"` (alias `"Annotations"`), and `"sidebar"` (alias `"Sidebar"`). A plugin may declare multiple kinds. |
+| `kinds` | `string[]` | Yes *(non-empty)* | `[]` *(fails validation if empty)* | Supported values: `"preview"` (alias `"Preview"`), `"annotations"` (alias `"Annotations"`), `"sidebar"` (alias `"Sidebar"`), and `"search"` (alias `"Search"`; `api_version >= 4`). A plugin may declare multiple kinds. |
 | `capabilities` | `string[]` | No | `[]` | Requested host capabilities (see table below). |
 | `[preview]` | `table` | If `"preview"` in `kinds` | `none` | File matching rules and precedence metadata. |
 | `[annotations]` | `table` | Required for `M.annotate_directory` to run *(not rejected by parser if omitted)* | `none` | Directory marker matching, watch paths, exclusion setting, and declarative List view columns. Include at least an empty `[annotations]` table on `"annotations"` plugins. |
 | `[process]` | `table` | If `"process"` in `capabilities` | `none` | Subprocess mount scope and the programs the plugin may run (rejected unless `"process"` is in `capabilities`). |
 | `[sidebar]` | `table` | If `"sidebar"` in `kinds` | `none` | Sidebar section declarations, ordering priority, and optional polling interval (`api_version >= 3`; rejected if `"sidebar"` is not in `kinds`). |
+| `[search]` | `table` | If `"search"` in `kinds` | `none` | Search provider display label (`api_version >= 4`; rejected if `"search"` is not in `kinds`). Pair with `capabilities = ["unix_http"]` and a `[unix_http]` allowlist to query a local external indexer. |
 | `[unix_http]` | `table` | If `"unix_http"` in `capabilities` | `none` | Allowlisted Unix domain sockets and HTTP GET paths (`api_version >= 3`; rejected if `"unix_http"` is not in `capabilities`). |
 | `[defaults]` | `table` | No | `{}` | Default configuration values merged beneath user overrides in `plugins.toml`. Top-level `color` schema defaults are validated as `""` or `#RRGGBB` (`#RRGGBBAA` when `alpha = true`). |
 | `[[settings_schema]]` | `table[]` | No | `[]` | Declarative Settings UI schema fields. |
@@ -228,6 +230,14 @@ Required whenever `"unix_http"` is declared in `capabilities` (and rejected othe
 | `allowed_sockets` | `string[]` | `1..=8` (`MAX_ALLOWED_UNIX_SOCKETS`) clean absolute POSIX socket paths, each `1..=107` bytes (`MAX_UNIX_HTTP_SOCKET_BYTES`). Rejects leading `@` (abstract sockets), NUL, whitespace, control chars, `\`, `.` / `..`, `//`, trailing `/`, reserved system roots (`/proc`, `/dev`, `/sys`, `/etc`, `/usr`, `/bin`, `/lib`, `/lib64`, `/boot`, `/root`), and sockets of the session and of privileged daemons, by path component: `bus`, `dbus`, `systemd`, `pulse`, `gnupg`, `keyring`, `gcr`, `.X11-unix`, `snapd.socket`, `snapd-snap.socket`, and anything starting with `at-spi`, `wayland-`, `pipewire-`, `ssh-`, `docker`, `podman`, `containerd`, `crio`, `libvirt`, `lxd`, or `incus`. |
 | `allowed_paths` | `string[]` | `1..=16` (`MAX_ALLOWED_UNIX_HTTP_PATHS`) exact HTTP GET request paths, each starting with `/`, `<= 256` bytes (`MAX_UNIX_HTTP_PATH_BYTES`), printable ASCII (`0x21..=0x7e`) without whitespace, NUL, CR, LF, `?`, `#`, `%`, `\`, `//`, `/./`, trailing `/.`, `/../`, or trailing `/..`. |
 
+### `[search]` (`api_version >= 4`)
+
+Required whenever `"search"` is declared in `kinds` (and rejected otherwise). Requires `api_version >= 4`. Search providers may also declare `capabilities = ["unix_http"]` with a [`[unix_http]`](#unix_http-policy-api_version--3) allowlist to query a local external indexer over a Unix domain socket.
+
+| Field | Type | Default | Validation & Semantics |
+| --- | --- | --- | --- |
+| `label` | `string` | *(required)* | Short display label, non-empty after trim, `<= 48` bytes, no control characters and no bidi formatting characters (`U+061C`, `U+200E`, `U+200F`, `U+202A..U+202E`, `U+2066..U+2069`). Shown in the Ctrl+K search source switcher; the plugin `name` is the long name. Translated from the plugin's [`locales/`](#translation-files), and for bundled plugins from Strata's catalogs. |
+
 ### `[[settings_schema]]` & `plugins.toml` storage
 
 Each `[[settings_schema]]` entry defines a setting control rendered in **Settings → Plugins** and indexed by **Search settings**. `label`, `description`, `section`, `placeholder`, a numeric `unit`, and enum option `label`/`description` are translated from the plugin's [`locales/`](#translation-files), and for bundled plugins from Strata's catalogs.
@@ -285,6 +295,8 @@ At runtime, `[plugins.<id>.settings]` is shallow-merged on top of the manifest's
 ## 3. Plugin Module Lifecycle & Hooks (`init.luau`)
 
 A plugin's entry script is evaluated once when its sandboxed VM starts (or reloads) under the **2,000 ms** load budget with chunk name `"@<plugin_id>/<entry>"`. It **must return a module table `M`**; returning any other value transitions the plugin to `PluginHealth::Error`.
+
+Search plugins (`kinds = ["search"]`, `api_version >= 4`) load on the `strata-luau-search` worker. Strata invokes `M.search` only when the user searches in Ctrl+K with that provider selected; the plugin is never run in the background. When no search provider is installed, enabled, and healthy, Ctrl+K behaves exactly as built-in name search.
 
 ### Pre-builtin vs. post-builtin preview dispatch order
 
@@ -401,6 +413,7 @@ All Rust `None` and JSON `null` values serialize to Luau `nil`.
 | `M.annotate_directory` | `(ctx: DirectoryAnnotateCtx) -> DirectoryAnnotation?` | 500 ms CPU / 10,000 ms wall *(cancellable)* | Annotation hook (`kinds = ["annotations"]`, `api_version >= 2`). Runs on `strata-luau-annotator`. Return a `DirectoryAnnotation` table or `nil` to contribute no annotations. |
 | `M.sidebar_items` | `(ctx: SidebarRefreshCtx) -> SidebarSnapshot?` | 500 ms CPU / 8,000 ms wall *(cancellable)* | Sidebar refresh hook (`kinds = ["sidebar"]`, `api_version >= 3`). Runs on `strata-luau-sidebar`. Read plugin settings via `strata.config.get()`. Return a `SidebarSnapshot` table or `nil`. |
 | `M.on_sidebar_action` | `(ctx: SidebarActionCtx) -> SidebarActionResult?` | 500 ms CPU / 8,000 ms wall *(cancellable)* | Optional sidebar context-menu callback invoked for actions with `kind = "callback"`. Return `{ refresh?, copy_text?, open_uri? }` or `nil`. |
+| `M.search` | `(query: string) -> SearchResults?` | 500 ms CPU / 8,000 ms wall *(cancellable)* | Search provider hook (`kinds = ["search"]`, `api_version >= 4`; required for that kind). Runs on `strata-luau-search` only when the user searches with this provider selected. Return `{ results = { { path, location?, target?, snippet?, is_directory? }, ... } }` (or the bare array) with at most **100** results (`path` must be absolute with no `.`/`..` components; `location` a string <= 256 B; `target` one of `{ page = 1..100000 }`, `{ line = 1..10000000, column = 1..10000000? }`, or `{ time = 0..10000000 }`; `snippet` <= 512 B) or `nil`. See [the search contract](#search-plugin-contract-msearch-api_version--4). |
 
 ### Directory annotations contract (`M.annotate_directory`)
 
@@ -509,6 +522,104 @@ Sidebar plugins receive `SidebarRefreshCtx` (`{ trigger: "startup" | "interval" 
 - **Navigation URI allowlist (`validate_plugin_navigation_uri`):** Only exact lowercase schemes `sftp`, `smb`, `ftp`, `ftps`, `dav`, `davs`, and `file` are permitted (`admin`, `nfs`, `afp`, `http`, `https`, `javascript`, `data`, and uppercase/unknown schemes are stripped/rejected). Rejects control chars, NUL, whitespace, `\`, `?`, `#`, malformed `%XX`, `%00`, length `> 1,024` B, SSH leading-`-` userinfo (raw or decoded), `:`/`;`/`%3a`/`%3b`/`%2f`/`%40` in userinfo, multiple `@`, unbracketed IPv6, invalid ports (must be `1..=65535`), and `file://` path traversal (`..`, `%2e%2e`, `%5c`, non-local hosts; must start with `file:///` or `file://localhost/`).
 - **`match_uris` limits:** Accepts up to **4** validated non-`file://` network URIs (deduplicated against `uri` and each other); the parser inspects at most the first **8** array slots.
 - **Clipboard anti-hijacking:** Declarative `copy_text` actions and `SidebarActionResult.copy_text` require `"clipboard"` in `capabilities` and are capped at `2,048` B (rejecting NUL and stripping control chars other than `\t` and `\n`). Background `M.sidebar_items` calls **cannot** call `strata.clipboard.copy`; clipboard writes are permitted only during user-initiated `M.on_sidebar_action` callbacks.
+
+### Search plugin contract (`M.search`, `api_version >= 4`)
+
+Search plugins receive only the trimmed query string and return `nil` or a result table:
+
+```lua
+{
+	results = {                          -- max 100 results; more is an error
+		{
+			path = "/abs/path/file.pdf", -- required absolute path
+			location = "page 4",         -- optional display string, <= 256 B
+			target = { page = 4 },       -- optional: { page } | { line, column? } | { time }
+			snippet = "matched text…",   -- optional string, <= 512 B
+			is_directory = false,        -- optional, default false
+		},
+		{
+			path = "/abs/path/src/main.rs",
+			target = { line = 120, column = 8 },
+		},
+		{
+			path = "/abs/path/media/talk.mkv",
+			target = { time = 754.5 },   -- seconds
+		},
+	},
+}
+```
+
+The array of results may also be returned directly, without the `results` wrapper (`return { { path = "/abs/file" } }`); the two shapes mean the same thing. Returning `nil` shows no results.
+
+A search hook cannot start programs (the search worker binds no `[process]` policy, so `strata.process.run` raises `denied`) and cannot read the user's files: `strata.file.*` and `strata.fs.*` see only the plugin's own directory. A provider that searches file contents therefore needs an external indexer (a daemon that keeps its own index) reached over [`strata.unix_http`](#strataunix_http-api_version--3): the plugin sends the query with the request's `query` field and turns the indexer's reply into results.
+
+- `M.search` runs on demand on `strata-luau-search` with a **500 ms** CPU interrupt budget and an **8,000 ms** wall-clock budget; it is called only while the user searches with that provider selected, never in the background.
+- A plugin whose `kinds` include `"search"` must define `M.search`; without it every query fails with `plugin declares kind "search" but defines no M.search`.
+- A hook that raises an error or runs out of budget shows that error in the palette. The plugin then follows the general [error containment](#pre-builtin-vs-post-builtin-preview-dispatch-order) rule: later queries answer that the provider is not available, and it is missing from Ctrl+K the next time the palette opens, until the plugin is reloaded. Wrap `strata.unix_http.get` in `pcall`, as below, so an indexer that is not running gives no results instead.
+- `target` is a machine-readable destination for the preview: give exactly one of `page` (`1..=100000`), `line` (`1..=10000000`, optionally with `column` from `1..=10000000`), or `time` (finite seconds, `0..=10000000`). Unknown keys, combining target kinds (including `column` without `line`), non-integer page/line/column values, wrong types, and out-of-range values fail the query. PDF opens at the requested page, text/code previews reveal and select the line, and audio/video seek to the time once the player is ready. Document, sheet, image, and plugin previews ignore an unsupported target; video and audio opened outside Strata start at a time target; page and line targets open normally. When `location` is absent and `target` is set, the row shows a localized `page 4`, `line 120`, or clock `12:34`; an explicit `location` still wins for display.
+- Invalid results fail the query with an error: a relative, empty, or over-long path (`<= 4,096` B), a path with a `.` or `..` component (paths are rejected, never normalized, because a lexical `..` fold disagrees with the filesystem across symbolic links), a `location` over 256 bytes, a `snippet` over 512 bytes, a field of the wrong type, or more than 100 results. Control characters and bidi formatting characters (embeddings, overrides, isolates and the `U+061C`/`U+200E`/`U+200F` marks) are rejected in `path` and `location`; zero-width joiners and other format characters stay allowed because emoji sequences and several scripts need them, and stripped from `snippet` (which keeps `\t` and `\n`).
+- Providers that query an external indexer declare `capabilities = ["unix_http"]` and allowlist the socket and the exact request path in `[unix_http]`; the query itself travels in the request's [`query`](#strataunix_httpgetrequest---unixhttpresponse) table, never in the path. The provider label shown in Ctrl+K comes from `[search].label`.
+
+`manifest.toml`:
+
+```toml
+id = "you.local-docs"
+name = "Local Documents"
+version = "0.1.0"
+api_version = 4
+description = "Searches a local document index over a Unix socket."
+entry = "init.luau"
+kinds = ["search"]
+capabilities = ["unix_http"]
+
+[search]
+label = "Documents"
+
+[unix_http]
+allowed_sockets = ["/run/user/1000/local-index.sock"]
+allowed_paths = ["/documents"]
+```
+
+`init.luau`, for an indexer that answers `GET /documents?q=<query>&limit=<n>` with `{ "hits": [{ "path": ..., "page": ..., "excerpt": ... }] }`:
+
+```lua
+--!strict
+
+local M = {}
+
+function M.search(query: string): SearchResults?
+	local ok, response = pcall(strata.unix_http.get, {
+		socket = "/run/user/1000/local-index.sock",
+		path = "/documents",
+		query = { q = query, limit = "50" },
+		timeout_ms = 2000,
+	})
+	if not ok or response.status ~= 200 then
+		return nil
+	end
+
+	local decoded = strata.json.decode(response.body)
+	local results: { SearchResult } = {}
+	if type(decoded) == "table" and type(decoded.hits) == "table" then
+		for _, hit in decoded.hits do
+			if type(hit.path) == "string" then
+				table.insert(results, {
+					path = hit.path,
+					location = if hit.page ~= nil then "page " .. tostring(hit.page) else nil,
+					target = if hit.page ~= nil then { page = hit.page } else nil,
+					snippet = if type(hit.excerpt) == "string" then hit.excerpt else nil,
+					is_directory = false,
+				})
+			end
+		end
+	end
+	return { results = results }
+end
+
+return M
+```
+
+Strata sends `GET /documents?limit=50&q=annual%20report HTTP/1.1` for the query `annual report`; the indexer does the matching.
 
 ---
 
@@ -794,7 +905,7 @@ Missing capabilities raise a Luau runtime error:
 
 ### `strata.api_version`
 
-- **Type:** `number` (`3`)
+- **Type:** `number` (`4`)
 - **Capability:** None
 - Exposes `CURRENT_PLUGIN_API_VERSION`.
 
@@ -867,7 +978,7 @@ Missing capabilities raise a Luau runtime error:
 ### `strata.fs` (read-only)
 
 - **Capability:** `"fs"`
-- **Readable folders:** the plugin's own directory, plus the folder the running hook is about: the folder of the active preview file in a preview hook, or the directory passed to `M.annotate_directory` while that call runs. A sidebar hook reads the plugin's own directory only. Any other path raises `denied`, whether or not it exists, and so does a path that leaves a readable folder through `..` or a symbolic link.
+- **Readable folders:** the plugin's own directory, plus the folder the running hook is about: the folder of the active preview file in a preview hook, or the directory passed to `M.annotate_directory` while that call runs. A sidebar or search hook reads the plugin's own directory only. Any other path raises `denied`, whether or not it exists, and so does a path that leaves a readable folder through `..` or a symbolic link.
 - All paths must be absolute, non-empty and contain no NUL (`\0`) bytes. File reads open with `O_NONBLOCK` and reject non-regular files (FIFOs, named pipes, devices, directories) so plugins cannot hang the worker thread.
 
 | Function | Arguments & Defaults | Return | Caps & Behavior |
@@ -955,7 +1066,7 @@ end
 ### `strata.unix_http` (`api_version >= 3`)
 
 - **Capability:** `"unix_http"` (requires `[unix_http]` policy in `manifest.toml`).
-- Performs a strictly read-only HTTP/1.1 `GET` request over a manifest-allowlisted local Unix domain socket (`MAX_UNIX_HTTP_CALLS_PER_HOOK = 4` calls per sidebar hook invocation). Currently bound only on the sidebar worker (`M.sidebar_items` and `M.on_sidebar_action`).
+- Performs a strictly read-only HTTP/1.1 `GET` request over a manifest-allowlisted local Unix domain socket (`MAX_UNIX_HTTP_CALLS_PER_HOOK = 4` calls per sidebar or search hook invocation). Bound on the sidebar worker (`M.sidebar_items` and `M.on_sidebar_action`) and the search worker (`M.search`).
 
 #### `strata.unix_http.get(request) -> UnixHttpResponse`
 
@@ -964,7 +1075,8 @@ end
 | Field | Type | Required | Default / Rules |
 | --- | --- | --- | --- |
 | `socket` | `string` | Yes | Exact match against `[unix_http].allowed_sockets`. |
-| `path` | `string` | Yes | Exact match against `[unix_http].allowed_paths`. |
+| `path` | `string` | Yes | Exact match against `[unix_http].allowed_paths`. It may not carry a query string: `?`, `#`, and `%` are rejected. |
+| `query` | `{ [string]: string }` | No | Query parameters. Strata appends them after the path has matched the allowlist, as `?key=value&...` in byte order of the keys, percent-encoding every byte outside `A-Z a-z 0-9 - . _ ~` (a space becomes `%20`, UTF-8 is encoded byte by byte). At most `16` pairs (`MAX_UNIX_HTTP_QUERY_PAIRS`); keys `1..=64` B, values `<= 1,024` B, no control characters; the encoded suffix `<= 4,096` B. Keys and values must both be strings (use `tostring` for numbers); anything else raises an error before the request is sent. |
 | `host` | `string` | No | Optional HTTP `Host` header (`hostname[:port]`, `1..=128` B, `[A-Za-z0-9._-]+`, port `1..=65535`; defaults to `"localhost"`). |
 | `timeout_ms` | `number` | No | Default `2,000` ms, clamped to `100..=5,000` ms and further capped to the active hook's remaining wall-clock budget (down to `1` ms; fails immediately if 0 ms remain). Covers connect + write + read under a single deadline. |
 
@@ -994,7 +1106,7 @@ end
 
 ## 7. Luau Sandbox, Security & Resource Budgets
 
-Every enabled plugin runs in its own dedicated Luau VM on Strata's background `strata-luau-worker` (preview plugins), `strata-luau-annotator` (annotation plugins), or `strata-luau-sidebar` (sidebar plugins) thread:
+Every enabled plugin runs in its own dedicated Luau VM on Strata's background `strata-luau-worker` (preview plugins), `strata-luau-annotator` (annotation plugins), `strata-luau-sidebar` (sidebar plugins), or `strata-luau-search` (search plugins) thread:
 
 | Mechanism | Exact Rule / Limit |
 | --- | --- |
@@ -1003,7 +1115,7 @@ Every enabled plugin runs in its own dedicated Luau VM on Strata's background `s
 | **VM sandbox freeze** | `lua.sandbox(true)` freezes global and standard library tables before plugin code executes. |
 | **Sandboxed `require()`** | Relative-only inside the plugin's canonical directory. Accepts `"./mod"`, `"mod"`, `"mod.luau"`, `"sub/mod"`, or dot-separated `"sub.mod"` (resolved to `<rel>.luau` or `<rel>/init.luau`, chunk name `"@<module_name>.luau"`). Rejects NUL bytes, leading `/` or `\`, any `\` or `..`, and any symlink escaping the plugin directory. Caches module exports per VM with circular-require recursion protection. |
 | **Memory cap** | **32 MiB** (`MEMORY_LIMIT_BYTES = 33,554,432`) per plugin VM. Exceeding isolates only that plugin into `PluginHealth::Error`. |
-| **CPU & wall-clock budgets** | **2,000 ms** (`OPEN_INTERRUPT_BUDGET`) for module load, `M.preview`, and `M.open`.<br>**50 ms** (`RENDER_INTERRUPT_BUDGET`) for `M.can_preview`, `M.render`, `M.on_action`, `M.on_key`, `M.on_find`, `M.on_find_step`, `M.on_find_end`, `M.on_config_change`, and `M.on_close` *(auto re-renders after `on_action`/`on_key`/`on_find*` receive their own 50 ms budget)*.<br>**500 ms** CPU (`ANNOTATE_INTERRUPT_BUDGET`) + **10,000 ms** hard wall clock (`ANNOTATE_WALL_CLOCK_BUDGET`) + max **4** process spawns (`MAX_PROCESS_RUNS_PER_ANNOTATE`) for `M.annotate_directory`.<br>**500 ms** CPU (`SIDEBAR_INTERRUPT_BUDGET`) + **8,000 ms** hard wall clock (`SIDEBAR_WALL_CLOCK_BUDGET`) + max **4** Unix HTTP GET calls (`MAX_UNIX_HTTP_CALLS_PER_HOOK`) for `M.sidebar_items` and `M.on_sidebar_action`.<br>CPU budgets pause during synchronous host bridge I/O calls; wall-clock caps and `strata.json.decode` do not. |
+| **CPU & wall-clock budgets** | **2,000 ms** (`OPEN_INTERRUPT_BUDGET`) for module load, `M.preview`, and `M.open`.<br>**50 ms** (`RENDER_INTERRUPT_BUDGET`) for `M.can_preview`, `M.render`, `M.on_action`, `M.on_key`, `M.on_find`, `M.on_find_step`, `M.on_find_end`, `M.on_config_change`, and `M.on_close` *(auto re-renders after `on_action`/`on_key`/`on_find*` receive their own 50 ms budget)*.<br>**500 ms** CPU (`ANNOTATE_INTERRUPT_BUDGET`) + **10,000 ms** hard wall clock (`ANNOTATE_WALL_CLOCK_BUDGET`) + max **4** process spawns (`MAX_PROCESS_RUNS_PER_ANNOTATE`) for `M.annotate_directory`.<br>**500 ms** CPU (`SIDEBAR_INTERRUPT_BUDGET`) + **8,000 ms** hard wall clock (`SIDEBAR_WALL_CLOCK_BUDGET`) + max **4** Unix HTTP GET calls (`MAX_UNIX_HTTP_CALLS_PER_HOOK`) for `M.sidebar_items` and `M.on_sidebar_action`.<br>**500 ms** CPU (`SEARCH_INTERRUPT_BUDGET`) + **8,000 ms** hard wall clock (`SEARCH_WALL_CLOCK_BUDGET`) + max **4** Unix HTTP GET calls for `M.search`.<br>CPU budgets pause during synchronous host bridge I/O calls; wall-clock caps and `strata.json.decode` do not. |
 | **`pcall` / `xpcall` abort propagation** | Both `pcall` and `xpcall` (including `xpcall`'s error handler) are wrapped so interrupt timeout and cancellation errors **cannot be caught or swallowed** by plugin code. |
 | **Output size caps** | Turning one `M.preview` / `M.render` result into host data may read at most `1,000,000` table fields and array slots and copy at most `128 MiB` of strings and buffers. A table referenced from several places counts once per reference. Past either limit the hook fails with `plugin output is too large to display`. |
 | **Nesting depth caps** | `ViewNode` tree: `MAX_NODE_DEPTH = 64` (errors when `depth > 64`).<br>`ActionRef.payload` JSON: `MAX_JSON_DEPTH = 32` (errors when `depth > 32`).<br>`object_list` settings schema: `MAX_SCHEMA_DEPTH = 4` (`object_list` allowed at depths `0..=2`, leaf fields up to depth `3`). |
@@ -1015,7 +1127,7 @@ Every enabled plugin runs in its own dedicated Luau VM on Strata's background `s
 
 ### Type checking with `types/strata.d.luau` & `luau-lsp`
 
-Strata ships Luau type definitions at [`types/strata.d.luau`](../../types/strata.d.luau) covering `ui`, `ui.draw`, `strata`, `ViewNode`, `SimplePreview`, `PanelResult`, `PreviewPlugin<State>`, `DirectoryAnnotateCtx`, `DirectoryAnnotation`, `AnnotationsPlugin`, `SidebarRefreshCtx`, `SidebarSnapshot`, `SidebarActionCtx`, `SidebarActionResult`, `SidebarPlugin`, `UnixHttpGetRequest`, and `UnixHttpResponse`.
+Strata ships Luau type definitions at [`types/strata.d.luau`](../../types/strata.d.luau) covering `ui`, `ui.draw`, `strata`, `ViewNode`, `SimplePreview`, `PanelResult`, `PreviewPlugin<State>`, `DirectoryAnnotateCtx`, `DirectoryAnnotation`, `AnnotationsPlugin`, `SidebarRefreshCtx`, `SidebarSnapshot`, `SidebarActionCtx`, `SidebarActionResult`, `SidebarPlugin`, `SearchResult`, `SearchResults`, `SearchPlugin`, `UnixHttpGetRequest`, and `UnixHttpResponse`.
 
 1. Begin every plugin file with `--!strict`.
 2. Configure `luau-lsp` (VS Code, Neovim, Helix, etc.) to load the definition file:

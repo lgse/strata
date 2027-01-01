@@ -5,6 +5,7 @@ use std::{cell::RefCell, path::Path, rc::Rc, time::Duration};
 use rune::{El, Tx};
 use strata_components::preview_drawer::{
     DocumentView, DrawerIntent, DrawerRules, DrawerState, HeaderInfo, HostedPreview, PreviewDrawer,
+    PreviewTarget,
 };
 use strata_core::{
     i18n::tr,
@@ -86,6 +87,8 @@ pub(crate) struct Preview {
     current_depth: Option<usize>,
     header_source: Option<(FileEntry, Option<String>)>,
     content_focus: ContentFocus,
+    /// A search-result target waiting for the viewer to finish loading (applied once).
+    pending_target: Option<PreviewTarget>,
     owns_focus: bool,
     focus_handoff: Option<FocusHandoff>,
     tab_shown: bool,
@@ -354,6 +357,7 @@ impl Part for Preview {
             current_depth: None,
             header_source: None,
             content_focus: ContentFocus::None,
+            pending_target: None,
             owns_focus: false,
             focus_handoff: None,
             tab_shown: false,
@@ -1367,6 +1371,18 @@ pub(crate) fn clear_search_target(app: &mut App, tx: &mut Tx) {
 
 /// Opens the preview drawer for a file chosen in the search palette when `search_open_files_directly` is off.
 pub(crate) fn show_search_file(app: &mut App, location: Location, name: String, tx: &mut Tx) {
+    show_search_file_at(app, location, name, None, tx);
+}
+
+/// Opens the preview drawer for a search result and optionally jumps to `target` once its
+/// viewer is ready.
+pub(crate) fn show_search_file_at(
+    app: &mut App,
+    location: Location,
+    name: String,
+    target: Option<PreviewTarget>,
+    tx: &mut Tx,
+) {
     let native_name = location.file_name().unwrap_or_default();
     let entry = FileEntry {
         location,
@@ -1387,12 +1403,12 @@ pub(crate) fn show_search_file(app: &mut App, location: Location, name: String, 
         recent_uri: None,
     };
     if uses_window(app) {
-        let target = window::classify_entry(Some(entry), app.browser.active_depth());
-        window::open_or_update(app, target, false, tx);
+        let selection = window::classify_entry(Some(entry), app.browser.active_depth());
+        window::open_at_target(app, selection, target, tx);
         return;
     }
     let _ = session::uncover(app, tx);
-    session::show(app, entry, app.browser.active_depth(), tx);
+    session::show_with_target(app, entry, app.browser.active_depth(), target, tx);
 }
 
 pub(crate) fn show_entry(app: &mut App, entry: FileEntry, depth: Option<usize>, tx: &mut Tx) {
@@ -1419,49 +1435,37 @@ pub(crate) fn preview_target(entry: Option<FileEntry>) -> Option<FileEntry> {
     entry.filter(entry_supports_quick_preview)
 }
 
+/// Every local file qualifies, even one nothing can render, so passing it never closes the drawer.
 pub(crate) fn entry_supports_quick_preview(entry: &FileEntry) -> bool {
-    if !matches!(entry.kind, EntryKind::File | EntryKind::FileSymbolicLink) {
-        return false;
-    }
-    if strata_fs::services::is_model(entry)
-        || strata_fs::services::route_preview::RouteFormat::for_name(&entry.native_name).is_some()
-        || strata_preview::sandbox::CoverFormat::for_name(&entry.native_name).is_some()
-        || crate::executable_details::supports(entry)
-    {
-        return entry.location.native_path().is_some();
-    }
-    let native_path = entry.location.native_path();
-    let (content_type, uncertain) =
-        strata_fs::services::guess_content_type(Path::new(&entry.native_name));
-    let content = strata_fs::services::content_family(&content_type);
-    if strata_fs::services::table::is_workbook(&content_type, &entry.native_name)
-        || strata_preview::sandbox::DocumentFormat::for_file(&content_type, &entry.native_name)
-            .is_some()
-    {
-        return native_path.is_some();
-    }
-    if native_path.is_none() && remote_unsupported(&content, &entry.native_name) {
-        return false;
-    }
-    if native_path.is_some()
-        && strata_fs::services::archive_preview_format(&entry.native_name).is_some()
-    {
-        return true;
-    }
-    if native_path.is_some()
-        && crate::plugins::has_matching_preview_plugin(entry, Some(&content_type))
-    {
-        return true;
-    }
-    !matches!(content, PreviewContent::Unsupported)
-        || uncertain
-        || gio::content_type_is_a(&content_type, "text/plain")
-        || strata_fs::services::has_plain_text_extension(&entry.native_name)
-        || strata_fs::services::is_extensionless_dotfile(&entry.native_name)
+    matches!(entry.kind, EntryKind::File | EntryKind::FileSymbolicLink)
+        && (entry.location.native_path().is_some() || remote_supported(entry))
 }
 
-fn remote_unsupported(content: &PreviewContent, native_name: &std::ffi::OsStr) -> bool {
-    matches!(content, PreviewContent::Pdf { .. })
-        || (matches!(content, PreviewContent::Media)
-            && !strata_fs::services::supports_remote_video(native_name))
+fn remote_supported(entry: &FileEntry) -> bool {
+    let name = &entry.native_name;
+    let (content_type, uncertain) = strata_fs::services::guess_content_type(Path::new(name));
+    if needs_local_file(entry, &content_type) {
+        return false;
+    }
+    match strata_fs::services::content_family(&content_type) {
+        PreviewContent::Pdf { .. } => false,
+        PreviewContent::Media => strata_fs::services::supports_remote_video(name),
+        PreviewContent::Unsupported => {
+            uncertain
+                || gio::content_type_is_a(&content_type, "text/plain")
+                || strata_fs::services::has_plain_text_extension(name)
+                || strata_fs::services::is_extensionless_dotfile(name)
+        }
+        _ => true,
+    }
+}
+
+fn needs_local_file(entry: &FileEntry, content_type: &str) -> bool {
+    let name = &entry.native_name;
+    strata_fs::services::is_model(entry)
+        || strata_fs::services::route_preview::RouteFormat::for_name(name).is_some()
+        || strata_preview::sandbox::CoverFormat::for_name(name).is_some()
+        || crate::executable_details::supports(entry)
+        || strata_fs::services::table::is_workbook(content_type, name)
+        || strata_preview::sandbox::DocumentFormat::for_file(content_type, name).is_some()
 }

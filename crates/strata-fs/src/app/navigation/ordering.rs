@@ -143,7 +143,7 @@ pub fn sort_entries(
         return entries;
     }
     if preferences.sort_key == SortKey::Unsorted {
-        return partition_unsorted(entries, preferences.folders_first);
+        return partition_unsorted(entries, preferences);
     }
 
     let type_ranks = if preferences.sort_key == SortKey::Type {
@@ -160,7 +160,7 @@ pub fn sort_entries(
         .enumerate()
         .map(|(index, entry)| SortProxy {
             index,
-            is_dir: entry.is_directory(),
+            section: sort_section(entry, preferences),
             prefix: NamePrefix::new(&entry.display_name, preferences.name_comparison),
         })
         .collect();
@@ -180,21 +180,22 @@ pub fn sort_entries(
         .collect()
 }
 
-fn partition_unsorted(entries: Vec<Arc<FileEntry>>, folders_first: bool) -> Vec<Arc<FileEntry>> {
-    if !folders_first {
-        return entries;
-    }
-    let mut dirs = Vec::new();
-    let mut files = Vec::new();
-    for entry in entries {
-        if entry.is_directory() {
-            dirs.push(entry);
-        } else {
-            files.push(entry);
-        }
-    }
-    dirs.extend(files);
-    dirs
+fn partition_unsorted(
+    mut entries: Vec<Arc<FileEntry>>,
+    preferences: ViewPreferences,
+) -> Vec<Arc<FileEntry>> {
+    entries.sort_by_key(|entry| sort_section(entry, preferences));
+    entries
+}
+
+/// The run of a listing an entry belongs to, ahead of the sort key and unaffected by its direction.
+pub(in crate::app) type SortSection = (bool, bool);
+
+pub(in crate::app) fn sort_section(entry: &FileEntry, preferences: ViewPreferences) -> SortSection {
+    (
+        preferences.hidden_last && entry.is_hidden,
+        preferences.folders_first && !entry.is_directory(),
+    )
 }
 
 fn precompute_type_ranks(entries: &[Arc<FileEntry>]) -> Vec<u32> {
@@ -311,7 +312,7 @@ impl NamePrefix {
 #[derive(Clone, Copy)]
 struct SortProxy {
     index: usize,
-    is_dir: bool,
+    section: SortSection,
     prefix: NamePrefix,
 }
 
@@ -324,11 +325,9 @@ struct SortContext<'a> {
 
 impl SortContext<'_> {
     fn compare(&self, left: SortProxy, right: SortProxy) -> Ordering {
-        if self.preferences.folders_first {
-            let directory_order = right.is_dir.cmp(&left.is_dir);
-            if directory_order != Ordering::Equal {
-                return directory_order;
-            }
+        let section_order = left.section.cmp(&right.section);
+        if section_order != Ordering::Equal {
+            return section_order;
         }
         let left_entry = &self.entries[left.index];
         let right_entry = &self.entries[right.index];
@@ -462,11 +461,10 @@ fn compare_sort_items(left: &SortItem, right: &SortItem, preferences: ViewPrefer
     if preferences.sort_key == SortKey::DeviceOrder {
         return Ordering::Equal;
     }
-    if preferences.folders_first {
-        let directory_order = right.entry.is_directory().cmp(&left.entry.is_directory());
-        if directory_order != Ordering::Equal {
-            return directory_order;
-        }
+    let section_order =
+        sort_section(&left.entry, preferences).cmp(&sort_section(&right.entry, preferences));
+    if section_order != Ordering::Equal {
+        return section_order;
     }
 
     if preferences.sort_key == SortKey::Unsorted {
@@ -544,11 +542,9 @@ pub(super) fn compare_entries(
     if preferences.sort_key == SortKey::DeviceOrder {
         return Ordering::Equal;
     }
-    if preferences.folders_first {
-        let directory_order = right.is_directory().cmp(&left.is_directory());
-        if directory_order != Ordering::Equal {
-            return directory_order;
-        }
+    let section_order = sort_section(left, preferences).cmp(&sort_section(right, preferences));
+    if section_order != Ordering::Equal {
+        return section_order;
     }
 
     if preferences.sort_key == SortKey::Unsorted {

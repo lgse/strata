@@ -777,6 +777,7 @@ pub type SortOptions = (SortKey, SortDirection, NameComparison);
 pub struct ViewPreferences {
     pub show_hidden: bool,
     pub folders_first: bool,
+    pub hidden_last: bool,
     pub sort_key: SortKey,
     pub sort_direction: SortDirection,
     pub name_comparison: NameComparison,
@@ -807,6 +808,7 @@ impl Default for ViewPreferences {
         Self {
             show_hidden: false,
             folders_first: true,
+            hidden_last: false,
             sort_key: SortKey::Name,
             sort_direction: SortDirection::Ascending,
             name_comparison: NameComparison::default(),

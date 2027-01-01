@@ -14,6 +14,7 @@ use std::{
 use rune::{Key, KeyEvent, Mods};
 use strata_components::{
     media_player::{Details, MediaKind, MediaState},
+    preview_drawer::PreviewTarget,
     viewers::layout::Position,
 };
 use strata_core::model::Location;
@@ -599,3 +600,40 @@ fn run_suspend_seek_retry(mut h: Offscreen) {
     key(&mut h, Key::Left);
     wait_err(&mut h, "Unsupported video codec");
 }
+
+hosted_test!(media_target_seek_waits_until_player_is_ready, |h| {
+    START_DECODER.set(Some(video_10s as fn(_, _) -> Result<Session, String>));
+    let dir = listed(&mut h);
+    disable_auto_preview(&mut h);
+    let path = dir.path().join("clip.mp4");
+    std::fs::write(&path, MP4).unwrap();
+    let media_path = path.clone();
+    h.runtime().update(move |app, tx| {
+        let entry = file_entry(media_path.clone());
+        app.preview.current = Some(entry.clone());
+        app.preview.enabled = true;
+        app.preview.drawer.open(&app.look, tx);
+        let arrived = super::super::media::Arrived {
+            entry,
+            content_type: "video/mp4".into(),
+            media: sandboxed_media(media_path, false),
+        };
+        let mut viewer = super::super::media::ready(app, arrived, tx);
+        if let Viewer::Media(media) = &viewer {
+            assert!(!media.state.seekable());
+            assert_eq!(media.state.position(), Duration::ZERO);
+        }
+        assert!(strata_components::preview_drawer::HostedPreview::jump_to(
+            &mut viewer,
+            PreviewTarget::Time(Duration::from_secs(4)),
+            tx,
+        ));
+        app.preview.viewer = viewer;
+    });
+    wm(&mut h, |s| {
+        s.has_frame()
+            && s.duration() == Some(Duration::from_secs(10))
+            && s.position() == Duration::from_secs(4)
+    });
+    START_DECODER.set(None);
+});

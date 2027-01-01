@@ -9,6 +9,7 @@ use strata_components::{
         MediaState, PlaybackClock, PlaybackState, audio::spectrum as spectrum_bars,
         time as media_time,
     },
+    preview_drawer::PreviewTarget,
     viewers::{layout::Position, viewport::ViewportState},
 };
 use strata_core::{
@@ -117,6 +118,8 @@ pub(super) struct MediaViewer {
     storyboard: Option<storyboard::StoryboardLoad>,
     storyboard_started: bool,
     resume_on_unsuspend: bool,
+    pending_seek: Option<Duration>,
+    requested_time: Option<Duration>,
 }
 
 /// A sandboxed media preview, as the provider answered it.
@@ -247,6 +250,8 @@ pub(super) fn ready(app: &mut App, arrived: Arrived, tx: &mut Tx) -> Viewer {
         storyboard: None,
         storyboard_started: false,
         resume_on_unsuspend,
+        pending_seek: None,
+        requested_time: None,
     };
     viewer.restore_cached_background(tx);
     viewer.populate_poster(app);
@@ -315,6 +320,8 @@ pub(super) fn failed(
         storyboard: None,
         storyboard_started: false,
         resume_on_unsuspend: false,
+        pending_seek: None,
+        requested_time: None,
     };
     Viewer::Media(Box::new(viewer))
 }
@@ -816,13 +823,46 @@ impl MediaViewer {
         self.storyboard = None;
     }
 
+    pub(super) fn jump_to(&mut self, target: PreviewTarget, tx: &mut Tx) -> bool {
+        let PreviewTarget::Time(at) = target else {
+            return false;
+        };
+        self.pending_seek = Some(at);
+        self.requested_time = Some(at);
+        tx.wake_after(Duration::ZERO);
+        true
+    }
+
+    fn apply_pending_seek(&mut self) -> bool {
+        if !self.state.seekable() {
+            return false;
+        }
+        let Some(at) = self.pending_seek.take() else {
+            return false;
+        };
+        self.state.seek_to(at);
+        true
+    }
+
     pub(super) fn handoff_position(&self) -> Option<Duration> {
         let stream = self.stream.as_ref()?;
-        if self.family != Some(Family::Video) || !stream.has_video() {
-            return None;
-        }
         let duration = stream.duration_us().map(Duration::from_micros);
-        media_time::hand_off_at(stream.position(), duration)
+        let position = self.pending_seek.unwrap_or_else(|| stream.position());
+        if self.family == Some(Family::Video) && stream.has_video() {
+            return media_time::hand_off_at(position, duration);
+        }
+        // Audio normally opens from the start, except when a search result explicitly asked
+        // for this time and the player has not moved away from it yet.
+        let target = self.requested_time?;
+        let at_target = if let Some(pending) = self.pending_seek {
+            pending == target
+        } else {
+            let diff = stream.position().abs_diff(target);
+            diff <= Duration::from_secs(1)
+        };
+        at_target
+            .then(|| media_time::hand_off_at(target, duration))
+            .flatten()
     }
 
     #[cfg(test)]
@@ -880,7 +920,9 @@ pub(super) fn poll(app: &mut App, clock: f64, tx: &mut Tx) -> bool {
         Some(stream) => stream,
         None => &FailedClock,
     };
-    let changed = media.state.tick(playback_clock, clock, tx) | error_changed | keys_changed;
+    let ticked = media.state.tick(playback_clock, clock, tx);
+    let sought = media.apply_pending_seek();
+    let changed = ticked | sought | error_changed | keys_changed;
     let intents = media.state.drain_intents();
     intents
         .into_iter()

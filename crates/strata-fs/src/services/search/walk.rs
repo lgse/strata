@@ -26,6 +26,23 @@ use crate::{
     model::{EntryKind, MetadataValue},
 };
 
+/// Where a walk obeys `.gitignore` and Git's exclude files. `.ignore` files always apply.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum GitignoreScope {
+    /// In any folder, inside a repository or not.
+    #[default]
+    Everywhere,
+    /// Inside repositories only, as Git itself does.
+    Repositories,
+}
+
+/// Which entries a recursive walk leaves out.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct WalkFilters {
+    pub(super) show_hidden: bool,
+    pub(super) gitignore: GitignoreScope,
+}
+
 struct DirectoryTask {
     path: PathBuf,
     root: PathBuf,
@@ -55,15 +72,15 @@ pub(super) fn directory_walker(
     path: &Path,
     overrides: &ignore::overrides::Override,
     boundaries: Arc<HashSet<PathBuf>>,
-    show_hidden: bool,
+    filters: WalkFilters,
 ) -> ignore::Walk {
     let mut builder = ignore::WalkBuilder::new(path);
     builder
         .follow_links(false)
         .standard_filters(true)
         // `standard_filters` resets hidden-file filtering.
-        .hidden(!show_hidden)
-        .require_git(false)
+        .hidden(!filters.show_hidden)
+        .require_git(filters.gitignore == GitignoreScope::Repositories)
         .overrides(overrides.clone())
         .max_depth(Some(1))
         // Nested mounts are walked separately, never through both roots.
@@ -149,7 +166,7 @@ struct IndexedEntry {
 
 struct Walk<'a> {
     index: &'a SharedIndex,
-    show_hidden: bool,
+    filters: WalkFilters,
     budget: TraversalBudget,
     exclusions: SearchExclusions,
     directory_batch_limit: usize,
@@ -173,13 +190,13 @@ struct Walk<'a> {
 impl<'a> Walk<'a> {
     fn new(
         index: &'a SharedIndex,
-        show_hidden: bool,
+        filters: WalkFilters,
         budget: TraversalBudget,
         exclusions: SearchExclusions,
     ) -> Self {
         Self {
             index,
-            show_hidden,
+            filters,
             budget: TraversalBudget {
                 initial_directory_batch: budget.initial_directory_batch.max(1),
                 max_pending_directories: budget.max_pending_directories.max(1),
@@ -360,7 +377,7 @@ impl<'a> Walk<'a> {
                 &directory.path,
                 overrides,
                 self.boundaries.clone(),
-                self.show_hidden,
+                self.filters,
             )
             .peekable();
             let mut listing = Listing { walker, hold };
@@ -417,7 +434,7 @@ impl<'a> Walk<'a> {
                 .clone(),
             boundaries: self.boundaries.clone(),
             exclusions: self.exclusions.clone(),
-            show_hidden: self.show_hidden,
+            filters: self.filters,
             skipped_entries: directory.skipped_entries,
             batch_limit: directory.batch_size.max(self.directory_batch_limit),
             stopped,
@@ -754,7 +771,7 @@ pub(super) fn publish_pending(
 pub(super) fn build_index(
     index: &SharedIndex,
     roots: Vec<PathBuf>,
-    show_hidden: bool,
+    filters: WalkFilters,
     budget: TraversalBudget,
     exclusions: SearchExclusions,
 ) {
@@ -762,13 +779,13 @@ pub(super) fn build_index(
     let (uri_roots, native_roots): (Vec<_>, Vec<_>) =
         roots.into_iter().partition(|root| is_uri_path(root));
     if !uri_roots.is_empty() {
-        let walk = remote::RemoteWalk::new(index, show_hidden, budget, exclusions.clone());
+        let walk = remote::RemoteWalk::new(index, filters.show_hidden, budget, exclusions.clone());
         remote::walk_remote(walk, uri_roots);
     }
     if native_roots.is_empty() {
         return;
     }
-    let mut walk = Walk::new(index, show_hidden, budget, exclusions);
+    let mut walk = Walk::new(index, filters, budget, exclusions);
     walk.schedule_roots(native_roots);
     if let Err(Halt::Cancelled) = walk.run() {
         return;

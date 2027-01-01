@@ -2,6 +2,7 @@
 
 use std::fs;
 
+use strata_components::preview_drawer::PreviewTarget;
 use strata_core::model::{EntryKind, FileEntry, Location, MetadataValue};
 use strata_desktop::settings::PreviewDestination;
 
@@ -588,3 +589,33 @@ hosted_test!(
         forget_browser(shell::window_id(b2.app()));
     }
 );
+
+hosted_test!(a_search_result_target_reaches_the_preview_window, |h| {
+    let dir = open_fixture(&mut h);
+    set_destination(&mut h, PreviewDestination::Window);
+    let alpha = Location::local(dir.path().join("alpha.txt"));
+    let line = |line| Some(PreviewTarget::Line { line, column: None });
+    let open_at = |h: &mut Offscreen, target| {
+        let found = alpha.clone();
+        upd(h, move |a, tx| {
+            preview::show_search_file_at(a, found, "alpha.txt".into(), target, tx);
+        });
+        select(h, &alpha);
+    };
+    let wait_for_line = |h: &mut Offscreen, p: &mut Offscreen, text: &str| {
+        let deadline = Instant::now() + PATIENCE;
+        while p.runtime().selected_text().as_deref() != Some(text) {
+            assert!(Instant::now() < deadline, "{text} is selected");
+            h.turn();
+            p.turn();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+
+    open_at(&mut h, line(2));
+    let (mut preview_win, _) = spawn_preview_window(&mut h);
+    wait_for_line(&mut h, &mut preview_win, "line two");
+
+    open_at(&mut h, line(1));
+    wait_for_line(&mut h, &mut preview_win, "alpha body");
+});

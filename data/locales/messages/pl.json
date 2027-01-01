@@ -884,6 +884,8 @@
   "Type a full path here": "Wpisz tutaj pełną ścieżkę",
   "Type a path": "Wpisz ścieżkę",
   "Type to search Home and mounted drives\nFuzzy matching · try a name or path fragment": "Wpisz, aby przeszukać katalog domowy i zamontowane dyski\nDopasowanie rozmyte · wpisz nazwę lub fragment ścieżki",
+  "Type to search with %{provider}": "Wpisz, aby wyszukać za pomocą %{provider}",
+  "Results come from the %{provider} plugin": "Wyniki pochodzą z wtyczki %{provider}",
   "Unable to check folder": "Nie można sprawdzić folderu",
   "Unable to determine the selected file type": "Nie można określić wybranego typu pliku",
   "Unable to determine the trash volume because the mount table is unavailable": "Nie można ustalić woluminu Kosza, ponieważ tabela montowań jest niedostępna",
@@ -1265,5 +1267,7 @@
   "The server requires a client certificate, which Strata can’t provide.": "Serwer wymaga certyfikatu klienta, którego Strata nie może dostarczyć.",
   "A secure connection couldn’t be established. Check that the server supports FTPS or HTTPS for WebDAV.": "Nie udało się nawiązać bezpiecznego połączenia. Sprawdź, czy serwer obsługuje FTPS lub HTTPS dla WebDAV.",
   "Matches Omarchy's window corners. A change here applies only to %{theme}.": "Zgodne z narożnikami okien Omarchy. Zmiana w tym miejscu dotyczy tylko motywu %{theme}.",
-  "Overridden for %{theme}. Reset to match the theme.": "Zastąpiono dla motywu %{theme}. Zresetuj, aby dopasować do motywu."
+  "Overridden for %{theme}. Reset to match the theme.": "Zastąpiono dla motywu %{theme}. Zresetuj, aby dopasować do motywu.",
+  "page %{page}": "strona %{page}",
+  "line %{line}": "wiersz %{line}"
 }

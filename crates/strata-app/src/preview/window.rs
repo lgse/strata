@@ -11,7 +11,7 @@ use std::{
 use rune::{AppHandle, El, Tx, WindowHandle};
 use strata_components::{
     header::{Shown, WindowAction, WindowButtons, WindowChrome, WindowControls},
-    preview_drawer::{DrawerRules, HeaderInfo, PreviewDrawer},
+    preview_drawer::{DrawerRules, HeaderInfo, PreviewDrawer, PreviewTarget},
 };
 use strata_core::{
     i18n::tr,
@@ -62,6 +62,8 @@ pub(crate) struct ShowPayload {
     pub(crate) listing: Option<(Vec<FileEntry>, bool)>,
     pub(crate) cursor: Option<Location>,
     pub(crate) focus_content: bool,
+    /// The place in the file a search result opens at.
+    pub(crate) jump: Option<PreviewTarget>,
 }
 
 /// Request queued by a browser window when opening its standalone preview window.
@@ -336,6 +338,7 @@ fn build_payload(app: &App, target: WindowSelection, focus_content: bool) -> Sho
         listing,
         cursor,
         focus_content,
+        jump: None,
     }
 }
 
@@ -351,7 +354,12 @@ fn queue_show(link: &mut WindowLink, payload: ShowPayload) -> Option<Option<AppH
         if payload.focus_content {
             pending.focus_on_open = true;
         }
+        let waiting = pending.initial.jump;
+        let same_file = pending.initial.cursor == payload.cursor;
         pending.initial = payload;
+        if same_file {
+            pending.initial.jump = pending.initial.jump.or(waiting);
+        }
         return None;
     }
     let later = link.preview_later.as_ref()?;
@@ -366,9 +374,28 @@ pub(crate) fn open_or_update(
     focus_on_open: bool,
     tx: &mut Tx,
 ) {
+    let payload = build_payload(app, target, focus_on_open);
+    open_with(app, payload, tx);
+}
+
+/// Opens or updates the preview window for a search result, at the place in the file it names.
+pub(super) fn open_at_target(
+    app: &mut App,
+    target: WindowSelection,
+    jump: Option<PreviewTarget>,
+    tx: &mut Tx,
+) {
+    let payload = ShowPayload {
+        jump,
+        ..build_payload(app, target, false)
+    };
+    open_with(app, payload, tx);
+}
+
+fn open_with(app: &mut App, payload: ShowPayload, tx: &mut Tx) {
     let browser_id = shell::window_id(app);
     let link = link_for(browser_id);
-    let payload = build_payload(app, target, focus_on_open);
+    let focus_on_open = payload.focus_content;
     let (wake, window_to_focus) = {
         let mut state = link.borrow_mut();
         state.cancel_timer();
@@ -792,7 +819,11 @@ pub(crate) fn apply_show(app: &mut App, payload: ShowPayload, tx: &mut Tx) -> bo
             if payload.focus_content {
                 app.preview.loader.focus_archive_on_ready = true;
             }
-            session::show(app, entry.clone(), depth, tx);
+            let current = app.preview.current.as_ref();
+            let same_file = current.is_some_and(|shown| shown.location == entry.location);
+            // The reveal of a search result follows it here, and must not cancel its target.
+            let waiting = app.preview.pending_target.filter(|_| same_file);
+            session::show_with_target(app, entry.clone(), depth, payload.jump.or(waiting), tx);
             set_preview_title(app, Some(&entry.display_name), tx);
             if payload.focus_content {
                 let _ = keys::focus_loaded_or_pending(app, tx);

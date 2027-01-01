@@ -884,6 +884,8 @@
   "Type a full path here": "Írja be ide a teljes útvonalat",
   "Type a path": "Írja be az útvonalat",
   "Type to search Home and mounted drives\nFuzzy matching · try a name or path fragment": "Kezdjen el gépelni a saját mappában és a csatolt meghajtókon való kereséshez\nIntelligens egyezés · próbálkozzon névvel vagy útvonaltöredékkel",
+  "Type to search with %{provider}": "Kezdjen el gépelni a keresésnél ezzel: %{provider}",
+  "Results come from the %{provider} plugin": "A találatokat a(z) %{provider} bővítmény adja",
   "Unable to check folder": "Nem sikerült ellenőrizni a mappát",
   "Unable to determine the selected file type": "Nem sikerült meghatározni a kijelölt fájltípust",
   "Unable to determine the trash volume because the mount table is unavailable": "Nem sikerült meghatározni a kuka kötetét, mert a csatolási tábla nem érhető el",
@@ -1265,5 +1267,7 @@
   "The server requires a client certificate, which Strata can’t provide.": "A kiszolgáló klienstanúsítványt kér, amelyet a Strata nem tud biztosítani.",
   "A secure connection couldn’t be established. Check that the server supports FTPS or HTTPS for WebDAV.": "Nem sikerült biztonságos kapcsolatot létesíteni. Ellenőrizze, hogy a kiszolgáló támogatja-e az FTPS-t, illetve WebDAV esetén a HTTPS-t.",
   "Matches Omarchy's window corners. A change here applies only to %{theme}.": "Az Omarchy ablaksarkaihoz igazodik. Az itteni módosítás csak erre a témára érvényes: %{theme}.",
-  "Overridden for %{theme}. Reset to match the theme.": "Felülbírálva ennél a témánál: %{theme}. Állítsa vissza, hogy a témához igazodjon."
+  "Overridden for %{theme}. Reset to match the theme.": "Felülbírálva ennél a témánál: %{theme}. Állítsa vissza, hogy a témához igazodjon.",
+  "page %{page}": "%{page}. oldal",
+  "line %{line}": "%{line}. sor"
 }

@@ -8,7 +8,7 @@ use strata_components::{
     dialog::confirm_button,
     document_view::DocumentState,
     luau_view::LuauViewState,
-    preview_drawer::{DocumentView, FindStatus, HostedPreview},
+    preview_drawer::{DocumentView, FindStatus, HostedPreview, PreviewTarget},
     sheet_grid::SheetGridState,
     viewers::{
         archive::{ArchiveDir, ArchiveState, ArchiveTree, PromptState},
@@ -1012,6 +1012,15 @@ impl HostedPreview for Viewer {
                     hosted.find_end();
                 }
             }
+        }
+    }
+
+    fn jump_to(&mut self, target: PreviewTarget, tx: &mut Tx) -> bool {
+        match self {
+            Self::Code(code) => code.jump_to(target, tx),
+            Self::Pdf(pdf) => pdf.state.jump_to(target, tx),
+            Self::Media(media) => media.jump_to(target, tx),
+            _ => false,
         }
     }
 

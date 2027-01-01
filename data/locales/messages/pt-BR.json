@@ -884,6 +884,8 @@
   "Type a full path here": "Digite um caminho completo aqui",
   "Type a path": "Digite um caminho",
   "Type to search Home and mounted drives\nFuzzy matching · try a name or path fragment": "Digite para buscar na pasta pessoal e nas unidades montadas\nCorrespondência aproximada · tente um nome ou trecho do caminho",
+  "Type to search with %{provider}": "Digite para buscar com %{provider}",
+  "Results come from the %{provider} plugin": "Os resultados vêm do plugin %{provider}",
   "Unable to check folder": "Não foi possível verificar a pasta",
   "Unable to determine the selected file type": "Não foi possível determinar o tipo do arquivo selecionado",
   "Unable to determine the trash volume because the mount table is unavailable": "Não foi possível determinar o volume da lixeira porque a tabela de montagem não está disponível",
@@ -1265,5 +1267,7 @@
   "The server requires a client certificate, which Strata can’t provide.": "O servidor exige um certificado de cliente, que o Strata não pode fornecer.",
   "A secure connection couldn’t be established. Check that the server supports FTPS or HTTPS for WebDAV.": "Não foi possível estabelecer uma conexão segura. Verifique se o servidor oferece suporte a FTPS, ou HTTPS para WebDAV.",
   "Matches Omarchy's window corners. A change here applies only to %{theme}.": "Acompanha os cantos das janelas do Omarchy. Uma alteração aqui vale apenas para %{theme}.",
-  "Overridden for %{theme}. Reset to match the theme.": "Substituído para %{theme}. Redefina para acompanhar o tema."
+  "Overridden for %{theme}. Reset to match the theme.": "Substituído para %{theme}. Redefina para acompanhar o tema.",
+  "page %{page}": "página %{page}",
+  "line %{line}": "linha %{line}"
 }

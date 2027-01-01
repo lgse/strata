@@ -18,8 +18,8 @@ use std::time::{Duration, Instant};
 
 use strata_luau::{HostError, HostResult, UnixHttpGetRequest, UnixHttpResponse};
 use strata_plugin_ir::{
-    MAX_UNIX_HTTP_BODY_BYTES, validate_unix_http_host, validate_unix_http_path,
-    validate_unix_http_socket_path,
+    MAX_UNIX_HTTP_BODY_BYTES, encode_unix_http_query, validate_unix_http_host,
+    validate_unix_http_path, validate_unix_http_socket_path,
 };
 use strata_preview::sandbox::Cancellation;
 
@@ -46,7 +46,7 @@ pub(crate) fn execute_get(
     let policy = policy.ok_or_else(|| {
         HostError::Denied("no active [unix_http] policy bound for plugin".to_owned())
     })?;
-    let host = validate_request(policy, req)?;
+    let ValidRequest { host, query } = validate_request(policy, req)?;
     let timeout_ms = req
         .timeout_ms
         .unwrap_or(DEFAULT_UNIX_HTTP_TIMEOUT_MS)
@@ -55,7 +55,7 @@ pub(crate) fn execute_get(
 
     let sock = connect_unix_socket(&req.socket, deadline, cancel)?;
     let request_bytes = format!(
-        "GET {} HTTP/1.1\r\nHost: {host}\r\nAccept-Encoding: identity\r\nConnection: close\r\nUser-Agent: Strata-Plugin\r\n\r\n",
+        "GET {}{query} HTTP/1.1\r\nHost: {host}\r\nAccept-Encoding: identity\r\nConnection: close\r\nUser-Agent: Strata-Plugin\r\n\r\n",
         req.path
     );
     write_all_nonblocking(sock.as_raw_fd(), request_bytes.as_bytes(), deadline, cancel)?;
@@ -85,10 +85,17 @@ pub(crate) fn execute_get(
     })
 }
 
+struct ValidRequest<'a> {
+    host: &'a str,
+    /// Percent-encoded `?k=v&...`, or empty.
+    query: String,
+}
+
+/// The allowlist is matched against `path` alone; the query is appended only after that match.
 fn validate_request<'a>(
     policy: &UnixHttpPolicyContext,
     req: &'a UnixHttpGetRequest,
-) -> HostResult<&'a str> {
+) -> HostResult<ValidRequest<'a>> {
     validate_unix_http_socket_path(&req.socket).map_err(HostError::InvalidArgument)?;
     if !policy.allowed_sockets.iter().any(|s| s == &req.socket) {
         return Err(HostError::Denied(format!(
@@ -103,9 +110,10 @@ fn validate_request<'a>(
             req.path
         )));
     }
+    let query = encode_unix_http_query(&req.query).map_err(HostError::InvalidArgument)?;
     let host = req.host.as_deref().unwrap_or("localhost");
     validate_unix_http_host(host).map_err(HostError::InvalidArgument)?;
-    Ok(host)
+    Ok(ValidRequest { host, query })
 }
 
 fn connect_unix_socket(

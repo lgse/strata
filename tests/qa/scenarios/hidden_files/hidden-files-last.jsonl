@@ -1,0 +1,18 @@
+{"scenario":"hidden-files-last","modes":["columns","icons","list"],"prefs":{"show_hidden":true},"tree":{".config":{},".env":"env\n","docs":{},"a.txt":"a\n","z.txt":"z\n"}}
+{"wait":{"entries":[".config","docs",".env","a.txt","z.txt"],"dir":"$root"},"message":"hidden files mixed in by default"}
+{"click":{"header":"Choose sort field"}}
+{"click":{"role":"check menu item","name":"Hidden files last"}}
+{"wait":{"state":{"target":{"role":"check menu item","name":"Hidden files last"},"checked":true}},"message":"the menu to check Hidden files last and stay open"}
+{"key":"Escape"}
+{"wait":{"entries":["docs","a.txt","z.txt",".config",".env"],"dir":"$root"},"message":"hidden entries after every visible one, folders first in each part"}
+{"wait":{"pref":{"key":"hidden_last","value":true}},"message":"the menu to save the choice"}
+{"fs":{"path":".bashrc","write":"new\n"}}
+{"wait":{"entries":["docs","a.txt","z.txt",".config",".bashrc",".env"],"dir":"$root"},"message":"a dotfile created outside Strata to land among the hidden files"}
+{"restart":true}
+{"wait":{"entries":["docs","a.txt","z.txt",".config",".bashrc",".env"],"dir":"$root"},"message":"the order to be kept after a restart"}
+{"activate":{"role":"button","name":"Settings"}}
+{"wait":{"state":{"target":{"role":["check box","toggle button","switch"],"name":"Hidden files last","rendered":false},"checked":true}},"message":"Settings to show the saved choice"}
+{"activate":{"role":["check box","toggle button","switch"],"name":"Hidden files last","rendered":false}}
+{"wait":{"pref":{"key":"hidden_last","value":false}},"message":"Settings to save the choice"}
+{"key":"Escape"}
+{"wait":{"entries":[".config","docs",".bashrc",".env","a.txt","z.txt"],"dir":"$root"},"message":"the open folder behind Settings to have re-sorted"}

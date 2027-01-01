@@ -12,7 +12,7 @@ use super::{
     MAX_INDEX_DEPTH, MIN_REFRESH_INTERVAL, REFRESH_TRAVERSAL, SHARED_INDEXES, SearchCoverage,
     SearchExclusions, SharedIndex, TraversalBudget, directory, is_hidden_name, lock_registry,
     unique_roots,
-    walk::{append_index_items, build_index},
+    walk::{GitignoreScope, WalkFilters, append_index_items, build_index},
 };
 
 /// The roots one index walks and how it walks them.
@@ -22,6 +22,7 @@ pub(super) struct RefreshTarget {
     pub(super) hidden: bool,
     pub(super) recursive: bool,
     pub(super) exclusions: SearchExclusions,
+    pub(super) gitignore: GitignoreScope,
 }
 
 impl RefreshTarget {
@@ -36,7 +37,12 @@ impl RefreshTarget {
             hidden,
             recursive,
             exclusions: SearchExclusions::from_strings(exclusions),
+            gitignore: GitignoreScope::default(),
         }
+    }
+
+    pub(super) fn with_gitignore(self, gitignore: GitignoreScope) -> Self {
+        Self { gitignore, ..self }
     }
 
     fn component_listed(
@@ -321,9 +327,14 @@ fn walk_roots(index: &SharedIndex, target: RefreshTarget, budget: TraversalBudge
         hidden,
         recursive,
         exclusions,
+        gitignore,
     } = target;
     if recursive {
-        build_index(index, roots, hidden, budget, exclusions);
+        let filters = WalkFilters {
+            show_hidden: hidden,
+            gitignore,
+        };
+        build_index(index, roots, filters, budget, exclusions);
     } else {
         directory::build_index(
             index,

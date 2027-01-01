@@ -12,7 +12,9 @@ use strata_components::contract::EntryId;
 use strata_components::header::WindowChrome;
 use strata_components::thumbnails::{Settings, ThumbnailStore};
 use strata_core::model::Location;
-use strata_desktop::settings::{TrashedCustomizations, sort_preferences, trashed::TrashedValues};
+use strata_desktop::settings::{
+    TouchpadScrollSpeed, TrashedCustomizations, sort_preferences, trashed::TrashedValues,
+};
 use strata_fs::{
     adapters::{LocalFileSource, LocalOperationProvider, RecentRemovalState},
     app::{Browser, BrowserEvent, FreshnessInput},
@@ -107,6 +109,7 @@ pub(crate) struct Window {
     backdrop_blur_supported: Cell<bool>,
     /// Last `WindowBackdrop` requested from Rune for this window.
     requested_backdrop: Cell<WindowBackdrop>,
+    applied_touchpad_speed: Option<TouchpadScrollSpeed>,
     /// Native window handle bound in `on_window`, used when blur support changes asynchronously.
     window_handle: Option<WindowHandle>,
     /// Link back to the owning browser window when this `App` hosts a standalone preview window.
@@ -1023,6 +1026,7 @@ impl Window {
             chrome: Cell::new(WindowChrome::default()),
             backdrop_blur_supported: Cell::new(false),
             requested_backdrop: Cell::new(WindowBackdrop::None),
+            applied_touchpad_speed: None,
             window_handle: None,
             preview_host: None,
             #[cfg(test)]
@@ -1360,6 +1364,7 @@ pub(crate) fn publish(app: &mut App) {
 pub(crate) fn settle(app: &mut App, tx: &mut Tx) -> bool {
     publish(app);
     let changed = apply_queued(app, tx);
+    preferences::sync_touchpad_scroll_speed(app, tx);
     publish(app);
     sync_freshness_hold(app);
     view_modes::follow(app, tx) || changed
