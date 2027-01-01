@@ -6,7 +6,7 @@ optional dependencies of its own behind its own cargo feature. Its API carries n
 names.
 
 In Strata's workspace the crate is a workspace member pinned to the same Rune rev as the root
-`Cargo.toml` (`8eabe2830725da471791ab04661f953c8d23b04d`). Most shims correspond to upstream
+`Cargo.toml` (`1f039a0d9864e2afe0b480357307cdf927da5e82`). Most shims correspond to upstream
 Rune asks and are deprecated once Rune ships the capability natively; the GLib shims are outside
 Rune's scope.
 
@@ -41,7 +41,7 @@ accepted it ([#10115](https://github.com/anomalyco/rune/issues/10115)).
 
 | Workspace | Rune rev | Rust |
 | --- | --- | --- |
-| `strata` | [`8eabe2830725da471791ab04661f953c8d23b04d`](https://github.com/anomalyco/rune/commit/8eabe2830725da471791ab04661f953c8d23b04d) | 1.99.1 |
+| `strata` | [`1f039a0d9864e2afe0b480357307cdf927da5e82`](https://github.com/anomalyco/rune/commit/1f039a0d9864e2afe0b480357307cdf927da5e82) | 1.99.1 |
 
 ## Shim lifecycle
 
