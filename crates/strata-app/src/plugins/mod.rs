@@ -1279,17 +1279,6 @@ pub(crate) fn reload_from_disk(plugins_enabled: bool) {
     }
 }
 
-pub(crate) fn has_matching_preview_plugin(entry: &FileEntry, mime: Option<&str>) -> bool {
-    let Some(svc) = SHARED_SERVICE.with(|slot| slot.borrow().upgrade()) else {
-        return false;
-    };
-    if !svc.globally_enabled() {
-        return false;
-    }
-    let (pre, post) = svc.candidates_for(entry, mime);
-    !pre.is_empty() || !post.is_empty()
-}
-
 /// Drops the process-wide pin; the workers stop when the last holder of the service goes.
 pub(crate) fn shutdown() {
     let _ = PINNED_SERVICE.try_with(|pinned| {

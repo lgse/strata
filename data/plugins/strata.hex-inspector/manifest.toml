@@ -11,8 +11,8 @@ capabilities = []
 
 [preview]
 extensions = ["bin", "elf", "o", "wasm", "rom", "img", "dat"]
-mime_types = []
-priority = 10
+mime_types = ["*/*"]
+priority = -10
 override_builtin = false
 
 [defaults]
