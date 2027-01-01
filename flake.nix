@@ -27,9 +27,16 @@
         let
           pkgs = nixpkgs.legacyPackages.${system};
           strata = pkgs.callPackage ./package.nix { inherit buildCommit; };
+          strata-minimal = pkgs.callPackage ./package.nix {
+            inherit buildCommit;
+            onlineSupport = false;
+            previewsSupport = false;
+            pluginsSupport = false;
+            rarSupport = false;
+          };
         in
         {
-          inherit strata;
+          inherit strata strata-minimal;
           default = strata;
         }
       );
@@ -38,6 +45,13 @@
       # one the binary cache serves.
       overlays.default = final: _prev: {
         strata = final.callPackage ./package.nix { inherit buildCommit; };
+        strata-minimal = final.callPackage ./package.nix {
+          inherit buildCommit;
+          onlineSupport = false;
+          previewsSupport = false;
+          pluginsSupport = false;
+          rarSupport = false;
+        };
       };
 
       nixosModules.default = import ./nix/nixos-module.nix self;
@@ -72,10 +86,10 @@
       checks = forAllSystems (
         system:
         let
-          inherit (self.packages.${system}) strata;
+          inherit (self.packages.${system}) strata strata-minimal;
         in
         {
-          inherit strata;
+          inherit strata strata-minimal;
           inherit (strata) fileChooserPortal fileManagerService;
           modules = import ./nix/checks.nix {
             inherit self nixpkgs;
