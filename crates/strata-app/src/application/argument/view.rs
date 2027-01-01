@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: MIT
 
-use rune::{Align, El, LiveRegion, col, row, text};
+use rune::{Align, El, LiveRegion, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant, Spinner};
 use strata_components::dialog::confirm_button;
 use strata_core::i18n::tr;
 use strata_kit::look::Look;
 
 use super::UnavailableTarget;
-use crate::buttons;
+use crate::{App, buttons};
 
 pub(super) const OVERLAY_KEY: &str = "open-argument-overlay";
 pub(crate) const STATUS_KEY: &str = "open-argument-status";
@@ -19,7 +19,7 @@ const CARD_RADIUS: f32 = 8.0;
 const CONNECTING_MAX_WIDTH: f32 = 320.0;
 const UNAVAILABLE_MAX_WIDTH: f32 = 480.0;
 
-pub(super) fn connecting(look: &Look) -> El {
+pub(crate) fn connecting(look: &Look, on_cancel: fn(&mut App, &mut Tx)) -> El {
     let kit = &look.kit;
     let c = &kit.c;
     let space = look.space;
@@ -28,7 +28,7 @@ pub(super) fn connecting(look: &Look) -> El {
         CANCEL_KEY,
         Button::new(tr("Cancel"))
             .variant(ButtonVariant::Neutral)
-            .on_press(super::cancel)
+            .on_press(on_cancel)
             .build(kit),
     );
     let mut card = row()
@@ -71,9 +71,9 @@ pub(super) fn connecting(look: &Look) -> El {
     col()
         .key(OVERLAY_KEY)
         .role("none")
-        .pin(Some(0.0), Some(space.lg), Some(0.0), None)
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
         .px(space.lg)
-        .items_center()
+        .center()
         .child(card)
 }
 

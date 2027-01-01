@@ -23,6 +23,7 @@ use crate::{
 };
 
 mod view;
+pub(crate) use view::connecting as connecting_card;
 #[cfg(test)]
 pub(crate) use view::{CANCEL_KEY, RETRY_KEY, STATUS_KEY};
 
@@ -309,12 +310,12 @@ pub(crate) fn overlay(app: &App) -> Option<El> {
         return None;
     }
     Some(match status {
-        Status::Connecting { .. } => view::connecting(&app.look),
+        Status::Connecting { .. } => view::connecting(&app.look, cancel),
         Status::Unavailable { target, .. } => view::unavailable(&app.look, target),
     })
 }
 
-pub(super) fn cancel(app: &mut App, tx: &mut Tx) {
+pub(crate) fn cancel(app: &mut App, tx: &mut Tx) {
     if let Some(request) = app.open_argument.active.take() {
         request.abort();
     }

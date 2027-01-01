@@ -20,7 +20,7 @@ use strata_fs::{
     },
 };
 
-type HeldListings = Vec<Box<dyn FnOnce()>>;
+type HeldAnswers = Vec<Box<dyn FnOnce()>>;
 
 /// Test `FileSource` that delegates local paths to [`LocalFileSource`] and simulates
 /// unmounted or mountable remote URIs until marked mounted.
@@ -32,7 +32,8 @@ pub(crate) struct RemoteFileSource {
     listings: Rc<RefCell<HashMap<String, Vec<FileEntry>>>>,
     writable: Rc<RefCell<HashMap<String, bool>>>,
     stalled: Rc<Cell<bool>>,
-    held: Rc<RefCell<Option<HeldListings>>>,
+    held: Rc<RefCell<Option<HeldAnswers>>>,
+    held_validations: Rc<RefCell<Option<HeldAnswers>>>,
 }
 
 impl RemoteFileSource {
@@ -75,6 +76,14 @@ impl RemoteFileSource {
     /// A listing asked for while held is answered on release, with what it found when asked.
     pub(crate) fn hold_listings(&self, hold: bool) {
         let released = self.held.replace(hold.then(Vec::new));
+        for answer in released.into_iter().flatten() {
+            answer();
+        }
+    }
+
+    /// The same for checking a location.
+    pub(crate) fn hold_validations(&self, hold: bool) {
+        let released = self.held_validations.replace(hold.then(Vec::new));
         for answer in released.into_iter().flatten() {
             answer();
         }
@@ -183,7 +192,15 @@ impl FileSource for RemoteFileSource {
         if location.native_path().is_some() {
             return LocalFileSource.validate_location_async(location, emit);
         }
-        emit(self.validate_location(&location));
+        let result = self.validate_location(&location);
+        let mut held = self.held_validations.borrow_mut();
+        match held.as_mut() {
+            Some(held) => held.push(Box::new(move || emit(result))),
+            None => {
+                drop(held);
+                emit(result);
+            }
+        }
         LoadHandle::new(|| {})
     }
 
