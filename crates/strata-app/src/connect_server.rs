@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
 
+pub(crate) mod recent;
+mod recent_list;
 mod view;
 
 use std::path::PathBuf;
@@ -11,7 +13,7 @@ use strata_core::model::Location;
 use strata_fs::{
     adapters::{bookmarks, gio_file_for_location, location_for_file},
     app::BrowserEvent,
-    services::LocationValidationError,
+    services::{LocationValidationError, is_network_root},
 };
 
 use crate::{
@@ -47,6 +49,8 @@ pub(super) struct Form {
     pub(super) connecting: bool,
     pub(super) error: Option<String>,
     pub(super) attempt: u64,
+    /// The list as it was while the dialog was open, so it keeps still as the dialog closes.
+    pub(super) recent: Vec<Location>,
     pending: Option<Pending>,
 }
 
@@ -59,6 +63,7 @@ impl Form {
             connecting: false,
             error: None,
             attempt: 0,
+            recent: recent::known().to_vec(),
             pending: None,
         }
     }
@@ -100,6 +105,9 @@ impl Part for ConnectServer {
     fn listen(_: &Setup<'_>) -> Option<Listener<App>> {
         Some(Box::new(|event, browser, heard| match event {
             BrowserEvent::ColumnAdded { depth: 0, location } => {
+                if is_network_root(location) {
+                    recent::refresh();
+                }
                 let location = location.clone();
                 let revealed = browser.preview_revealed_location();
                 heard.then(move |app, tx| settle_column(app, &location, revealed.as_ref(), tx));
@@ -162,8 +170,7 @@ fn poll_pending(app: &mut App, clock: f64, tx: &mut Tx) -> bool {
             form.connecting = false;
             form.error = Some(message);
             form.attempt += 1;
-            form.address.focused = true;
-            tx.focus_when_shown(view::address_key(form.generation), false);
+            focus_address(form, tx);
             true
         }
         None => false,
@@ -196,7 +203,19 @@ fn connect_to_server(app: &mut App, _: &Call<'_>, _: &mut Tx) -> Outcome {
     state.opened += 1;
     state.form = Some(Form::new(state.opened));
     state.open = true;
+    recent::refresh();
     Outcome::Ran
+}
+
+fn idle_form(app: &mut App) -> Option<&mut Form> {
+    let state = &mut app.connect_server;
+    let open = state.open;
+    state.form.as_mut().filter(|form| open && !form.connecting)
+}
+
+fn focus_address(form: &mut Form, tx: &mut Tx) {
+    form.address.focused = true;
+    tx.focus_when_shown(view::address_key(form.generation), false);
 }
 
 pub(crate) fn start_mount_attempt(app: &mut App) -> Option<(u64, gio::Cancellable)> {
@@ -304,8 +323,7 @@ pub(crate) fn fail_attempt(
     } else {
         form.connecting = false;
         form.error = None;
-        form.address.focused = true;
-        tx.focus_when_shown(view::address_key(form.generation), false);
+        focus_address(form, tx);
     }
     true
 }
@@ -399,6 +417,7 @@ fn settle_reveal(app: &mut App, column: &Location, revealed: &Location, tx: &mut
 }
 
 fn complete_open(app: &mut App, location: Location, pin: bool, tx: &mut Tx) {
+    recent::record(&location, recent::Opened::FromDialog);
     if pin {
         pin_location(shell::window_later(app), location);
     }

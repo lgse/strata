@@ -15,7 +15,8 @@ use strata_fs::{
 
 use super::MountScope;
 use crate::{
-    App, connect_server,
+    App,
+    connect_server::{self, recent},
     error_dialog::{self, Error},
     mount_prompts::operation::{
         BoundOperation, MountCredentials, MountOutcome, MountPromptDetails, OperationOptions,
@@ -284,6 +285,10 @@ fn complete_mount_success(
     let target = resolved.unwrap_or_else(|| mount.location.clone());
     crate::remote_status::clear_error(&mount.location);
     crate::remote_status::clear_error(&target);
+    // The dialog records its own address once the folder behind it opens.
+    if mount.connect_attempt_id().is_none() {
+        recent::record(&target, recent::Opened::Elsewhere);
+    }
     match mount.goal {
         MountGoal::Navigate { connect_attempt } => {
             let already_active = app
