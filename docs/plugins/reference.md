@@ -111,6 +111,8 @@ Annotation plugins declaring `watch_root_paths` are invalidated by a dedicated n
 
 A key the schema does not define, at the top level or inside a table such as `[process]` or `[unix_http]`, is a manifest error: a misspelt restriction never falls back to its permissive default. `[defaults]` is the exception, since its keys are the plugin's own.
 
+The whole file is limited to **64 KiB** (`MAX_MANIFEST_BYTES`).
+
 | Field | Type | Required | Default | Validation & Notes |
 | --- | --- | --- | --- | --- |
 | `id` | `string` | Yes | — | Non-empty ASCII matching `[A-Za-z0-9._-]`; cannot be `"."` or `".."`. |
@@ -147,6 +149,8 @@ Reading the currently previewed file via `strata.file.*` is automatically scoped
 ### `[preview]` matcher semantics
 
 Required whenever `"preview"` is listed in `kinds`. At least one of `extensions`, `mime_types`, or `filename_globs` must be non-empty. A file matches if **any** configured rule matches. Directories and non-local/virtual locations never match preview plugins.
+
+Each of the three lists holds up to **256** entries (`MAX_PREVIEW_MATCHER_ENTRIES`) of at most **256** bytes (`MAX_PREVIEW_MATCHER_ENTRY_BYTES`).
 
 | Field | Type | Default | Matching Semantics |
 | --- | --- | --- | --- |
