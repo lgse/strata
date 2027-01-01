@@ -1427,49 +1427,39 @@ pub(crate) fn preview_target(entry: Option<FileEntry>) -> Option<FileEntry> {
     entry.filter(entry_supports_quick_preview)
 }
 
+/// Every local file has a preview: one nothing can render shows its details and the "No visual
+/// preview" card, so moving through a folder never closes the drawer on the way past a file.
 pub(crate) fn entry_supports_quick_preview(entry: &FileEntry) -> bool {
-    if !matches!(entry.kind, EntryKind::File | EntryKind::FileSymbolicLink) {
-        return false;
-    }
-    if strata_fs::services::is_model(entry)
-        || strata_fs::services::route_preview::RouteFormat::for_name(&entry.native_name).is_some()
-        || strata_preview::sandbox::CoverFormat::for_name(&entry.native_name).is_some()
-        || crate::executable_details::supports(entry)
-    {
-        return entry.location.native_path().is_some();
-    }
-    let native_path = entry.location.native_path();
-    let (content_type, uncertain) =
-        strata_fs::services::guess_content_type(Path::new(&entry.native_name));
-    let content = strata_fs::services::content_family(&content_type);
-    if strata_fs::services::table::is_workbook(&content_type, &entry.native_name)
-        || strata_preview::sandbox::DocumentFormat::for_file(&content_type, &entry.native_name)
-            .is_some()
-    {
-        return native_path.is_some();
-    }
-    if native_path.is_none() && remote_unsupported(&content, &entry.native_name) {
-        return false;
-    }
-    if native_path.is_some()
-        && strata_fs::services::archive_preview_format(&entry.native_name).is_some()
-    {
-        return true;
-    }
-    if native_path.is_some()
-        && crate::plugins::has_matching_preview_plugin(entry, Some(&content_type))
-    {
-        return true;
-    }
-    !matches!(content, PreviewContent::Unsupported)
-        || uncertain
-        || gio::content_type_is_a(&content_type, "text/plain")
-        || strata_fs::services::has_plain_text_extension(&entry.native_name)
-        || strata_fs::services::is_extensionless_dotfile(&entry.native_name)
+    matches!(entry.kind, EntryKind::File | EntryKind::FileSymbolicLink)
+        && (entry.location.native_path().is_some() || remote_supported(entry))
 }
 
-fn remote_unsupported(content: &PreviewContent, native_name: &std::ffi::OsStr) -> bool {
-    matches!(content, PreviewContent::Pdf { .. })
-        || (matches!(content, PreviewContent::Media)
-            && !strata_fs::services::supports_remote_video(native_name))
+/// A remote file is previewed only when its name promises something Strata reads over the network.
+fn remote_supported(entry: &FileEntry) -> bool {
+    let name = &entry.native_name;
+    let (content_type, uncertain) = strata_fs::services::guess_content_type(Path::new(name));
+    if needs_local_file(entry, &content_type) {
+        return false;
+    }
+    match strata_fs::services::content_family(&content_type) {
+        PreviewContent::Pdf { .. } => false,
+        PreviewContent::Media => strata_fs::services::supports_remote_video(name),
+        PreviewContent::Unsupported => {
+            uncertain
+                || gio::content_type_is_a(&content_type, "text/plain")
+                || strata_fs::services::has_plain_text_extension(name)
+                || strata_fs::services::is_extensionless_dotfile(name)
+        }
+        _ => true,
+    }
+}
+
+fn needs_local_file(entry: &FileEntry, content_type: &str) -> bool {
+    let name = &entry.native_name;
+    strata_fs::services::is_model(entry)
+        || strata_fs::services::route_preview::RouteFormat::for_name(name).is_some()
+        || strata_preview::sandbox::CoverFormat::for_name(name).is_some()
+        || crate::executable_details::supports(entry)
+        || strata_fs::services::table::is_workbook(content_type, name)
+        || strata_preview::sandbox::DocumentFormat::for_file(content_type, name).is_some()
 }
