@@ -2,6 +2,7 @@
 
 mod controls;
 pub(crate) mod headings;
+mod keys;
 mod menu;
 pub(crate) mod plugin;
 
@@ -14,7 +15,7 @@ use strata_fs::app::BrowserEvent;
 
 use crate::{
     App,
-    commands::Holds,
+    commands::{Action, Holds},
     popover, shell,
     slots::{Frame, Listener, Part, Place, Setup},
 };
@@ -178,6 +179,8 @@ fn build(app: &App, frame: &mut Frame<'_, App>) -> Option<El> {
 
 impl Part for Sort {
     const PLACE: Place<App> = Place::Overlays(build);
+
+    const COMMANDS: &'static [Action<App>] = keys::COMMANDS;
 
     fn new(_: &Setup<'_>) -> Self {
         Self {

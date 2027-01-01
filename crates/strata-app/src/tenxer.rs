@@ -33,6 +33,7 @@ mod prompts;
 mod tests;
 mod verbs;
 
+pub(crate) use chords::complete_sort;
 pub(crate) use prompts::{
     PromptKind, finish_filter_descent, has_pending_filter_descent, open_shelf_transfer,
 };

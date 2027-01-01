@@ -87,7 +87,7 @@ fn sort_choice(press: &KeyPress) -> Option<(SortKey, SortDirection)> {
         })
 }
 
-fn complete_sort(app: &mut App, press: &KeyPress) -> bool {
+pub(crate) fn complete_sort(app: &mut App, press: &KeyPress) -> bool {
     if press.is(SORT_BY_FOLDERS_FIRST) {
         toggle_folders_first(app);
         return true;
