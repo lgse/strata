@@ -158,6 +158,14 @@ pub enum UnitSystem {
     Imperial,
 }
 
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum PreviewDestination {
+    #[default]
+    Panel,
+    Window,
+}
+
 /// What `settings.toml` holds, with each value as it is stored.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 pub struct Preferences {
@@ -173,6 +181,8 @@ pub struct Preferences {
     pub omarchy_corner_roundness: HashMap<String, CornerRoundness>,
     #[serde(default)]
     pub folder_peeking: bool,
+    #[serde(default)]
+    pub preview_destination: PreviewDestination,
     #[serde(default = "default_enabled")]
     pub single_click_previews: bool,
     #[serde(default = "default_enabled")]

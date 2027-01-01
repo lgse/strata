@@ -191,11 +191,11 @@ pub(super) fn position_caption(position: Position) -> String {
     .into_owned()
 }
 
-/// Active listing entries for the previewed depth and whether they come from filter results.
-pub(super) fn active_listing(
+/// Active listing entries for `depth` and whether they come from filter results.
+pub(super) fn listing_at_depth(
     app: &crate::App,
+    depth: usize,
 ) -> Option<(Vec<strata_core::model::FileEntry>, bool)> {
-    let depth = app.preview.current_depth?;
     if let Some(entries) = crate::filter::targets::displayed_at(app, depth) {
         return Some((entries, true));
     }
@@ -209,6 +209,17 @@ pub(super) fn active_listing(
         .filter(|file| show_hidden || !file.is_hidden)
         .collect();
     Some((entries, false))
+}
+
+/// Active listing entries for the previewed depth and whether they come from filter results.
+pub(super) fn active_listing(
+    app: &crate::App,
+) -> Option<(Vec<strata_core::model::FileEntry>, bool)> {
+    if app.is_preview_window() {
+        return super::window::active_listing(app);
+    }
+    let depth = app.preview.current_depth?;
+    listing_at_depth(app, depth)
 }
 
 pub(super) fn listing_position(

@@ -1997,5 +1997,13 @@
   "Remove the thumbnails already saved on the system disk for files on the encrypted volumes that are unlocked now.": "Удаляет миниатюры, уже сохранённые на системном диске для файлов с зашифрованных томов, которые сейчас разблокированы.",
   "Remove encrypted volumes' thumbnails from the system disk": "Удалить миниатюры зашифрованных томов с системного диска",
   "settings_keywords.encrypted-volume-data": "конфиденциальность приватность зашифрованный том luks миниатюры история папок кэш блокировка",
-  "settings_keywords.encrypted-volume-thumbnails": "конфиденциальность приватность зашифрованный том luks миниатюры кэш удалить очистить системный диск"
+  "settings_keywords.encrypted-volume-thumbnails": "конфиденциальность приватность зашифрованный том luks миниатюры кэш удалить очистить системный диск",
+  "Open previews in": "Открывать предпросмотр в",
+  "Show previews beside the files in the current window.": "Показывать предпросмотр рядом с файлами в текущем окне.",
+  "Use Quick preview to open a window. It follows your selection until you close it.": "Откройте окно с помощью Быстрого предпросмотра. Оно следует за выделением, пока вы его не закроете.",
+  "Panel": "Панели",
+  "Window": "Окне",
+  "Available when previews open in the panel.": "Доступно, когда предпросмотр открывается в панели.",
+  "No preview available.": "Предпросмотр недоступен.",
+  "settings_keywords.preview-destination": "навигация предпросмотр панель отдельное плавающее окно"
 }

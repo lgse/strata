@@ -1997,5 +1997,13 @@
   "Remove the thumbnails already saved on the system disk for files on the encrypted volumes that are unlocked now.": "지금 잠금 해제된 암호화된 볼륨의 파일에 대해 시스템 디스크에 이미 저장된 미리보기 이미지를 제거합니다.",
   "Remove encrypted volumes' thumbnails from the system disk": "암호화된 볼륨의 미리보기 이미지를 시스템 디스크에서 제거",
   "settings_keywords.encrypted-volume-data": "개인정보 보호 암호화 볼륨 luks 미리보기 이미지 폴더 기록 캐시 잠금",
-  "settings_keywords.encrypted-volume-thumbnails": "개인정보 보호 암호화 볼륨 luks 미리보기 이미지 캐시 제거 정리 시스템 디스크"
+  "settings_keywords.encrypted-volume-thumbnails": "개인정보 보호 암호화 볼륨 luks 미리보기 이미지 캐시 제거 정리 시스템 디스크",
+  "Open previews in": "미리 보기 열기 위치",
+  "Show previews beside the files in the current window.": "현재 창의 파일 옆에 미리 보기를 표시합니다.",
+  "Use Quick preview to open a window. It follows your selection until you close it.": "빠른 미리 보기로 창을 엽니다. 닫을 때까지 선택한 항목을 따라갑니다.",
+  "Panel": "패널",
+  "Window": "창",
+  "Available when previews open in the panel.": "패널에서 미리 보기를 열 때 사용할 수 있습니다.",
+  "No preview available.": "미리 보기를 사용할 수 없습니다.",
+  "settings_keywords.preview-destination": "탐색 미리 보기 패널 별도 창 플로팅 빠른 미리 보기"
 }

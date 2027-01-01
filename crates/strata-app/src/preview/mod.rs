@@ -36,7 +36,12 @@ mod session;
 mod sheet;
 mod transport;
 pub(crate) mod viewer;
+pub(crate) mod window;
 
+#[cfg(test)]
+mod test_helpers;
+#[cfg(test)]
+pub(crate) use test_helpers::*;
 #[cfg(test)]
 mod tests;
 
@@ -51,6 +56,7 @@ use operations::ensure_operations_watch;
 #[cfg(feature = "qa")]
 pub(crate) use pdf::PDF_KEY;
 use viewer::Viewer;
+pub(crate) use window::{single_click_enabled, uses_window};
 
 use crate::{
     App,
@@ -73,6 +79,7 @@ pub(crate) struct Preview {
     document_view: DocumentView,
     enabled: bool,
     reserve_columns: bool,
+    saved_panel_state: Option<SavedPanelState>,
     dismissed: bool,
     child_pane: bool,
     current: Option<FileEntry>,
@@ -103,6 +110,14 @@ pub(crate) struct Preview {
     handed_off: Option<Location>,
     dates: crate::list::dates::Dates,
     last_plugins_enabled: bool,
+}
+
+/// Panel state remembered while `preview_destination = "window"` so switching back to Panel
+/// restores both open panels and Columns slot reservations.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct SavedPanelState {
+    pub(super) enabled: bool,
+    pub(super) reserve_columns: bool,
 }
 
 /// A preview load paused while a file operation holds a release fence.
@@ -145,11 +160,12 @@ const FOCUS_HANDOFF_POLLS: u8 = 2;
 
 impl Preview {
     pub(super) fn reserves_column_space(&self, app: &App) -> bool {
-        self.reserve_columns && session::browsing_columns(app)
+        !uses_window(app) && self.reserve_columns && session::browsing_columns(app)
     }
 
     pub(super) fn reserves_empty_preview(&self, app: &App) -> bool {
-        self.enabled
+        !uses_window(app)
+            && self.enabled
             && !self.child_pane
             && (session::browsing_columns(app) || session::browsing_icons(app))
     }
@@ -184,153 +200,6 @@ impl Preview {
     pub(crate) fn is_enabled_for_test(&self) -> bool {
         self.enabled
     }
-}
-
-#[cfg(test)]
-pub(crate) fn find_query_for_test(app: &App) -> &str {
-    app.preview.drawer.find_query()
-}
-
-#[cfg(test)]
-pub(crate) fn is_find_focused_for_test(app: &App) -> bool {
-    app.preview.drawer.is_find_focused()
-}
-
-#[cfg(test)]
-pub(crate) fn show_image_for_test(app: &mut App, png: Vec<u8>, tx: &mut Tx) {
-    let (_, _, entry) = app.browser.focused_item().expect("selected image");
-    app.preview.current = Some(entry.clone());
-    app.preview.current_depth = Some(0);
-    app.preview.enabled = true;
-    app.preview.drawer.open(&app.look, tx);
-    load::render_ready(
-        app,
-        strata_fs::services::Preview {
-            request_id: strata_fs::services::PreviewRequestId(1),
-            entry,
-            content_type: "image/png".to_owned(),
-            content: strata_fs::services::PreviewContent::Rasterized {
-                png,
-                source_size: None,
-            },
-        },
-        tx,
-    );
-}
-
-#[cfg(test)]
-pub(crate) fn show_archive_tree_for_test(
-    app: &mut App,
-    tree: strata_fs::services::ArchivePreviewTree,
-    tx: &mut Tx,
-) {
-    let (_, _, entry) = app.browser.focused_item().expect("selected archive");
-    // The real sandboxed load of the selected file must not land on the injected tree.
-    app.preview.loader.cancel();
-    app.preview.current = Some(entry.clone());
-    app.preview.current_depth = Some(0);
-    app.preview.enabled = true;
-    app.preview.drawer.open(&app.look, tx);
-    app.preview.loader.focus_archive_request = Some(strata_fs::services::PreviewRequestId(2));
-    load::render_ready(
-        app,
-        strata_fs::services::Preview {
-            request_id: strata_fs::services::PreviewRequestId(2),
-            entry,
-            content_type: "application/zip".to_owned(),
-            content: strata_fs::services::PreviewContent::Archive { tree },
-        },
-        tx,
-    );
-}
-
-#[cfg(test)]
-pub(crate) fn archive_cursor_name_for_test(app: &App) -> Option<String> {
-    use strata_components::contract::EntrySource;
-    let Viewer::Archive(state) = &app.preview.viewer else {
-        return None;
-    };
-    let listing = state.listing();
-    let idx = state.coll.selection.cursor_index(listing)?;
-    Some(listing.entry(idx).name.to_owned())
-}
-
-#[cfg(test)]
-pub(crate) fn show_archive_for_test(app: &mut App, tx: &mut Tx) {
-    use strata_fs::services::{ArchiveDirectory, ArchiveNode, ArchivePreviewTree};
-    show_archive_tree_for_test(
-        app,
-        ArchivePreviewTree {
-            root: ArchiveDirectory {
-                name: String::new(),
-                children: vec![ArchiveNode::File {
-                    name: "inside.txt".to_owned(),
-                    size: 2,
-                }],
-            },
-            file_count: 1,
-        },
-        tx,
-    );
-}
-
-#[cfg(test)]
-pub(crate) fn show_archive_prompt_for_test(app: &mut App, tx: &mut Tx) {
-    let mut prompt = strata_components::viewers::archive::PromptState::default();
-    prompt.focus();
-    app.preview.viewer = Viewer::ArchivePrompt(Box::new(prompt));
-    tx.focus_when_shown(archive::PROMPT_FIELD_KEY, true);
-    arm_focus_handoff(app, tx);
-}
-
-#[cfg(test)]
-pub(crate) fn archive_prompt_text_for_test(app: &App) -> Option<&str> {
-    match &app.preview.viewer {
-        Viewer::ArchivePrompt(prompt) => Some(&prompt.edit.text),
-        _ => None,
-    }
-}
-
-#[cfg(test)]
-pub(crate) fn show_pdf_for_test(app: &mut App, png: &[u8]) {
-    let entry = app.preview.current.clone().expect("a previewed file");
-    app.preview.viewer = pdf::viewer(entry, (png, 0, 5), None);
-}
-
-#[cfg(test)]
-pub(crate) fn pdf_page_input_key_for_test(app: &App) -> Option<String> {
-    match &app.preview.viewer {
-        Viewer::Pdf(pdf) => Some(pdf.state.page_input_key()),
-        _ => None,
-    }
-}
-
-#[cfg(test)]
-pub(crate) fn show_message_for_test(app: &mut App, can_open: bool, tx: &mut Tx) {
-    app.preview.viewer = Viewer::Message {
-        title: "No visual preview".to_owned(),
-        detail: None,
-        can_open,
-    };
-    if !can_open {
-        app.preview.content_focus = ContentFocus::Pending;
-        tx.focus_when_shown(viewer::MESSAGE_KEY, true);
-    } else {
-        tx.focus_when_shown(viewer::OPEN_EXTERNAL_KEY, true);
-    }
-    arm_focus_handoff(app, tx);
-}
-
-#[cfg(test)]
-pub(crate) fn show_message_body_for_test(app: &mut App, can_open: bool, tx: &mut Tx) {
-    app.preview.viewer = Viewer::Message {
-        title: "Preview unavailable".to_owned(),
-        detail: Some("Open to view".to_owned()),
-        can_open,
-    };
-    app.preview.content_focus = ContentFocus::Pending;
-    tx.focus_when_shown(viewer::MESSAGE_KEY, true);
-    arm_focus_handoff(app, tx);
 }
 
 fn header_matches(a: &HeaderInfo, b: &HeaderInfo) -> bool {
@@ -408,7 +277,16 @@ pub(crate) fn sync_media_keys(app: &mut App) {
     let _ = media::sync_keys(app);
 }
 
-pub(crate) fn sync_preferences(app: &mut App) -> bool {
+pub(crate) fn sync_chooser_mode(app: &mut App) {
+    app.preview.reserve_columns = true;
+    app.preview.saved_panel_state = None;
+    app.columns.set_chooser_mode(true);
+    session::sync_reservation(app);
+    let prefs = shell::preferences(app);
+    app.columns.refresh_mirror_preferences(prefs);
+}
+
+pub(crate) fn sync_preferences(app: &mut App, tx: &mut Tx) -> bool {
     let prefs = shell::preferences(app);
     let wrap = prefs.preview_text_wrap;
     let backend = load::effective_media_backend(prefs);
@@ -421,11 +299,15 @@ pub(crate) fn sync_preferences(app: &mut App) -> bool {
     let keys = media::sync_keys(app);
     let header = refresh_header(app);
     let dates_disarmed = !is_relative_header_live(app) && app.preview.dates.disarm();
-    audio | keys | header | dates_disarmed | plugins_toggled | sync_theme_inner(app)
+    let dest_changed = window::sync_destination(app, tx);
+    audio | keys | header | dates_disarmed | plugins_toggled | dest_changed | sync_theme_inner(app)
 }
 
 /// Steps a visible media preview to the previous or next sibling media file.
 pub(crate) fn step_media(app: &mut App, next: bool, tx: &mut Tx) -> bool {
+    if uses_window(app) {
+        return window::step_media_for_browser(app, next);
+    }
     if !is_visible(app) {
         return false;
     }
@@ -449,8 +331,10 @@ impl Part for Preview {
     const COMMANDS: &'static [Action<App>] = keys::COMMANDS;
 
     fn new(setup: &Setup<'_>) -> Self {
+        let in_window = setup.settings.preview_destination
+            == strata_desktop::settings::PreviewDestination::Window;
         let mut drawer = DrawerState::new();
-        drawer.reserve(setup.settings.browser_mode == "columns");
+        drawer.reserve(!in_window && setup.settings.browser_mode == "columns");
         let loader = Loader::new(setup.later.clone(), setup.ids.clone());
         loader.set_media_backend(load::effective_media_backend(setup.settings));
         Self {
@@ -463,6 +347,7 @@ impl Part for Preview {
             document_view: DocumentView::Rendered,
             enabled: false,
             reserve_columns: true,
+            saved_panel_state: None,
             dismissed: false,
             child_pane: false,
             current: None,
@@ -510,23 +395,37 @@ impl Part for Preview {
         ensure_operations_watch(app);
         let media_theme = sync_theme_inner(app);
         let blocks = app.preview.loader.poll_blocks();
-        app.columns
-            .refresh_mirror_preferences(shell::preferences(app));
-        let lit = session::browsing_columns(app) && app.columns.last_edge_lit();
+        let is_preview_win = app.is_preview_window();
+        if !is_preview_win {
+            app.columns
+                .refresh_mirror_preferences(shell::preferences(app));
+        }
+        let lit = !is_preview_win && session::browsing_columns(app) && app.columns.last_edge_lit();
         let lit_changed = app.preview.drawer.line_lit() != lit;
         app.preview.drawer.light_line(lit);
-        let banding = session::in_band(app);
+        let banding = !is_preview_win && session::in_band(app);
         let band_ended = std::mem::replace(&mut app.preview.was_in_band, banding) && !banding;
-        let band_synced = if band_ended && app.preview.enabled && app.preview.drawer.is_open() {
-            let (depth, entry) = session::selected_entry(app);
-            follow::follow_focus(app, depth.unwrap_or(0), entry, tx)
+        let band_synced = if band_ended {
+            if uses_window(app) && window::is_open_for(shell::window_id(app)) {
+                window::follow_selection(app, window::window_selection(app), false);
+                false
+            } else if app.preview.enabled && app.preview.drawer.is_open() {
+                let (depth, entry) = session::selected_entry(app);
+                follow::follow_focus(app, depth.unwrap_or(0), entry, tx)
+            } else {
+                false
+            }
         } else {
             false
         };
         let msg_focus = app.preview.sync_message_focus(tx);
         let focus_changed = sync_preview_focus(app, tx);
-        layout::sync_column_width_cap_cached(app);
-        let sidebar_rail = layout::sync_sidebar_rail_cached(app);
+        let sidebar_rail = if is_preview_win {
+            false
+        } else {
+            layout::sync_column_width_cap_cached(app);
+            layout::sync_sidebar_rail_cached(app)
+        };
         let viewer = app.preview.viewer.poll(clock, &app.look, tx);
         let archive = viewer::tick_archive_if_active(app, tx);
         let pdf = pdf::poll(app, clock, tx);
@@ -534,6 +433,9 @@ impl Part for Preview {
         let route = route::poll(app, clock, tx);
         let media = media::poll(app, clock, tx);
         let redated = redate(app, clock, tx);
+        if is_preview_win {
+            window::sync_link_state(app);
+        }
         blocks
             | media_theme
             | viewer
@@ -590,13 +492,18 @@ impl Part for Preview {
         app.preview.tab_shown = true;
         clear_focus_handoff(app);
         ensure_operations_watch(app);
-        let _ = sync_preferences(app);
+        let _ = sync_preferences(app, tx);
         if is_relative_header_live(app) && !app.preview.dates.is_armed() {
             tx.wake_after(Duration::ZERO);
         }
         let prefs = shell::preferences(app);
         app.columns.refresh_mirror_preferences(prefs);
         session::sync_reservation(app);
+        if uses_window(app) {
+            app.preview.reload_on_tab_shown = false;
+            window::follow_selection(app, window::window_selection(app), false);
+            return;
+        }
         let reload = std::mem::take(&mut app.preview.reload_on_tab_shown);
         if reload
             && app.preview.enabled
@@ -646,12 +553,18 @@ pub(crate) fn owns_focus_for_depth(app: &App, depth: usize, tx: &Tx) -> bool {
     app.preview.current_depth == Some(depth) && preview_owns_focus(app, tx)
 }
 
-/// Whether the preview drawer is currently open.
+/// Whether the preview drawer (or owned preview window) is currently open.
 pub(crate) fn is_open(app: &App) -> bool {
+    if uses_window(app) {
+        return window::is_open_for(shell::window_id(app));
+    }
     app.preview.drawer.is_open()
 }
 
 pub(crate) fn is_visible(app: &App) -> bool {
+    if uses_window(app) {
+        return window::is_open_for(shell::window_id(app));
+    }
     app.preview.drawer.is_open() && !app.preview.drawer.is_suspended()
 }
 
@@ -802,6 +715,10 @@ fn needs_post_drag_settle(phase: rune::Phase, clears: bool) -> bool {
 fn on_intent(app: &mut App, intent: DrawerIntent, tx: &mut Tx) {
     match intent {
         DrawerIntent::Closed => {
+            if app.is_preview_window() {
+                window::close_self(app, true, tx);
+                return;
+            }
             app.preview.dismissed = true;
             app.preview.enabled = false;
             app.preview.child_pane = false;
@@ -920,6 +837,9 @@ fn resume_drawer(app: &mut App, tx: &mut Tx) {
 /// Records an external open so an in-flight load will not autoplay beside the
 /// player, pauses a matching media preview, and returns its video handoff time.
 pub(crate) fn prepare_handoff(app: &mut App, location: &Location, tx: &mut Tx) -> Option<Duration> {
+    if uses_window(app) {
+        return window::prepare_handoff_for_browser(app, location);
+    }
     app.preview.handed_off = Some(location.clone());
     if app
         .preview
@@ -942,17 +862,42 @@ pub(super) fn open_current(app: &mut App) {
         .as_ref()
         .map(|entry| entry.location.clone())
     {
-        app.browser.open_location(location);
+        if app.is_preview_window() {
+            window::open_in_browser(app, location);
+        } else {
+            app.browser.open_location(location);
+        }
     }
 }
 
 /// Whether the Appearance popover's "Preview panel" toggle is pressed.
 pub(crate) fn panel_pressed(app: &App) -> bool {
-    app.preview.enabled || app.preview.reserves_column_space(app)
+    !uses_window(app) && (app.preview.enabled || app.preview.reserves_column_space(app))
 }
 
 /// Closes an open preview on Escape (`Stage::Dismissal`), returning whether one closed.
 pub(crate) fn dismiss_escape(app: &mut App, tx: &mut Tx) -> bool {
+    if app.is_preview_window() {
+        if app.preview.drawer.close_find() {
+            app.preview.viewer.find_end();
+            if tx.focused().is_none_or(|f| f.contains("preview-find-"))
+                && !keys::focus_loaded_or_pending(app, tx)
+            {
+                app.preview.drawer.focus_content();
+            }
+            return true;
+        }
+        window::close_self(app, true, tx);
+        return true;
+    }
+    if uses_window(app) {
+        let id = shell::window_id(app);
+        if !window::is_open_for(id) {
+            return false;
+        }
+        window::close_for_browser(id);
+        return true;
+    }
     if !app.preview.enabled {
         return false;
     }
@@ -976,6 +921,9 @@ pub(crate) enum DocumentScroll {
 const DOCUMENT_LINE_STEP: f32 = 40.0;
 
 pub(crate) fn scroll_document(app: &mut App, motion: DocumentScroll, tx: &mut Tx) -> bool {
+    if uses_window(app) {
+        return window::scroll_for_browser(app, motion);
+    }
     if !app.preview.enabled {
         return false;
     }
@@ -1106,6 +1054,9 @@ pub(crate) fn is_control_focus(at: &Situation) -> bool {
 
 /// Whether the open preview is showing a media player (whose own transport owns `J`/`K`).
 pub(crate) fn is_media_preview(app: &App) -> bool {
+    if uses_window(app) {
+        return window::is_media_player_for(shell::window_id(app));
+    }
     app.preview.enabled && matches!(app.preview.viewer, Viewer::Media(_))
 }
 
@@ -1302,6 +1253,14 @@ pub(crate) fn dismiss_text_menu(
 /// The listing takes the keys back; the drawer stays open (`return_from_preview`).
 pub(crate) fn return_to_files(app: &mut App) {
     clear_focus_handoff(app);
+    if app.is_preview_window() {
+        let later = shell::window_later(app);
+        later.then(|app: &mut App, tx: &mut Tx| {
+            window::return_focus_to_browser(app, tx);
+            false
+        });
+        return;
+    }
     app.preview.drawer.focus_files();
 }
 
@@ -1309,6 +1268,10 @@ pub(crate) fn return_to_files(app: &mut App) {
 pub(crate) fn return_to_files_now(app: &mut App, tx: &mut Tx) {
     clear_focus_handoff(app);
     app.preview.content_focus = ContentFocus::None;
+    if app.is_preview_window() {
+        window::return_focus_to_browser(app, tx);
+        return;
+    }
     if let Some(view) = shell::view_focus(app) {
         tx.focus(view, true);
     }
@@ -1359,6 +1322,26 @@ pub(crate) fn toggle_file_without_focus(
     depth: Option<usize>,
     tx: &mut Tx,
 ) -> bool {
+    if uses_window(app) {
+        let id = shell::window_id(app);
+        if window::is_open_for(id) {
+            window::close_for_browser(id);
+            return true;
+        }
+        let Some(target) = preview_target(Some(entry)) else {
+            return false;
+        };
+        window::open_or_update(
+            app,
+            window::WindowSelection::Supported {
+                entry: target,
+                depth,
+            },
+            false,
+            tx,
+        );
+        return true;
+    }
     if session::uncover(app, tx) {
         return true;
     }
@@ -1375,6 +1358,10 @@ pub(crate) fn toggle_file_without_focus(
 
 /// Clears the preview's current target when navigating to a folder from the search palette.
 pub(crate) fn clear_search_target(app: &mut App, tx: &mut Tx) {
+    if uses_window(app) {
+        window::follow_selection(app, window::WindowSelection::Cleared, false);
+        return;
+    }
     session::clear_target(app, tx);
 }
 
@@ -1399,6 +1386,11 @@ pub(crate) fn show_search_file(app: &mut App, location: Location, name: String, 
         listable: MetadataValue::Unknown,
         recent_uri: None,
     };
+    if uses_window(app) {
+        let target = window::classify_entry(Some(entry), app.browser.active_depth());
+        window::open_or_update(app, target, false, tx);
+        return;
+    }
     let _ = session::uncover(app, tx);
     session::show(app, entry, app.browser.active_depth(), tx);
 }

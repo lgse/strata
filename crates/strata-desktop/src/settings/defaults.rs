@@ -14,6 +14,7 @@ impl Default for Preferences {
             omarchy_variants: HashMap::new(),
             omarchy_corner_roundness: HashMap::new(),
             folder_peeking: false,
+            preview_destination: PreviewDestination::default(),
             single_click_previews: true,
             columns_mirror_selection: true,
             columns_show_sizes: true,

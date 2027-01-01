@@ -10,8 +10,8 @@ use strata_core::{
     model::{SortDirection, SortKey},
 };
 use strata_desktop::settings::{
-    Preferences, SEARCH_ENTRY_LIMIT_CHOICES, SEARCH_TIME_LIMIT_CHOICES, UnitSystem,
-    folder_views::known_view_mode, sort_preferences,
+    Preferences, PreviewDestination, SEARCH_ENTRY_LIMIT_CHOICES, SEARCH_TIME_LIMIT_CHOICES,
+    UnitSystem, folder_views::known_view_mode, sort_preferences,
 };
 use strata_kit::{icons::IconName, look::Look};
 
@@ -195,6 +195,49 @@ type BoolSwitchDef = (
 
 const TENXER_UNUSED: &str = "Not used in 10xer mode.";
 const TENXER_EXPERIMENTAL: &str = "(experimental feature, under active development)";
+const PREVIEW_DEST_PANEL_DESC: &str = "Show previews beside the files in the current window.";
+const PREVIEW_DEST_WINDOW_DESC: &str =
+    "Use Quick preview to open a window. It follows your selection until you close it.";
+const SINGLE_CLICK_WINDOW_DESC: &str = "Available when previews open in the panel.";
+
+fn set_preview_destination(app: &mut App, destination: PreviewDestination, tx: &mut Tx) {
+    shell::saved(app).change(|s| s.preview_destination = destination);
+    shell::sync_live_preferences(app, tx);
+}
+
+fn preview_destination_control(ctx: PageCtx<'_>, destination: PreviewDestination) -> El {
+    let toggle = segmented_toggles(
+        &ctx.app.look,
+        "settings-preview-destination",
+        Some(tr("Open previews in")),
+        vec![
+            (
+                tr("Panel"),
+                destination == PreviewDestination::Panel,
+                Rc::new(|app, tx| set_preview_destination(app, PreviewDestination::Panel, tx)),
+            ),
+            (
+                tr("Window"),
+                destination == PreviewDestination::Window,
+                Rc::new(|app, tx| set_preview_destination(app, PreviewDestination::Window, tx)),
+            ),
+        ],
+    );
+    if ctx.layout.narrow_controls {
+        toggle.w_full().min_w(0.0)
+    } else {
+        toggle.w(preview_destination_width(ctx))
+    }
+}
+
+fn preview_destination_width(ctx: PageCtx<'_>) -> f32 {
+    let look = &ctx.app.look;
+    let width = |label: &str, font| rune::text::measure(&tr(label), &[], font, None).0;
+    let segment = width("Panel", fonts::text(look)).max(width("Window", fonts::text(look)));
+    ((segment + UNITS_SEGMENT_PAD) * 2.0 + CLICK_BAR_INSET)
+        .round()
+        .max(180.0)
+}
 
 const BROWSING_SWITCHES: [BoolSwitchDef; 5] = [
     (
@@ -237,17 +280,32 @@ const BROWSING_SWITCHES: [BoolSwitchDef; 5] = [
 fn browsing_section(ctx: PageCtx<'_>, menu_layer: &mut Vec<El>) -> Option<El> {
     let app = ctx.app;
     let prefs = shell::preferences(app);
+    let in_window = prefs.preview_destination == PreviewDestination::Window;
     let simple = |idx: usize| {
         let (k, t, d, read, write) = BROWSING_SWITCHES[idx];
         let desc = if prefs.tenxer_mode && k == "arrow-scope" {
             TENXER_UNUSED
+        } else if in_window && k == "previews" {
+            SINGLE_CLICK_WINDOW_DESC
         } else {
             d
         };
-        pref_switch(ctx, RowSpec::new(k, t, desc), read(prefs), write)
+        let spec = RowSpec::new(k, t, desc).disabled(in_window && k == "previews");
+        pref_switch(ctx, spec, read(prefs), write)
     };
+    let preview_dest_desc = if in_window {
+        PREVIEW_DEST_WINDOW_DESC
+    } else {
+        PREVIEW_DEST_PANEL_DESC
+    };
+    let preview_destination = option_row_narrow(
+        ctx,
+        RowSpec::new("preview-destination", "Open previews in", preview_dest_desc),
+        preview_destination_control(ctx, prefs.preview_destination),
+    );
     let mut rows = vec![
         simple(0),
+        preview_destination,
         simple(1),
         simple(2),
         option_row_narrow(

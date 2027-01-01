@@ -1997,5 +1997,13 @@
   "Remove the thumbnails already saved on the system disk for files on the encrypted volumes that are unlocked now.": "移除已儲存在系統磁碟上、屬於目前已解鎖加密磁碟區中檔案的縮圖。",
   "Remove encrypted volumes' thumbnails from the system disk": "從系統磁碟移除加密磁碟區的縮圖",
   "settings_keywords.encrypted-volume-data": "隱私權 加密 磁碟區 luks 縮圖 資料夾歷史記錄 快取 鎖定",
-  "settings_keywords.encrypted-volume-thumbnails": "隱私權 加密 磁碟區 luks 縮圖 快取 移除 清理 系統磁碟"
+  "settings_keywords.encrypted-volume-thumbnails": "隱私權 加密 磁碟區 luks 縮圖 快取 移除 清理 系統磁碟",
+  "Open previews in": "開啟預覽的位置",
+  "Show previews beside the files in the current window.": "在目前視窗的檔案旁顯示預覽。",
+  "Use Quick preview to open a window. It follows your selection until you close it.": "使用快速預覽開啟獨立視窗，關閉前會隨選取項目更新。",
+  "Panel": "面板",
+  "Window": "視窗",
+  "Available when previews open in the panel.": "僅於面板中開啟預覽時可用。",
+  "No preview available.": "沒有可用的預覽。",
+  "settings_keywords.preview-destination": "瀏覽 預覽 面板 獨立視窗 浮動 快速預覽"
 }

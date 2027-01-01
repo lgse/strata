@@ -73,6 +73,13 @@ const TARGETS: &[TargetDef] = &[
         "browsing preview folders pane"
     ),
     row!(
+        "preview-destination",
+        "general",
+        "browsing",
+        "Open previews in",
+        "browsing preview panel separate floating quickview",
+    ),
+    row!(
         "previews",
         "general",
         "browsing",

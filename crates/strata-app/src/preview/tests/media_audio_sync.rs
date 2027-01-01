@@ -95,7 +95,7 @@ fn sibling_window_audio_sync_live_mid_open_parked_and_ease_in() {
             assert_eq!(a11y_val(&w2.tree(), "Volume"), Some("80%"));
             assert_no_writeback(&mut w1, c0 + 2);
             w2.runtime()
-                .update(|a, _| assert!(!preview::sync_preferences(a)));
+                .update(|a, tx| assert!(!preview::sync_preferences(a, tx)));
 
             press(&mut w1, Key::Text("m".into()), CTRL_ALT);
             while w2.turn() {}

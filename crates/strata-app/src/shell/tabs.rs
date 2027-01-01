@@ -236,6 +236,17 @@ impl Tabs {
         }
     }
 
+    pub(super) fn for_each_parked_preview_mut(
+        &mut self,
+        mut f: impl FnMut(&mut crate::preview::Preview),
+    ) {
+        for (_, parked) in &mut self.parked {
+            if let Some(preview) = parked.parts.preview.as_mut() {
+                f(preview);
+            }
+        }
+    }
+
     pub(super) fn has_held_updates(&self) -> bool {
         self.parked
             .iter()

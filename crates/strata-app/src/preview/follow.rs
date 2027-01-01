@@ -4,8 +4,8 @@ use rune::Tx;
 use strata_core::model::FileEntry;
 use strata_fs::app::{Browser, BrowserEvent, EntrySplice};
 
-use super::{preview_target, session};
-use crate::{App, filter, slots::Heard};
+use super::{preview_target, session, window};
+use crate::{App, filter, shell, slots::Heard};
 
 pub(super) fn hear(event: &BrowserEvent, browser: &Browser, heard: &mut Heard<'_, App>) {
     match event {
@@ -65,6 +65,18 @@ pub(super) fn hear(event: &BrowserEvent, browser: &Browser, heard: &mut Heard<'_
 fn hear_request(entry: FileEntry, automatic: bool, browser: &Browser, heard: &mut Heard<'_, App>) {
     let active_depth = browser.active_depth();
     heard.then(move |app: &mut App, tx: &mut Tx| {
+        if window::uses_window(app) {
+            if automatic {
+                return false;
+            }
+            if crate::remote_status::out_of_reach(app, active_depth, std::slice::from_ref(&entry)) {
+                crate::open_failed::report_disconnected(app);
+                return true;
+            }
+            let target = window::classify_entry(Some(entry), active_depth);
+            window::open_or_update(app, target, false, tx);
+            return true;
+        }
         if automatic && holds_automatic(app) {
             return false;
         }
@@ -92,6 +104,13 @@ fn hear_splices(depth: usize, splices: &[EntrySplice], heard: &mut Heard<'_, App
 }
 
 fn follow_synced_focus(app: &mut App, depth: usize, entry: Option<FileEntry>, tx: &mut Tx) -> bool {
+    if window::uses_window(app) {
+        if !follows_window_selection(app) {
+            return false;
+        }
+        window::follow_selection(app, window::window_selection(app), true);
+        return false;
+    }
     // Releasing a marquee updates cursor/anchor for Shift+arrow, but must not open a closed preview.
     if session::ended_band(app, depth) && !app.preview.drawer.is_open() {
         return false;
@@ -105,6 +124,13 @@ pub(super) fn follow_focus(
     entry: Option<FileEntry>,
     tx: &mut Tx,
 ) -> bool {
+    if window::uses_window(app) {
+        if !follows_window_selection(app) {
+            return false;
+        }
+        window::follow_selection(app, window::window_selection(app), true);
+        return false;
+    }
     if !follows_selection(app) {
         return false;
     }
@@ -127,6 +153,12 @@ pub(crate) fn follow_reclick(app: &mut App, depth: usize, entry: Option<FileEntr
     let Some(entry) = entry else {
         return;
     };
+    if window::uses_window(app) {
+        if follows_window_selection(app) {
+            window::follow_selection(app, window::window_selection(app), false);
+        }
+        return;
+    }
     let shown = app
         .preview
         .current
@@ -140,9 +172,21 @@ pub(crate) fn follow_reclick(app: &mut App, depth: usize, entry: Option<FileEntr
 /// A plain press on blank listing space clears the selection but leaves the cursor on the
 /// previewed file, so it dismisses that preview here.
 pub(crate) fn dismiss_for_blank_press(app: &mut App, tx: &mut Tx) {
+    if window::uses_window(app) {
+        if window::is_open_for(shell::window_id(app)) {
+            window::follow_selection(app, window::WindowSelection::Cleared, false);
+        }
+        return;
+    }
     if app.preview.enabled && app.preview.current.is_some() {
         session::close(app, tx);
     }
+}
+
+pub(super) fn follows_window_selection(app: &App) -> bool {
+    window::is_open_for(shell::window_id(app))
+        && !session::in_band(app)
+        && !crate::menus::targets_entry(app)
 }
 
 fn follows_selection(app: &App) -> bool {
@@ -151,6 +195,12 @@ fn follows_selection(app: &App) -> bool {
 }
 
 fn follow_removal(app: &mut App, depth: usize, tx: &mut Tx) -> bool {
+    if window::uses_window(app) {
+        if follows_window_selection(app) {
+            window::follow_selection(app, window::window_selection(app), false);
+        }
+        return false;
+    }
     if !app.preview.enabled || app.preview.current_depth != Some(depth) {
         return false;
     }
@@ -174,6 +224,19 @@ fn follow_removal(app: &mut App, depth: usize, tx: &mut Tx) -> bool {
 
 /// Updates an already-open preview when the user moves the cursor or selection among filtered results.
 pub(crate) fn follow_filter_pick(app: &mut App) {
+    if window::uses_window(app) {
+        if !window::is_open_for(shell::window_id(app)) {
+            return;
+        }
+        let later = app.preview.loader.later.clone();
+        later.then(|app: &mut App, _: &mut Tx| {
+            if follows_window_selection(app) {
+                window::follow_selection(app, window::window_selection(app), true);
+            }
+            false
+        });
+        return;
+    }
     if !app.preview.enabled {
         return;
     }
@@ -187,6 +250,12 @@ pub(crate) fn follow_filter_pick(app: &mut App) {
 }
 
 pub(crate) fn follow_active_column(app: &mut App, tx: &mut Tx) {
+    if window::uses_window(app) {
+        if follows_window_selection(app) {
+            window::follow_selection(app, window::window_selection(app), false);
+        }
+        return;
+    }
     let Some(depth) = app.browser.active_depth() else {
         return;
     };
@@ -224,6 +293,19 @@ pub(crate) fn clear_press_opening(app: &mut App) {
 }
 
 pub(crate) fn follow_filter_close(app: &mut App) {
+    if window::uses_window(app) {
+        if !window::is_open_for(shell::window_id(app)) {
+            return;
+        }
+        let later = app.preview.loader.later.clone();
+        later.then(|app: &mut App, _: &mut Tx| {
+            if follows_window_selection(app) {
+                window::follow_selection(app, window::window_selection(app), false);
+            }
+            false
+        });
+        return;
+    }
     if !app.preview.enabled {
         return;
     }

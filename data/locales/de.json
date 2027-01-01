@@ -1997,5 +1997,13 @@
   "Remove the thumbnails already saved on the system disk for files on the encrypted volumes that are unlocked now.": "Entfernt die Miniaturansichten, die bereits auf dem Systemlaufwerk für Dateien auf den jetzt entsperrten verschlüsselten Volumes gespeichert wurden.",
   "Remove encrypted volumes' thumbnails from the system disk": "Miniaturansichten verschlüsselter Volumes vom Systemlaufwerk entfernen",
   "settings_keywords.encrypted-volume-data": "Datenschutz Privatsphäre verschlüsselt Volume luks Miniaturansichten Ordnerverlauf Cache sperren",
-  "settings_keywords.encrypted-volume-thumbnails": "Datenschutz Privatsphäre verschlüsselt Volume luks Miniaturansichten Cache entfernen bereinigen Systemlaufwerk"
+  "settings_keywords.encrypted-volume-thumbnails": "Datenschutz Privatsphäre verschlüsselt Volume luks Miniaturansichten Cache entfernen bereinigen Systemlaufwerk",
+  "Open previews in": "Vorschauen öffnen in",
+  "Show previews beside the files in the current window.": "Vorschauen neben den Dateien im aktuellen Fenster anzeigen.",
+  "Use Quick preview to open a window. It follows your selection until you close it.": "Öffnen Sie mit der Schnellvorschau ein Fenster. Es folgt Ihrer Auswahl, bis Sie es schließen.",
+  "Panel": "Bereich",
+  "Window": "Fenster",
+  "Available when previews open in the panel.": "Verfügbar, wenn Vorschauen im Bereich geöffnet werden.",
+  "No preview available.": "Keine Vorschau verfügbar.",
+  "settings_keywords.preview-destination": "Navigation Vorschau Bereich Panel eigenes schwebendes Fenster"
 }

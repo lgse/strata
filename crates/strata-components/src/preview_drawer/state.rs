@@ -193,6 +193,23 @@ impl DrawerState {
         self.open_find();
     }
 
+    /// Opens the find bar and focuses its query input on the next layout.
+    pub fn open_find_bar(&mut self, tx: &mut Tx) {
+        self.open_find();
+        tx.focus_when_shown("preview-find-field", true);
+    }
+
+    /// Closes the find bar while preserving its last query for reopening.
+    pub fn close_find(&mut self) -> bool {
+        if !self.find.open {
+            return false;
+        }
+        self.find.open = false;
+        self.find.query.focused = false;
+        self.find_end_pending = true;
+        true
+    }
+
     /// Puts back the manual width a cancelled pointer drag started from.
     pub(super) fn cancel_drag(&mut self) {
         self.manual = self.drag_from.take();

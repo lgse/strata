@@ -77,6 +77,7 @@ pub(super) const COMMANDS: &[Action<App>] = &[
 
 fn in_tenxer_browser_tab(app: &App, at: &Situation) -> bool {
     !app.chooser.is_active()
+        && !app.is_preview_window()
         && shell::preferences(app).tenxer_mode
         && at.holds().is_none()
         && !at.beside_files()
@@ -326,10 +327,13 @@ fn listing_or_unbound(
     at: &Situation,
     tx: &mut Tx,
 ) -> Option<Outcome> {
-    if at.within("preview")
+    if (at.within("preview") || app.is_preview_window())
         && let Some(outcome) = preview_keys::in_preview(app, input, at, tx)
     {
         return Some(outcome);
+    }
+    if app.is_preview_window() {
+        return None;
     }
     let press = input.press;
     let mut in_view = at.in_view();

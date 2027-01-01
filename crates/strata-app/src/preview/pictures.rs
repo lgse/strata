@@ -48,6 +48,11 @@ pub(super) fn viewer(app: &mut App, loaded: Preview, tx: &mut Tx) -> Viewer {
                 unavailable(Some(reason))
             }
         }
+        PreviewContent::Unsupported if app.is_preview_window() => Viewer::Message {
+            title: tr("No preview available."),
+            detail: None,
+            can_open: false,
+        },
         PreviewContent::Unsupported => Viewer::Message {
             title: tr("No visual preview"),
             detail: Some(tr("Metadata is available for this file type.")),

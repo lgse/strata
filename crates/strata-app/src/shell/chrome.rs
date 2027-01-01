@@ -55,6 +55,10 @@ fn on_window_action(app: &mut App, action: WindowAction, tx: &mut Tx) {
 }
 
 pub(crate) fn close_window(app: &mut App, tx: &mut Tx) {
+    if app.is_preview_window() {
+        crate::preview::window::close_self(app, true, tx);
+        return;
+    }
     let last = crate::host::windowed::is_last_window(window_id(app));
     if let Some(refusal) = close_guard::refusal(app, last) {
         close_guard::tell(app, refusal);
@@ -715,6 +719,9 @@ pub(crate) fn view(app: &App, cx: &mut Cx<App>) -> El {
     sync_backdrop_from_cx(app, frame.cx);
     sync_text_scale_from_cx(app, frame.cx);
     sync_reduced_motion_from_cx(app, frame.cx);
+    if app.is_preview_window() {
+        return preview_window_view(app, &chrome, frame);
+    }
     let placed =
         strata_components::key_preview::with_modal_key_preview(commands::key_preview, || {
             Placed::build(app, &chrome, frame)
@@ -769,6 +776,60 @@ pub(crate) fn view(app: &App, cx: &mut Cx<App>) -> El {
                 modifiers(app, rune::Mods::default(), tx);
             }
             location::window_focused(app, focused, tx);
+        })
+}
+
+fn preview_window_view(app: &App, chrome: &WindowChrome, frame: &mut Frame<'_, App>) -> El {
+    let look = &app.look;
+    let content =
+        strata_components::key_preview::with_modal_key_preview(commands::key_preview, || {
+            let preview = crate::preview::window::view(app, chrome, frame);
+            let mut anchors = built(app, Slot::Overlays, frame);
+            let shield_at = frame.layer.len();
+            let animate_dialogs = look.animations && !frame.cx.is_reduced_motion();
+            let (dialogs, closing_shield) = app
+                .window
+                .dialog_shield
+                .scope::<App, _>(animate_dialogs, || built(app, Slot::Dialogs, frame));
+            anchors.extend(dialogs);
+            if let Some(closing_shield) = closing_shield {
+                let at = app
+                    .window
+                    .dialog_shield
+                    .insert_index(shield_at, frame.layer.len());
+                frame
+                    .layer
+                    .insert(at, strata_platform::dnd::pass_through(closing_shield));
+            }
+            if let Some(field_menu) = crate::menus::build_field_menu(app, frame) {
+                anchors.push(field_menu);
+            }
+            col().w_full().h_full().child(preview).children(anchors)
+        });
+    let window = header::resize_bands(
+        header::frame("window-frame", content, look, chrome),
+        true,
+        chrome,
+    );
+    let layer = std::mem::take(frame.layer);
+    rune_kit::root(window, layer)
+        .on_key_preview(on_key_preview)
+        .on_key(commands::from_element)
+        .on_layout(record_window_size)
+        .on_window_focus(|app: &mut App, focused, tx: &mut Tx| {
+            let focus_changed = app.window.active != focused;
+            app.window.active = focused;
+            app.window.settings.set_window_active(focused);
+            if focused {
+                live_keys(app);
+                crate::preview::window::focus_content_if_unfocused(app, tx);
+            }
+            if focus_changed && transparency(app).varies_with_focus() {
+                follow_look_tx(app, tx);
+            }
+            if !focused && app.window.held != rune::Mods::default() {
+                modifiers(app, rune::Mods::default(), tx);
+            }
         })
 }
 

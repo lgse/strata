@@ -816,7 +816,7 @@ impl MediaViewer {
         self.storyboard = None;
     }
 
-    fn handoff_position(&self) -> Option<Duration> {
+    pub(super) fn handoff_position(&self) -> Option<Duration> {
         let stream = self.stream.as_ref()?;
         if self.family != Some(Family::Video) || !stream.has_video() {
             return None;
