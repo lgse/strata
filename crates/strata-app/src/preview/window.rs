@@ -43,12 +43,10 @@ fn next_generation() -> u64 {
 pub(crate) enum WindowSelection {
     /// Folder, empty selection, multiple selection, or disconnected column.
     Cleared,
-    /// One file that Strata cannot preview.
     Unsupported {
         entry: FileEntry,
         depth: Option<usize>,
     },
-    /// One previewable file.
     Supported {
         entry: FileEntry,
         depth: Option<usize>,
@@ -62,7 +60,6 @@ pub(crate) struct ShowPayload {
     pub(crate) listing: Option<(Vec<FileEntry>, bool)>,
     pub(crate) cursor: Option<Location>,
     pub(crate) focus_content: bool,
-    /// The place in the file a search result opens at.
     pub(crate) jump: Option<PreviewTarget>,
 }
 
@@ -88,7 +85,6 @@ pub(crate) struct RuntimeBinding {
     pub(crate) key: Option<String>,
 }
 
-/// State held on a standalone preview window's [`shell::Window`] linking it back to its browser.
 pub(crate) struct PreviewWindowHost {
     pub(crate) generation: u64,
     pub(crate) browser_id: u64,
@@ -109,7 +105,6 @@ enum ActiveMedia {
     Route,
 }
 
-/// Shared coordination between one browser window and its owned preview window.
 #[derive(Default)]
 pub(crate) struct WindowLink {
     generation: u64,
@@ -174,7 +169,6 @@ pub(crate) fn uses_window(app: &App) -> bool {
         && shell::preferences(app).preview_destination == PreviewDestination::Window
 }
 
-/// Whether single-click file previews are active for `app`.
 pub(crate) fn single_click_enabled(app: &App) -> bool {
     shell::preferences(app).single_click_previews && !uses_window(app)
 }
@@ -251,7 +245,6 @@ pub(crate) fn bind_window_handle(
     state.preview_key = Some(key);
 }
 
-/// Drops the link for a browser window that closed.
 pub(crate) fn forget_browser(browser_id: u64) {
     close_for_browser(browser_id);
     LINKS.with(|links| {
@@ -510,7 +503,6 @@ pub(crate) fn follow_selection(app: &mut App, target: WindowSelection, debounce:
     state.focus_timer = Some(source);
 }
 
-/// Closes `browser_id`'s open preview window, if any.
 pub(crate) fn close_for_browser(browser_id: u64) {
     let Some(link) = existing_link(browser_id) else {
         return;
@@ -1092,7 +1084,6 @@ fn window_controls(app: &App, chrome: &WindowChrome) -> Option<(El, f32)> {
     Some((controls, width))
 }
 
-/// Builds the full UI tree for a standalone preview window.
 pub(crate) fn view(app: &App, chrome: &WindowChrome, frame: &mut Frame<'_, App>) -> El {
     let tenxer = shell::preferences(app).tenxer_mode;
     let text_focused = app.preview.viewer.is_page_input_focused()

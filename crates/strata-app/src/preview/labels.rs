@@ -191,7 +191,6 @@ pub(super) fn position_caption(position: Position) -> String {
     .into_owned()
 }
 
-/// Active listing entries for `depth` and whether they come from filter results.
 pub(super) fn listing_at_depth(
     app: &crate::App,
     depth: usize,

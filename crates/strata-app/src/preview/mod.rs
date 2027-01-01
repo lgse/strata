@@ -557,7 +557,6 @@ pub(crate) fn owns_focus_for_depth(app: &App, depth: usize, tx: &Tx) -> bool {
     app.preview.current_depth == Some(depth) && preview_owns_focus(app, tx)
 }
 
-/// Whether the preview drawer (or owned preview window) is currently open.
 pub(crate) fn is_open(app: &App) -> bool {
     if uses_window(app) {
         return window::is_open_for(shell::window_id(app));

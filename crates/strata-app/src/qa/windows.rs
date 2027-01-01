@@ -28,13 +28,11 @@ use crate::{
 /// The root path of the floating chooser's tree, beside the browser's `window`.
 const FLOATING_ROOT: &str = "floating";
 const FLOATING_X: i16 = 8000;
-/// The root path of the standalone preview window's tree.
 const PREVIEW_ROOT: &str = "preview";
 const PREVIEW_X: i16 = 16000;
 
 const OTHERS_PAUSE: Duration = Duration::from_millis(20);
 
-/// A standalone preview window opened by the browser in offscreen QA.
 struct PreviewToplevel {
     root: Node,
     browser_id: u64,
@@ -146,7 +144,6 @@ pub(super) struct Windows {
     /// The pointer's last move went to the floating chooser or preview window.
     pointer_in_floating: Cell<bool>,
     pointer_in_preview: Cell<bool>,
-    /// Whether the standalone preview window currently has keyboard focus.
     preview_focused: Cell<bool>,
     merged: RefCell<Option<Merged>>,
     /// The browser windows later launches opened, and how many windows have opened.
@@ -194,7 +191,6 @@ impl Windows {
         floating.as_ref().map(|open| open.staged.clone())
     }
 
-    /// The standalone preview window while it is open.
     fn preview(&self) -> Option<Rc<Staged>> {
         let mut preview = self.preview.borrow_mut();
         if preview.as_ref().is_some_and(PreviewToplevel::is_closed) {

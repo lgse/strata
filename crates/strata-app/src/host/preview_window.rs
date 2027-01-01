@@ -39,7 +39,6 @@ fn next_key() -> String {
     format!("preview-{}", KEYS.fetch_add(1, Ordering::Relaxed))
 }
 
-/// Opens, focuses, or closes the preview window requested by browser `app`.
 pub(crate) fn sync(app: &mut App) {
     let browser_id = shell::window_id(app);
     if window::take_close_request(browser_id) {

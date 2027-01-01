@@ -119,7 +119,6 @@ hosted_test!(
         assert!(h.app().preview.reserves_column_space(h.app()));
         assert!(single_click_enabled(h.app()));
 
-        // Open Settings -> General -> Browsing and click "Window" segment live.
         run_cmd(&mut h, "settings");
         wait_until(&mut h, |h| {
             has_element_key(h, "settings-preview-destination-1")
@@ -220,7 +219,6 @@ hosted_test!(
         let folder = Location::local(dir.path().join("folder"));
         let inner = Location::local(dir.path().join("folder/inner.txt"));
 
-        // Verify classify_entry maps known unsupported entries (e.g. remote PDF) to Unsupported.
         let remote_pdf = FileEntry {
             location: Location::uri("sftp://example.invalid/doc.pdf"),
             native_name: "doc.pdf".into(),
@@ -244,7 +242,6 @@ hosted_test!(
             crate::preview::window::WindowSelection::Unsupported { .. }
         ));
 
-        // Selecting alpha.txt alone does not open a preview window.
         select(&mut h, &alpha);
         assert!(!is_open_for(shell::window_id(h.app())));
 
@@ -276,7 +273,6 @@ hosted_test!(
         });
         assert!(!take_focus_request(shell::window_id(h.app())));
 
-        // Selecting a folder clears the viewer while keeping the window open.
         select(&mut h, &folder);
         wait_both(&mut h, &mut preview_win, |_, p| {
             p.app().preview.current.is_none()
@@ -284,7 +280,6 @@ hosted_test!(
         });
         assert!(is_open_for(shell::window_id(h.app())));
 
-        // Selecting an unsupported file shows "No preview available.".
         select(&mut h, &unsupported);
         wait_both(&mut h, &mut preview_win, |_, p| {
             p.app()
@@ -295,7 +290,6 @@ hosted_test!(
                 && tree_has_name(&p.tree(), "No preview available.")
         });
 
-        // Multiple selection clears the viewer until one file is selected.
         select(&mut h, &alpha);
         wait_both(&mut h, &mut preview_win, |_, p| {
             p.app()
@@ -309,7 +303,6 @@ hosted_test!(
             p.app().preview.current.is_none()
         });
 
-        // Empty selection clears the viewer while keeping the window open.
         select(&mut h, &alpha);
         wait_both(&mut h, &mut preview_win, |_, p| {
             p.app()
@@ -432,7 +425,6 @@ hosted_test!(
         assert!(!is_open_for(shell::window_id(h.app())));
         assert!(take_browser_focus_return(shell::window_id(h.app())));
 
-        // Closing the browser closes any owned preview window.
         ch(&mut h, "l");
         let (_preview_win2, _) = spawn_preview_window(&mut h);
         let browser_id = shell::window_id(h.app());
@@ -550,7 +542,6 @@ hosted_test!(
         assert!(!p2.app().preview.drawer.is_finding());
         assert!(is_open_for(shell::window_id(h.app())));
 
-        // Live window button preference changes propagate to the preview window.
         upd(&mut h, |a, tx| {
             shell::saved(a).change(|s| {
                 s.window_show_minimize = false;
@@ -562,7 +553,6 @@ hosted_test!(
         while p2.turn() {}
         assert!(!has_element_key(&p2, "preview-window-close"));
 
-        // Second browser window owns its own independent preview window.
         let shared = shell::share_settings(h.app());
         let app2 = App::new(&h.ui(), shared);
         let mut b2 = Offscreen::from_app(h.ui(), app2, (1200.0, 760.0)).without_animations();
@@ -582,7 +572,6 @@ hosted_test!(
                 .as_ref()
                 .is_some_and(|e| e.display_name == "beta.txt")
         });
-        // Closing browser 1's preview leaves browser 2's preview open.
         forget_browser(shell::window_id(h.app()));
         assert!(!is_open_for(shell::window_id(h.app())));
         assert!(is_open_for(shell::window_id(b2.app())));

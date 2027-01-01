@@ -199,7 +199,6 @@ impl DrawerState {
         tx.focus_when_shown("preview-find-field", true);
     }
 
-    /// Closes the find bar while preserving its last query for reopening.
     pub fn close_find(&mut self) -> bool {
         if !self.find.open {
             return false;
