@@ -109,7 +109,6 @@ pub(crate) struct Window {
     backdrop_blur_supported: Cell<bool>,
     /// Last `WindowBackdrop` requested from Rune for this window.
     requested_backdrop: Cell<WindowBackdrop>,
-    /// The touchpad scroll speed Rune last got for this window; `None` before the first poll.
     applied_touchpad_speed: Option<TouchpadScrollSpeed>,
     /// Native window handle bound in `on_window`, used when blur support changes asynchronously.
     window_handle: Option<WindowHandle>,

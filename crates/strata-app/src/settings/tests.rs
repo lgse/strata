@@ -201,7 +201,6 @@ fn shared_settings_look_propagation_drop_unregistration_and_startup_overrides() 
     );
 }
 
-/// How far a 20 point wheel delta over the middle of the List view scrolls it.
 fn list_scrolled(h: &mut Offscreen, touchpad: bool) -> f32 {
     let offset = |h: &Offscreen| h.app().list.single.pane.collection().scroll_offset();
     let before = offset(h);

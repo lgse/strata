@@ -162,7 +162,6 @@ pub(crate) fn follow_look_tx(app: &mut App, tx: &mut Tx) {
     crate::preview::sync_theme(app);
 }
 
-/// Hands this window's Rune runtime the saved touchpad speed when it differs from the last one.
 pub(super) fn sync_touchpad_scroll_speed(app: &mut App, tx: &mut Tx) {
     let speed = preferences(app).touchpad_scroll_speed;
     if app.window.applied_touchpad_speed.replace(speed) != Some(speed) {
