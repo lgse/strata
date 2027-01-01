@@ -1466,14 +1466,12 @@ pub(crate) fn preview_target(entry: Option<FileEntry>) -> Option<FileEntry> {
     entry.filter(entry_supports_quick_preview)
 }
 
-/// Every local file has a preview: one nothing can render shows its details and the "No visual
-/// preview" card, so moving through a folder never closes the drawer on the way past a file.
+/// Every local file qualifies, even one nothing can render, so passing it never closes the drawer.
 pub(crate) fn entry_supports_quick_preview(entry: &FileEntry) -> bool {
     matches!(entry.kind, EntryKind::File | EntryKind::FileSymbolicLink)
         && (entry.location.native_path().is_some() || remote_supported(entry))
 }
 
-/// A remote file is previewed only when its name promises something Strata reads over the network.
 fn remote_supported(entry: &FileEntry) -> bool {
     let name = &entry.native_name;
     let (content_type, uncertain) = strata_fs::services::guess_content_type(Path::new(name));
