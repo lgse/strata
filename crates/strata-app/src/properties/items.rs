@@ -8,7 +8,10 @@ use strata_core::{
     i18n::{file_size, integer, tr},
     model::{FileEntry, Location, MetadataValue},
 };
-use strata_kit::{icons::IconName, look::Look};
+use strata_kit::{
+    icons::{FileCategory, IconName},
+    look::Look,
+};
 
 use super::{
     rows::{self, PAD_X, SECTION_GAP},
@@ -31,6 +34,7 @@ pub(super) struct Item {
     pub(super) name: String,
     location: Location,
     icon: &'static str,
+    icon_category: Option<FileCategory>,
     is_directory: bool,
     pub(super) size: ItemSize,
 }
@@ -50,6 +54,7 @@ impl Item {
             name: entry.display_name.clone(),
             location: entry.location.clone(),
             icon: crate::entry_icon::entry_icon(entry),
+            icon_category: crate::entry_icon::entry_category(entry),
             is_directory,
             size,
         }
@@ -143,7 +148,7 @@ fn item_row(look: &Look, key: &str, item: &Item) -> El {
         .center_y()
         .child(
             icon(art, look.icon_size.md)
-                .color(kit.c.icon_accent)
+                .color(look.file_icon_color(item.icon_category, kit.c.icon_accent))
                 .a11y_hidden(),
         )
         .child(

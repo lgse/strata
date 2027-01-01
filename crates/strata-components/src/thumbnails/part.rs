@@ -419,6 +419,8 @@ impl<S: 'static> From<IconSlot<S>> for Slot<S> {
                     rcx.state.marks.active_parent.hash(&mut h);
                 }
                 rcx.entry.kind.is_symlink().hash(&mut h);
+                rcx.entry.icon_category.hash(&mut h);
+                strata_kit::slots::category::version(rcx.look).hash(&mut h);
                 h.finish()
             },
             move |s: &S, rcx: &RowCx<'_>| {
@@ -685,10 +687,16 @@ pub fn entry_glyph_in(
     let art = look
         .icon_named(catalog_name)
         .unwrap_or_else(|| look.icon(fallback));
+    let category = (!entry.kind.is_folder_like() && entry.glyph.is_none())
+        .then_some(entry.icon_category)
+        .flatten();
+    let color = entry
+        .color
+        .unwrap_or_else(|| look.file_icon_color(category, default_color));
     icon(art, points)
         .icon_stroke_scale(stroke_scale(art, points, context))
         .key(GLYPH)
-        .color(entry.color.unwrap_or(default_color))
+        .color(color)
         .a11y_hidden()
 }
 

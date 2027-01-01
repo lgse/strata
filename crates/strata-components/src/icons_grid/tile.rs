@@ -168,6 +168,8 @@ fn tile_icon_version<S>(shared: &Shared<S>, key: u64, s: &S, rcx: &RowCx<'_>) ->
         rcx.state.drop_target.hash(&mut h);
     }
     rcx.entry.kind.is_symlink().hash(&mut h);
+    rcx.entry.icon_category.hash(&mut h);
+    strata_kit::slots::category::version(rcx.look).hash(&mut h);
     h.finish()
 }
 

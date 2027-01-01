@@ -497,9 +497,13 @@ fn provider_item(index: usize, found: &SearchResult, preferences: &Preferences) 
         Some(location) => format!("{}  ·  {}", found.path, location),
         None => found.path.clone(),
     };
+    let icon_category = (!found.is_directory)
+        .then(|| crate::entry_icon::category_for_name(&name))
+        .flatten();
     let built = PaletteItem::new(provider_id(index, found), name, detail)
         .icon(icon)
         .icon_key(icon_key)
+        .maybe_icon_category(icon_category)
         .maybe_color(color)
         .maybe_glyph(glyph.map(SavedGlyph::into_owned_glyph));
     match found.snippet.as_ref() {
@@ -536,9 +540,13 @@ fn item_with_thumb(
         true => found.location().display_path(),
         false => path.clone(),
     };
+    let icon_category = (!found.is_directory)
+        .then(|| crate::entry_icon::category_for_name(&found.name))
+        .flatten();
     let built = PaletteItem::new(path, found.name.clone(), detail)
         .icon(icon)
         .icon_key(icon_key)
+        .maybe_icon_category(icon_category)
         .symlink(found.kind.is_symbolic_link())
         .maybe_color(color)
         .maybe_glyph(glyph.map(SavedGlyph::into_owned_glyph));

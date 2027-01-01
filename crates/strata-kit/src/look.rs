@@ -6,7 +6,7 @@ use rune::{Color, HelpLook, Icon, TextStyle};
 use rune_kit::Kit;
 use rune_kit::syntax::{Syntax, SyntaxTheme};
 
-use crate::icons::{self, IconName, IconSet};
+use crate::icons::{self, FileCategory, IconName, IconSet};
 pub use crate::shape::LookParams;
 use crate::slots::Slots;
 use crate::transparency::{BaseSurfaces, Transparency};
@@ -52,6 +52,8 @@ pub struct Look {
     pub syntax_extra: SyntaxExtra,
     /// The icon catalog behind [`IconName`].
     pub icons: IconSet,
+    /// Colour file icons by their category instead of the view's default colour.
+    pub category_icons: bool,
     pub font: Option<Families>,
     pub animations: bool,
     /// The theme lets snow fall over the window.
@@ -121,6 +123,7 @@ impl Look {
             },
             syntax,
             icons: icons::lucide::SET,
+            category_icons: false,
             font: None,
             animations: true,
             snow: false,
@@ -138,6 +141,15 @@ impl Look {
 
     pub fn icon_named(&self, key: &str) -> Option<&'static Icon> {
         (self.icons.named)(key)
+    }
+
+    /// The colour of a file icon in `category`, or `default` when category colours are off
+    /// or the type has no category.
+    pub fn file_icon_color(&self, category: Option<FileCategory>, default: Color) -> Color {
+        match (self.category_icons, category) {
+            (true, Some(category)) => crate::slots::category::color(self, category),
+            _ => default,
+        }
     }
 
     pub fn round(&self, base: f32) -> f32 {

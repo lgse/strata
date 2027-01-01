@@ -878,6 +878,7 @@ fn entry_dim_opacity_combines_hidden_and_dimmed_without_multiplying_and_respects
                 kind: crate::contract::EntryKind::File,
                 icon: "",
                 thumbnail: None,
+                icon_category: None,
                 glyph: None,
                 color: None,
                 hidden,

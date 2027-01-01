@@ -150,6 +150,7 @@ pub enum FileIconColors {
     #[default]
     Brand,
     Theme,
+    Category,
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]

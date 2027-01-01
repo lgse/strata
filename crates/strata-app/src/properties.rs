@@ -623,11 +623,17 @@ fn single_header_icon(
         EntryKind::File
     };
     let icon = entry.map_or(crate::entry_icon::FOLDER, crate::entry_icon::entry_icon);
+    let icon_category = if is_directory {
+        None
+    } else {
+        entry.and_then(crate::entry_icon::entry_category)
+    };
     let (color, glyph) = location
         .native_path()
         .map(|path| path_customization(preferences, path))
         .unwrap_or((None, None));
     EntryIcon::new(kind, icon)
+        .maybe_icon_category(icon_category)
         .maybe_glyph(glyph.map(SavedGlyph::into_owned_glyph))
         .maybe_color(color)
 }

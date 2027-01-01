@@ -407,6 +407,7 @@ pub(super) fn look_key(look: &Look) -> u64 {
     look.icons.name.hash(&mut h);
     (look.icons.icon as usize).hash(&mut h);
     (look.icons.named as usize).hash(&mut h);
+    strata_kit::slots::category::version(look).hash(&mut h);
     for v in [
         tokens::row_inset(look),
         tokens::row_radius(look),
@@ -555,6 +556,7 @@ fn build_item<S: 'static>(cfg: &Rc<Config<S>>, frame: &Frame, s: &S, index: usiz
             entry.kind,
             entry.icon,
             entry.thumbnail,
+            entry.icon_category,
             entry.glyph,
             entry.color.map(color_key),
             entry.hidden,

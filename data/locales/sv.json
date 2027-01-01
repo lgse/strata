@@ -146,7 +146,7 @@
   "Blue": "Blå",
   "Border": "Kantlinje",
   "Brand colors": "Varumärkesfärger",
-  "Brand colors use each file type's own palette; theme colors use the accent.": "Varumärkesfärger använder varje filtyps egen palett; temafärger använder accentfärgen.",
+  "Brand colors use each file type's own palette; theme colors use the accent; category colors distinguish file types.": "Märkfärger använder varje filtyps egen palett; temafärger använder accentfärgen; kategorifärger skiljer filtyperna åt.",
   "Broken link": "Bruten länk",
   "Browse…": "Bläddra…",
   "Browsing, search, files": "Bläddring, sökning, filer",
@@ -1285,7 +1285,7 @@
   "settings_keywords.default-sort": "bläddring sortera sortering ordning namn storlek ändrad typ stigande fallande",
   "settings_keywords.hidden-last": "bläddring sortera sortering ordning dolda filer punktfiler slutet sist efter synliga",
   "settings_keywords.desktop": "konfigurera portal filväljare öppna spara dialog standard filhanterare",
-  "settings_keywords.file-icon-colors": "utseende filtyp ikoner varumärke palett accent tema monokrom enfärgad catppuccin",
+  "settings_keywords.file-icon-colors": "utseende filtyp ikoner varumärke palett accent tema monokrom enfärgad catppuccin kategori kategorier",
   "settings_keywords.folder-views": "bläddring per mapp sortering ordning miniatyrstorlek miniatyrer vyläge kom ihåg",
   "settings_keywords.folder-view-modes": "bläddring per mapp vy vyläge kolumner ikoner lista kom ihåg",
   "settings_keywords.forget-folder-views": "bläddring återställ rensa glöm per mapp sortering miniatyrstorlek",
@@ -2010,5 +2010,6 @@
   "Remove the thumbnails already saved on the system disk for files on the encrypted volumes that are unlocked now.": "Tar bort de miniatyrbilder som redan har sparats på systemdisken för filer på de krypterade volymer som är upplåsta nu.",
   "Remove encrypted volumes' thumbnails from the system disk": "Ta bort krypterade volymers miniatyrbilder från systemdisken",
   "settings_keywords.encrypted-volume-data": "integritet sekretess krypterad volym luks miniatyrbilder mapphistorik cache lås",
-  "settings_keywords.encrypted-volume-thumbnails": "integritet sekretess krypterad volym luks miniatyrbilder cache ta bort rensa systemdisk"
+  "settings_keywords.encrypted-volume-thumbnails": "integritet sekretess krypterad volym luks miniatyrbilder cache ta bort rensa systemdisk",
+  "Category colors": "Kategorifärger"
 }

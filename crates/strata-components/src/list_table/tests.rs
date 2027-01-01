@@ -260,6 +260,7 @@ fn default_sort_dir_and_semantic_cell_color_contrast_behavior() {
             kind: crate::contract::EntryKind::File,
             icon: "",
             thumbnail: None,
+            icon_category: None,
             glyph: None,
             color: None,
             hidden: false,

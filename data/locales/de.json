@@ -146,7 +146,7 @@
   "Blue": "Blau",
   "Border": "Rahmen",
   "Brand colors": "Markenfarben",
-  "Brand colors use each file type's own palette; theme colors use the accent.": "Markenfarben verwenden die eigene Palette jedes Dateityps; Themenfarben verwenden die Akzentfarbe.",
+  "Brand colors use each file type's own palette; theme colors use the accent; category colors distinguish file types.": "Markenfarben verwenden die eigene Palette jedes Dateityps; Themenfarben verwenden die Akzentfarbe; Kategoriefarben unterscheiden Dateitypen.",
   "Broken link": "Defekter Link",
   "Browse…": "Durchsuchen…",
   "Browsing, search, files": "Navigation, Suche, Dateien",
@@ -1285,7 +1285,7 @@
   "settings_keywords.default-sort": "Navigation Sortierung Reihenfolge Name Größe geändert Typ aufsteigend absteigend",
   "settings_keywords.hidden-last": "Navigation Sortierung Reihenfolge versteckte Dateien Punktdateien Ende unten nach sichtbaren",
   "settings_keywords.desktop": "konfigurieren Portal Dateiauswahl öffnen speichern Dialog Standard Dateimanager",
-  "settings_keywords.file-icon-colors": "Aussehen Dateityp Symbole Marke Palette Akzent Thema einfarbig catppuccin",
+  "settings_keywords.file-icon-colors": "Aussehen Dateityp Symbole Marke Palette Akzent Thema einfarbig catppuccin Kategorie Kategorien",
   "settings_keywords.folder-views": "Navigation pro Ordner Sortierung Reihenfolge Vorschaubildgröße Ansicht merken",
   "settings_keywords.folder-view-modes": "Navigation pro Ordner Ansicht Ansichtsmodus Spalten Symbole Liste merken",
   "settings_keywords.forget-folder-views": "Navigation zurücksetzen entfernen pro Ordner Sortierung Vorschaubildgröße",
@@ -2010,5 +2010,6 @@
   "Remove the thumbnails already saved on the system disk for files on the encrypted volumes that are unlocked now.": "Entfernt die Miniaturansichten, die bereits auf dem Systemlaufwerk für Dateien auf den jetzt entsperrten verschlüsselten Volumes gespeichert wurden.",
   "Remove encrypted volumes' thumbnails from the system disk": "Miniaturansichten verschlüsselter Volumes vom Systemlaufwerk entfernen",
   "settings_keywords.encrypted-volume-data": "Datenschutz Privatsphäre verschlüsselt Volume luks Miniaturansichten Ordnerverlauf Cache sperren",
-  "settings_keywords.encrypted-volume-thumbnails": "Datenschutz Privatsphäre verschlüsselt Volume luks Miniaturansichten Cache entfernen bereinigen Systemlaufwerk"
+  "settings_keywords.encrypted-volume-thumbnails": "Datenschutz Privatsphäre verschlüsselt Volume luks Miniaturansichten Cache entfernen bereinigen Systemlaufwerk",
+  "Category colors": "Kategoriefarben"
 }

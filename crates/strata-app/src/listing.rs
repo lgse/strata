@@ -20,6 +20,7 @@ use strata_core::{
     model::{EntryKind as Kind, FileEntry, Location, MetadataValue, ViewPreferences},
 };
 use strata_fs::services::{PathMatcher, PathQuery, filter_name_matches, fold_for_search};
+use strata_kit::icons::FileCategory;
 
 use crate::slots::{Ids, Worn};
 
@@ -114,6 +115,7 @@ fn kinds(entry: &FileEntry) -> (EntryKind, Described) {
 pub(crate) fn list_entry(entry: &FileEntry, id: EntryId) -> ListEntry {
     let icon = crate::entry_icon::entry_icon(entry);
     ListEntry::new(id, entry.display_name.clone(), kinds(entry).0, icon)
+        .maybe_icon_category(crate::entry_icon::entry_category(entry))
 }
 
 pub(crate) struct Words([String; 8]);
@@ -202,6 +204,7 @@ pub(crate) struct Row {
     entry: Arc<FileEntry>,
     kind: EntryKind,
     icon: &'static str,
+    category: Option<FileCategory>,
     described: Described,
     thumbnail: Option<ThumbKey>,
     /// Whether `thumbnail` is an STL model gated by `stl_thumbnails`.
@@ -244,6 +247,7 @@ impl Row {
             id,
             kind,
             icon: crate::entry_icon::entry_icon(&entry),
+            category: crate::entry_icon::entry_category(&entry),
             described,
             thumbnail,
             rendered_model,
@@ -1023,6 +1027,7 @@ impl EntrySource for Column {
         let entry = Entry::new(row.id, row.name_str(), row.kind, row.icon)
             .hidden(row.is_hidden())
             .maybe_display_name(display_name)
+            .maybe_icon_category(row.category)
             .maybe_color(color)
             .maybe_glyph(glyph);
         let allow_thumbnail = !has_glyph && (!row.rendered_model || self.worn.stl_thumbnails());

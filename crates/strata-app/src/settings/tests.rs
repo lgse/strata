@@ -4,7 +4,7 @@ use rune::{Key, KeyEvent, Mods, WheelEvent};
 use strata_components::sidebar::Step;
 use strata_core::model::{Location, MetadataValue};
 use strata_desktop::settings::{
-    CornerRoundness, FontWeight, Preferences, ScrollbarHoverWidth, SidebarSection,
+    CornerRoundness, FileIconColors, FontWeight, Preferences, ScrollbarHoverWidth, SidebarSection,
     TouchpadScrollSpeed, default_corner_roundness, folder_views_path, save_notice::NoticeProblem,
     settings_path,
 };
@@ -142,6 +142,7 @@ fn shared_settings_look_propagation_drop_unregistration_and_startup_overrides() 
                     s.scrollbar_hover_width = ScrollbarHoverWidth::new(22);
                     s.corner_roundness = target;
                     s.interface_font_weight = FontWeight::BOLD;
+                    s.file_icon_colors = FileIconColors::Category;
                 });
                 shell::follow_look_tx(a, tx);
             });
@@ -151,6 +152,8 @@ fn shared_settings_look_propagation_drop_unregistration_and_startup_overrides() 
                     && scroll_tokens::hover_width(&h.app().look) == Some(22.0)
                     && (h.app().look.roundness - target_factor).abs() < f32::EPSILON
                     && h.app().look.kit.ty.ui.weight == regular + 300.0
+                    && h.app().look.category_icons
+                    && h.app().look.icons.name == "lucide"
             });
 
             second.runtime().update(|a, tx| {
@@ -179,14 +182,22 @@ fn shared_settings_look_propagation_drop_unregistration_and_startup_overrides() 
                     saved.plugins_enabled,
                     saved.scrollbar_expand_on_hover,
                     saved.corner_roundness,
-                    saved.interface_font_weight
+                    saved.interface_font_weight,
+                    saved.file_icon_colors
                 ),
-                (!peeking, false, false, target, FontWeight::BOLD)
+                (
+                    !peeking,
+                    false,
+                    false,
+                    target,
+                    FontWeight::BOLD,
+                    FileIconColors::Category
+                )
             );
 
             // Explicit startup overrides apply on first frame.
             write_settings(
-                "mode = \"theme\"\ntheme = \"tokyo-night\"\nplugins_enabled = false\nscrollbar_expand_on_hover = true\nscrollbar_hover_width = 18\ncorner_roundness = 60\ninterface_font_weight = 300\n",
+                "mode = \"theme\"\ntheme = \"tokyo-night\"\nplugins_enabled = false\nscrollbar_expand_on_hover = true\nscrollbar_hover_width = 18\ncorner_roundness = 60\ninterface_font_weight = 300\nfile_icon_colors = \"category\"\n",
             );
             let fresh = Offscreen::new(ui, startup::load_settings());
             assert_eq!(
@@ -194,9 +205,18 @@ fn shared_settings_look_propagation_drop_unregistration_and_startup_overrides() 
                     shell::preferences(fresh.app()).plugins_enabled,
                     scroll_tokens::hover_width(&fresh.app().look),
                     fresh.app().look.roundness,
-                    fresh.app().look.kit.ty.ui.weight
+                    fresh.app().look.kit.ty.ui.weight,
+                    fresh.app().look.category_icons,
+                    fresh.app().look.icons.name
                 ),
-                (false, Some(18.0), shape::factor(60), regular - 100.0)
+                (
+                    false,
+                    Some(18.0),
+                    shape::factor(60),
+                    regular - 100.0,
+                    true,
+                    "lucide"
+                )
             );
         },
     );

@@ -468,7 +468,7 @@ const TARGETS: &[TargetDef] = &[
         "theme",
         "file-icons",
         "File icon colors",
-        "appearance file type icons brand palette accent theme monochrome catppuccin",
+        "appearance file type icons brand palette accent theme monochrome category colors catppuccin",
     ),
     row!(
         "show-thumbnails",

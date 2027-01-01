@@ -250,5 +250,6 @@ fn look_key(look: &Look) -> u64 {
     look.row.hash(&mut h);
     look.icons.name.hash(&mut h);
     (look.icons.icon as usize).hash(&mut h);
+    strata_kit::slots::category::version(look).hash(&mut h);
     h.finish()
 }

@@ -3,6 +3,7 @@
 use std::{collections::HashMap, sync::OnceLock};
 
 use strata_core::model::FileEntry;
+use strata_kit::icons::{CATPPUCCIN_PREFIX, FileCategory};
 
 pub(crate) mod catppuccin;
 
@@ -306,6 +307,11 @@ fn fallback_extension_icon(extension: &str) -> Option<&'static str> {
     extension_icon_map().get(extension).copied()
 }
 
+const DOCUMENT_EXTENSIONS: &[&str] = &[
+    "txt", "text", "log", "rtf", "pdf", "doc", "docx", "odt", "pages", "epub", "mobi", "ps", "md",
+    "markdown", "mdx", "adoc", "asciidoc", "rst", "tex", "org",
+];
+
 pub(crate) fn entry_icon(entry: &FileEntry) -> &'static str {
     if entry.is_broken_symbolic_link() {
         return X;
@@ -317,6 +323,51 @@ pub(crate) fn entry_icon(entry: &FileEntry) -> &'static str {
         return FOLDER;
     }
     icon_for_name(&entry.display_name)
+}
+
+pub(crate) fn entry_category(entry: &FileEntry) -> Option<FileCategory> {
+    if entry.is_broken_symbolic_link() || entry.is_locked_folder() || entry.is_directory() {
+        return None;
+    }
+    category_for_name(&entry.display_name)
+}
+
+/// The category of the file called `name`, if its type belongs to one of the colour categories.
+pub(crate) fn category_for_name(name: &str) -> Option<FileCategory> {
+    let icon = icon_for_name(name);
+    if icon == DOCUMENTS {
+        return has_document_extension(name).then_some(FileCategory::Documents);
+    }
+    category_for_icon(icon)
+}
+
+fn has_document_extension(name: &str) -> bool {
+    let Some((_, extension)) = name.rsplit_once('.') else {
+        return false;
+    };
+    DOCUMENT_EXTENSIONS
+        .iter()
+        .any(|known| extension.eq_ignore_ascii_case(known))
+}
+
+fn category_for_icon(icon: &str) -> Option<FileCategory> {
+    match icon {
+        FILE_SPREADSHEET => Some(FileCategory::Spreadsheets),
+        FILE_ARCHIVE => Some(FileCategory::Archives),
+        PICTURES => Some(FileCategory::Images),
+        FILE_AUDIO => Some(FileCategory::Audio),
+        VIDEOS => Some(FileCategory::Video),
+        FILE_CODE | FILE_TERMINAL => Some(FileCategory::Code),
+        catppuccin::MARKDOWN
+        | catppuccin::MARKDOWN_MDX
+        | catppuccin::ASCIIDOC
+        | catppuccin::README
+        | catppuccin::CHANGELOG
+        | catppuccin::LICENSE
+        | catppuccin::LATEX => Some(FileCategory::Documents),
+        _ if icon.starts_with(CATPPUCCIN_PREFIX) => Some(FileCategory::Code),
+        _ => None,
+    }
 }
 
 pub(crate) fn icon_for_name(name: &str) -> &'static str {

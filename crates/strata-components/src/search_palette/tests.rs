@@ -3,7 +3,7 @@
 use std::cell::Cell;
 
 use rune::{Color, Cx, El, Env, Key, KeyEvent, Mods, PointerButton, Runtime, Tx};
-use strata_kit::icons::IconName;
+use strata_kit::icons::{FileCategory, IconName};
 use strata_kit::look::Look;
 
 use super::model::{Follow, Model};
@@ -602,4 +602,55 @@ fn provider_switcher_cycles_both_ways_names_the_source_and_describes_snippets() 
         Some("quarterly budget"),
         "the snippet describes its row"
     );
+}
+
+#[test]
+fn category_icon_colours_tint_palette_items_and_live_toggle() {
+    let (mut s, g) = typed("cat");
+    let red = Color {
+        r: 0.86,
+        g: 0.24,
+        b: 0.24,
+        a: 1.0,
+    };
+    let list = vec![
+        PaletteItem::new("img", "photo.png", "/home/u/photo.png")
+            .icon(IconName::File)
+            .icon_key("strata-image")
+            .icon_category(FileCategory::Images),
+        PaletteItem::new("custom", "pic.jpg", "/home/u/pic.jpg")
+            .icon(IconName::File)
+            .icon_key("strata-image")
+            .icon_category(FileCategory::Images)
+            .color(red),
+    ];
+    let _ = s.deliver(Answer::new(g, list).done(), &mut Tx::default());
+    let mut host = Host::new(s);
+    host.look.category_icons = true;
+    let expected = strata_kit::slots::category::color(&host.look, FileCategory::Images);
+    let accent = host.look.kit.c.icon_accent;
+    let mut rt = Runtime::new(host, host_view, (380.0, 300.0), Env::new(false, 1.0));
+    rt.frame(0.0);
+    let glyph_colours = |rt: &Runtime<Host>, id: &str| -> Vec<Color> {
+        let needle = format!("/{}/", option_key("p", id));
+        let glyph = rt
+            .elements()
+            .into_iter()
+            .find(|e| !e.exiting && e.path.contains(&needle) && e.key.as_deref() == Some(GLYPH))
+            .expect("glyph");
+        rt.elements()
+            .into_iter()
+            .filter(|e| !e.exiting && e.path.starts_with(&glyph.path))
+            .filter_map(|e| e.text_color)
+            .collect()
+    };
+    assert!(glyph_colours(&rt, "img").contains(&expected));
+    assert!(glyph_colours(&rt, "custom").contains(&red));
+
+    rt.update(|h, _| h.look.category_icons = false);
+    rt.invalidate();
+    for _ in 0..120 {
+        rt.frame(1.0 / 60.0);
+    }
+    assert!(glyph_colours(&rt, "img").contains(&accent));
 }

@@ -94,6 +94,59 @@ fn slot_inheritance_scaling_overrides_and_active_path_fills() {
 }
 
 #[test]
+fn category_icon_colours_are_distinct_theme_aware_and_overridable() {
+    use crate::icons::FileCategory;
+    use crate::slots::category;
+
+    let dark = Look::fallback(true);
+    let light = Look::fallback(false);
+    for (i, a) in FileCategory::ALL.iter().enumerate() {
+        for b in &FileCategory::ALL[i + 1..] {
+            assert_ne!(
+                category::color(&dark, *a),
+                category::color(&dark, *b),
+                "{a:?} vs {b:?}"
+            );
+        }
+        assert!(
+            category::color(&dark, *a).to_oklab()[0] > category::color(&light, *a).to_oklab()[0],
+            "{a:?} keeps dark icons lighter than light ones"
+        );
+    }
+
+    let fallback = rune::Color {
+        r: 0.2,
+        g: 0.3,
+        b: 0.4,
+        a: 1.0,
+    };
+    let mut look = Look::fallback(false);
+    assert_eq!(
+        look.file_icon_color(Some(FileCategory::Code), fallback),
+        fallback
+    );
+    look.category_icons = true;
+    assert_eq!(
+        look.file_icon_color(Some(FileCategory::Code), fallback),
+        category::color(&look, FileCategory::Code)
+    );
+    assert_eq!(look.file_icon_color(None, fallback), fallback);
+
+    let before = category::version(&look);
+    tokens::set(
+        &mut look,
+        "category.icon.code",
+        Value::Color(rune::Color::WHITE),
+    )
+    .unwrap();
+    assert_eq!(
+        category::color(&look, FileCategory::Code),
+        rune::Color::WHITE
+    );
+    assert_ne!(category::version(&look), before);
+}
+
+#[test]
 fn the_rail_takes_the_full_sidebars_spacing_until_it_has_its_own() {
     use super::sidebar as slot;
     let mut look = Look::fallback(false);

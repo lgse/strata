@@ -146,7 +146,7 @@
   "Blue": "Синий",
   "Border": "Рамка",
   "Brand colors": "Фирменные цвета",
-  "Brand colors use each file type's own palette; theme colors use the accent.": "Фирменные цвета используют собственную палитру каждого типа файлов; цвета темы используют акцентный цвет.",
+  "Brand colors use each file type's own palette; theme colors use the accent; category colors distinguish file types.": "Фирменные цвета используют собственную палитру каждого типа файлов; цвета темы используют акцентный цвет; цвета категорий различают типы файлов.",
   "Broken link": "Битая ссылка",
   "Browse…": "Обзор…",
   "Browsing, search, files": "Навигация, поиск, файлы",
@@ -1285,7 +1285,7 @@
   "settings_keywords.default-sort": "навигация сортировка порядок имя размер изменён тип возрастание убывание",
   "settings_keywords.hidden-last": "навигация сортировка порядок скрытые файлы дотфайлы конец внизу после видимых",
   "settings_keywords.desktop": "настроить портал выбор файлов открыть сохранить диалог файловый менеджер по умолчанию",
-  "settings_keywords.file-icon-colors": "внешний вид значки тип файла фирменные палитра акцент тема монохром catppuccin",
+  "settings_keywords.file-icon-colors": "внешний вид значки тип файла фирменные палитра акцент тема монохром catppuccin категория категории",
   "settings_keywords.folder-views": "навигация каждой папки сортировка порядок размер миниатюр вид запоминать",
   "settings_keywords.folder-view-modes": "навигация каждой папки вид режим столбцы значки список запоминать",
   "settings_keywords.forget-folder-views": "навигация сбросить очистить каждой папки сортировка размер миниатюр",
@@ -2010,5 +2010,6 @@
   "Remove the thumbnails already saved on the system disk for files on the encrypted volumes that are unlocked now.": "Удаляет миниатюры, уже сохранённые на системном диске для файлов с зашифрованных томов, которые сейчас разблокированы.",
   "Remove encrypted volumes' thumbnails from the system disk": "Удалить миниатюры зашифрованных томов с системного диска",
   "settings_keywords.encrypted-volume-data": "конфиденциальность приватность зашифрованный том luks миниатюры история папок кэш блокировка",
-  "settings_keywords.encrypted-volume-thumbnails": "конфиденциальность приватность зашифрованный том luks миниатюры кэш удалить очистить системный диск"
+  "settings_keywords.encrypted-volume-thumbnails": "конфиденциальность приватность зашифрованный том luks миниатюры кэш удалить очистить системный диск",
+  "Category colors": "Цвета категорий"
 }
