@@ -20,6 +20,7 @@ use crate::services::{ModelPreviewStage, model_preview::MAX_MODEL_INPUT_BYTES};
 pub mod archive;
 pub mod archive_listing;
 pub mod browser;
+pub mod executable_metadata;
 mod flatpak;
 pub mod media;
 pub mod metadata;
@@ -357,9 +358,10 @@ fn renderer_failure(operation: &ParseOperation, output: &Path) -> String {
 fn output_limit(operation: &ParseOperation) -> u64 {
     match operation {
         ParseOperation::InspectImage => 32,
-        ParseOperation::MediaMetadata | ParseOperation::AudioTags | ParseOperation::RawMetadata => {
-            metadata::MAX_METADATA_BYTES
-        }
+        ParseOperation::MediaMetadata
+        | ParseOperation::AudioTags
+        | ParseOperation::RawMetadata
+        | ParseOperation::ExecutableMetadata => metadata::MAX_METADATA_BYTES,
         _ => MAX_OUTPUT_BYTES,
     }
 }

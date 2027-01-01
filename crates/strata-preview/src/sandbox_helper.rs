@@ -19,6 +19,7 @@ pub(crate) mod archive_cover;
 mod archive_rar;
 mod browser;
 mod document_media;
+mod executable;
 mod image_conversion;
 mod isobmff;
 mod media;

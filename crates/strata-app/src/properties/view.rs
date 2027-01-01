@@ -16,7 +16,7 @@ use super::{
     permissions::{self, BitSpec, GROUPS, GroupSpec},
     rows::{self, DetailRow, PAD_X, SECTION_GAP},
 };
-use crate::{App, clipboard::paths::is_trash, raw_details, sidebar::PinState, slots::Frame};
+use crate::{App, clipboard::paths::is_trash, file_details, sidebar::PinState, slots::Frame};
 
 const LABEL_WIDTH: f32 = 128.0;
 /// A permission bit's box (`.properties-permission-bit`), its border included.
@@ -218,21 +218,24 @@ fn media_section(look: &Look, key: &str, section: &media::Section) -> Option<El>
                     .mt(SECTION_GAP),
             )
         }
-        media::Section::Raw(list) => Some(
-            col()
-                .key(format!("{key}-media"))
-                .w_full()
-                .mt(SECTION_GAP)
-                .pt(8.0)
-                .pb(10.0)
-                .px(PAD_X)
-                .child(raw_details::section_el(
-                    look,
-                    &format!("{key}-raw-rows"),
-                    list,
-                    LABEL_WIDTH,
-                )),
-        ),
+        media::Section::Details(details) => {
+            let rows = details.rows();
+            (!rows.is_empty()).then(|| {
+                col()
+                    .key(format!("{key}-media"))
+                    .w_full()
+                    .mt(SECTION_GAP)
+                    .pt(8.0)
+                    .pb(10.0)
+                    .px(PAD_X)
+                    .child(file_details::section_el(
+                        look,
+                        &format!("{key}-detail-rows"),
+                        &rows,
+                        LABEL_WIDTH,
+                    ))
+            })
+        }
     }
 }
 
