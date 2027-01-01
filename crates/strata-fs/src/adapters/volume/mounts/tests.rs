@@ -405,6 +405,8 @@ fn native_network_mounts_list_nfs_and_cifs_shares_once_from_the_table_alone() {
 47 22 0:45 / /run/user/1000/gvfs rw - fuse.gvfsd-fuse gvfsd-fuse rw
 48 22 8:17 / /mnt/usb rw - vfat /dev/sdb1 rw
 49 22 0:53 / /mnt/auto rw - autofs systemd-1 rw
+50 22 0:54 / /var/lib/docker/volumes/media/_data rw - nfs4 server:/media rw
+51 22 0:55 / /var/lib/kubelet/pods/1/volumes/nfs rw - nfs4 server:/pod rw
 ",
     );
     let mounts: Vec<_> = table

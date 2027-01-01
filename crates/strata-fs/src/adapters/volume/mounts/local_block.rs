@@ -154,13 +154,14 @@ fn is_local_block_source(source: &Path) -> bool {
     !name.starts_with("loop") && !name.starts_with("zram")
 }
 
-fn is_ignored_system_subpath(mount_point: &Path) -> bool {
+pub(super) fn is_ignored_system_subpath(mount_point: &Path) -> bool {
     const IGNORED: &[&str] = &[
         "/snap",
         "/var/snap",
         "/run/credentials",
         "/var/lib/docker",
         "/var/lib/containers",
+        "/var/lib/kubelet",
     ];
     IGNORED
         .iter()

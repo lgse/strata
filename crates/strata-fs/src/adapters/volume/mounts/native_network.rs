@@ -2,7 +2,10 @@
 
 use std::{collections::HashMap, path::PathBuf};
 
-use super::{MountTable, local_block::mount_point_order};
+use super::{
+    MountTable,
+    local_block::{is_ignored_system_subpath, mount_point_order},
+};
 
 /// A network share the kernel mounts itself, as opposed to one GVfs mounts.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -27,6 +30,9 @@ impl MountTable {
                 continue;
             }
             let point = &entry.site.point;
+            if is_ignored_system_subpath(point) {
+                continue;
+            }
             let mount = NativeNetworkMount {
                 mount_point: point.clone(),
                 source: entry.source.clone().unwrap_or_default(),

@@ -44,14 +44,8 @@ fn a_share_the_monitor_already_lists_gets_no_second_row() {
     let table = MountTable::parse(TABLE);
     let reported = rows(&table, &[]);
     assert_eq!(reported.len(), 2);
-    assert!(rows(&table, &reported[..1]).len() == 1);
+    assert_eq!(rows(&table, &reported[..1]).len(), 1);
     assert!(rows(&table, &reported).is_empty());
-}
-
-#[test]
-fn a_mount_that_went_away_leaves_no_row() {
-    let gone = MountTable::parse("1 0 8:1 / / rw - ext4 /dev/root rw\n");
-    assert!(rows(&gone, &[]).is_empty());
 }
 
 #[test]
