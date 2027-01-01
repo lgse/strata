@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 
 use super::{
-    CURRENT_PLUGIN_API_VERSION, Capability, EnumOption, MAX_SCHEMA_DEPTH,
+    CURRENT_PLUGIN_API_VERSION, Capability, EnumOption, MAX_MANIFEST_BYTES,
+    MAX_PREVIEW_MATCHER_ENTRIES, MAX_PREVIEW_MATCHER_ENTRY_BYTES, MAX_SCHEMA_DEPTH,
     MIN_SUPPORTED_PLUGIN_API_VERSION, ManifestError, PluginKind, PluginManifest, PreviewMatcher,
     ProcessScope, SettingFieldKind, SettingFieldSchema, validate_unix_http_socket_path,
 };
@@ -1152,4 +1153,79 @@ fn a_category_or_topic_this_strata_does_not_know_never_stops_a_plugin_from_loadi
     assert_eq!(shown_topics(&newer.topics), ["ok", "1", "2", "3", "4"]);
     let long = "a".repeat(25);
     assert!(shown_topics(&[long]).is_empty());
+}
+
+#[test]
+fn rejects_oversized_preview_matcher_entries_and_manifest() {
+    let base = PluginManifest::from_toml_str(VALID_MANIFEST).expect("base");
+
+    let over_count: Vec<String> = (0..=MAX_PREVIEW_MATCHER_ENTRIES)
+        .map(|i| format!("ext{i}"))
+        .collect();
+    for field in ["extensions", "mime_types", "filename_globs"] {
+        let mut manifest = base.clone();
+        let matcher = manifest.preview.as_mut().expect("preview");
+        match field {
+            "extensions" => matcher.extensions = over_count.clone(),
+            "mime_types" => matcher.mime_types = over_count.clone(),
+            _ => matcher.filename_globs = over_count.clone(),
+        }
+        let err = manifest
+            .validate()
+            .expect_err("over-count list must be rejected");
+        assert!(
+            matches!(
+                err,
+                ManifestError::Validation { ref message, .. }
+                    if message.contains(&format!(
+                        "[preview].{field} may contain at most {MAX_PREVIEW_MATCHER_ENTRIES} entries"
+                    ))
+            ),
+            "unexpected error for {field} count: {err}"
+        );
+    }
+
+    let over_long = "a".repeat(MAX_PREVIEW_MATCHER_ENTRY_BYTES + 1);
+    for field in ["extensions", "mime_types", "filename_globs"] {
+        let mut manifest = base.clone();
+        let matcher = manifest.preview.as_mut().expect("preview");
+        match field {
+            "extensions" => matcher.extensions = vec![over_long.clone()],
+            "mime_types" => matcher.mime_types = vec![over_long.clone()],
+            _ => matcher.filename_globs = vec![over_long.clone()],
+        }
+        let err = manifest
+            .validate()
+            .expect_err("over-long entry must be rejected");
+        assert!(
+            matches!(
+                err,
+                ManifestError::Validation { ref message, .. }
+                    if message.contains(&format!(
+                        "[preview].{field} entries must be at most {MAX_PREVIEW_MATCHER_ENTRY_BYTES} bytes"
+                    ))
+            ),
+            "unexpected error for {field} length: {err}"
+        );
+    }
+
+    let mut at_cap = base;
+    let matcher = at_cap.preview.as_mut().expect("preview");
+    matcher.extensions = (0..MAX_PREVIEW_MATCHER_ENTRIES)
+        .map(|i| format!("ext{i}"))
+        .collect();
+    matcher.mime_types = vec!["a".repeat(MAX_PREVIEW_MATCHER_ENTRY_BYTES)];
+    matcher.filename_globs = vec!["a".repeat(MAX_PREVIEW_MATCHER_ENTRY_BYTES)];
+    at_cap.validate().expect("at-cap matcher must pass");
+
+    let oversized = " ".repeat(MAX_MANIFEST_BYTES + 1);
+    let err = PluginManifest::from_toml_str(&oversized).expect_err("oversized manifest");
+    assert!(
+        matches!(
+            err,
+            ManifestError::Parse { ref message }
+                if message.contains(&format!("manifest exceeds maximum size ({MAX_MANIFEST_BYTES} bytes)"))
+        ),
+        "unexpected error for oversized manifest: {err}"
+    );
 }
