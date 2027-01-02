@@ -1,5 +1,5 @@
 # The options the NixOS and Home Manager modules share.
-self:
+{ self, crane }:
 {
   config,
   lib,
@@ -11,10 +11,28 @@ let
   system = pkgs.stdenv.hostPlatform.system;
   tomlFormat = pkgs.formats.toml { };
   effectiveRar = cfg.features.rar || cfg.rarSupport;
+  isDefaultBuild =
+    cfg.build.lto == null
+    && cfg.build.codegenUnits == null
+    && cfg.build.optLevel == null
+    && cfg.build.debug == null
+    && cfg.build.useMold;
   isDefaultFeatures =
-    cfg.features.online && cfg.features.previews && cfg.features.plugins && !effectiveRar;
+    cfg.features.online
+    && cfg.features.previews
+    && cfg.features.plugins
+    && !effectiveRar
+    && cfg.features.x11
+    && cfg.features.kdeBlur
+    && cfg.features.cpuBoot;
   isMinimalFeatures =
-    !cfg.features.online && !cfg.features.previews && !cfg.features.plugins && !effectiveRar;
+    !cfg.features.online
+    && !cfg.features.previews
+    && !cfg.features.plugins
+    && !effectiveRar
+    && cfg.features.x11
+    && cfg.features.kdeBlur
+    && cfg.features.cpuBoot;
 in
 {
   enable = lib.mkEnableOption "Strata, a keyboard-first file manager";
@@ -35,8 +53,9 @@ in
       default = true;
       description = ''
         Compile Strata with rich document/media previews (PDF, Office, spreadsheets, LaTeX,
-        Mermaid, SVG, 3D models, GPS routes, and external ffmpeg/ImageMagick/libraw helpers).
-        Basic text, code, and raster image previews remain available when disabled.
+        Mermaid, SVG, 3D models, GPS routes, Rune audio output via `rune/media`, and external
+        ffmpeg/ImageMagick/libraw helpers). Basic text, code, and raster image previews remain
+        available when disabled.
       '';
     };
 
@@ -56,28 +75,155 @@ in
         preview. Requires unfree packages to be allowed in nixpkgs.
       '';
     };
+
+    x11 = lib.mkOption {
+      type = lib.types.bool;
+      default = true;
+      description = ''
+        Compile Strata with X11 backend support (`rune/x11` and `strata-platform/x11`).
+        Disabling this drops `rune-x11`, `x11rb`, and X11 runtime client libraries for
+        Wayland-only builds.
+      '';
+    };
+
+    kdeBlur = lib.mkOption {
+      type = lib.types.bool;
+      default = true;
+      description = ''
+        Compile Strata with KDE Plasma backdrop blur support (`rune/kde-blur`).
+      '';
+    };
+
+    cpuBoot = lib.mkOption {
+      type = lib.types.bool;
+      default = true;
+      description = ''
+        Compile Strata with Rune's CPU fallback renderer (`rune/cpu-boot`) for environments
+        without a usable GPU.
+      '';
+    };
+  };
+
+  build = {
+    lto = lib.mkOption {
+      type = lib.types.nullOr (
+        lib.types.either lib.types.bool (
+          lib.types.enum [
+            "off"
+            "thin"
+            "fat"
+          ]
+        )
+      );
+      default = null;
+      example = false;
+      description = ''
+        Override `CARGO_PROFILE_RELEASE_LTO` when building Strata locally. `null` (default)
+        keeps upstream `Cargo.toml`'s `[profile.release]` setting (`lto = true`). Setting
+        `false`/`"off"` or `"thin"` significantly speeds up local compilation and lowers peak
+        link memory usage, at the cost of building locally instead of using the binary cache.
+      '';
+    };
+
+    codegenUnits = lib.mkOption {
+      type = lib.types.nullOr lib.types.ints.positive;
+      default = null;
+      example = 256;
+      description = ''
+        Override `CARGO_PROFILE_RELEASE_CODEGEN_UNITS` when building Strata locally. `null`
+        (default) keeps `Cargo.toml`'s `[profile.release]` setting (`codegen-units = 1`).
+        Higher values (such as `16` or `256`) parallelize LLVM codegen across CPU cores.
+      '';
+    };
+
+    optLevel = lib.mkOption {
+      type = lib.types.nullOr (
+        lib.types.enum [
+          0
+          1
+          2
+          3
+          "0"
+          "1"
+          "2"
+          "3"
+          "s"
+          "z"
+        ]
+      );
+      default = null;
+      example = 2;
+      description = ''
+        Override `CARGO_PROFILE_RELEASE_OPT_LEVEL` when building Strata locally. `null`
+        (default) keeps Cargo's release default (`3`).
+      '';
+    };
+
+    debug = lib.mkOption {
+      type = lib.types.nullOr (
+        lib.types.either lib.types.bool (
+          lib.types.enum [
+            0
+            1
+            2
+            "none"
+            "line-directives-only"
+            "line-tables-only"
+            "limited"
+            "full"
+          ]
+        )
+      );
+      default = null;
+      example = 0;
+      description = ''
+        Override `CARGO_PROFILE_RELEASE_DEBUG` when building Strata locally. `null` (default)
+        keeps Cargo's release default.
+      '';
+    };
+
+    useMold = lib.mkOption {
+      type = lib.types.bool;
+      default = true;
+      description = ''
+        Link Strata with `mold` via `stdenvAdapters.useMoldLinker` (enabled by default for
+        faster linking with no runtime behavior change).
+      '';
+    };
   };
 
   package = lib.mkOption {
     type = lib.types.package;
     default =
-      if isDefaultFeatures then
+      if isDefaultBuild && isDefaultFeatures then
         self.packages.${system}.default
-      else if isMinimalFeatures then
+      else if isDefaultBuild && isMinimalFeatures then
         self.packages.${system}.strata-minimal
       else
         pkgs.callPackage ../package.nix {
+          craneLib = crane.mkLib pkgs;
           onlineSupport = cfg.features.online;
           previewsSupport = cfg.features.previews;
           pluginsSupport = cfg.features.plugins;
           rarSupport = effectiveRar;
+          x11Support = cfg.features.x11;
+          kdeBlurSupport = cfg.features.kdeBlur;
+          cpuBootSupport = cfg.features.cpuBoot;
+          inherit (cfg.build)
+            lto
+            codegenUnits
+            optLevel
+            debug
+            useMold
+            ;
           buildCommit = self.shortRev or self.dirtyShortRev or null;
         };
     defaultText = lib.literalExpression "inputs.strata.packages.\${pkgs.stdenv.hostPlatform.system}.default";
     description = ''
       The base Strata package to install. Defaults to the flake's prebuilt `default` or
-      `strata-minimal` package when `programs.strata.features` matches those presets, or
-      builds `package.nix` locally for custom feature combinations.
+      `strata-minimal` package when `programs.strata.features` and `programs.strata.build`
+      match those presets, or builds `package.nix` locally for custom feature or build-profile
+      combinations.
     '';
   };
 

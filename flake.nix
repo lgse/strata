@@ -1,7 +1,10 @@
 {
   description = "Strata, a keyboard-first file manager for Linux";
 
-  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+  inputs = {
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+    crane.url = "github:ipetkov/crane";
+  };
 
   # Offered to someone who runs a command on this flake. A configuration that takes the flake
   # as an input names the cache in its own `nix.settings`.
@@ -11,7 +14,11 @@
   };
 
   outputs =
-    { self, nixpkgs }:
+    {
+      self,
+      nixpkgs,
+      crane,
+    }:
     let
       systems = [
         "x86_64-linux"
@@ -19,16 +26,19 @@
       ];
       forAllSystems = nixpkgs.lib.genAttrs systems;
       buildCommit = self.shortRev or self.dirtyShortRev or null;
-      homeModule = import ./nix/home-module.nix self;
+      homeModule = import ./nix/home-module.nix { inherit self crane; };
     in
     {
       packages = forAllSystems (
         system:
         let
           pkgs = nixpkgs.legacyPackages.${system};
-          strata = pkgs.callPackage ./package.nix { inherit buildCommit; };
+          craneLib = crane.mkLib pkgs;
+          strata = pkgs.callPackage ./package.nix {
+            inherit buildCommit craneLib;
+          };
           strata-minimal = pkgs.callPackage ./package.nix {
-            inherit buildCommit;
+            inherit buildCommit craneLib;
             onlineSupport = false;
             previewsSupport = false;
             pluginsSupport = false;
@@ -44,9 +54,13 @@
       # Builds Strata against the nixpkgs the overlay is applied to, so that build is not the
       # one the binary cache serves.
       overlays.default = final: _prev: {
-        strata = final.callPackage ./package.nix { inherit buildCommit; };
+        strata = final.callPackage ./package.nix {
+          inherit buildCommit;
+          craneLib = crane.mkLib final;
+        };
         strata-minimal = final.callPackage ./package.nix {
           inherit buildCommit;
+          craneLib = crane.mkLib final;
           onlineSupport = false;
           previewsSupport = false;
           pluginsSupport = false;
@@ -54,7 +68,7 @@
         };
       };
 
-      nixosModules.default = import ./nix/nixos-module.nix self;
+      nixosModules.default = import ./nix/nixos-module.nix { inherit self crane; };
       homeManagerModules.default = homeModule;
       homeModules.default = homeModule;
 
