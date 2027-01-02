@@ -2019,5 +2019,13 @@
   "Window": "窗口",
   "Available when previews open in the panel.": "仅在面板中打开预览时可用。",
   "No preview available.": "没有可用的预览。",
-  "settings_keywords.preview-destination": "浏览 预览 面板 独立窗口 悬浮 快速预览"
+  "settings_keywords.preview-destination": "浏览 预览 面板 独立窗口 悬浮 快速预览",
+  "Column width ratio": "分栏宽度比例",
+  "Width multipliers for trailing panes in Columns view (e.g. 1, 2, 3). A single value scales all panes.": "分栏视图末尾窗格的宽度倍数（例如 1, 2, 3）。单个数值将缩放所有窗格。",
+  "Enter comma-separated numbers between 0.25 and 10 (e.g. 1, 2, 3).": "请输入以逗号分隔的 0.25 到 10 之间的数字（例如 1, 2, 3）。",
+  "settings_keywords.columns-width-ratio": "浏览 分栏 miller 宽度 比例 倍数 更宽 缩放 窗格",
+  "Default column width": "默认分栏宽度",
+  "Default column width in pixels": "默认分栏宽度（像素）",
+  "Base width in pixels for panes in Columns view (default 300). Dragging a column edge also updates this when the ratio is 1.": "分栏视图窗格的基础像素宽度（默认 300）。当比例为 1 时，拖动栏边缘也会更新此值。",
+  "settings_keywords.columns-width": "浏览 分栏 miller 默认 基础 宽度 像素 大小 更宽 更窄"
 }

@@ -2019,5 +2019,13 @@
   "Window": "Ventana",
   "Available when previews open in the panel.": "Disponible cuando las vistas previas se abren en el panel.",
   "No preview available.": "No hay vista previa disponible.",
-  "settings_keywords.preview-destination": "navegación vista previa panel ventana separada flotante"
+  "settings_keywords.preview-destination": "navegación vista previa panel ventana separada flotante",
+  "Column width ratio": "Proporción de ancho de columnas",
+  "Width multipliers for trailing panes in Columns view (e.g. 1, 2, 3). A single value scales all panes.": "Multiplicadores de ancho para los paneles finales en la vista de Columnas (p. ej. 1, 2, 3). Un solo valor escala todos los paneles.",
+  "Enter comma-separated numbers between 0.25 and 10 (e.g. 1, 2, 3).": "Introduce números entre 0.25 y 10 separados por comas (p. ej. 1, 2, 3).",
+  "settings_keywords.columns-width-ratio": "navegación columnas miller ancho proporción proporciones más ancho escala paneles",
+  "Default column width": "Ancho predeterminado de columnas",
+  "Default column width in pixels": "Ancho predeterminado de columnas en píxeles",
+  "Base width in pixels for panes in Columns view (default 300). Dragging a column edge also updates this when the ratio is 1.": "Ancho base en píxeles para los paneles en la vista de Columnas (300 por defecto). Arrastrar el borde de una columna también actualiza este valor cuando la proporción es 1.",
+  "settings_keywords.columns-width": "navegación columnas miller predeterminado base ancho píxeles tamaño más ancho estrecho"
 }

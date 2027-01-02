@@ -2019,5 +2019,13 @@
   "Window": "Вікні",
   "Available when previews open in the panel.": "Доступно, коли перегляд відкривається в панелі.",
   "No preview available.": "Перегляд недоступний.",
-  "settings_keywords.preview-destination": "навігація перегляд панель окреме плаваюче вікно"
+  "settings_keywords.preview-destination": "навігація перегляд панель окреме плаваюче вікно",
+  "Column width ratio": "Співвідношення ширини стовпців",
+  "Width multipliers for trailing panes in Columns view (e.g. 1, 2, 3). A single value scales all panes.": "Множники ширини для останніх панелей у режимі стовпців (напр., 1, 2, 3). Одне значення масштабує всі панелі.",
+  "Enter comma-separated numbers between 0.25 and 10 (e.g. 1, 2, 3).": "Введіть числа від 0.25 до 10 через кому (напр., 1, 2, 3).",
+  "settings_keywords.columns-width-ratio": "навігація стовпці міллер ширина співвідношення пропорції ширше масштаб панелі",
+  "Default column width": "Типова ширина стовпців",
+  "Default column width in pixels": "Типова ширина стовпців у пікселях",
+  "Base width in pixels for panes in Columns view (default 300). Dragging a column edge also updates this when the ratio is 1.": "Базова ширина панелей у режимі стовпців у пікселях (типово 300). Перетягування межі стовпця також оновлює це значення, коли співвідношення дорівнює 1.",
+  "settings_keywords.columns-width": "навігація стовпці міллер типова базова ширина пікселі розмір ширше вужче"
 }

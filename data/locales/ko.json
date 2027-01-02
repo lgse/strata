@@ -2019,5 +2019,13 @@
   "Window": "창",
   "Available when previews open in the panel.": "패널에서 미리 보기를 열 때 사용할 수 있습니다.",
   "No preview available.": "미리 보기를 사용할 수 없습니다.",
-  "settings_keywords.preview-destination": "탐색 미리 보기 패널 별도 창 플로팅 빠른 미리 보기"
+  "settings_keywords.preview-destination": "탐색 미리 보기 패널 별도 창 플로팅 빠른 미리 보기",
+  "Column width ratio": "열 너비 비율",
+  "Width multipliers for trailing panes in Columns view (e.g. 1, 2, 3). A single value scales all panes.": "열 보기의 끝 창들에 적용할 너비 배율입니다(예: 1, 2, 3). 값을 하나만 입력하면 모든 창에 적용됩니다.",
+  "Enter comma-separated numbers between 0.25 and 10 (e.g. 1, 2, 3).": "0.25에서 10 사이의 숫자를 쉼표로 구분해 입력하세요(예: 1, 2, 3).",
+  "settings_keywords.columns-width-ratio": "탐색 열 Miller 너비 비율 배율 넓게 크기 창",
+  "Default column width": "기본 열 너비",
+  "Default column width in pixels": "기본 열 너비(픽셀)",
+  "Base width in pixels for panes in Columns view (default 300). Dragging a column edge also updates this when the ratio is 1.": "열 보기 창의 기본 너비(픽셀, 기본값 300)입니다. 비율이 1일 때 열 가장자리를 드래그해도 이 값이 업데이트됩니다.",
+  "settings_keywords.columns-width": "탐색 열 Miller 기본 너비 픽셀 크기 넓게 좁게"
 }

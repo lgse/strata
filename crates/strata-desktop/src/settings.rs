@@ -16,6 +16,7 @@ use crate::{
     services::{CrossVolumeDropStrategy, SearchLimits},
 };
 
+mod column_width_ratios;
 mod corner_roundness;
 mod defaults;
 mod density;
@@ -43,6 +44,7 @@ mod touchpad_scroll_speed;
 mod transparency;
 pub mod trashed;
 
+pub use column_width_ratios::ColumnWidthRatios;
 pub use corner_roundness::{CornerRoundness, default_corner_roundness};
 pub use defaults::default_sidebar_order;
 use defaults::{
@@ -116,6 +118,12 @@ pub use transparency::{
 pub const MIN_ICONS_THUMBNAIL_SIZE: i32 = 32;
 pub const MAX_ICONS_THUMBNAIL_SIZE: i32 = 256;
 pub const DEFAULT_ICONS_THUMBNAIL_SIZE: i32 = 64;
+
+/// The range of the Columns view's default column width in Settings, in base points.
+pub const MIN_COLUMN_WIDTH: i32 = 300;
+pub const MAX_COLUMN_WIDTH: i32 = 2000;
+pub const DEFAULT_COLUMN_WIDTH: i32 = 300;
+pub const COLUMN_WIDTH_STEP: i32 = 20;
 
 /// The range of the List and Columns views' icon and thumbnail sizes, in pixels.
 pub const MIN_ROW_THUMBNAIL_SIZE: i32 = 16;
@@ -192,6 +200,8 @@ pub struct Preferences {
     pub columns_mirror_selection: bool,
     #[serde(default = "default_enabled")]
     pub columns_show_sizes: bool,
+    #[serde(default, skip_serializing_if = "ColumnWidthRatios::is_default")]
+    pub columns_width_ratio: ColumnWidthRatios,
     #[serde(default = "default_enabled")]
     pub render_documents_by_default: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]

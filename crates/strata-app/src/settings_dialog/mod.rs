@@ -23,7 +23,8 @@ use strata_desktop::{
         bindings::{ESCAPE_ANY, SETTINGS},
     },
     settings::{
-        CornerRoundness, MAX_PREVIEW_VIDEO_START, Preferences, ScrollbarHoverWidth, TextSize,
+        COLUMN_WIDTH_STEP, CornerRoundness, DEFAULT_COLUMN_WIDTH, MAX_COLUMN_WIDTH,
+        MAX_PREVIEW_VIDEO_START, MIN_COLUMN_WIDTH, Preferences, ScrollbarHoverWidth, TextSize,
     },
 };
 use strata_kit::icons::IconName;
@@ -37,6 +38,7 @@ use crate::{
 
 mod actions;
 mod appearance_page;
+mod column_ratio;
 pub(crate) mod controls;
 mod date_pattern;
 mod desktop_integration;
@@ -253,6 +255,7 @@ pub(crate) struct SettingsDialog {
     index_stamp: search_index::IndexStamp,
     workers: NumberFieldState,
     video_start: NumberFieldState,
+    column_width: NumberFieldState,
     text_size: NumberFieldState,
     roundness: NumberFieldState,
     scrollbar_hover_width: slider_field::SliderFieldState,
@@ -270,6 +273,7 @@ pub(crate) struct SettingsDialog {
     later: crate::slots::Later<App>,
     exclusions: exclusions::ExclusionsState,
     terminal: terminal_section::TerminalState,
+    column_ratio: column_ratio::Draft,
     date_pattern: date_pattern::Draft,
     templates: templates::TemplatesState,
     updates: updates::UpdatesState,
@@ -291,6 +295,7 @@ pub(crate) struct SettingsDialog {
 struct InitialFields {
     workers: NumberFieldState,
     video_start: NumberFieldState,
+    column_width: NumberFieldState,
     text_size: NumberFieldState,
     roundness: NumberFieldState,
     scrollbar_hover_width: slider_field::SliderFieldState,
@@ -299,6 +304,10 @@ struct InitialFields {
 
 impl InitialFields {
     fn from_preferences(prefs: &Preferences) -> Self {
+        let column_px = prefs
+            .browser_column_width
+            .unwrap_or(DEFAULT_COLUMN_WIDTH)
+            .clamp(MIN_COLUMN_WIDTH, MAX_COLUMN_WIDTH);
         Self {
             workers: NumberFieldState::new(
                 prefs.thumbnail_workers as f64,
@@ -307,6 +316,14 @@ impl InitialFields {
             video_start: NumberFieldState::new(
                 f64::from(prefs.preview_video_start),
                 Range::new(0.0, f64::from(MAX_PREVIEW_VIDEO_START), 5.0),
+            ),
+            column_width: NumberFieldState::new(
+                f64::from(column_px),
+                Range::new(
+                    f64::from(MIN_COLUMN_WIDTH),
+                    f64::from(MAX_COLUMN_WIDTH),
+                    f64::from(COLUMN_WIDTH_STEP),
+                ),
             ),
             text_size: NumberFieldState::new(
                 f64::from(prefs.text_size.root_font_px()),
@@ -363,6 +380,7 @@ impl SettingsDialog {
             index_stamp,
             workers: fields.workers,
             video_start: fields.video_start,
+            column_width: fields.column_width,
             text_size: fields.text_size,
             roundness: fields.roundness,
             scrollbar_hover_width: fields.scrollbar_hover_width,
@@ -380,6 +398,7 @@ impl SettingsDialog {
             later: later.clone(),
             exclusions: exclusions::ExclusionsState::new(),
             terminal: terminal_section::TerminalState::new(),
+            column_ratio: column_ratio::Draft::new(&prefs.columns_width_ratio),
             date_pattern: date_pattern::Draft::default(),
             templates: templates::TemplatesState::new(),
             updates,
@@ -464,6 +483,7 @@ impl SettingsDialog {
     fn hold_number_fields(&mut self, held: bool) {
         self.workers.hold(held);
         self.video_start.hold(held);
+        self.column_width.hold(held);
         self.text_size.hold(held);
         self.roundness.hold(held);
         self.scrollbar_hover_width.hold(held);
@@ -477,6 +497,7 @@ impl SettingsDialog {
         [
             &self.workers,
             &self.video_start,
+            &self.column_width,
             &self.text_size,
             &self.roundness,
         ]
@@ -499,6 +520,7 @@ impl SettingsDialog {
             || self.exclusions.focused()
             || self.templates.focused()
             || self.terminal.input.focused
+            || self.column_ratio.input.focused
             || self.date_pattern.input.focused
             || self.numeric_field_focused()
             || self.keyboard.query.focused
@@ -579,6 +601,7 @@ pub(crate) fn open_settings_tx(app: &mut App, tx: &mut Tx) {
     appearance_page::sync_appearance_fields(state, &prefs, roundness);
     terminal_section::sync_field(&mut state.terminal, &prefs);
     state.transparency.sync(transparency);
+    state.column_ratio = column_ratio::Draft::new(&prefs.columns_width_ratio);
     state.date_pattern = date_pattern::Draft::new(&prefs.custom_date_format);
     state.open = true;
     state.return_focus = return_focus;
@@ -752,6 +775,7 @@ impl Part for SettingsDialog {
         app.settings_dialog.hold_number_fields(hold_fields);
         changed |= general_more::workers_field().poll(app, tx);
         changed |= general::video_start_field().poll(app, tx);
+        changed |= general::column_width_field().poll(app, tx);
         changed |= general::touchpad_scroll_speed_field().poll(app, tx);
         changed |= appearance_page::text_size_field().poll(app, tx);
         changed |= appearance_page::roundness_field().poll(app, tx);
@@ -777,6 +801,7 @@ impl Part for SettingsDialog {
         general::sync_general_fields(state, &prefs);
         appearance_page::sync_appearance_fields(state, &prefs, roundness);
         terminal_section::sync_field(&mut state.terminal, &prefs);
+        state.column_ratio.sync(&prefs.columns_width_ratio);
         state.date_pattern.sync(&prefs.custom_date_format);
         state.transparency.sync(transparency);
         changed

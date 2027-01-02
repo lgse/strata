@@ -99,3 +99,57 @@ fn columns_fit_and_entrance_transitions() {
         STANDARD
     );
 }
+
+#[test]
+fn width_ratios_resize_columns_on_navigation_and_updates() {
+    use super::width::{MIN_RATIO_WIDTH, for_column, ratio_at};
+
+    // Single ratio scales every column; multiple ratios align right with 1x up the stack.
+    assert_eq!(ratio_at(&[1.5], 0, 1), 1.5);
+    assert_eq!(ratio_at(&[1.5], 0, 3), 1.5);
+    assert_eq!(ratio_at(&[1.0, 2.0, 3.0], 0, 1), 3.0);
+    assert_eq!(ratio_at(&[1.0, 2.0, 3.0], 0, 2), 2.0);
+    assert_eq!(ratio_at(&[1.0, 2.0, 3.0], 1, 2), 3.0);
+    assert_eq!(ratio_at(&[1.0, 2.0, 3.0], 0, 4), 1.0);
+    assert_eq!(ratio_at(&[1.0, 2.0, 3.0], 1, 4), 1.0);
+    assert_eq!(ratio_at(&[1.0, 2.0, 3.0], 2, 4), 2.0);
+    assert_eq!(ratio_at(&[1.0, 2.0, 3.0], 3, 4), 3.0);
+    assert_eq!(for_column(300.0, &[0.25, 1.0], 0, 2), MIN_RATIO_WIDTH);
+
+    let look = Look::fallback(false);
+    let mut st = super::ColumnsState::new("r", crate::scroll::Autoscroll::new());
+    let mut tx = rune::Tx::default();
+    let source = crate::contract::ListSource::new(Vec::new());
+    let open = super::Opening::new(&source, crate::collection::selection::Listing::Complete);
+    let widths = |st: &super::ColumnsState| -> Vec<f32> {
+        (0..st.len())
+            .map(|d| st.column(d).unwrap().width())
+            .collect()
+    };
+
+    st.set_width_ratios_initial(&[0.5, 1.0, 2.0]);
+    st.push(open, super::Focus::Column, &look, &mut tx);
+    assert_eq!(widths(&st), vec![600.0]);
+    st.push(open, super::Focus::Column, &look, &mut tx);
+    assert_eq!(widths(&st), vec![300.0, 600.0]);
+    st.push(open, super::Focus::Column, &look, &mut tx);
+    assert_eq!(widths(&st), vec![150.0, 300.0, 600.0]);
+    st.push(open, super::Focus::Column, &look, &mut tx);
+    assert_eq!(widths(&st), vec![300.0, 150.0, 300.0, 600.0]);
+
+    // Going back (truncate) resizes remaining columns so the new last column is widest.
+    st.truncate(2, &look, &mut tx);
+    assert_eq!(widths(&st), vec![300.0, 600.0]);
+
+    // Swapping a sibling at an earlier depth truncates deeper columns and recalculates ratios.
+    st.push(open, super::Focus::Column, &look, &mut tx);
+    assert_eq!(widths(&st), vec![150.0, 300.0, 600.0]);
+    st.swap_from(1, open, super::Focus::Column, &look, &mut tx);
+    assert_eq!(widths(&st), vec![300.0, 600.0]);
+
+    // Live single-value ratio scales every open column; resetting to 1 restores uniform base width.
+    assert!(st.set_width_ratios(&[1.5], &look, &mut tx));
+    assert_eq!(widths(&st), vec![450.0, 450.0]);
+    assert!(st.set_width_ratios(&[1.0], &look, &mut tx));
+    assert_eq!(widths(&st), vec![STANDARD, STANDARD]);
+}

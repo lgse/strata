@@ -13,8 +13,9 @@ use strata_core::{
     model::{SortDirection, SortKey},
 };
 use strata_desktop::settings::{
-    Preferences, PreviewDestination, SEARCH_ENTRY_LIMIT_CHOICES, SEARCH_TIME_LIMIT_CHOICES,
-    TouchpadScrollSpeed, UnitSystem, folder_views::known_view_mode, sort_preferences,
+    DEFAULT_COLUMN_WIDTH, MAX_COLUMN_WIDTH, MIN_COLUMN_WIDTH, Preferences, PreviewDestination,
+    SEARCH_ENTRY_LIMIT_CHOICES, SEARCH_TIME_LIMIT_CHOICES, TouchpadScrollSpeed, UnitSystem,
+    folder_views::known_view_mode, sort_preferences,
 };
 use strata_kit::{icons::IconName, look::Look};
 
@@ -51,6 +52,24 @@ pub(super) fn video_start_field() -> NumberField<App> {
             )]
             let percent = value.round() as u32;
             shell::saved(app).change(|prefs| prefs.preview_video_start = percent);
+        },
+    )
+}
+
+pub(super) fn column_width_field() -> NumberField<App> {
+    number_field(
+        "settings-columns-width",
+        "Default column width in pixels",
+        (
+            |app: &App| &app.settings_dialog.column_width,
+            |app: &mut App| &mut app.settings_dialog.column_width,
+        ),
+        |app, value, tx| {
+            #[expect(clippy::cast_possible_truncation, reason = "clamped 300..=2000")]
+            let px = value.round() as i32;
+            let stored = (px != DEFAULT_COLUMN_WIDTH).then_some(px);
+            shell::saved(app).change(|prefs| prefs.browser_column_width = stored);
+            app.columns.apply_default_width(px as f32, &app.look, tx);
         },
     )
 }
@@ -411,6 +430,16 @@ fn columns_and_hints_rows(ctx: PageCtx<'_>) -> Vec<Option<El>> {
                     .refresh_mirror_preferences(shell::preferences(app));
             },
         ),
+        option_row_narrow(
+            ctx,
+            RowSpec::new(
+                "columns-width",
+                "Default column width",
+                "Base width in pixels for panes in Columns view (default 300). Dragging a column edge also updates this when the ratio is 1.",
+            ),
+            column_width_field().build(ctx.app, &ctx.app.look),
+        ),
+        super::column_ratio::row(ctx),
         switch_row(
             ctx,
             RowSpec::new(BROWSING_TENXER.0, BROWSING_TENXER.1, BROWSING_TENXER.2)
@@ -1309,6 +1338,7 @@ pub(super) fn sync_general_fields(state: &mut super::SettingsDialog, prefs: &Pre
     let super::SettingsDialog {
         workers,
         video_start,
+        column_width,
         touchpad_scroll_speed,
         ..
     } = state;
@@ -1317,6 +1347,10 @@ pub(super) fn sync_general_fields(state: &mut super::SettingsDialog, prefs: &Pre
     }
     if !video_start.edit().focused && !video_start.held() {
         video_start.set_value(f64::from(prefs.preview_video_start));
+    }
+    if !column_width.edit().focused && !column_width.held() {
+        let px = prefs.browser_column_width.unwrap_or(DEFAULT_COLUMN_WIDTH);
+        column_width.set_value(f64::from(px.clamp(MIN_COLUMN_WIDTH, MAX_COLUMN_WIDTH)));
     }
     touchpad_scroll_speed.sync(f64::from(prefs.touchpad_scroll_speed.percent()));
 }

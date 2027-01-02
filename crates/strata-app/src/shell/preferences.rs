@@ -169,21 +169,32 @@ pub(super) fn sync_touchpad_scroll_speed(app: &mut App, tx: &mut Tx) {
     }
 }
 
+pub(super) fn sync_columns_width_ratio(app: &mut App, tx: &mut Tx) -> bool {
+    let ratios = preferences(app).columns_width_ratio.clone();
+    app.columns
+        .set_width_ratios(ratios.as_slice(), &app.look, tx)
+}
+
 pub(crate) fn sync_live_preferences(app: &mut App, tx: &mut Tx) {
     let saved = preferences(app);
     let plugins_enabled = saved.plugins_enabled;
+    let ratios = saved.columns_width_ratio.clone();
     app.columns.refresh_mirror_preferences(saved);
     let format = saved.date_format();
     strata_core::util::set_date_format(format.clone());
     app.columns.sync_date_format(format.clone());
     app.icons.sync_date_format(format.clone());
     app.list.sync_date_format(format);
+    let columns_resized = app
+        .columns
+        .set_width_ratios(ratios.as_slice(), &app.look, tx);
     let plugins_toggled = crate::plugins::sync_globally_enabled(app, plugins_enabled, tx);
     let properties = crate::properties::sync_date_format(app);
     if app.list.is_relative_dates() {
         tx.wake_after(Duration::ZERO);
     }
-    if crate::preview::sync_preferences(app, tx) || properties || plugins_toggled {
+    if crate::preview::sync_preferences(app, tx) || properties || plugins_toggled || columns_resized
+    {
         tx.wake_after(Duration::ZERO);
     }
 }
@@ -217,6 +228,16 @@ pub(crate) fn follow_another_window(app: &mut App, tx: &mut Tx) -> bool {
         .thumbnails_mut()
         .set_enabled(saved.show_thumbnails);
     app.columns.show_sizes(saved.columns_show_sizes);
+    if !app.browser.is_chooser_mode() {
+        let width = saved
+            .browser_column_width
+            .map_or(strata_components::columns::width::STANDARD, |w| w as f32);
+        if app.columns.has_default_ratios() {
+            app.columns.set_default_width(width);
+        } else {
+            app.columns.apply_default_width(width, &app.look, tx);
+        }
+    }
     crate::list::sync_plugin_columns(app);
     sync_folder_sorts(app);
     let sort = strata_desktop::settings::sort_preferences(&saved);

@@ -2019,5 +2019,13 @@
   "Window": "Finestra",
   "Available when previews open in the panel.": "Disponibile quando le anteprime si aprono nel riquadro.",
   "No preview available.": "Nessuna anteprima disponibile.",
-  "settings_keywords.preview-destination": "navigazione anteprima riquadro pannello finestra separata fluttuante"
+  "settings_keywords.preview-destination": "navigazione anteprima riquadro pannello finestra separata fluttuante",
+  "Column width ratio": "Rapporto larghezza colonne",
+  "Width multipliers for trailing panes in Columns view (e.g. 1, 2, 3). A single value scales all panes.": "Moltiplicatori di larghezza per i riquadri finali nella vista Colonne (es. 1, 2, 3). Un singolo valore ridimensiona tutti i riquadri.",
+  "Enter comma-separated numbers between 0.25 and 10 (e.g. 1, 2, 3).": "Inserisci numeri tra 0.25 e 10 separati da virgole (es. 1, 2, 3).",
+  "settings_keywords.columns-width-ratio": "navigazione colonne miller larghezza rapporto proporzioni più largo scala riquadri",
+  "Default column width": "Larghezza predefinita colonne",
+  "Default column width in pixels": "Larghezza predefinita colonne in pixel",
+  "Base width in pixels for panes in Columns view (default 300). Dragging a column edge also updates this when the ratio is 1.": "Larghezza di base in pixel per i riquadri nella vista Colonne (predefinita: 300). Anche trascinare il bordo di una colonna aggiorna questo valore quando il rapporto è 1.",
+  "settings_keywords.columns-width": "navigazione colonne miller predefinita base larghezza pixel dimensione più largo stretto"
 }

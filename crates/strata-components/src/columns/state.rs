@@ -152,6 +152,7 @@ pub struct ColumnsState {
     /// Number of times the strip view has built (used to bound `PendingReveal` across commits).
     builds: std::cell::Cell<u64>,
     default_width: f32,
+    width_ratios: Vec<f32>,
     cap: Option<f32>,
     pub(super) drag: DragScroll,
     pub(super) resize: Option<Resize>,
@@ -287,6 +288,7 @@ impl ColumnsState {
             shrink_ref_w: 0.0,
             builds: std::cell::Cell::new(0),
             default_width: width::STANDARD,
+            width_ratios: vec![1.0],
             cap: None,
             drag: DragScroll::new(),
             resize: None,
@@ -421,6 +423,71 @@ impl ColumnsState {
         self.default_width = width::sane(base).unwrap_or(width::STANDARD);
     }
 
+    /// Updates the default base width and resizes open columns to match (honouring active ratios).
+    pub fn apply_default_width(&mut self, base: f32, look: &Look, tx: &mut Tx) -> bool {
+        let next = width::sane(base).unwrap_or(width::STANDARD);
+        if (self.default_width - next).abs() <= f32::EPSILON {
+            return false;
+        }
+        self.default_width = next;
+        if !self.columns.is_empty() {
+            self.apply_ratios(look);
+            self.reveal_active(look, tx);
+            if look.animations {
+                tx.motion(super::column::MOTION);
+            }
+        }
+        true
+    }
+
+    /// Sets the column width ratios at construction before any columns open.
+    pub fn set_width_ratios_initial(&mut self, ratios: &[f32]) {
+        self.width_ratios = normalize_ratios(ratios);
+    }
+
+    /// Updates the column width ratios and resizes open columns when changed.
+    pub fn set_width_ratios(&mut self, ratios: &[f32], look: &Look, tx: &mut Tx) -> bool {
+        let next = normalize_ratios(ratios);
+        if self.width_ratios == next {
+            return false;
+        }
+        self.width_ratios = next;
+        if !self.columns.is_empty() {
+            self.apply_ratios(look);
+            self.reveal_active(look, tx);
+            if look.animations {
+                tx.motion(super::column::MOTION);
+            }
+        }
+        true
+    }
+
+    /// Whether the strip is using the default uniform `1` column width ratio.
+    pub fn has_default_ratios(&self) -> bool {
+        width::is_default_ratios(&self.width_ratios)
+    }
+
+    pub(super) fn min_base_width(&self) -> f32 {
+        if self.has_default_ratios() {
+            width::STANDARD
+        } else {
+            width::MIN_RATIO_WIDTH
+        }
+    }
+
+    fn apply_ratios(&mut self, look: &Look) {
+        let len = self.columns.len();
+        let scale = width::scale(look);
+        let min_base = self.min_base_width();
+        for (depth, c) in self.columns.iter_mut().enumerate() {
+            let w = width::for_column(self.default_width, &self.width_ratios, depth, len);
+            c.width = w;
+            c.limit = self
+                .cap
+                .filter(|&cap| width::drawn_with_floor(w, min_base, scale) > cap);
+        }
+    }
+
     /// The width a column may take at most, in points.
     pub fn set_width_cap(&mut self, cap: Option<f32>) {
         self.cap = cap.filter(|c| c.is_finite() && *c > 0.0);
@@ -490,6 +557,9 @@ impl ColumnsState {
     pub fn push(&mut self, open: Opening<'_>, focus: Focus, look: &Look, tx: &mut Tx) -> usize {
         let column = self.new_column(None, look, Entrance::Slide);
         self.columns.push(column);
+        if !self.has_default_ratios() {
+            self.apply_ratios(look);
+        }
         let depth = self.columns.len() - 1;
         self.enter(depth, open, focus, look, tx);
         depth
@@ -516,6 +586,9 @@ impl ColumnsState {
         column.drawn.set(drawn);
         self.columns.truncate(depth);
         self.columns.push(column);
+        if !self.has_default_ratios() {
+            self.apply_ratios(look);
+        }
         self.enter(depth, open, focus, look, tx);
         depth
     }
@@ -551,6 +624,9 @@ impl ColumnsState {
         }
         self.drop_from(len);
         self.columns.truncate(len);
+        if !self.has_default_ratios() {
+            self.apply_ratios(look);
+        }
         self.suppress_hover();
         let active = self.active.min(len - 1);
         self.set_active_quiet(active);
@@ -650,6 +726,9 @@ impl ColumnsState {
         if self.columns.is_empty() {
             self.active = 0;
         } else {
+            if !self.has_default_ratios() {
+                self.apply_ratios(look);
+            }
             self.set_active_quiet(active.min(self.columns.len() - 1));
             self.reveal(look, tx);
         }
@@ -874,19 +953,23 @@ impl ColumnsState {
 
     /// Column `depth`'s width as drawn now: its own, or a resize's live one.
     pub(super) fn drawn_width(&self, depth: usize, c: &ColumnState, scale: f32) -> f32 {
-        let standard = width::drawn(width::STANDARD, scale);
-        let floor = self.drawn_floor(scale);
+        let min_base = self.min_base_width();
+        let min_drawn = width::drawn_with_floor(min_base, min_base, scale);
+        let floor = match self.cap {
+            Some(cap) => min_drawn.min(cap),
+            None => min_drawn,
+        };
         let w = match &self.resize {
-            Some(r) if r.depth == depth => width::drawn(r.live, scale),
+            Some(r) if r.depth == depth => width::drawn_with_floor(r.live, min_base, scale),
             _ => {
-                let w = width::drawn(c.width, scale);
+                let w = width::drawn_with_floor(c.width, min_base, scale);
                 match c.limit {
                     Some(limit) => w.min(limit.max(floor)),
                     None => w,
                 }
             }
         };
-        if floor < standard { w.min(floor) } else { w }
+        if floor < min_drawn { w.min(floor) } else { w }
     }
 
     /// Every open column at `base` points (an edge's release spreads its width), none narrowed.
@@ -942,10 +1025,15 @@ impl ColumnsState {
             return false;
         };
         let scale = width::scale(look);
-        let target = cap.max(self.drawn_floor(scale));
+        let min_base = self.min_base_width();
+        let floor = width::drawn_with_floor(min_base, min_base, scale).min(cap);
+        let target = cap.max(floor);
         let mut narrowed = false;
         for c in &mut self.columns {
-            if width::drawn(c.width, scale).min(c.limit.unwrap_or(f32::INFINITY)) > target {
+            if width::drawn_with_floor(c.width, min_base, scale)
+                .min(c.limit.unwrap_or(f32::INFINITY))
+                > target
+            {
                 c.limit = Some(cap);
                 narrowed = true;
             }
@@ -1356,6 +1444,15 @@ impl ColumnsState {
 fn is_foreign_scroll(offset: f32, r: Recheck) -> bool {
     let (moved, ahead) = (offset - r.offset, r.target - r.offset);
     moved.abs() > 0.5 && (ahead.abs() < 0.5 || moved.signum() != ahead.signum())
+}
+
+fn normalize_ratios(ratios: &[f32]) -> Vec<f32> {
+    let valid: Vec<f32> = ratios
+        .iter()
+        .copied()
+        .filter(|v| v.is_finite() && *v > 0.0)
+        .collect();
+    if valid.is_empty() { vec![1.0] } else { valid }
 }
 
 fn place(column: &mut ColumnState, key: &str, source: &dyn EntrySource, index: usize, tx: &mut Tx) {

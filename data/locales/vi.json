@@ -2019,5 +2019,13 @@
   "Window": "Cửa sổ",
   "Available when previews open in the panel.": "Khả dụng khi bản xem trước mở trong bảng.",
   "No preview available.": "Không có bản xem trước.",
-  "settings_keywords.preview-destination": "duyệt xem trước bảng cửa sổ riêng nổi"
+  "settings_keywords.preview-destination": "duyệt xem trước bảng cửa sổ riêng nổi",
+  "Column width ratio": "Tỷ lệ chiều rộng cột",
+  "Width multipliers for trailing panes in Columns view (e.g. 1, 2, 3). A single value scales all panes.": "Hệ số chiều rộng cho các ngăn cuối trong chế độ xem Cột (ví dụ: 1, 2, 3). Một giá trị duy nhất sẽ áp dụng cho mọi ngăn.",
+  "Enter comma-separated numbers between 0.25 and 10 (e.g. 1, 2, 3).": "Nhập các số từ 0.25 đến 10, cách nhau bằng dấu phẩy (ví dụ: 1, 2, 3).",
+  "settings_keywords.columns-width-ratio": "duyệt cột miller chiều rộng tỷ lệ hệ số rộng hơn thu phóng ngăn",
+  "Default column width": "Chiều rộng cột mặc định",
+  "Default column width in pixels": "Chiều rộng cột mặc định theo pixel",
+  "Base width in pixels for panes in Columns view (default 300). Dragging a column edge also updates this when the ratio is 1.": "Chiều rộng cơ sở theo pixel cho các ngăn trong chế độ xem Cột (mặc định 300). Kéo cạnh cột cũng cập nhật giá trị này khi tỷ lệ là 1.",
+  "settings_keywords.columns-width": "duyệt cột miller mặc định cơ sở chiều rộng pixel kích thước rộng hơn hẹp hơn"
 }

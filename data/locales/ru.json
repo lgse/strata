@@ -2019,5 +2019,13 @@
   "Window": "Окне",
   "Available when previews open in the panel.": "Доступно, когда предпросмотр открывается в панели.",
   "No preview available.": "Предпросмотр недоступен.",
-  "settings_keywords.preview-destination": "навигация предпросмотр панель отдельное плавающее окно"
+  "settings_keywords.preview-destination": "навигация предпросмотр панель отдельное плавающее окно",
+  "Column width ratio": "Соотношение ширины столбцов",
+  "Width multipliers for trailing panes in Columns view (e.g. 1, 2, 3). A single value scales all panes.": "Множители ширины для последних панелей в режиме столбцов (напр., 1, 2, 3). Одно значение масштабирует все панели.",
+  "Enter comma-separated numbers between 0.25 and 10 (e.g. 1, 2, 3).": "Введите числа от 0.25 до 10 через запятую (напр., 1, 2, 3).",
+  "settings_keywords.columns-width-ratio": "навигация столбцы колонки Миллер ширина соотношение пропорции шире масштаб панели",
+  "Default column width": "Ширина столбцов по умолчанию",
+  "Default column width in pixels": "Ширина столбцов по умолчанию в пикселях",
+  "Base width in pixels for panes in Columns view (default 300). Dragging a column edge also updates this when the ratio is 1.": "Базовая ширина панелей в режиме столбцов в пикселях (по умолчанию 300). Перетаскивание границы столбца также обновляет это значение при соотношении 1.",
+  "settings_keywords.columns-width": "навигация столбцы колонки Миллер по умолчанию базовая ширина пиксели размер шире уже"
 }

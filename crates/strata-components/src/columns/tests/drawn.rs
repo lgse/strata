@@ -749,3 +749,33 @@ fn replace_with_empty_sources_resets_active_and_targeted() {
     columns.replace(&Sources(vec![]), 0, &|_| None, &look, &mut tx);
     assert_eq!((columns.active(), columns.targeted()), (0, 0));
 }
+
+#[test]
+fn custom_ratio_drag_overrides_single_column_until_navigation() {
+    let mut rt = make_rt(3, 1_200.0, Look::fallback(false), Some(2), false);
+    rt.update(|s, tx| {
+        s.columns.set_width_ratios(&[0.5, 1.0, 2.0], &s.look, tx);
+    });
+    rt.frame(DT);
+    settle(&mut rt);
+    let widths = |rt: &Runtime<Host>| -> Vec<f32> {
+        (0..rt.state.columns.len())
+            .map(|d| rt.state.columns.column(d).unwrap().width())
+            .collect()
+    };
+    assert_eq!(widths(&rt), vec![150.0, 300.0, 600.0]);
+
+    // Dragging column 0's edge only overrides column 0 temporarily, not columns 1 or 2.
+    let col0 = rt.state.columns.column_key(0).unwrap();
+    drag_column_edge(&mut rt, &col0, 80.0, None);
+    assert_eq!(widths(&rt), vec![230.0, 300.0, 600.0]);
+
+    // Navigating back (truncate) re-applies ratios across the remaining stack.
+    rt.update(|s, tx| {
+        s.sources.0.truncate(2);
+        s.columns.truncate(2, &s.look, tx);
+    });
+    rt.frame(DT);
+    settle(&mut rt);
+    assert_eq!(widths(&rt), vec![300.0, 600.0]);
+}

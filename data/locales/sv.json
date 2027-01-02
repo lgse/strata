@@ -2019,5 +2019,13 @@
   "Window": "Fönster",
   "Available when previews open in the panel.": "Tillgängligt när förhandsgranskningar öppnas i panelen.",
   "No preview available.": "Ingen förhandsgranskning tillgänglig.",
-  "settings_keywords.preview-destination": "bläddring förhandsgranskning panel separat flytande fönster"
+  "settings_keywords.preview-destination": "bläddring förhandsgranskning panel separat flytande fönster",
+  "Column width ratio": "Kolumnbreddsförhållande",
+  "Width multipliers for trailing panes in Columns view (e.g. 1, 2, 3). A single value scales all panes.": "Breddmultiplikatorer för de sista panelerna i kolumnvyn (t.ex. 1, 2, 3). Ett enda värde skalar alla paneler.",
+  "Enter comma-separated numbers between 0.25 and 10 (e.g. 1, 2, 3).": "Ange kommaseparerade tal mellan 0.25 och 10 (t.ex. 1, 2, 3).",
+  "settings_keywords.columns-width-ratio": "bläddring kolumner kolumnvy miller bredd förhållande proportioner bredare skala paneler",
+  "Default column width": "Standardbredd för kolumner",
+  "Default column width in pixels": "Standardbredd för kolumner i pixlar",
+  "Base width in pixels for panes in Columns view (default 300). Dragging a column edge also updates this when the ratio is 1.": "Basbredd i pixlar för paneler i kolumnvyn (standard 300). Att dra i en kolumnkant uppdaterar också detta värde när förhållandet är 1.",
+  "settings_keywords.columns-width": "bläddring kolumner kolumnvy miller standard bas bredd pixlar storlek bredare smalare"
 }

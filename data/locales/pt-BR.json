@@ -2019,5 +2019,13 @@
   "Window": "Janela",
   "Available when previews open in the panel.": "Disponível quando as prévias abrem no painel.",
   "No preview available.": "Nenhuma prévia disponível.",
-  "settings_keywords.preview-destination": "navegação prévia painel janela separada flutuante"
+  "settings_keywords.preview-destination": "navegação prévia painel janela separada flutuante",
+  "Column width ratio": "Proporção de largura das colunas",
+  "Width multipliers for trailing panes in Columns view (e.g. 1, 2, 3). A single value scales all panes.": "Multiplicadores de largura para os painéis finais na visualização em Colunas (ex.: 1, 2, 3). Um único valor dimensiona todos os painéis.",
+  "Enter comma-separated numbers between 0.25 and 10 (e.g. 1, 2, 3).": "Digite números entre 0.25 e 10 separados por vírgula (ex.: 1, 2, 3).",
+  "settings_keywords.columns-width-ratio": "navegação colunas miller largura proporção proporções mais largo escala painéis",
+  "Default column width": "Largura padrão das colunas",
+  "Default column width in pixels": "Largura padrão das colunas em pixels",
+  "Base width in pixels for panes in Columns view (default 300). Dragging a column edge also updates this when the ratio is 1.": "Largura base em pixels para os painéis na visualização em Colunas (padrão 300). Arrastar a borda de uma coluna também atualiza esse valor quando a proporção é 1.",
+  "settings_keywords.columns-width": "navegação colunas miller padrão base largura pixels tamanho mais largo estreito"
 }

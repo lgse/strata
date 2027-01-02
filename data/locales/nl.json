@@ -2019,5 +2019,13 @@
   "Window": "Venster",
   "Available when previews open in the panel.": "Beschikbaar wanneer voorbeelden in het paneel worden geopend.",
   "No preview available.": "Geen voorbeeld beschikbaar.",
-  "settings_keywords.preview-destination": "bladeren voorbeeld paneel apart zwevend venster"
+  "settings_keywords.preview-destination": "bladeren voorbeeld paneel apart zwevend venster",
+  "Column width ratio": "Kolombreedteverhouding",
+  "Width multipliers for trailing panes in Columns view (e.g. 1, 2, 3). A single value scales all panes.": "Breedtevermenigvuldigers voor de laatste panelen in de kolomweergave (bijv. 1, 2, 3). Eén waarde schaalt alle panelen.",
+  "Enter comma-separated numbers between 0.25 and 10 (e.g. 1, 2, 3).": "Voer door komma's gescheiden getallen tussen 0.25 en 10 in (bijv. 1, 2, 3).",
+  "settings_keywords.columns-width-ratio": "bladeren kolommen miller breedte verhouding proporties breder schalen panelen",
+  "Default column width": "Standaard kolombreedte",
+  "Default column width in pixels": "Standaard kolombreedte in pixels",
+  "Base width in pixels for panes in Columns view (default 300). Dragging a column edge also updates this when the ratio is 1.": "Basisbreedte in pixels voor panelen in de kolomweergave (standaard 300). Het slepen van een kolomrand werkt dit ook bij wanneer de verhouding 1 is.",
+  "settings_keywords.columns-width": "bladeren kolommen miller standaard basis breedte pixels grootte breder smaller"
 }

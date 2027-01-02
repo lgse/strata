@@ -135,6 +135,20 @@ const TARGETS: &[TargetDef] = &[
         "browsing columns keyboard selection next pane folders",
     ),
     row!(
+        "columns-width",
+        "general",
+        "browsing",
+        "Default column width",
+        "browsing columns miller default base width pixels size wider narrow",
+    ),
+    row!(
+        "columns-width-ratio",
+        "general",
+        "browsing",
+        "Column width ratio",
+        "browsing columns miller width ratio proportions wider scale panes",
+    ),
+    row!(
         "tenxer",
         "general",
         "browsing",
