@@ -15,11 +15,14 @@ workspace = true
 [features]
 # UnRAR for archive browsing and RAR-based covers, on by default (the root package's `rar`).
 # Optional subsystems (`online`, `previews`, `plugins`, `rar`) can be disabled with `--no-default-features`.
-default = ["online", "previews", "plugins", "rar"]
+default = ["online", "previews", "plugins", "rar", "x11", "kde-blur", "cpu-boot"]
 online = ["strata-desktop/online", "strata-fs/online"]
 previews = ["rune/media", "strata-desktop/previews", "strata-fs/previews", "strata-preview/previews"]
 plugins = ["strata-luau/luau"]
 rar = ["strata-core/rar", "strata-desktop/rar", "strata-fs/rar", "strata-preview/rar"]
+x11 = ["rune/x11", "strata-platform/x11"]
+kde-blur = ["rune/kde-blur"]
+cpu-boot = ["rune/cpu-boot"]
 # The scripted `--qa` mode (docs/testing.md), on the offscreen host
 # or, in a compositor, on the session host, whose input goes through Wayland's virtual
 # keyboard and pointer. Never in a release build.

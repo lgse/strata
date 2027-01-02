@@ -19,10 +19,12 @@
 mod data;
 mod error;
 mod event;
+mod handoff;
 pub mod mime;
 pub(crate) mod pipe;
 pub(crate) mod wayland;
 pub(crate) mod windows;
+#[cfg(feature = "x11")]
 pub(crate) mod x11;
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -35,8 +37,8 @@ pub use error::{Error, ReadError, Unsupported};
 pub use event::{Action, Event, Route, Selection, SelectionOffer, SourceId, Subscription};
 #[cfg(all(test, feature = "clipboard"))]
 pub(crate) use event::{Done, ReadOffer};
+pub use handoff::HandOff;
 pub use wayland::{DragOffer, Prefer};
-pub use x11::HandOff;
 
 use event::Subscribers;
 use windows::Windows;
@@ -108,8 +110,10 @@ enum Backend {
         shared: Option<Arc<wayland::Conn>>,
         own: Option<Arc<wayland::Conn>>,
         /// X11 selections through Xwayland, when neither of the others is bound.
+        #[cfg(feature = "x11")]
         x11: Option<x11::X11>,
     },
+    #[cfg(feature = "x11")]
     X11(x11::X11),
 }
 
@@ -168,17 +172,7 @@ impl Transfer {
         let subs = Subscribers::default();
         let (backend, status) = match kind {
             "wayland" => wayland_backend(window, &windows, &subs, wants)?,
-            _ => (
-                Backend::X11(x11::X11::start(subs.clone())?),
-                Status {
-                    backend: "x11",
-                    shared: false,
-                    own: false,
-                    data_control: None,
-                    unsupported: None,
-                    x11: false,
-                },
-            ),
+            _ => x11_backend(&subs)?,
         };
         let h = Arc::new(Hub {
             ui: std::thread::current().id(),
@@ -236,10 +230,11 @@ impl Transfer {
     #[cfg(any(test, feature = "test-support"))]
     #[doc(hidden)]
     pub fn provoke_x11_connection_failure(&self) -> bool {
-        match self.selections_x11() {
-            Some(x) => x.provoke_connection_failure(),
-            None => false,
+        #[cfg(feature = "x11")]
+        if let Some(x) = self.selections_x11() {
+            return x.provoke_connection_failure();
         }
+        false
     }
 
     /// A test hook for strata-platform's own tests: how many windows the substrate tracks.
@@ -259,6 +254,7 @@ impl Transfer {
             backend: Backend::Wayland {
                 shared: None,
                 own: None,
+                #[cfg(feature = "x11")]
                 x11: None,
             },
             before_shutdown: Mutex::new(Vec::new()),
@@ -291,6 +287,7 @@ impl Transfer {
     }
 
     /// The X11 selections: on X11, or through Xwayland.
+    #[cfg(feature = "x11")]
     fn selections_x11(&self) -> Option<&x11::X11> {
         match &self.0.backend {
             Backend::X11(x) => Some(x),
@@ -301,6 +298,7 @@ impl Transfer {
     fn shared(&self) -> Option<&Arc<wayland::Conn>> {
         match &self.0.backend {
             Backend::Wayland { shared, .. } => shared.as_ref(),
+            #[cfg(feature = "x11")]
             Backend::X11(_) => None,
         }
     }
@@ -312,6 +310,7 @@ impl Transfer {
                 .as_ref()
                 .or(shared.as_ref())
                 .filter(|c| c.data_control().is_some()),
+            #[cfg(feature = "x11")]
             Backend::X11(_) => None,
         }
     }
@@ -323,10 +322,13 @@ impl Transfer {
         spec: SourceSpec,
     ) -> Result<SourceId, Error> {
         match (&self.0.backend, route) {
+            #[cfg(feature = "x11")]
             (_, Route::X11) => self
                 .selections_x11()
                 .ok_or(Error::NoRoute("X11"))?
                 .set_selection(selection, spec),
+            #[cfg(not(feature = "x11"))]
+            (_, Route::X11) => Err(Error::NoRoute("X11")),
             (Backend::Wayland { .. }, Route::DataDevice) => self
                 .shared()
                 .filter(|c| c.has_device())
@@ -336,6 +338,7 @@ impl Transfer {
                 .control()
                 .ok_or(Error::NoRoute("data control"))?
                 .set_selection(selection, route, spec),
+            #[cfg(feature = "x11")]
             (Backend::X11(_), _) => Err(Error::NoRoute("Wayland")),
         }
     }
@@ -343,24 +346,41 @@ impl Transfer {
     /// The current offer on a route, as last heard.
     pub fn selection(&self, selection: Selection, route: Route) -> Option<SelectionOffer> {
         match (&self.0.backend, route) {
+            #[cfg(feature = "x11")]
             (_, Route::X11) => self.selections_x11()?.selection(selection),
+            #[cfg(not(feature = "x11"))]
+            (_, Route::X11) => None,
             (Backend::Wayland { .. }, Route::DataDevice) => {
                 self.shared()?.selection(selection, route)
             }
             (Backend::Wayland { .. }, Route::DataControl) => {
                 self.control()?.selection(selection, route)
             }
-            _ => None,
+            #[cfg(feature = "x11")]
+            (Backend::X11(_), _) => None,
         }
     }
 
     /// Whether `source` still holds its selection: no one has taken it since.
     pub fn owns(&self, source: SourceId) -> bool {
         match &self.0.backend {
+            #[cfg(feature = "x11")]
             Backend::X11(x) => x.owns(source),
-            Backend::Wayland { shared, own, x11 } => {
-                [shared, own].into_iter().flatten().any(|c| c.owns(source))
-                    || x11.as_ref().is_some_and(|x| x.owns(source))
+            Backend::Wayland {
+                shared,
+                own,
+                #[cfg(feature = "x11")]
+                x11,
+            } => {
+                let wayland_owns = [shared, own].into_iter().flatten().any(|c| c.owns(source));
+                #[cfg(feature = "x11")]
+                {
+                    wayland_owns || x11.as_ref().is_some_and(|x| x.owns(source))
+                }
+                #[cfg(not(feature = "x11"))]
+                {
+                    wayland_owns
+                }
             }
         }
     }
@@ -371,26 +391,36 @@ impl Transfer {
 
     pub fn clear_selection(&self, source: SourceId) -> Result<bool, Error> {
         match &self.0.backend {
+            #[cfg(feature = "x11")]
             Backend::X11(x) => x.clear_selection(source),
-            Backend::Wayland { shared, own, x11 } => {
+            Backend::Wayland {
+                shared,
+                own,
+                #[cfg(feature = "x11")]
+                x11,
+            } => {
                 for c in [shared, own].into_iter().flatten() {
                     if c.owns(source) {
                         return c.clear_selection(source);
                     }
                 }
-                match x11 {
-                    Some(x) => x.clear_selection(source),
-                    None => Ok(false),
+                #[cfg(feature = "x11")]
+                if let Some(x) = x11 {
+                    return x.clear_selection(source);
                 }
+                Ok(false)
             }
         }
     }
 
     pub fn hand_off_clipboard(&self, timeout: std::time::Duration) -> HandOff {
-        match self.selections_x11() {
-            Some(x) => x.hand_off(timeout),
-            None => HandOff::NoManager,
+        #[cfg(feature = "x11")]
+        if let Some(x) = self.selections_x11() {
+            return x.hand_off(timeout);
         }
+        #[cfg(not(feature = "x11"))]
+        let _ = timeout;
+        HandOff::NoManager
     }
 
     pub fn shutdown() -> Result<bool, Error> {
@@ -416,14 +446,21 @@ impl Transfer {
             }
         }
         match &hub.backend {
-            Backend::Wayland { shared, own, x11 } => {
+            Backend::Wayland {
+                shared,
+                own,
+                #[cfg(feature = "x11")]
+                x11,
+            } => {
                 for c in [shared, own].into_iter().flatten() {
                     c.shutdown();
                 }
+                #[cfg(feature = "x11")]
                 if let Some(x) = x11 {
                     x.shutdown();
                 }
             }
+            #[cfg(feature = "x11")]
             Backend::X11(x) => x.shutdown(),
         }
         Ok(true)
@@ -441,6 +478,7 @@ impl Transfer {
 #[cfg(feature = "dnd")]
 impl Transfer {
     /// The X11 side, on X11.
+    #[cfg(feature = "x11")]
     pub(crate) fn x11(&self) -> Option<&x11::X11> {
         match &self.0.backend {
             Backend::X11(x) => Some(x),
@@ -522,6 +560,27 @@ fn connect_own(
     }
 }
 
+#[cfg(feature = "x11")]
+fn x11_backend(subs: &Subscribers) -> Result<(Backend, Status), Error> {
+    Ok((
+        Backend::X11(x11::X11::start(subs.clone())?),
+        Status {
+            backend: "x11",
+            shared: false,
+            own: false,
+            data_control: None,
+            unsupported: None,
+            x11: false,
+        },
+    ))
+}
+
+#[cfg(not(feature = "x11"))]
+fn x11_backend(_subs: &Subscribers) -> Result<(Backend, Status), Error> {
+    Err(Error::Unsupported(Unsupported::NoProtocol("x11")))
+}
+
+#[cfg(feature = "x11")]
 fn x11_fallback_backend(
     subs: &Subscribers,
     wants: Wants,
@@ -552,6 +611,17 @@ fn x11_fallback_backend(
             x11: Some(x11),
         },
         status,
+    ))
+}
+
+#[cfg(not(feature = "x11"))]
+fn x11_fallback_backend(
+    _subs: &Subscribers,
+    _wants: Wants,
+    unsupported: Option<Unsupported>,
+) -> Result<(Backend, Status), Error> {
+    Err(Error::Unsupported(
+        unsupported.unwrap_or(Unsupported::NothingWanted),
     ))
 }
 
@@ -595,6 +665,7 @@ fn wayland_backend(
         Backend::Wayland {
             shared,
             own,
+            #[cfg(feature = "x11")]
             x11: None,
         },
         status,

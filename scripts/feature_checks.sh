@@ -10,14 +10,14 @@ minimal="$(mktemp)"
 default_dependencies="$(mktemp)"
 trap 'rm -f "$unrar_free" "$minimal" "$default_dependencies"' EXIT
 
-cargo tree --locked --no-default-features --features online,previews,plugins -e normal,build --prefix none > "$unrar_free"
+cargo tree --locked --no-default-features --features online,previews,plugins,x11,kde-blur,cpu-boot -e normal,build --prefix none > "$unrar_free"
 if grep -E "^unrar(_sys)? v" "$unrar_free"; then
   echo "UnRAR must not be in the UnRAR-free dependency graph" >&2
   exit 1
 fi
 cargo tree --locked --no-default-features -e normal,build --prefix none > "$minimal"
-if grep -E "^(unrar(_sys)?|ureq|mlua) v" "$minimal"; then
-  echo "Optional crates (unrar, ureq, mlua) must not be in the minimal dependency graph" >&2
+if grep -E "^(unrar(_sys)?|ureq|mlua|rune-media-av|x11rb|rune-x11|rune-cpu-boot) v" "$minimal"; then
+  echo "Optional crates (unrar, ureq, mlua, rune-media-av, x11rb, rune-x11, rune-cpu-boot) must not be in the minimal dependency graph" >&2
   exit 1
 fi
 cargo tree --locked -e normal,build --prefix none > "$default_dependencies"
@@ -39,11 +39,11 @@ for feature in $features; do
 done
 
 # UnRAR-free checks and tests (matching Fedora/COPR and default Nix builds).
-cargo check --locked --workspace --all-targets --no-default-features --features online,previews,plugins,strata/test-support,strata/qa
+cargo check --locked --workspace --all-targets --no-default-features --features online,previews,plugins,x11,kde-blur,cpu-boot,strata/test-support,strata/qa
 cargo test --locked -p strata-fs --no-default-features --features online,previews,test-support -- \
   services::operations::tests rar_archives_report_unsupported_format
 cargo test --locked -p strata-preview --no-default-features --features previews,test-support -- rar_disabled
-cargo test --locked -p strata-app --no-default-features --features online,previews,plugins,test-support,qa -- \
+cargo test --locked -p strata-app --no-default-features --features online,previews,plugins,x11,kde-blur,cpu-boot,test-support,qa -- \
   launch::tests settings_dialog::diagnostics::tests
 
 # Minimal build checks and tests; STRATA_UPDATER=disabled goes last so it adds no rebuilds.

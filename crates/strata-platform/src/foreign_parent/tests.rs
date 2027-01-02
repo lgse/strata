@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 
 use super::wayland::{attach_failed, no_shared_conn};
+#[cfg(feature = "x11")]
 use super::x11::with_state;
 use super::*;
 use crate::transfer::{Error, Status, Unsupported};
@@ -58,14 +59,17 @@ fn parent_parse_modal_state_and_attach_errors() {
         "wayland:abc"
     );
 
-    let (a, m, d) = (7, 8, 9);
-    assert_eq!(with_state(&[a, m], d, true), Some(vec![a, m, d]));
-    assert_eq!(with_state(&[a, d, m], d, false), Some(vec![a, m]));
-    assert_eq!(
-        (with_state(&[d], d, true), with_state(&[a], d, false)),
-        (None, None)
-    );
-    assert_eq!(with_state(&[], d, true), Some(vec![d]));
+    #[cfg(feature = "x11")]
+    {
+        let (a, m, d) = (7, 8, 9);
+        assert_eq!(with_state(&[a, m], d, true), Some(vec![a, m, d]));
+        assert_eq!(with_state(&[a, d, m], d, false), Some(vec![a, m]));
+        assert_eq!(
+            (with_state(&[d], d, true), with_state(&[a], d, false)),
+            (None, None)
+        );
+        assert_eq!(with_state(&[], d, true), Some(vec![d]));
+    }
 
     let p = |r| Outcome::parentless(r, Fallback::Compositor);
     let no_disp = p(Reason::NoDisplay);

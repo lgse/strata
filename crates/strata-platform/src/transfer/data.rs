@@ -49,6 +49,7 @@ impl Writer {
     }
 
     /// The bytes if the writer has already run.
+    #[cfg(any(test, feature = "x11"))]
     pub(crate) fn ready(&self) -> Option<Option<Arc<[u8]>>> {
         self.0.bytes.get().cloned()
     }
