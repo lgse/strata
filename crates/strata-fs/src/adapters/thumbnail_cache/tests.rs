@@ -86,6 +86,22 @@ fn solid_png(width: u32, height: u32) -> Vec<u8> {
     bytes
 }
 
+fn with_text(png: &[u8], keyword: &str, value: &str) -> Vec<u8> {
+    let payload = [keyword.as_bytes(), b"\0", value.as_bytes()].concat();
+    let mut crc = flate2::Crc::new();
+    crc.update(b"tEXt");
+    crc.update(&payload);
+    let chunk = [
+        &(payload.len() as u32).to_be_bytes()[..],
+        b"tEXt",
+        &payload,
+        &crc.sum().to_be_bytes(),
+    ]
+    .concat();
+    let iend = png.len() - 12;
+    [&png[..iend], &chunk, &png[iend..]].concat()
+}
+
 fn solid_rgba_png(width: u32, height: u32, pixel: [u8; 4]) -> Vec<u8> {
     let mut bytes = Vec::new();
     image::RgbaImage::from_pixel(width, height, image::Rgba(pixel))
@@ -231,6 +247,32 @@ fn stale_entries_are_misses() {
     assert_eq!(lookup(&raw, 111), None);
     store(&raw, 111, &solid_png(64, 64));
     assert!(lookup(&raw, 111).is_some());
+
+    // Strata named no `Software` while it cached JPEG and TIFF pictures as stored, not upright.
+    for (name, software, hit) in [
+        ("sideways.JPG", None, false),
+        ("scan.tiff", None, false),
+        ("drawing.png", None, true),
+        ("theirs.jpg", Some("GNOME::ThumbnailFactory"), true),
+    ] {
+        let picture = source.join(name);
+        std::fs::write(&picture, b"source").expect("the fixture should be written");
+        let (uri, key) = cache_key(&picture).expect("the picture should key");
+        let mut entry = with_text(&solid_png(64, 48), "Thumb::URI", &uri);
+        entry = with_text(&entry, "Thumb::MTime", "111");
+        if let Some(software) = software {
+            entry = with_text(&entry, "Software", software);
+        }
+        std::fs::write(dir.join(key), entry).expect("the entry should be written");
+        assert_eq!(lookup(&picture, 111).is_some(), hit, "{name}");
+        store(&picture, 111, &solid_png(64, 48));
+        let ours = lookup(&picture, 111).expect("a thumbnail Strata just stored should hit");
+        assert_eq!(
+            read_thumb_tags(&ours).and_then(|tags| tags.software),
+            Some("Strata".to_owned()),
+            "{name}"
+        );
+    }
 }
 
 #[test]

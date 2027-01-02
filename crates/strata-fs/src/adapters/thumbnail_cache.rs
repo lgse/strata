@@ -25,6 +25,8 @@ const MAX_RENDER_PIXELS: u64 = 8 * 1024 * 1024;
 const MAX_RENDER_DECODE_ALLOC: u64 = 64 * 1024 * 1024;
 const RAW_RENDER_KEYWORD: &str = "X-Strata-Raw-Render";
 const RAW_RENDER_REVISION: &str = "1";
+const SOFTWARE_KEYWORD: &str = "Software";
+const SOFTWARE: &str = "Strata";
 
 pub fn lookup(path: &Path, mtime: i64) -> Option<Vec<u8>> {
     let (uri, name) = cache_key(path)?;
@@ -41,12 +43,29 @@ pub fn lookup(path: &Path, mtime: i64) -> Option<Vec<u8>> {
     if tags.uri != uri || tags.mtime != mtime.to_string() {
         return None;
     }
-    if crate::sandbox::raw_metadata::is_raw(path)
-        && tags.raw_render.as_deref() != Some(RAW_RENDER_REVISION)
-    {
+    if predates_current_rendering(path, &tags) {
         return None;
     }
     Some(bytes)
+}
+
+/// Whether the entry was made before Strata changed how it renders that kind of file.
+fn predates_current_rendering(path: &Path, tags: &ThumbTags) -> bool {
+    if crate::sandbox::raw_metadata::is_raw(path) {
+        return tags.raw_render.as_deref() != Some(RAW_RENDER_REVISION);
+    }
+    tags.software.is_none() && records_orientation(path)
+}
+
+/// Strata named no `Software` while it cached these kinds as stored, whichever way up they belong.
+fn records_orientation(path: &Path) -> bool {
+    path.extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| {
+            ["jpg", "jpeg", "jpe", "jfif", "tif", "tiff"]
+                .iter()
+                .any(|kind| extension.eq_ignore_ascii_case(kind))
+        })
 }
 
 /// Best effort: failures are silently dropped. Only rendered bytes reach here, so nothing writes negative-cache files.
@@ -291,6 +310,9 @@ fn encode_canonical_png(
         encoder
             .add_text_chunk("Thumb::MTime".to_owned(), meta.mtime.to_string())
             .map_err(|error| error.to_string())?;
+        encoder
+            .add_text_chunk(SOFTWARE_KEYWORD.to_owned(), SOFTWARE.to_owned())
+            .map_err(|error| error.to_string())?;
         if meta.raw {
             encoder
                 .add_text_chunk(
@@ -367,6 +389,33 @@ struct ThumbTags {
     uri: String,
     mtime: String,
     raw_render: Option<String>,
+    software: Option<String>,
+}
+
+#[derive(Default)]
+struct TextChunks {
+    uri: Option<String>,
+    mtime: Option<String>,
+    raw_render: Option<String>,
+    software: Option<String>,
+}
+
+impl TextChunks {
+    fn read(&mut self, data: &[u8]) {
+        let Some(nul) = data.iter().position(|byte| *byte == 0) else {
+            return;
+        };
+        let value = match std::str::from_utf8(&data[..nul]) {
+            Ok("Thumb::URI") => &mut self.uri,
+            Ok("Thumb::MTime") => &mut self.mtime,
+            Ok(RAW_RENDER_KEYWORD) => &mut self.raw_render,
+            Ok(SOFTWARE_KEYWORD) => &mut self.software,
+            _ => return,
+        };
+        *value = std::str::from_utf8(&data[nul + 1..])
+            .ok()
+            .map(str::to_owned);
+    }
 }
 
 /// Never panics on hostile input: the shared cache is world-writable data.
@@ -375,9 +424,7 @@ fn read_thumb_tags(png: &[u8]) -> Option<ThumbTags> {
     if png.get(..SIGNATURE.len())? != SIGNATURE {
         return None;
     }
-    let mut uri = None;
-    let mut mtime = None;
-    let mut raw_render = None;
+    let mut text = TextChunks::default();
     let mut position = SIGNATURE.len();
     while position.checked_add(8)? <= png.len() {
         let length = u32::from_be_bytes(png.get(position..position + 4)?.try_into().ok()?) as usize;
@@ -387,17 +434,7 @@ fn read_thumb_tags(png: &[u8]) -> Option<ThumbTags> {
             return None;
         }
         if kind == b"tEXt" {
-            let data = &png[position + 8..data_end];
-            if let Some(nul) = data.iter().position(|byte| *byte == 0) {
-                let (keyword, value) = (&data[..nul], &data[nul + 1..]);
-                if keyword == b"Thumb::URI" {
-                    uri = std::str::from_utf8(value).ok().map(str::to_owned);
-                } else if keyword == b"Thumb::MTime" {
-                    mtime = std::str::from_utf8(value).ok().map(str::to_owned);
-                } else if keyword == RAW_RENDER_KEYWORD.as_bytes() {
-                    raw_render = std::str::from_utf8(value).ok().map(str::to_owned);
-                }
-            }
+            text.read(&png[position + 8..data_end]);
         }
         if kind == b"IEND" {
             break;
@@ -405,8 +442,9 @@ fn read_thumb_tags(png: &[u8]) -> Option<ThumbTags> {
         position = data_end + 4;
     }
     Some(ThumbTags {
-        uri: uri?,
-        mtime: mtime?,
-        raw_render,
+        uri: text.uri?,
+        mtime: text.mtime?,
+        raw_render: text.raw_render,
+        software: text.software,
     })
 }

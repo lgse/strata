@@ -478,7 +478,10 @@ executors; decoder waits never occupy GIO's listing threads. Thumbnail admission
 does not wait for a GIO metadata fill. Lookup resolves local size/mtime off the
 UI thread, then rechecks the RAM cache before decoding a disk hit.
 All views reuse the canonical 256-pixel RAM rendition irrespective of icon size;
-the Freedesktop `large` disk cache remains unchanged. Files anywhere under
+the Freedesktop `large` disk cache remains unchanged. Entries Strata stores name it in
+the specification's `Software` key. A JPEG or TIFF entry without that key is rendered
+again: earlier releases wrote none and cached those pictures as stored, not upright.
+Files anywhere under
 `$XDG_CACHE_HOME/thumbnails` are never looked up or stored there, so browsing the
 cache itself renders its entries in memory only instead of thumbnailing them
 recursively. These thumbnail caches do not
