@@ -7,10 +7,7 @@ use std::{
     time::Duration,
 };
 
-use rune::{
-    AudioEvent, AudioOutput, AudioOutputError, AudioOutputSpec, AudioOutputState, AudioPushError,
-    SampleFormat, Tx,
-};
+use rune::Tx;
 use strata_components::media_player::{PlaybackClock, PlaybackState};
 use strata_fs::services::{MediaPreviewSize, SandboxedMedia};
 use strata_preview::{
@@ -19,6 +16,7 @@ use strata_preview::{
 };
 
 use super::{
+    audio_sink::{AudioSink, PushError},
     ease_in::{self, EaseIn},
     history::PcmHistory,
     positions,
@@ -26,11 +24,6 @@ use super::{
 use crate::{App, slots::Later};
 
 pub(super) const PRESENTATION_QUEUE: usize = 3;
-/// Interleaved stereo PCM emitted by the sandboxed decoder (48 kHz S16LE).
-const AUDIO_CHANNELS: u16 = 2;
-/// Lookahead buffered in the PCM sink: covers the first record's lead plus presentation slack.
-const AUDIO_LOOKAHEAD: Duration =
-    Duration::from_micros((media::AUDIO_LEAD_TICKS as u64 + 12) * 1_000_000 / media::FPS as u64);
 /// Sample-boundary tolerance when checking end-of-stream against the audio clock.
 const AUDIO_END_TOLERANCE_US: u64 = 1_000_000_u64.div_ceil(media::SAMPLE_RATE) + 1;
 const START_DWELL: f64 = 0.05;
@@ -101,6 +94,7 @@ thread_local! {
     /// What starts a decoder in tests: a fixture stream in the sandbox's place.
     pub(in crate::preview) static START: Cell<Option<Start>> = const { Cell::new(None) };
     /// Optional fixed `heard_duration` (microseconds) for deterministic audio-clock tests.
+    #[cfg(all(test, feature = "previews"))]
     pub(super) static AUDIO_HEARD_US: Cell<Option<u64>> = const { Cell::new(None) };
 }
 
@@ -207,7 +201,7 @@ pub(super) struct Stream {
     last_seek_start: Option<f64>,
     header: Option<Header>,
     frames: VecDeque<Frame>,
-    audio: Option<AudioOutput>,
+    audio: Option<AudioSink>,
     history: Option<PcmHistory>,
     pending_audio: VecDeque<Vec<u8>>,
     audio_chunks: u32,
@@ -334,7 +328,7 @@ impl Stream {
     }
 
     fn played_frame(&self) -> Option<u64> {
-        self.audio.as_ref().map(AudioOutput::heard_frames)
+        self.audio.as_ref().map(AudioSink::heard_frames)
     }
 
     fn clear_history(&mut self) {
@@ -409,14 +403,14 @@ impl Stream {
         changed
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, feature = "previews"))]
     pub(in crate::preview) fn audio_levels(&self) -> Option<(f32, bool)> {
         self.audio
             .as_ref()
             .map(|audio| (audio.volume(), audio.muted()))
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, feature = "previews"))]
     pub(in crate::preview) fn is_easing_in(&self) -> bool {
         self.ease_in.is_active()
     }
@@ -904,7 +898,7 @@ impl Stream {
         }
         let volume = self.effective_volume();
         if let Some(audio) = &self.audio {
-            if !matches!(audio.state(), AudioOutputState::DeviceLost(_)) {
+            if !audio.is_device_lost() {
                 audio.pause();
                 audio.flush();
                 audio.set_volume(volume);
@@ -913,7 +907,7 @@ impl Stream {
             }
             self.audio = None;
         }
-        match open_audio_output(volume, self.muted) {
+        match AudioSink::open(volume, self.muted) {
             Ok(output) => self.audio = Some(output),
             Err(error) => {
                 tracing::warn!(%error, "unable to open PCM audio output; using silent clock");
@@ -922,19 +916,11 @@ impl Stream {
     }
 
     fn poll_audio_events(&mut self) {
-        let Some(audio) = &self.audio else {
+        let Some(reason) = self.audio.as_ref().and_then(AudioSink::take_device_lost) else {
             return;
         };
-        let mut device_lost = None;
-        for event in audio.take_events() {
-            if let AudioEvent::DeviceLost(reason) = event {
-                device_lost = Some(reason);
-            }
-        }
-        if let Some(reason) = device_lost {
-            tracing::warn!(%reason, "audio output device lost; using silent clock");
-            self.degrade_to_silent_clock();
-        }
+        tracing::warn!(%reason, "audio output device lost; using silent clock");
+        self.degrade_to_silent_clock();
     }
 
     fn degrade_to_silent_clock(&mut self) {
@@ -1025,12 +1011,12 @@ impl Stream {
                     self.pending_audio.push_back(block[written..].to_vec());
                     return;
                 }
-                Err(AudioPushError::Full) => {}
-                Err(AudioPushError::DeviceLost) => {
+                Err(PushError::Full) => {}
+                Err(PushError::DeviceLost) => {
                     self.degrade_to_silent_clock();
                     return;
                 }
-                Err(_) => return,
+                Err(PushError::Other) => return,
             }
         }
         self.pending_audio.push_back(block.to_vec());
@@ -1047,16 +1033,16 @@ impl Stream {
                 Ok(written) if written >= front.len() => {
                     self.pending_audio.pop_front();
                 }
-                Ok(0) | Err(AudioPushError::Full) => break,
+                Ok(0) | Err(PushError::Full) => break,
                 Ok(written) => {
                     front.drain(..written);
                     break;
                 }
-                Err(AudioPushError::DeviceLost) => {
+                Err(PushError::DeviceLost) => {
                     device_lost = true;
                     break;
                 }
-                Err(_) => {
+                Err(PushError::Other) => {
                     self.pending_audio.pop_front();
                 }
             }
@@ -1082,10 +1068,7 @@ impl Stream {
             return false;
         }
         self.audio.as_ref().is_none_or(|audio| {
-            !matches!(
-                audio.state(),
-                AudioOutputState::Draining | AudioOutputState::Ended
-            ) && audio.free_bytes() >= media::AUDIO_BYTES
+            !audio.is_draining_or_ended() && audio.free_bytes() >= media::AUDIO_BYTES
         })
     }
 
@@ -1128,7 +1111,7 @@ impl Stream {
 
     fn audio_heard_us(&self) -> Option<u64> {
         let audio = self.audio.as_ref()?;
-        #[cfg(test)]
+        #[cfg(all(test, feature = "previews"))]
         if let Some(heard_us) = AUDIO_HEARD_US.get() {
             return Some(heard_us);
         }
@@ -1188,8 +1171,7 @@ impl Stream {
         };
         if let Some(audio) = &self.audio {
             let by_time = self.position_us.saturating_add(AUDIO_END_TOLERANCE_US) >= end;
-            let by_drain =
-                self.pending_audio.is_empty() && audio.state() == AudioOutputState::Ended;
+            let by_drain = self.pending_audio.is_empty() && audio.is_ended();
             if by_time || by_drain {
                 self.position_us = end;
                 return true;
@@ -1272,22 +1254,6 @@ impl Stream {
     }
 }
 
-fn open_audio_output(volume: f32, muted: bool) -> Result<AudioOutput, AudioOutputError> {
-    let spec = AudioOutputSpec::new(SampleFormat::I16, media::SAMPLE_RATE as u32, AUDIO_CHANNELS)
-        .app_name("Strata")
-        .stream_name("Media preview")
-        .buffer_duration(AUDIO_LOOKAHEAD)
-        .volume(volume)
-        .muted(muted);
-    if cfg!(test) {
-        return AudioOutput::open_silent(spec);
-    }
-    AudioOutput::open(spec.clone()).or_else(|error| {
-        tracing::debug!(%error, "unable to open system audio output; using silent sink");
-        AudioOutput::open_silent(spec)
-    })
-}
-
 impl Drop for Stream {
     fn drop(&mut self) {
         self.close();
@@ -1325,4 +1291,5 @@ impl PlaybackClock for Stream {
 }
 
 #[cfg(test)]
+#[cfg(feature = "previews")]
 mod tests;

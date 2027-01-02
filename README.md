@@ -166,10 +166,18 @@ takes the same options, plus `udiskieUnlock.enable`:
 | --- | --- | --- |
 | `enable` | `false` | Installs Strata. On NixOS it also turns on `services.gvfs` for network shares and `services.udisks2` for disks, unless you set them yourself. |
 | `features.online` | `true` | Compiles in-app update checks, online Extras downloads, and HTTP URL downloads in the file chooser. Disabling this drops `ureq` and `aws-lc`. |
-| `features.previews` | `true` | Compiles rich document/media previews (PDF, Office, spreadsheets, LaTeX, Mermaid, SVG, 3D models, routes, and external ffmpeg/ImageMagick/libraw helpers). Basic text, code, and raster image previews stay available when off. |
+| `features.previews` | `true` | Compiles rich document/media previews (PDF, Office, spreadsheets, LaTeX, Mermaid, SVG, 3D models, routes, Rune audio output via `rune/media`, and external ffmpeg/ImageMagick/libraw helpers). Basic text, code, and raster image previews stay available when off. |
 | `features.plugins` | `true` | Compiles the embedded Luau plugin runtime (`mlua`) and bundled plugins. |
 | `features.rar` / `rarSupport` | `false` | Builds with the non-free UnRAR library. Your nixpkgs must allow unfree software, and Strata compiles locally. |
-| `package` | the flake's package | Base package to install. Defaults to `packages.<system>.default` (or `strata-minimal` when `online`, `previews`, `plugins`, and `rar` are all `false`), or builds locally for custom feature combinations. |
+| `features.x11` | `true` | Compiles X11 backend support (`rune/x11` and `strata-platform/x11`). Disabling this drops `rune-x11`, `x11rb`, and X11 client libraries for Wayland-only builds. |
+| `features.kdeBlur` | `true` | Compiles KDE Plasma backdrop blur support (`rune/kde-blur`). |
+| `features.cpuBoot` | `true` | Compiles Rune's CPU fallback renderer (`rune/cpu-boot`) for environments without a usable GPU. |
+| `build.lto` | `null` | Overrides `CARGO_PROFILE_RELEASE_LTO` (`false`/`"off"`, `"thin"`, or `true`/`"fat"`). `null` keeps `Cargo.toml`'s release setting (`lto = true`). Setting `false` or `"thin"` builds locally and speeds up compilation. |
+| `build.codegenUnits` | `null` | Overrides `CARGO_PROFILE_RELEASE_CODEGEN_UNITS` (positive integer such as `16` or `256`). `null` keeps `Cargo.toml`'s release setting (`codegen-units = 1`). |
+| `build.optLevel` | `null` | Overrides `CARGO_PROFILE_RELEASE_OPT_LEVEL` (`0`–`3`, `"s"`, `"z"`). `null` keeps Cargo's release default (`3`). |
+| `build.debug` | `null` | Overrides `CARGO_PROFILE_RELEASE_DEBUG` (`bool`, `0`–`2`, or Cargo debug level string). `null` keeps Cargo's release default. |
+| `build.useMold` | `true` | Links Strata with `mold` via `stdenvAdapters.useMoldLinker` for faster linking with no runtime behavior change. |
+| `package` | the flake's package | Base package to install. Defaults to `packages.<system>.default` (or `strata-minimal` when `online`, `previews`, `plugins`, and `rar` are all `false` and platform/build options stay at defaults), or builds locally via `crane` for custom feature or build-profile combinations. |
 | `finalPackage` *(read-only)* | wrapped `package` | Final package after wrapping `package` with default `STRATA_CONFIG` / `STRATA_THEMES_DIR` paths when `settings` or `themes` are set. |
 | `settings` | `{ }` | Declarative `settings.toml` attribute set, generated in the Nix store and passed via `STRATA_CONFIG` (no Home Manager required). |
 | `themes` | `{ }` | Declarative custom themes (`<name>.toml` attrsets or file paths/derivations), installed into a Nix store directory and passed via `STRATA_THEMES_DIR` (replaces `~/.config/strata/themes`). |
@@ -218,8 +226,10 @@ names. Nix honors the answer only for a
 otherwise add the two values to `/etc/nix/nix.conf` as `extra-substituters` and
 `extra-trusted-public-keys`.
 
-The cache holds the package built against the flake's own nixpkgs. `rarSupport`,
-`follows`, and the overlay give a different build, which compiles on your machine.
+The cache holds both `strata` and `strata-minimal` built against the flake's own
+nixpkgs. `rarSupport`, custom `features` or `build` overrides, `follows`, and the
+overlay give a different build, which compiles on your machine (using `crane` so
+dependency artifacts stay cached when `Cargo.lock` has not changed).
 
 #### Updating
 
@@ -1107,18 +1117,21 @@ Packagers who cannot distribute UnRAR can exclude it while keeping online featur
 rich previews, and plugins with:
 
 ```bash
-cargo build --locked --release --no-default-features --features online,previews,plugins
+cargo build --locked --release --no-default-features --features free
 ```
 
 This build does not compile or link `unrar` or `unrar_sys`. RAR files are not
 offered for extraction, and CBR cover previews report that RAR support is disabled.
 ZIP, 7z, TAR, CBZ, and EPUB support is unchanged. Use `--features rar` to opt back
-in; `--all-features` also enables UnRAR. To also omit online networking (`ureq`),
-rich document/media preview parsers, and the Luau plugin runtime (`mlua`), build
-with `--no-default-features` alone (or any subset of `online`, `previews`,
-`plugins`, `rar`). The source lockfile and license notices still describe the
-optional dependencies; they do not mean they are linked into a feature-disabled
-binary. See [third-party notices](THIRD_PARTY_LICENSES.md#unrar).
+in; `--all-features` also enables UnRAR. To omit online networking (`ureq`), rich
+document/media preview parsers (including `rune/media` audio output), and the Luau
+plugin runtime (`mlua`) while keeping portable display/renderer backends (`x11`,
+`kde-blur`, `cpu-boot`), build with `--no-default-features --features platform-all`.
+For a bare Wayland-only build, pass `--no-default-features` alone (or any subset of
+`online`, `previews`, `plugins`, `rar`, `x11`, `kde-blur`, `cpu-boot`). The source
+lockfile and license notices still describe the optional dependencies; they do not
+mean they are linked into a feature-disabled binary. See
+[third-party notices](THIRD_PARTY_LICENSES.md#unrar).
 
 ### Builds without the in-app updater
 

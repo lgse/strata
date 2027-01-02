@@ -32,6 +32,7 @@ mod registry;
 mod session;
 mod wayland;
 mod window;
+#[cfg(feature = "x11")]
 mod x11;
 
 pub use api::{

@@ -47,6 +47,25 @@ let
       fileManagerService.enable = true;
     };
   };
+  customBuildConfigured = {
+    programs.strata = {
+      enable = true;
+      features = {
+        online = false;
+        previews = false;
+        plugins = false;
+        x11 = false;
+        kdeBlur = false;
+        cpuBoot = false;
+      };
+      build = {
+        lto = false;
+        codegenUnits = 256;
+        optLevel = 2;
+        debug = 0;
+      };
+    };
+  };
   chooser = "org.freedesktop.impl.portal.FileChooser";
   desktopId = "io.github.lgse.Strata.desktop";
 
@@ -70,6 +89,19 @@ let
       modules = [
         self.nixosModules.default
         minimalConfigured
+        {
+          boot.isContainer = true;
+          system.stateVersion = lib.trivial.release;
+        }
+      ];
+    }).config;
+
+  nixosCustomBuild =
+    (nixpkgs.lib.nixosSystem {
+      inherit system;
+      modules = [
+        self.nixosModules.default
+        customBuildConfigured
         {
           boot.isContainer = true;
           system.stateVersion = lib.trivial.release;
@@ -136,6 +168,15 @@ let
         homeStubOptions
       ];
     }).config;
+  homeCustomBuild =
+    (lib.evalModules {
+      specialArgs = { inherit pkgs; };
+      modules = [
+        self.homeManagerModules.default
+        customBuildConfigured
+        homeStubOptions
+      ];
+    }).config;
 
   expectations = {
     "NixOS installs the package" = lib.elem strata nixos.environment.systemPackages;
@@ -149,6 +190,30 @@ let
       nixos.xdg.mime.defaultApplications."inode/directory" == desktopId;
     "NixOS minimal features select strata-minimal" =
       nixosMinimal.programs.strata.package == strataMinimal;
+    "NixOS custom build/platform options configure local crane build" =
+      let
+        pkg = nixosCustomBuild.programs.strata.package;
+      in
+      pkg != strata
+      && pkg != strataMinimal
+      && pkg ? cargoArtifacts
+      && pkg.CARGO_PROFILE_RELEASE_LTO == "false"
+      && pkg.CARGO_PROFILE_RELEASE_CODEGEN_UNITS == "256"
+      && pkg.CARGO_PROFILE_RELEASE_OPT_LEVEL == "2"
+      && pkg.CARGO_PROFILE_RELEASE_DEBUG == "0"
+      && !(lib.elem pkgs.libx11 pkg.runtimeLibraries)
+      && !(lib.elem pkgs.libpulseaudio pkg.runtimeLibraries);
+    "Home Manager custom build/platform options configure local crane build" =
+      let
+        pkg = homeCustomBuild.programs.strata.package;
+      in
+      pkg != strata
+      && pkg != strataMinimal
+      && pkg ? cargoArtifacts
+      && pkg.CARGO_PROFILE_RELEASE_LTO == "false"
+      && pkg.CARGO_PROFILE_RELEASE_CODEGEN_UNITS == "256"
+      && pkg.CARGO_PROFILE_RELEASE_OPT_LEVEL == "2"
+      && pkg.CARGO_PROFILE_RELEASE_DEBUG == "0";
     "NixOS settings/themes wrap finalPackage" =
       nixosMinimal.programs.strata.finalPackage != strataMinimal
       && lib.elem nixosMinimal.programs.strata.finalPackage nixosMinimal.environment.systemPackages

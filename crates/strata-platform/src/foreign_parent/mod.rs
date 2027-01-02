@@ -17,6 +17,7 @@ mod outcome;
 mod parent;
 mod policy;
 mod wayland;
+#[cfg(feature = "x11")]
 mod x11;
 
 use std::fmt;
@@ -105,19 +106,30 @@ pub fn apply<S: 'static>(
         Ok(Ok(native)) => native,
     };
     if let Some(xid) = native {
-        let outcome = x11::apply(window, xid, parent, options.modal);
-        if options.modal && matches!(outcome, Outcome::Parented { late: false, .. }) {
-            // XWayland can replace the pre-map state while managing a new dialog.
-            // Reassert the modal hint once the window manager owns that state.
-            app.update(move |_, tx| {
-                tx.after_presented(move |_: &mut S, result, _| {
-                    if result.is_presented() {
-                        let _ = x11::confirm_modal(xid);
-                    }
+        #[cfg(feature = "x11")]
+        {
+            let outcome = x11::apply(window, xid, parent, options.modal);
+            if options.modal && matches!(outcome, Outcome::Parented { late: false, .. }) {
+                // XWayland can replace the pre-map state while managing a new dialog.
+                // Reassert the modal hint once the window manager owns that state.
+                app.update(move |_, tx| {
+                    tx.after_presented(move |_: &mut S, result, _| {
+                        if result.is_presented() {
+                            let _ = x11::confirm_modal(xid);
+                        }
+                    });
                 });
-            });
+            }
+            return outcome;
         }
-        return outcome;
+        #[cfg(not(feature = "x11"))]
+        {
+            let _ = xid;
+            return Outcome::parentless(
+                Reason::Failed("compiled without x11 support".into()),
+                Fallback::Compositor,
+            );
+        }
     }
     match parent {
         Parent::Wayland(handle) => {

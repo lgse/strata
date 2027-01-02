@@ -10,14 +10,14 @@ minimal="$(mktemp)"
 default_dependencies="$(mktemp)"
 trap 'rm -f "$unrar_free" "$minimal" "$default_dependencies"' EXIT
 
-cargo tree --locked --no-default-features --features online,previews,plugins -e normal,build --prefix none > "$unrar_free"
+cargo tree --locked --no-default-features --features free -e normal,build --prefix none > "$unrar_free"
 if grep -E "^unrar(_sys)? v" "$unrar_free"; then
   echo "UnRAR must not be in the UnRAR-free dependency graph" >&2
   exit 1
 fi
 cargo tree --locked --no-default-features -e normal,build --prefix none > "$minimal"
-if grep -E "^(unrar(_sys)?|ureq|mlua) v" "$minimal"; then
-  echo "Optional crates (unrar, ureq, mlua) must not be in the minimal dependency graph" >&2
+if grep -E "^(unrar(_sys)?|ureq|mlua|rune-media-av|x11rb|rune-x11|rune-cpu-boot) v" "$minimal"; then
+  echo "Optional crates (unrar, ureq, mlua, rune-media-av, x11rb, rune-x11, rune-cpu-boot) must not be in the minimal dependency graph" >&2
   exit 1
 fi
 cargo tree --locked -e normal,build --prefix none > "$default_dependencies"
@@ -39,14 +39,19 @@ for feature in $features; do
 done
 
 # UnRAR-free checks and tests (matching Fedora/COPR and default Nix builds).
-cargo check --locked --workspace --all-targets --no-default-features --features online,previews,plugins,strata/test-support,strata/qa
+cargo check --locked --workspace --all-targets --no-default-features --features strata/free,strata/test-support,strata/qa
 cargo test --locked -p strata-fs --no-default-features --features online,previews,test-support -- \
   services::operations::tests rar_archives_report_unsupported_format
 cargo test --locked -p strata-preview --no-default-features --features previews,test-support -- rar_disabled
-cargo test --locked -p strata-app --no-default-features --features online,previews,plugins,test-support,qa -- \
+cargo test --locked -p strata-app --no-default-features --features free,test-support,qa -- \
   launch::tests settings_dialog::diagnostics::tests
 
-# Minimal build checks and tests; STRATA_UPDATER=disabled goes last so it adds no rebuilds.
+# Portable minimal (`platform-all`) and bare minimal build checks and tests;
+# STRATA_UPDATER=disabled goes last so it adds no rebuilds. The gallery and strata-platform's
+# tests turn Rune's optional backends on for a `--workspace` build, so only `-p strata` checks
+# the binary without them.
+cargo check --locked -p strata --no-default-features --features platform-all
+cargo check --locked -p strata --no-default-features
 cargo check --locked --workspace --all-targets --no-default-features --features strata/test-support,strata/qa
 cargo test --locked -p strata-app --lib --no-default-features --features test-support,qa -- \
   launch::tests settings_dialog::diagnostics::tests settings_dialog::search_index::tests thumbnails::kind::tests

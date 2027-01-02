@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: MIT
 
 use serde_json::{Value, json};
+#[cfg(feature = "x11")]
 use x11rb::connection::Connection as _;
+#[cfg(feature = "x11")]
 use x11rb::protocol::xproto::{AtomEnum, ConnectionExt};
+#[cfg(feature = "x11")]
 use x11rb::rust_connection::RustConnection;
 
 use crate::support::{Display, Proc, Session, Window, example};
@@ -167,7 +170,9 @@ fn wayland_parenting_fallbacks_parent_exit_and_quit() {
     }
 }
 
+#[cfg(feature = "x11")]
 struct X(RustConnection);
+#[cfg(feature = "x11")]
 impl X {
     fn new(s: &Session) -> Self {
         let d = s.xwayland().unwrap().1;
@@ -208,10 +213,12 @@ impl X {
     }
 }
 
+#[cfg(feature = "x11")]
 fn xid_of(s: &Session, id: i64) -> u32 {
     u32::try_from(node(&s.tree(), id).unwrap()["window"].as_u64().unwrap()).unwrap()
 }
 
+#[cfg(feature = "x11")]
 #[test]
 #[ignore = "needs a private session: mise run test-platform"]
 fn x11_transient_modal_late_reapply_and_invalid_parents() {

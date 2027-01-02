@@ -5,6 +5,7 @@ use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 use std::sync::{Arc, Mutex, PoisonError};
 
+#[cfg(feature = "x11")]
 use rune::raw_window_handle::RawWindowHandle;
 use rune::{DragOutcome, Mods, WindowHandle};
 
@@ -14,7 +15,9 @@ use super::api::{Actions, DragAction, DragItem, Error, Status};
 use super::icon::{self, DragImage};
 use super::local;
 use super::session::Release;
-use super::{wayland, x11};
+use super::wayland;
+#[cfg(feature = "x11")]
+use super::x11;
 
 pub(crate) enum Job {
     /// Route what the platform reported, then handle this window's share.
@@ -174,6 +177,7 @@ pub(crate) struct Hub {
     /// The window a Wayland drag is over, and whether the drag is this process's own.
     wl_in: Option<(String, bool)>,
     out: Option<Out>,
+    #[cfg(feature = "x11")]
     x11: Option<x11::Inbox>,
     next: u64,
 }
@@ -223,6 +227,7 @@ pub(crate) struct Attach<'a> {
     pub(crate) test: TestRoute,
 }
 
+#[cfg(any(test, feature = "x11"))]
 fn finish_or_rollback<T>(t: &Transfer, key: &str, result: Result<T, Error>) -> Result<T, Error> {
     if result.is_err() {
         t.detach_for(key, windows::DND);
@@ -245,6 +250,7 @@ fn init_hub(
     let posters = Posters::default();
     let wake = posters.clone();
     let sub = t.subscribe(move || wake.wake_all());
+    #[cfg(feature = "x11")]
     let x11 = match t.x11() {
         Some(x) => {
             let wake = posters.clone();
@@ -269,11 +275,13 @@ fn init_hub(
         posters,
         wl_in: None,
         out: None,
+        #[cfg(feature = "x11")]
         x11,
         next: 1,
     })
 }
 
+#[cfg(feature = "x11")]
 fn window_xid(window: &WindowHandle) -> Option<u32> {
     window
         .with_raw_handle(|h| match h.as_raw() {
@@ -283,6 +291,11 @@ fn window_xid(window: &WindowHandle) -> Option<u32> {
         })
         .ok()
         .flatten()
+}
+
+#[cfg(not(feature = "x11"))]
+fn window_xid(_window: &WindowHandle) -> Option<u32> {
+    None
 }
 
 fn register_window(hub: &mut Hub, req: Attach<'_>, xid: Option<u32>, fresh: bool) -> Status {
@@ -304,9 +317,12 @@ fn register_window(hub: &mut Hub, req: Attach<'_>, xid: Option<u32>, fresh: bool
     if !fresh {
         let _ = Transfer::attach_for(req.window, Wants::default(), windows::DND);
     }
+    #[cfg(feature = "x11")]
     if let (Some(x), Some(xid)) = (hub.transfer.x11(), xid) {
         x11::add_window(x, &key, xid);
     }
+    #[cfg(not(feature = "x11"))]
+    let _ = xid;
     status(&hub.transfer)
 }
 
@@ -335,6 +351,7 @@ fn take_win(hub: &mut Hub, id: u64) -> Option<String> {
 
 fn stop_outgoing(transfer: &Transfer, out: &Out) {
     if out.x11 {
+        #[cfg(feature = "x11")]
         if let Some(x) = transfer.x11() {
             x11::cancel(x, out.id);
         }
@@ -350,6 +367,7 @@ fn detach_key_resources(hub: &mut Hub, key: &str) -> bool {
     if hub.wl_in.as_ref().is_some_and(|(w, _)| w == key) {
         hub.wl_in = None;
     }
+    #[cfg(feature = "x11")]
     if let Some(x) = hub.transfer.x11() {
         x11::remove_window(x, key);
     }
@@ -436,6 +454,7 @@ pub(crate) fn next_id() -> u64 {
 }
 
 /// Pixels per point of window `key`, for X11's pixel positions.
+#[cfg(feature = "x11")]
 fn scale_of(hub: &Hub, key: &str) -> f64 {
     hub.wins
         .iter()
@@ -472,6 +491,7 @@ pub(crate) fn route() {
         route_wayland_source(hub, &mut |hub, recipient, r| {
             to(hub, recipient, r, &mut woken)
         });
+        #[cfg(feature = "x11")]
         route_x11(hub, &mut |hub, recipient, r| {
             to(hub, recipient, r, &mut woken)
         });
@@ -625,6 +645,7 @@ fn route_wayland_source(hub: &mut Hub, to: &mut To<'_>) {
     }
 }
 
+#[cfg(feature = "x11")]
 fn route_x11(hub: &mut Hub, to: &mut To<'_>) {
     let Some(inbox) = hub.x11.clone() else {
         return;
@@ -706,7 +727,10 @@ pub(crate) fn start_drag(win_id: u64, item: DragItem, mods: Mods) -> Result<(u64
     // One drag at a time: an earlier one this process lost track of ends now.
     cancel_drag();
     let id = next_id();
+    #[cfg(feature = "x11")]
     let x11 = with(|hub| hub.transfer.x11().is_some()).unwrap_or(false);
+    #[cfg(not(feature = "x11"))]
+    let x11 = false;
     let token = (!x11 || item.local.is_some()).then(local::new_token);
     let spec = item.spec(token.as_deref());
     let started = with(|hub| -> Result<(bool, Release), Error> {
@@ -716,6 +740,7 @@ pub(crate) fn start_drag(win_id: u64, item: DragItem, mods: Mods) -> Result<(u64
             .find(|w| w.id == win_id)
             .map(|w| w.handle.clone())
             .ok_or(Error::NotAttached)?;
+        #[cfg(feature = "x11")]
         if let Some(x) = hub.transfer.x11() {
             x11::start(x, id, spec, actions)?;
             return Ok((true, Release::RealUp));
@@ -769,9 +794,12 @@ pub(crate) fn icon_ready(id: u64, image: Option<DragImage>) {
         if !hub.out.as_ref().is_some_and(|o| o.id == id) {
             return;
         }
+        #[cfg(feature = "x11")]
         if hub.transfer.x11().is_some() {
             x11::Handle::new(&hub.transfer).icon(id, Some(image));
-        } else if let Some(conn) = hub.transfer.shared_conn() {
+            return;
+        }
+        if let Some(conn) = hub.transfer.shared_conn() {
             wayland::set_icon(conn, id, &image);
         }
     });
@@ -798,6 +826,7 @@ pub(crate) fn set_mods(caller_id: u64, mods: Mods) {
 }
 
 pub(crate) fn released() {
+    #[cfg(feature = "x11")]
     with(|hub| {
         if let (Some(out), Some(x)) = (hub.out.as_ref().filter(|o| o.x11), hub.transfer.x11()) {
             x11::released(x, out.id);

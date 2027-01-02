@@ -88,6 +88,7 @@ fn stub_hub() -> Hub {
         posters,
         wl_in: None,
         out: None,
+        #[cfg(feature = "x11")]
         x11: None,
         next: 1,
     }

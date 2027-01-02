@@ -552,7 +552,7 @@ impl Saved {
     }
 
     /// How many times any window has committed preferences to the shared store.
-    #[cfg(test)]
+    #[cfg(all(test, feature = "previews"))]
     pub(crate) fn commit_count(&self) -> u64 {
         self.store.borrow().commits
     }

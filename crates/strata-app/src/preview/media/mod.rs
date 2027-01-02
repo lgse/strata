@@ -29,6 +29,7 @@ use super::{
 use crate::{App, location::labels::with_keys, shell, slots::Later};
 
 mod audio_details;
+mod audio_sink;
 mod cache;
 mod details;
 mod ease_in;
@@ -865,12 +866,12 @@ impl MediaViewer {
             .flatten()
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, feature = "previews"))]
     pub(super) fn audio_levels(&self) -> Option<(f32, bool)> {
         self.stream.as_ref().and_then(Stream::audio_levels)
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, feature = "previews"))]
     pub(super) fn is_easing_in(&self) -> bool {
         self.stream.as_ref().is_some_and(Stream::is_easing_in)
     }

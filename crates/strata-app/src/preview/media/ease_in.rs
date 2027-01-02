@@ -64,7 +64,7 @@ impl EaseIn {
         matches!(self.state, State::Rising { .. })
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, feature = "previews"))]
     pub(super) fn started_at(&self) -> Option<f64> {
         match self.state {
             State::Rising { started_at, .. } => Some(started_at),

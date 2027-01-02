@@ -8,7 +8,9 @@ license.workspace = true
 publish = false
 
 [dependencies]
-rune = { workspace = true, features = ["embedded-fonts", "tooling"] }
+# The window and renderer backends are the root package's optional `x11`, `kde-blur` and
+# `cpu-boot` features. The gallery always builds them.
+rune = { workspace = true, features = ["cpu-boot", "embedded-fonts", "kde-blur", "tooling", "x11"] }
 rune-kit = { workspace = true, features = ["markdown"] }
 serde_json.workspace = true
 strata-kit.workspace = true
@@ -24,7 +26,7 @@ swash.workspace = true
 
 # Shared by two or more demos.
 serde.workspace = true
-strata-platform = { workspace = true, features = ["clipboard", "dnd", "glib-bridge", "single-instance", "test-support"] }
+strata-platform = { workspace = true, features = ["clipboard", "dnd", "glib-bridge", "single-instance", "test-support", "x11"] }
 strata-test-peer.workspace = true
 
 # X1 shell demo: examples/shell/

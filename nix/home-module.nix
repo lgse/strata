@@ -1,4 +1,4 @@
-self:
+{ self, crane }:
 {
   config,
   lib,
@@ -11,7 +11,7 @@ in
 {
   _file = ./home-module.nix;
 
-  options.programs.strata = import ./options.nix self args // {
+  options.programs.strata = import ./options.nix { inherit self crane; } args // {
     udiskieUnlock.enable = lib.mkOption {
       type = lib.types.bool;
       default = false;

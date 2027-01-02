@@ -15,6 +15,13 @@ pub(crate) enum Release {
     /// Wayland: cancel Rune's pointer capture immediately via `Tx::cancel_pointer`.
     CancelPointer,
     /// X11: Rune hears the real release; a cancelled `Up` before it cancels the drag.
+    #[cfg_attr(
+        not(any(test, feature = "x11")),
+        expect(
+            dead_code,
+            reason = "constructed by the X11 drag backend and session tests"
+        )
+    )]
     RealUp,
 }
 

@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: MIT
 
+#[cfg(feature = "previews")]
+use std::collections::HashMap;
 use std::{
     cell::Cell,
-    collections::{HashMap, HashSet},
+    collections::HashSet,
     path::Path,
     rc::Rc,
     sync::{Arc, Mutex, mpsc::Sender},
@@ -124,6 +126,8 @@ fn run_populates_rows_copies_report_reruns_and_cancels_on_close() {
             assert!(
                 diag.results.len() == total
                     && diag.results.contains_key(&CheckId::PdfThumbnails)
+                        == cfg!(feature = "previews")
+                    && diag.results.contains_key(&CheckId::AudioPlayback)
                         == cfg!(feature = "previews")
                     && diag.can_copy()
                     && diag
@@ -365,46 +369,49 @@ fn install_hints_evaluators_audio_mtp_i18n_and_network_checks() {
     );
 
     // Audio playback outcomes and report detail formatting.
-    for (backend, sink) in [
-        (rune::AudioBackend::PulseAudio, "PulseAudio"),
-        (rune::AudioBackend::Alsa, "ALSA"),
-    ] {
-        let c = checks::audio_playback(Ok(backend));
+    #[cfg(feature = "previews")]
+    {
+        for (backend, sink) in [
+            (rune::AudioBackend::PulseAudio, "PulseAudio"),
+            (rune::AudioBackend::Alsa, "ALSA"),
+        ] {
+            let c = checks::audio_playback(Ok(backend));
+            assert_eq!(
+                (c.status, c.finding, c.detail),
+                (
+                    Status::Passed,
+                    Finding::AudioOutput { sink: sink.into() },
+                    None
+                )
+            );
+        }
+        let silent = checks::audio_playback(Ok(rune::AudioBackend::Silent));
         assert_eq!(
-            (c.status, c.finding, c.detail),
-            (
-                Status::Passed,
-                Finding::AudioOutput { sink: sink.into() },
-                None
-            )
+            (silent.status, &silent.finding),
+            (Status::Problem, &Finding::NoAudioOutput)
         );
+        let srep = format::report(
+            &[],
+            &HashMap::from([(CheckId::AudioPlayback, silent)]),
+            None,
+        );
+        assert!(
+            srep.contains("[Problem] Audio playback: No audio output is available.")
+                && !srep.contains("\n    ")
+        );
+        let err = "PulseAudio: connection refused";
+        let frep = format::report(
+            &[],
+            &HashMap::from([(
+                CheckId::AudioPlayback,
+                checks::audio_playback(Err(err.into())),
+            )]),
+            None,
+        );
+        assert!(frep.contains(&format!(
+            "[Problem] Audio playback: No audio output is available.\n    {err}"
+        )));
     }
-    let silent = checks::audio_playback(Ok(rune::AudioBackend::Silent));
-    assert_eq!(
-        (silent.status, &silent.finding),
-        (Status::Problem, &Finding::NoAudioOutput)
-    );
-    let srep = format::report(
-        &[],
-        &HashMap::from([(CheckId::AudioPlayback, silent)]),
-        None,
-    );
-    assert!(
-        srep.contains("[Problem] Audio playback: No audio output is available.")
-            && !srep.contains("\n    ")
-    );
-    let err = "PulseAudio: connection refused";
-    let frep = format::report(
-        &[],
-        &HashMap::from([(
-            CheckId::AudioPlayback,
-            checks::audio_playback(Err(err.into())),
-        )]),
-        None,
-    );
-    assert!(frep.contains(&format!(
-        "[Problem] Audio playback: No audio output is available.\n    {err}"
-    )));
 
     // KDE MTP conflict daemon resolution & all-locale i18n placeholder verification.
     let running = VfsState::Running(names(&["mtp"]));

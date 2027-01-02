@@ -95,6 +95,7 @@ impl OffscreenGpu {
             &self.gpu.queue,
             rt.paint_buffers_mut().images,
         );
+        #[cfg(feature = "previews")]
         self.renderer
             .prepare_surfaces(&self.gpu.device, &self.gpu.queue, rt.surfaces(), size);
         self.renderer.set_fade_stops(rt.fade_stops());

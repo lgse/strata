@@ -25,8 +25,8 @@ use x11rb::rust_connection::RustConnection;
 use super::data::{ReadLimits, SourceSpec};
 use super::error::{Error, ReadError};
 use super::event::{Done, Event, ReadOffer, Selection, SelectionOffer, SourceId, Subscribers};
+pub use super::handoff::HandOff;
 use super::pipe;
-pub use handoff::HandOff;
 use selection::{Incoming, Outgoing};
 
 x11rb::atom_manager! {
