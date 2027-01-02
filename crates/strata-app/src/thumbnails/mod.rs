@@ -382,12 +382,18 @@ pub(crate) fn set_worker_limit(count: usize) {
 
 fn start() {
     let limit = browser::worker_limit();
+    let context = glib::MainContext::default();
+    let mut started = false;
     while let Some(next) = POOL.with_borrow_mut(|pool| pool.next(limit)) {
-        let context = glib::MainContext::default();
         match next {
             Start::Read(queued) => context.spawn_local(read(queued)),
             Start::Render(queued) => context.spawn_local(render(queued)),
         };
+        started = true;
+    }
+    if started {
+        // Tasks were attached on the UI thread after GlibLoop prepared its wait; re-query it.
+        context.wakeup();
     }
 }
 

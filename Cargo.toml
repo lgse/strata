@@ -85,6 +85,7 @@ unrar_sys = "0.5.8"
 ureq = { version = "~3.6", features = ["json"] }
 zip = "9.0.4"
 zstd = "0.14.3"
+zune-jpeg = "0.5.15"
 
 strata-core = { version = "0.0.0", path = "crates/strata-core", default-features = false }
 strata-desktop = { version = "0.0.0", path = "crates/strata-desktop", default-features = false }
