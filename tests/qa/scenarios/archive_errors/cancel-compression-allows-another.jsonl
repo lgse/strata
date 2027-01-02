@@ -1,5 +1,5 @@
 {"scenario":"cancel-compression-allows-another","modes":["columns"],"layout":"us","mutation":null,"known_bug":null,"variants":[{"id":"7z","vars":{"format":"7Z"}},{"id":"tar-gz","vars":{"format":"TAR.GZ"}}],"cost":{"columns-7z":2.0,"columns-tar-gz":2.0},"quality":{"impact":3,"coverage":3,"criticality":3,"diagnostic":3,"score":25,"note":"Docked Cancel stops compression, leaves no partial archive, next compress runs; unit tests pin only worker cancel and no-output"}}
-{"fs":{"path":"payload.bin","random":67108864}}
+{"fs":{"path":"payload.bin","random":268435456}}
 {"wait":{"entry":"payload.bin"},"message":"the entry 'payload.bin' to appear"}
 {"click":{"entry":"payload.bin"},"button":3}
 {"wait":{"menu_items":{}},"message":"the context menu for 'payload.bin'"}
@@ -18,7 +18,7 @@
 {"fs":{"path":".","glob_none":".strata-copy-*"},"timeout_ms":0}
 {"fs":{"path":".","glob_none":"*.7z"},"timeout_ms":0}
 {"fs":{"path":".","glob_none":"*.tar.gz"},"timeout_ms":0}
-{"fs":{"path":"payload.bin","size":67108864},"timeout_ms":0}
+{"fs":{"path":"payload.bin","size":268435456},"timeout_ms":0}
 {"click":{"dialog_button":"Close"}}
 {"wait":{"dialog":null},"message":"cancellation summary dismissal"}
 {"click":{"entry":"todo.txt"},"button":3}

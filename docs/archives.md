@@ -257,8 +257,13 @@ quarter of that budget, and an already-compressed member over 4 MiB, is encoded
 straight into the archive instead, so more cores do not speed up a single large
 file. Only one member at a time is encoded that way; its encoder comes on top of the
 budget and takes up to about 96 MiB for 7Z. On a rotational disk the encoders take turns to read. Progress counts
-the members that are written, so it can wait for a large one and then jump. TAR.GZ
-stays on one thread, because it is a single gzip stream.
+the members that are written, so it can wait for a large one and then jump.
+
+TAR.GZ deflates the TAR stream in chunks of 1 MiB on up to 16 threads, within a
+budget set as for ZIP, so a single large file is faster too. Each chunk starts
+with the last 32 KiB of the one before it as its dictionary, which keeps the size
+close to that of one continuous stream. The result is still a single gzip member.
+Sources are read on one thread, in order.
 
 Gzip has no per-file method field. A mixed TAR.GZ therefore compresses *all* TAR
 bytes, including any already-compressed members. The all-compressed fast path
