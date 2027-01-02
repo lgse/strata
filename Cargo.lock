@@ -4252,6 +4252,7 @@ dependencies = [
  "unrar",
  "unrar_sys",
  "zip 9.10.1",
+ "zune-jpeg",
 ]
 
 [[package]]

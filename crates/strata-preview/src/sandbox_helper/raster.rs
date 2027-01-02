@@ -9,13 +9,17 @@ use std::{
 
 use gdk_pixbuf::prelude::*;
 use image::{
-    AnimationDecoder, DynamicImage, ImageDecoder, Limits,
+    AnimationDecoder, DynamicImage, ImageDecoder, Limits, RgbImage,
     codecs::{
         gif::GifDecoder,
         png::{CompressionType, FilterType, PngEncoder},
         webp::WebPDecoder,
     },
     metadata::Orientation,
+};
+use zune_jpeg::{
+    JpegDecoder,
+    zune_core::{colorspace::ColorSpace, options::DecoderOptions},
 };
 
 use super::{
@@ -214,26 +218,29 @@ fn read_tiff_orientation<R: io::Read + io::Seek>(reader: &mut R) -> Option<Orien
     None
 }
 
-pub(super) fn image_dimensions(path: &Path) -> Option<(i32, i32)> {
+pub(super) fn image_dimensions_with_jpeg(path: &Path) -> Option<((i32, i32), bool)> {
     if let Ok(file) = fs::File::open(path) {
         let mut reader = io::BufReader::new(file);
         if let Some((dimensions, orientation)) = read_jpeg_header(&mut reader) {
-            return Some(oriented(dimensions, orientation));
+            return Some((
+                oriented(dimensions, orientation),
+                orientation == Orientation::NoTransforms,
+            ));
         }
         let _ = reader.seek(io::SeekFrom::Start(0));
         if let Some(dimensions) = read_png_dimensions(&mut reader) {
-            return Some(dimensions);
+            return Some((dimensions, false));
         }
         let _ = reader.seek(io::SeekFrom::Start(0));
         if let Some(dimensions) = read_gif_dimensions(&mut reader) {
-            return Some(dimensions);
+            return Some((dimensions, false));
         }
         let _ = reader.seek(io::SeekFrom::Start(0));
         if let Some(dimensions) = read_webp_dimensions(&mut reader) {
-            return Some(dimensions);
+            return Some((dimensions, false));
         }
         if let Some(dimensions) = isobmff::dimensions(&mut reader) {
-            return Some(dimensions);
+            return Some((dimensions, false));
         }
     }
     let (_, width, height) = gdk_pixbuf::Pixbuf::file_info(path)?;
@@ -242,7 +249,11 @@ pub(super) fn image_dimensions(path: &Path) -> Option<(i32, i32)> {
         .ok()
         .and_then(|file| read_tiff_orientation(&mut io::BufReader::new(file)))
         .unwrap_or(Orientation::NoTransforms);
-    Some(oriented(dimensions, orientation))
+    Some((oriented(dimensions, orientation), false))
+}
+
+pub(super) fn image_dimensions(path: &Path) -> Option<(i32, i32)> {
+    image_dimensions_with_jpeg(path).map(|(dimensions, _)| dimensions)
 }
 
 /// The JPEG and TIFF loaders leave the turn a camera recorded to their caller.
@@ -281,6 +292,56 @@ pub(super) fn encode_png_thumbnail(mut image: DynamicImage, size: i32) -> Result
         ))
         .map_err(|error| error.to_string())?;
     Ok(png)
+}
+
+pub(super) fn render_jpeg_thumbnail(
+    path: &Path,
+    size: i32,
+    dimensions: Option<(i32, i32)>,
+) -> Option<Vec<u8>> {
+    let edge = usize::try_from(size).ok().filter(|&edge| edge > 0)?;
+    let (width, height) =
+        dimensions.and_then(|(width, height)| positive_dimensions(width, height))?;
+    if exceeds_decoded_frame_budget(width, height) {
+        return None;
+    }
+    let width = usize::try_from(width).ok()?;
+    let height = usize::try_from(height).ok()?;
+    // Darkline’s patched decoder can reduce during IDCT, before allocating a full frame.
+    let denom = [8, 4, 2]
+        .into_iter()
+        .find(|&denom| width.max(height) / denom >= edge)?;
+    let file = fs::File::open(path).ok()?;
+    let length = file.metadata().ok()?.len();
+    if length == 0 || length > FILE_SIZE_LIMIT_BYTES {
+        return None;
+    }
+    let options = DecoderOptions::default()
+        .jpeg_set_out_colorspace(ColorSpace::RGB)
+        .set_strict_mode(true);
+    let mut decoder = JpegDecoder::new_with_options(io::BufReader::new(file), options);
+    decoder.decode_headers().ok()?;
+    if decoder.dimensions()? != (width, height)
+        || decoder.input_colorspace() != Some(ColorSpace::YCbCr)
+        || decoder.exif().is_some()
+        || decoder.icc_profile().is_some()
+        || !decoder.set_scale_denom(denom)
+    {
+        return None;
+    }
+    let (out_width, out_height) = decoder.output_dimensions()?;
+    let output_bytes = decoder.output_buffer_size()?;
+    let scratch_bytes = decoder.scaled_coefficients_len(denom)?;
+    if output_bytes.checked_add(scratch_bytes)? as u64 > FILE_SIZE_LIMIT_BYTES {
+        return None;
+    }
+    let pixels = decoder.decode().ok()?;
+    let image = DynamicImage::ImageRgb8(RgbImage::from_raw(
+        u32::try_from(out_width).ok()?,
+        u32::try_from(out_height).ok()?,
+        pixels,
+    )?);
+    encode_png_thumbnail(image, size).ok()
 }
 
 pub(super) fn render_webp(path: &Path, size: i32) -> Result<Vec<u8>, String> {

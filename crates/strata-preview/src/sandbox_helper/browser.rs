@@ -5,7 +5,10 @@ use std::path::Path;
 
 use super::{
     appimage, document_media, executable,
-    raster::{image_dimensions, render_camera_raw, render_camera_raw_preview, render_raster},
+    raster::{
+        image_dimensions, image_dimensions_with_jpeg, render_camera_raw, render_camera_raw_preview,
+        render_jpeg_thumbnail, render_raster,
+    },
     raw_metadata, read_media_metadata, render_media, video_stream_metadata,
 };
 #[cfg(feature = "previews")]
@@ -19,11 +22,21 @@ fn encode_dimensions((width, height): (i32, i32)) -> Vec<u8> {
 }
 
 fn raster_image(input: &Path, response: &mut Response) {
-    let size = image_dimensions(input);
+    let (size, jpeg) = match image_dimensions_with_jpeg(input) {
+        Some((size, jpeg)) => (Some(size), jpeg),
+        None => (None, false),
+    };
     if let Some(size) = size {
         response.metadata = encode_dimensions(size);
     }
-    response.png = render_raster(input, 256, size).unwrap_or_default();
+    let fast = if jpeg {
+        render_jpeg_thumbnail(input, 256, size)
+    } else {
+        None
+    };
+    response.png = fast
+        .or_else(|| render_raster(input, 256, size).ok())
+        .unwrap_or_default();
 }
 
 fn image(input: &Path, response: &mut Response) {

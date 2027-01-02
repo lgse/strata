@@ -4,7 +4,7 @@ use std::{
     cell::Cell,
     os::unix::fs::MetadataExt,
     rc::Rc,
-    sync::{Arc, Condvar, Mutex},
+    sync::{Arc, Condvar, Mutex, mpsc},
     time::{Duration, Instant},
 };
 
@@ -17,6 +17,7 @@ use strata_core::{
     model::{FileEntry, Location, MetadataValue},
 };
 use strata_fs::adapters::{ActiveOperation, thumbnail_cache};
+use strata_platform::glib_loop::GlibLoop;
 use strata_preview::sandbox::{Cancellation, browser};
 
 use super::{Job, Kind, Pool, Queued, READERS, Source, Start, Target, Viewer, decode, made};
@@ -645,5 +646,62 @@ fn hidden_columns_views_release_and_restore_their_thumbnails() {
     hidden_views_release_and_restore_their_thumbnails(
         "columns",
         "hidden_columns_views_release_and_restore_their_thumbnails",
+    );
+}
+
+#[test]
+fn starting_a_thumbnail_read_wakes_the_glib_loop_without_a_pump() {
+    let cache = tempfile::tempdir().expect("cache");
+    in_own_process(
+        "thumbnails::tests::starting_a_thumbnail_read_wakes_the_glib_loop_without_a_pump",
+        &[("XDG_CACHE_HOME", cache.path().as_os_str())],
+        || {
+            let dir = tempfile::tempdir().expect("dir");
+            let file = dir.path().join("photo.png");
+            let png = encode_png(48, 32);
+            std::fs::write(&file, &png).expect("write");
+            let mtime = std::fs::metadata(&file).expect("meta").mtime();
+            thumbnail_cache::store(&file, mtime, &png);
+
+            let ctx = glib::MainContext::default();
+            let _owner = ctx.acquire().expect("the default main context");
+            let (notify, notified) = mpsc::channel();
+            let glib = GlibLoop::start(ctx.clone(), move || {
+                let _ = notify.send(());
+            })
+            .expect("GLib waiter");
+            let budget = Duration::from_millis(8);
+            let deadline = Instant::now() + PATIENCE;
+            glib.pump(budget);
+            while notified.recv_timeout(Duration::from_millis(50)).is_ok() {
+                assert!(Instant::now() < deadline, "the context never went idle");
+                glib.pump(budget);
+            }
+
+            let outcome = Rc::new(Cell::new(None));
+            let made = Rc::clone(&outcome);
+            super::submit(Job {
+                target: Target {
+                    source: Source::File(file),
+                    kind: Kind::Image,
+                },
+                edge: 64,
+                cancellation: Cancellation::default(),
+                done: Box::new(move |result| {
+                    made.set(Some(matches!(result.outcome, Outcome::Ready { .. })));
+                }),
+            });
+            assert!(
+                notified.recv_timeout(Duration::from_secs(2)).is_ok(),
+                "starting a read left the GLib wait stale"
+            );
+
+            while outcome.get().is_none() {
+                assert!(Instant::now() < deadline, "the read never finished");
+                glib.pump(budget);
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            assert_eq!(outcome.get(), Some(true), "expected a cached thumbnail");
+        },
     );
 }

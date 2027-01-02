@@ -7,7 +7,10 @@ use image::{
     codecs::{gif::GifEncoder, jpeg::JpegEncoder, webp::WebPEncoder},
 };
 
-use super::{image_dimensions, read_png_dimensions, read_webp_dimensions, render_gif, render_webp};
+use super::{
+    image_dimensions, read_png_dimensions, read_webp_dimensions, render_gif, render_jpeg_thumbnail,
+    render_webp,
+};
 use crate::{
     sandbox::{browser::wire::Operation, metadata::MediaMetadata},
     sandbox_helper::{browser_render, run},
@@ -126,6 +129,82 @@ fn animated_gif(w: u32, h: u32) -> Vec<u8> {
         .encode_frames(frames.into_iter().map(image::Frame::new))
         .expect("frames");
     b
+}
+
+fn split_jpeg(w: u32, h: u32, exif: Option<Vec<u8>>) -> Vec<u8> {
+    let pixels = RgbImage::from_fn(w, h, |x, _| {
+        image::Rgb(if x < w / 2 {
+            [220, 40, 20]
+        } else {
+            [20, 40, 220]
+        })
+    });
+    let mut out = Vec::new();
+    let mut encoder = JpegEncoder::new_with_quality(&mut out, 90);
+    if let Some(exif) = exif {
+        encoder.set_exif_metadata(exif).expect("exif");
+    }
+    encoder.encode_image(&pixels).expect("jpeg");
+    out
+}
+
+#[test]
+fn browser_jpeg_thumbnail_scales_large_odd_widths_without_losing_pixels() {
+    let dir = tempfile::tempdir().expect("dir");
+    let path = dir.path().join("odd.jpg");
+    std::fs::write(&path, split_jpeg(513, 303, None)).expect("w");
+    let dimensions = image_dimensions(&path);
+    assert_eq!(dimensions, Some((513, 303)));
+    assert!(render_jpeg_thumbnail(&path, 256, dimensions).is_some());
+    let response = browser_render(&path, Operation::Image);
+    let m: serde_json::Value = serde_json::from_slice(&response.metadata).expect("j");
+    assert_eq!(m["streams"][0]["width"], 513);
+    assert_eq!(m["streams"][0]["height"], 303);
+    let thumbnail = image::load_from_memory_with_format(&response.png, ImageFormat::Png)
+        .expect("png")
+        .to_rgb8();
+    assert_eq!((thumbnail.width(), thumbnail.height()), (256, 151));
+    let image::Rgb([lr, _, lb]) =
+        *thumbnail.get_pixel(thumbnail.width() / 4, thumbnail.height() / 2);
+    let image::Rgb([rr, _, rb]) =
+        *thumbnail.get_pixel(thumbnail.width() * 3 / 4, thumbnail.height() / 2);
+    assert!(
+        lr > 150 && lb < 100 && rr < 100 && rb > 150,
+        "{lr} {lb} {rr} {rb}"
+    );
+}
+
+#[test]
+fn jpeg_thumbnail_fast_path_bypasses_unscaled_oversized_oriented_and_gray_jpeg() {
+    let dir = tempfile::tempdir().expect("dir");
+    let small = dir.path().join("small.jpg");
+    std::fs::write(&small, split_jpeg(101, 51, None)).expect("w");
+    assert!(render_jpeg_thumbnail(&small, 256, image_dimensions(&small)).is_none());
+    assert!(render_jpeg_thumbnail(&small, 256, Some((20000, 20000))).is_none());
+
+    let oriented = dir.path().join("oriented.jpg");
+    std::fs::write(&oriented, split_jpeg(520, 300, Some(exif_orient(6)))).expect("w");
+    let dimensions = image_dimensions(&oriented);
+    assert_eq!(dimensions, Some((300, 520)));
+    assert!(render_jpeg_thumbnail(&oriented, 256, dimensions).is_none());
+
+    let gray = dir.path().join("gray.jpg");
+    image::GrayImage::from_pixel(520, 300, image::Luma([128]))
+        .save(&gray)
+        .expect("gray JPEG");
+    let dimensions = image_dimensions(&gray);
+    assert!(render_jpeg_thumbnail(&gray, 256, dimensions).is_none());
+    let response = browser_render(&gray, Operation::Image);
+    let thumbnail = image::load_from_memory_with_format(&response.png, ImageFormat::Png)
+        .expect("gray fallback png")
+        .to_rgba8();
+    assert_eq!(thumbnail.width().max(thumbnail.height()), 256);
+    let Rgba([red, green, blue, _]) =
+        *thumbnail.get_pixel(thumbnail.width() / 2, thumbnail.height() / 2);
+    assert!(
+        red.abs_diff(128) < 20 && green.abs_diff(128) < 20 && blue.abs_diff(128) < 20,
+        "{red} {green} {blue}"
+    );
 }
 
 #[test]
