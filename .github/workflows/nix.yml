@@ -80,11 +80,12 @@ jobs:
           FLAKE: ${{ steps.flake.outputs.ref }}
         run: nix flake check --print-build-logs "$FLAKE"
 
-      - name: Push the package to the binary cache
+      - name: Push the packages to the binary cache
         if: env.CACHIX_CACHE != '' && env.CACHIX_AUTH_TOKEN != ''
         env:
           FLAKE: ${{ steps.flake.outputs.ref }}
         run: |
           nix build --no-link --print-out-paths \
             "$FLAKE#strata" "$FLAKE#strata.fileChooserPortal" "$FLAKE#strata.fileManagerService" \
+            "$FLAKE#strata-minimal" "$FLAKE#strata-minimal.fileChooserPortal" "$FLAKE#strata-minimal.fileManagerService" \
             | cachix push "$CACHIX_CACHE"
