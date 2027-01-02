@@ -2,6 +2,7 @@
 
 //! Staged archive publication and the existing format-specific writers.
 
+mod gzip;
 mod pipeline;
 mod sevenz;
 mod source;
@@ -749,23 +750,21 @@ pub(super) fn compress_tar(
     cancelled: &AtomicBool,
 ) -> Result<(), ArchiveError> {
     compression_result(cancelled, || {
-        let writer =
+        let mut writer =
             std::io::BufWriter::with_capacity(COPY_BUF, CompressionIo::new(file, cancelled));
-        if let Some(level) = gzip {
-            let mut encoder = flate2::write::GzEncoder::new(writer, level);
-            append_tar_entries(&mut encoder, entries, progress, cancelled)?;
-            encoder
-                .finish()
-                .map_err(|error| io_text(&error))?
-                .into_inner()
-                .map_err(|error| io_text(error.error()))?;
-        } else {
-            let mut writer = writer;
-            append_tar_entries(&mut writer, entries, progress, cancelled)?;
-            writer
-                .into_inner()
-                .map_err(|error| io_text(error.error()))?;
+        match gzip {
+            Some(level) => gzip::write_gzip(
+                &mut writer,
+                level,
+                progress,
+                cancelled,
+                |writer, files_read| append_tar_entries(writer, entries, files_read, cancelled),
+            )?,
+            None => append_tar_entries(&mut writer, entries, progress, cancelled)?,
         }
+        writer
+            .into_inner()
+            .map_err(|error| io_text(error.error()))?;
         Ok(())
     })
 }
@@ -773,7 +772,7 @@ pub(super) fn compress_tar(
 fn append_tar_entries(
     writer: &mut dyn std::io::Write,
     entries: &[std::path::PathBuf],
-    progress: &Arc<AtomicUsize>,
+    progress: &AtomicUsize,
     cancelled: &AtomicBool,
 ) -> Result<(), ArchiveError> {
     let mut builder = tar::Builder::new(CompressionIo::new(writer, cancelled));
