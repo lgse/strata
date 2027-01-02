@@ -149,7 +149,8 @@ the call fails, the preview fails; there is no fallback without a sandbox.
 ## Providers
 
 - GDK Pixbuf/camera RAW, PDF (`reader-core`), ImageMagick, and dcraw fallbacks normalize
-  images to dimension- and size-bounded PNG images. WebP is decoded first by the
+  images to dimension- and size-bounded PNG images. Pictures are turned the way their
+  EXIF or TIFF orientation says, and their dimensions give the upright size. WebP is decoded first by the
   built-in decoder, so it needs no system pixbuf loader or ImageMagick. A WebP
   whose header declares an animation (the `VP8X` animation flag) plays in the
   media sandbox instead; static WebP files keep the still-image preview.

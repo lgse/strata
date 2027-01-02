@@ -70,12 +70,10 @@ fn read_start_of_frame<R: io::Read>(reader: &mut R) -> Option<(i32, i32)> {
     positive_dimensions(width, height)
 }
 
-pub(super) fn read_jpeg_dimensions<R: io::Read + io::Seek>(reader: &mut R) -> Option<(i32, i32)> {
-    let mut header = [0u8; 2];
-    reader.read_exact(&mut header).ok()?;
-    if header != [0xFF, 0xD8] {
-        return None;
-    }
+const JPEG_APP1: u8 = 0xE1;
+
+/// The next segment ahead of the scan data: its marker and the length of its unread payload.
+fn next_jpeg_segment<R: io::Read>(reader: &mut R) -> Option<(u8, usize)> {
     loop {
         let marker = next_jpeg_marker(reader)?;
         if marker == 0xDA || marker == 0xD9 {
@@ -86,17 +84,42 @@ pub(super) fn read_jpeg_dimensions<R: io::Read + io::Seek>(reader: &mut R) -> Op
         }
         let mut len_buf = [0u8; 2];
         reader.read_exact(&mut len_buf).ok()?;
-        let length = u16::from_be_bytes(len_buf) as usize;
-        if length < 2 {
-            return None;
-        }
-        if is_start_of_frame(marker) {
-            return read_start_of_frame(reader);
-        }
-        reader
-            .seek(io::SeekFrom::Current((length - 2) as i64))
-            .ok()?;
+        return Some((
+            marker,
+            usize::from(u16::from_be_bytes(len_buf)).checked_sub(2)?,
+        ));
     }
+}
+
+/// A JPEG's stored size and the orientation its EXIF segment records. It stops at the frame
+/// header: `exif::Reader` would read on through the scan data of a picture with no EXIF.
+fn read_jpeg_header<R: io::Read + io::Seek>(reader: &mut R) -> Option<((i32, i32), Orientation)> {
+    let mut header = [0u8; 2];
+    reader.read_exact(&mut header).ok()?;
+    if header != [0xFF, 0xD8] {
+        return None;
+    }
+    let mut orientation = None;
+    loop {
+        let (marker, length) = next_jpeg_segment(reader)?;
+        if is_start_of_frame(marker) {
+            let dimensions = read_start_of_frame(reader)?;
+            return Some((dimensions, orientation.unwrap_or(Orientation::NoTransforms)));
+        }
+        if marker == JPEG_APP1 && orientation.is_none() {
+            let mut segment = vec![0u8; length];
+            reader.read_exact(&mut segment).ok()?;
+            orientation = segment
+                .strip_prefix(b"Exif\0\0")
+                .and_then(|exif| read_tiff_orientation(&mut io::Cursor::new(exif)));
+        } else {
+            reader.seek(io::SeekFrom::Current(length as i64)).ok()?;
+        }
+    }
+}
+
+pub(super) fn read_jpeg_dimensions<R: io::Read + io::Seek>(reader: &mut R) -> Option<(i32, i32)> {
+    read_jpeg_header(reader).map(|(dimensions, _)| dimensions)
 }
 
 pub(super) fn read_png_dimensions<R: io::Read>(reader: &mut R) -> Option<(i32, i32)> {
@@ -136,22 +159,66 @@ fn orientation_swaps_axes(orientation: Orientation) -> bool {
     )
 }
 
-fn read_webp_dimensions<R: io::BufRead + io::Seek>(reader: R) -> Option<(i32, i32)> {
-    let mut decoder = WebPDecoder::new(reader).ok()?;
-    let (width, height) = decoder_dimensions(&decoder)?;
-    let orientation = decoder.orientation().unwrap_or(Orientation::NoTransforms);
-    Some(if orientation_swaps_axes(orientation) {
+fn oriented((width, height): (i32, i32), orientation: Orientation) -> (i32, i32) {
+    if orientation_swaps_axes(orientation) {
         (height, width)
     } else {
         (width, height)
-    })
+    }
+}
+
+fn read_webp_dimensions<R: io::BufRead + io::Seek>(reader: R) -> Option<(i32, i32)> {
+    let mut decoder = WebPDecoder::new(reader).ok()?;
+    let dimensions = decoder_dimensions(&decoder)?;
+    let orientation = decoder.orientation().unwrap_or(Orientation::NoTransforms);
+    Some(oriented(dimensions, orientation))
+}
+
+const TIFF_ORIENTATION_TAG: u16 = 0x0112;
+
+/// The orientation in the first directory of a classic TIFF, which is also how a JPEG's EXIF
+/// segment is laid out. It reads that directory alone: `exif::Reader` would load a whole TIFF.
+fn read_tiff_orientation<R: io::Read + io::Seek>(reader: &mut R) -> Option<Orientation> {
+    let mut header = [0u8; 8];
+    reader.read_exact(&mut header).ok()?;
+    let little_endian = match &header[..4] {
+        b"II\x2a\0" => true,
+        b"MM\0\x2a" => false,
+        _ => return None,
+    };
+    let short = |bytes: [u8; 2]| {
+        if little_endian {
+            u16::from_le_bytes(bytes)
+        } else {
+            u16::from_be_bytes(bytes)
+        }
+    };
+    let offset = [header[4], header[5], header[6], header[7]];
+    let directory = if little_endian {
+        u32::from_le_bytes(offset)
+    } else {
+        u32::from_be_bytes(offset)
+    };
+    reader
+        .seek(io::SeekFrom::Start(u64::from(directory)))
+        .ok()?;
+    let mut count = [0u8; 2];
+    reader.read_exact(&mut count).ok()?;
+    for _ in 0..short(count) {
+        let mut entry = [0u8; 12];
+        reader.read_exact(&mut entry).ok()?;
+        if short([entry[0], entry[1]]) == TIFF_ORIENTATION_TAG {
+            return Orientation::from_exif(u8::try_from(short([entry[8], entry[9]])).ok()?);
+        }
+    }
+    None
 }
 
 pub(super) fn image_dimensions(path: &Path) -> Option<(i32, i32)> {
     if let Ok(file) = fs::File::open(path) {
         let mut reader = io::BufReader::new(file);
-        if let Some(dimensions) = read_jpeg_dimensions(&mut reader) {
-            return Some(dimensions);
+        if let Some((dimensions, orientation)) = read_jpeg_header(&mut reader) {
+            return Some(oriented(dimensions, orientation));
         }
         let _ = reader.seek(io::SeekFrom::Start(0));
         if let Some(dimensions) = read_png_dimensions(&mut reader) {
@@ -169,9 +236,18 @@ pub(super) fn image_dimensions(path: &Path) -> Option<(i32, i32)> {
             return Some(dimensions);
         }
     }
-    gdk_pixbuf::Pixbuf::file_info(path)
-        .filter(|(_, width, height)| *width > 0 && *height > 0)
-        .map(|(_, width, height)| (width, height))
+    let (_, width, height) = gdk_pixbuf::Pixbuf::file_info(path)?;
+    let dimensions = positive_dimensions(width, height)?;
+    let orientation = fs::File::open(path)
+        .ok()
+        .and_then(|file| read_tiff_orientation(&mut io::BufReader::new(file)))
+        .unwrap_or(Orientation::NoTransforms);
+    Some(oriented(dimensions, orientation))
+}
+
+/// The JPEG and TIFF loaders leave the turn a camera recorded to their caller.
+fn upright(pixbuf: gdk_pixbuf::Pixbuf) -> gdk_pixbuf::Pixbuf {
+    pixbuf.apply_embedded_orientation().unwrap_or(pixbuf)
 }
 
 pub(super) fn render_pixbuf(
@@ -184,8 +260,9 @@ pub(super) fn render_pixbuf(
     {
         return Err("Image dimensions exceed the decoded frame budget".to_owned());
     }
-    gdk_pixbuf::Pixbuf::from_file_at_scale(path, size, size, true)
-        .map_err(|error| error.to_string())?
+    let pixbuf = gdk_pixbuf::Pixbuf::from_file_at_scale(path, size, size, true)
+        .map_err(|error| error.to_string())?;
+    upright(pixbuf)
         .save_to_bufferv("png", &[("compression", "1")])
         .map_err(|error| error.to_string())
 }
@@ -443,7 +520,7 @@ fn scale_embedded_thumbnail_pixbuf(data: &[u8], size: i32) -> Result<Vec<u8>, St
     let pixbuf = loader
         .pixbuf()
         .ok_or_else(|| "Unable to decode embedded thumbnail".to_owned())?;
-    let pixbuf = pixbuf.apply_embedded_orientation().unwrap_or(pixbuf);
+    let pixbuf = upright(pixbuf);
     let width = pixbuf.width().max(1);
     let height = pixbuf.height().max(1);
     let scale = (f64::from(size) / f64::from(width))

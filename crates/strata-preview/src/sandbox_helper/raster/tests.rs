@@ -3,8 +3,8 @@
 use std::io::Cursor;
 
 use image::{
-    ExtendedColorType, ImageEncoder as _, ImageFormat, RgbImage, Rgba, RgbaImage,
-    codecs::{gif::GifEncoder, webp::WebPEncoder},
+    ExtendedColorType, ImageEncoder as _, ImageFormat, Rgb, RgbImage, Rgba, RgbaImage,
+    codecs::{gif::GifEncoder, jpeg::JpegEncoder, webp::WebPEncoder},
 };
 
 use super::{image_dimensions, read_png_dimensions, read_webp_dimensions, render_gif, render_webp};
@@ -37,6 +37,81 @@ fn webp(w: u32, h: u32, exif: Option<Vec<u8>>) -> Vec<u8> {
 
 fn png_dim(b: &[u8]) -> Option<(i32, i32)> {
     read_png_dimensions(&mut Cursor::new(b))
+}
+
+// Only the stored picture's top-left quarter is red, so the quarter it ends up in names the turn.
+fn marked() -> RgbImage {
+    let (w, h) = (64, 48);
+    RgbImage::from_fn(w, h, |x, y| {
+        if x < w / 2 && y < h / 2 {
+            Rgb([255, 0, 0])
+        } else {
+            Rgb([0, 0, 0])
+        }
+    })
+}
+
+fn red_quarter(png: &[u8]) -> &'static str {
+    let image = image::load_from_memory_with_format(png, ImageFormat::Png)
+        .expect("png")
+        .to_rgb8();
+    let (w, h) = image.dimensions();
+    [
+        ("top-left", 1, 1),
+        ("top-right", 3, 1),
+        ("bottom-left", 1, 3),
+        ("bottom-right", 3, 3),
+    ]
+    .into_iter()
+    .find(|&(_, x, y)| {
+        let Rgb([red, green, blue]) = *image.get_pixel(x * w / 4, y * h / 4);
+        red > 150 && green < 100 && blue < 100
+    })
+    .map_or("none", |(quarter, _, _)| quarter)
+}
+
+fn jpeg(image: &RgbImage, o: u8) -> Vec<u8> {
+    let mut b = Vec::new();
+    let mut e = JpegEncoder::new_with_quality(&mut b, 95);
+    e.set_exif_metadata(exif_orient(o)).expect("exif");
+    e.write_image(
+        image.as_raw(),
+        image.width(),
+        image.height(),
+        ExtendedColorType::Rgb8,
+    )
+    .expect("jpeg");
+    b
+}
+
+// Uncompressed RGB in one strip, which follows the directory and its three bit depths.
+fn tiff(image: &RgbImage, o: u8) -> Vec<u8> {
+    const ENTRIES: u16 = 10;
+    let (w, h) = image.dimensions();
+    let depths_at = 8 + 2 + u32::from(ENTRIES) * 12 + 4;
+    let strip_at = depths_at + 6;
+    let mut b = b"II\x2a\0\x08\0\0\0".to_vec();
+    b.extend(ENTRIES.to_le_bytes());
+    for (tag, kind, count, value) in [
+        (256u16, 3u16, 1u32, w),
+        (257, 3, 1, h),
+        (258, 3, 3, depths_at),
+        (259, 3, 1, 1),
+        (262, 3, 1, 2),
+        (273, 4, 1, strip_at),
+        (274, 3, 1, u32::from(o)),
+        (277, 3, 1, 3),
+        (278, 3, 1, h),
+        (279, 4, 1, w * h * 3),
+    ] {
+        b.extend(tag.to_le_bytes());
+        b.extend(kind.to_le_bytes());
+        b.extend(count.to_le_bytes());
+        b.extend(value.to_le_bytes());
+    }
+    b.extend([0, 0, 0, 0, 8, 0, 8, 0, 8, 0]);
+    b.extend(image.as_raw());
+    b
 }
 
 // A striped first frame scales differently in every renderer, so the output bytes identify which
@@ -75,6 +150,41 @@ fn extensionless_animated_gif_renders_its_first_frame_with_the_bundled_decoder()
     );
     let Rgba([red, _, blue, alpha]) = *thumbnail.get_pixel(0, 0);
     assert_eq!((red, blue, alpha), (255, 0, 255), "first frame");
+}
+
+#[test]
+fn jpeg_and_tiff_thumbnails_and_previews_follow_the_recorded_orientation() {
+    let dir = tempfile::tempdir().expect("dir");
+    let stored = marked();
+    for (format, encode) in [
+        ("jpg", jpeg as fn(&RgbImage, u8) -> Vec<u8>),
+        ("tiff", tiff),
+    ] {
+        for (o, exp, quarter) in [
+            (1u8, (64, 48), "top-left"),
+            (3, (64, 48), "bottom-right"),
+            (6, (48, 64), "top-right"),
+            (8, (48, 64), "bottom-left"),
+        ] {
+            let p = dir.path().join(format!("o{o}.{format}"));
+            std::fs::write(&p, encode(&stored, o)).expect("w");
+            assert_eq!(image_dimensions(&p), Some(exp), "{format} o={o}");
+            for operation in [Operation::Image, Operation::PreviewImage] {
+                let r = browser_render(&p, operation);
+                assert_eq!(
+                    (
+                        png_dim(&r.png),
+                        red_quarter(&r.png),
+                        MediaMetadata::from_json(&r.metadata, true)
+                            .expect("m")
+                            .dimensions,
+                    ),
+                    (Some(exp), quarter, Some((exp.0 as u32, exp.1 as u32))),
+                    "{format} o={o} {operation:?}"
+                );
+            }
+        }
+    }
 }
 
 #[test]
