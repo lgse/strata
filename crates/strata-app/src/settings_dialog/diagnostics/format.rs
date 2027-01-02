@@ -69,6 +69,7 @@ pub(super) fn message(check: &Check) -> String {
         Finding::Missing(names) => {
             rust_i18n::t!("Not installed: %{items}", items = items(names)).into_owned()
         }
+        #[cfg(feature = "previews")]
         Finding::AudioOutput { sink } => {
             rust_i18n::t!("Audio plays through %{sink}.", sink = sink).into_owned()
         }
@@ -135,6 +136,7 @@ fn sentence(finding: &Finding) -> &'static str {
         Finding::SlowVideoThumbnails => {
             "ffmpegthumbnailer isn't installed, so video thumbnails use FFmpeg and load more slowly."
         }
+        #[cfg(feature = "previews")]
         Finding::NoAudioOutput => "No audio output is available.",
         Finding::NoRawConverter => {
             "No RAW converter was found, so RAW photos show only their embedded preview."
@@ -188,11 +190,14 @@ fn sentence(finding: &Finding) -> &'static str {
         Finding::PrlimitMissing { .. }
         | Finding::Found(_)
         | Finding::Missing(_)
-        | Finding::AudioOutput { .. }
         | Finding::WatchLimitLow { .. }
         | Finding::KdeMtpConflict { .. }
         | Finding::TerminalMissing
         | Finding::ActionsBroken { .. } => {
+            unreachable!("{finding:?} has a formatted message")
+        }
+        #[cfg(feature = "previews")]
+        Finding::AudioOutput { .. } => {
             unreachable!("{finding:?} has a formatted message")
         }
     }

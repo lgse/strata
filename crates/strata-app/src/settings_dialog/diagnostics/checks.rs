@@ -4,6 +4,7 @@
 
 use std::{collections::HashSet, path::Path};
 
+#[cfg(feature = "previews")]
 use rune::AudioBackend;
 use strata_desktop::services::package_manager::PackageManager;
 use strata_fs::services::network_error::NetworkError;
@@ -127,7 +128,7 @@ pub(super) const GROUPS: [(Group, &[CheckId]); 4] = [
 pub(super) fn check_enabled(id: CheckId, updater_enabled: bool) -> bool {
     match id {
         CheckId::UpdateServer => updater_enabled,
-        CheckId::PdfThumbnails => cfg!(feature = "previews"),
+        CheckId::PdfThumbnails | CheckId::AudioPlayback => cfg!(feature = "previews"),
         _ => true,
     }
 }
@@ -158,9 +159,11 @@ pub(super) enum Finding {
     SlowVideoThumbnails,
     Found(Vec<String>),
     Missing(Vec<String>),
+    #[cfg(feature = "previews")]
     AudioOutput {
         sink: String,
     },
+    #[cfg(feature = "previews")]
     NoAudioOutput,
     NoRawConverter,
     LanguagesInstalled,
@@ -469,6 +472,7 @@ pub(super) fn media_previews(
     sample_check(id, read)
 }
 
+#[cfg(feature = "previews")]
 pub(super) fn audio_playback(result: Result<AudioBackend, String>) -> Check {
     let id = CheckId::AudioPlayback;
     match result {

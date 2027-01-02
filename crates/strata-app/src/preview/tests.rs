@@ -80,6 +80,7 @@ mod follow;
 mod held_operation;
 mod log_follow;
 mod media;
+#[cfg(feature = "previews")]
 mod media_audio_sync;
 mod media_drag;
 mod media_failure;
@@ -257,6 +258,7 @@ fn media_state(h: &Offscreen) -> Option<&MediaState> {
         _ => None,
     }
 }
+#[cfg(feature = "previews")]
 fn media_audio_levels(h: &Offscreen) -> Option<(f32, bool)> {
     match &h.app().preview.viewer {
         Viewer::Media(m) => m.audio_levels(),

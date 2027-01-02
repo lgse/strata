@@ -21,11 +21,12 @@ use strata_desktop::{
 use strata_fs::services::{gio_error_message, io_error_message, network_error::NetworkError};
 use strata_preview::sandbox::{self, Cancellation, MediaPreviewBackend, ParseOperation};
 
+#[cfg(feature = "previews")]
+use super::checks::audio_playback;
 use super::checks::{
-    self, Check, CheckId, SandboxLauncher, VfsState, appimage_icons, audio_playback, drives,
-    file_types_for, folder_monitoring_for, gvfs, media_previews, mtp, preview_sandbox,
-    rar_archives, raw_photos, remote_backend, sample_check, session_service, update_server,
-    video_thumbnails, workers,
+    self, Check, CheckId, SandboxLauncher, VfsState, appimage_icons, drives, file_types_for,
+    folder_monitoring_for, gvfs, media_previews, mtp, preview_sandbox, rar_archives, raw_photos,
+    remote_backend, sample_check, session_service, update_server, video_thumbnails, workers,
 };
 
 type Worker = fn(&Sender<Check>);
@@ -204,6 +205,7 @@ fn system_checks(sender: &Sender<Check>) {
     let send = |check| {
         let _ = sender.send(check);
     };
+    #[cfg(feature = "previews")]
     send(audio_playback(probe_audio_backend()));
     let vfs = detect_vfs();
     send(gvfs(&vfs));
@@ -237,6 +239,7 @@ fn system_checks(sender: &Sender<Check>) {
     send(session_service(CheckId::SecretService, session.as_ref()));
 }
 
+#[cfg(feature = "previews")]
 fn probe_audio_backend() -> Result<rune::AudioBackend, String> {
     let spec = rune::AudioOutputSpec::new(rune::SampleFormat::I16, 48_000, 2)
         .app_name("Strata")

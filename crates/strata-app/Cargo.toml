@@ -17,7 +17,7 @@ workspace = true
 # Optional subsystems (`online`, `previews`, `plugins`, `rar`) can be disabled with `--no-default-features`.
 default = ["online", "previews", "plugins", "rar"]
 online = ["strata-desktop/online", "strata-fs/online"]
-previews = ["strata-desktop/previews", "strata-fs/previews", "strata-preview/previews"]
+previews = ["rune/media", "strata-desktop/previews", "strata-fs/previews", "strata-preview/previews"]
 plugins = ["strata-luau/luau"]
 rar = ["strata-core/rar", "strata-desktop/rar", "strata-fs/rar", "strata-preview/rar"]
 # The scripted `--qa` mode (docs/testing.md), on the offscreen host
