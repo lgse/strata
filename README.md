@@ -1117,19 +1117,20 @@ Packagers who cannot distribute UnRAR can exclude it while keeping online featur
 rich previews, and plugins with:
 
 ```bash
-cargo build --locked --release --no-default-features --features online,previews,plugins,x11,kde-blur,cpu-boot
+cargo build --locked --release --no-default-features --features free
 ```
 
 This build does not compile or link `unrar` or `unrar_sys`. RAR files are not
 offered for extraction, and CBR cover previews report that RAR support is disabled.
 ZIP, 7z, TAR, CBZ, and EPUB support is unchanged. Use `--features rar` to opt back
-in; `--all-features` also enables UnRAR. To also omit online networking (`ureq`),
-rich document/media preview parsers (including `rune/media` audio output), the Luau
-plugin runtime (`mlua`), or optional Rune platform backends (`x11`, `kde-blur`,
-`cpu-boot`), build with `--no-default-features` alone (or any subset of `online`,
-`previews`, `plugins`, `rar`, `x11`, `kde-blur`, `cpu-boot`). The source lockfile
-and license notices still describe the optional dependencies; they do not mean they
-are linked into a feature-disabled binary. See
+in; `--all-features` also enables UnRAR. To omit online networking (`ureq`), rich
+document/media preview parsers (including `rune/media` audio output), and the Luau
+plugin runtime (`mlua`) while keeping portable display/renderer backends (`x11`,
+`kde-blur`, `cpu-boot`), build with `--no-default-features --features platform-all`.
+For a bare Wayland-only build, pass `--no-default-features` alone (or any subset of
+`online`, `previews`, `plugins`, `rar`, `x11`, `kde-blur`, `cpu-boot`). The source
+lockfile and license notices still describe the optional dependencies; they do not
+mean they are linked into a feature-disabled binary. See
 [third-party notices](THIRD_PARTY_LICENSES.md#unrar).
 
 ### Builds without the in-app updater

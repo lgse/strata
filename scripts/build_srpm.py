@@ -316,7 +316,7 @@ def run_vendor_filterer(
         "vendor-filterer",
         "--offline",
         "--no-default-features",
-        "--features=online,previews,plugins,x11,kde-blur,cpu-boot",
+        "--features=free",
         "--keep-dep-kinds=no-dev",
         *platforms,
         "vendor",
@@ -412,7 +412,7 @@ def crate_licenses(source: pathlib.Path) -> list[str]:
             "license-summary",
             "--no-default-features",
             "--features",
-            "online,previews,plugins,x11,kde-blur,cpu-boot",
+            "free",
         ],
         cwd=source,
     )

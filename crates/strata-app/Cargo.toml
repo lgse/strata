@@ -14,8 +14,12 @@ workspace = true
 
 [features]
 # UnRAR for archive browsing and RAR-based covers, on by default (the root package's `rar`).
-# Optional subsystems (`online`, `previews`, `plugins`, `rar`) can be disabled with `--no-default-features`.
-default = ["online", "previews", "plugins", "rar", "x11", "kde-blur", "cpu-boot"]
+# Optional subsystems (`online`, `previews`, `plugins`, `rar`) and platform backends
+# (`x11`, `kde-blur`, `cpu-boot`) can be disabled with `--no-default-features` or selected via
+# the `free` / `platform-all` bundles.
+default = ["free", "rar"]
+free = ["online", "previews", "plugins", "platform-all"]
+platform-all = ["x11", "kde-blur", "cpu-boot"]
 online = ["strata-desktop/online", "strata-fs/online"]
 previews = ["rune/media", "strata-desktop/previews", "strata-fs/previews", "strata-preview/previews"]
 plugins = ["strata-luau/luau"]

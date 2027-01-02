@@ -149,7 +149,11 @@ categories = ["filesystem", "gui"]
 workspace = true
 
 [features]
-default = ["online", "previews", "plugins", "rar", "x11", "kde-blur", "cpu-boot"]
+default = ["free", "rar"]
+# All free features (used by Fedora/COPR and default Nix builds).
+free = ["online", "previews", "plugins", "platform-all"]
+# Optional display/renderer backends kept on in portable builds (`strata-minimal`).
+platform-all = ["x11", "kde-blur", "cpu-boot"]
 online = ["strata-app/online"]
 previews = ["strata-app/previews"]
 plugins = ["strata-app/plugins"]

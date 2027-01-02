@@ -90,9 +90,9 @@ export STRATA_UPDATER=disabled
 export STRATA_BUILD_COMMIT=@COMMIT@
 export STRATA_RELEASE_TAG=@TAG@
 export STRATA_BUILD_KIND=@BUILD_KIND@
-%cargo_build -n -f online,previews,plugins,x11,kde-blur,cpu-boot
-%{cargo_license_summary -n -f online,previews,plugins,x11,kde-blur,cpu-boot}
-%{cargo_license -n -f online,previews,plugins,x11,kde-blur,cpu-boot} > LICENSE.dependencies
+%cargo_build -n -f free
+%{cargo_license_summary -n -f free}
+%{cargo_license -n -f free} > LICENSE.dependencies
 %cargo_vendor_manifest
 # cargo2rpm lists every crate in Cargo.lock, but stubs are not bundled.
 grep -vxF -f %{SOURCE2} cargo-vendor.txt > cargo-vendor.txt.bundled || [ $? -eq 1 ]
