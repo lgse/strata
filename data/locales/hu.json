@@ -128,7 +128,7 @@
   "Video preview start": "Videóelőnézet kezdőpontja",
   "Percent of a video's length to open it at; 0 starts at the beginning. A video you already previewed resumes where you left it.": "Videó megnyitása a teljes hosszának ennyi százalékánál. Ha 0, akkor az elejéről indul a videó. A korábban már előnézetben megnyitott videó ott folytatódik, ahol abbahagyta.",
   "Touchpad scroll speed": "Érintőpad görgetési sebessége",
-  "How far the view moves when you scroll with two fingers. Mouse wheels keep their own speed.": "Mennyit mozduljon a nézet a kétujjas görgetéskor. Az egérgörgők megőrzik a saját sebességüket.",
+  "How far the view moves when you scroll with two fingers. Mouse wheels keep their own speed.": "Mennyit mozduljon a nézet a kétujjas görgetéskor. Az egérgörgő megőrzi a saját sebességét.",
   "Autoscroll": "Automatikus görgetés",
   "BACK TO": "VISSZA IDE",
   "BITRATE": "BITSEBESSÉG",
