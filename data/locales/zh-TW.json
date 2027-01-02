@@ -2019,5 +2019,13 @@
   "Window": "視窗",
   "Available when previews open in the panel.": "僅於面板中開啟預覽時可用。",
   "No preview available.": "沒有可用的預覽。",
-  "settings_keywords.preview-destination": "瀏覽 預覽 面板 獨立視窗 浮動 快速預覽"
+  "settings_keywords.preview-destination": "瀏覽 預覽 面板 獨立視窗 浮動 快速預覽",
+  "Column width ratio": "欄位寬度比例",
+  "Width multipliers for trailing panes in Columns view (e.g. 1, 2, 3). A single value scales all panes.": "欄位檢視末尾面板的寬度倍數（例如 1, 2, 3）。單一數值會縮放所有面板。",
+  "Enter comma-separated numbers between 0.25 and 10 (e.g. 1, 2, 3).": "請輸入以逗號分隔且介於 0.25 到 10 之間的數字（例如 1, 2, 3）。",
+  "settings_keywords.columns-width-ratio": "瀏覽 欄位 miller 寬度 比例 倍數 更寬 縮放 面板",
+  "Default column width": "預設欄位寬度",
+  "Default column width in pixels": "預設欄位寬度（像素）",
+  "Base width in pixels for panes in Columns view (default 300). Dragging a column edge also updates this when the ratio is 1.": "欄位檢視面板的基礎像素寬度（預設 300）。當比例為 1 時，拖曳欄位邊緣也會更新此值。",
+  "settings_keywords.columns-width": "瀏覽 欄位 miller 預設 基礎 寬度 像素 大小 更寬 更窄"
 }

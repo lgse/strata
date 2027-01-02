@@ -2019,5 +2019,13 @@
   "Window": "Ablak",
   "Available when previews open in the panel.": "Akkor érhető el, ha az előnézetek a panelen nyílnak meg.",
   "No preview available.": "Nem érhető el előnézet.",
-  "settings_keywords.preview-destination": "tallózás előnézet panel külön lebegő ablak"
+  "settings_keywords.preview-destination": "tallózás előnézet panel külön lebegő ablak",
+  "Column width ratio": "Oszlopszélesség-arány",
+  "Width multipliers for trailing panes in Columns view (e.g. 1, 2, 3). A single value scales all panes.": "Szélességszorzók az Oszlopok nézet utolsó paneljeihez (pl. 1, 2, 3). Egyetlen érték az összes panelt méretezi.",
+  "Enter comma-separated numbers between 0.25 and 10 (e.g. 1, 2, 3).": "Adjon meg vesszővel elválasztott számokat 0.25 és 10 között (pl. 1, 2, 3).",
+  "settings_keywords.columns-width-ratio": "tallózás oszlopok miller szélesség arány szorzó szélesebb méretezés panelek",
+  "Default column width": "Alapértelmezett oszlopszélesség",
+  "Default column width in pixels": "Alapértelmezett oszlopszélesség képpontban",
+  "Base width in pixels for panes in Columns view (default 300). Dragging a column edge also updates this when the ratio is 1.": "Az Oszlopok nézet paneljeinek alapszélessége képpontban (alapértelmezett: 300). Egy oszlop szélének húzása is frissíti ezt, ha az arány 1.",
+  "settings_keywords.columns-width": "tallózás oszlopok miller alapértelmezett alap szélesség pixel méret szélesebb keskenyebb"
 }

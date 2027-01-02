@@ -455,6 +455,36 @@ fn run_appearance_controls(mut host: Offscreen) {
     idle(&mut host);
     let multiplier = host.runtime_ref().trackpad_scroll_multiplier();
     assert!((multiplier - 4.8).abs() < f32::EPSILON);
+
+    type_number(&mut host, "settings-columns-width", "420", Key::Enter);
+    assert_eq!(
+        shell::preferences(host.app()).browser_column_width,
+        Some(420)
+    );
+
+    click(&mut host, "settings-columns-width-ratio");
+    press(&mut host, Key::Text("a".into()), ctrl());
+    type_text(&mut host, "0, -1");
+    press(&mut host, Key::Enter, Mods::default());
+    assert!(
+        is_mounted(&host, "settings-columns-width-ratio-error"),
+        "invalid ratio shows inline validation message"
+    );
+    assert!(
+        shell::preferences(host.app())
+            .columns_width_ratio
+            .is_default()
+    );
+    press(&mut host, Key::Text("a".into()), ctrl());
+    type_text(&mut host, "0.5,1,2");
+    press(&mut host, Key::Enter, Mods::default());
+    assert!(!is_mounted(&host, "settings-columns-width-ratio-error"));
+    assert_eq!(
+        shell::preferences(host.app())
+            .columns_width_ratio
+            .as_slice(),
+        &[0.5, 1.0, 2.0]
+    );
     click(&mut host, "settings-nav-theme");
     let subs = [
         "settings-background-transparency",
@@ -534,6 +564,8 @@ fn run_appearance_controls(mut host: Offscreen) {
     let p = strata_desktop::settings::parse_preferences(&raw).unwrap();
     assert!(!p.scrollbar_expand_on_hover && p.scrollbar_hover_width.get() == 14);
     assert_eq!(p.touchpad_scroll_speed.percent(), 480);
+    assert_eq!(p.browser_column_width, Some(420));
+    assert_eq!(p.columns_width_ratio.as_slice(), &[0.5, 1.0, 2.0]);
     assert_eq!(
         p.interface_font_weight,
         strata_desktop::settings::FontWeight::BOLD

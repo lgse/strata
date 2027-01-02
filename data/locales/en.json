@@ -2019,5 +2019,13 @@
   "Window": "Window",
   "Available when previews open in the panel.": "Available when previews open in the panel.",
   "No preview available.": "No preview available.",
-  "settings_keywords.preview-destination": "browsing preview panel separate floating quickview"
+  "settings_keywords.preview-destination": "browsing preview panel separate floating quickview",
+  "Column width ratio": "Column width ratio",
+  "Width multipliers for trailing panes in Columns view (e.g. 1, 2, 3). A single value scales all panes.": "Width multipliers for trailing panes in Columns view (e.g. 1, 2, 3). A single value scales all panes.",
+  "Enter comma-separated numbers between 0.25 and 10 (e.g. 1, 2, 3).": "Enter comma-separated numbers between 0.25 and 10 (e.g. 1, 2, 3).",
+  "settings_keywords.columns-width-ratio": "browsing columns miller width ratio proportions wider scale panes",
+  "Default column width": "Default column width",
+  "Default column width in pixels": "Default column width in pixels",
+  "Base width in pixels for panes in Columns view (default 300). Dragging a column edge also updates this when the ratio is 1.": "Base width in pixels for panes in Columns view (default 300). Dragging a column edge also updates this when the ratio is 1.",
+  "settings_keywords.columns-width": "browsing columns miller default base width pixels size wider narrow"
 }

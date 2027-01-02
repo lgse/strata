@@ -2019,5 +2019,13 @@
   "Window": "Okně",
   "Available when previews open in the panel.": "Dostupné, když se náhledy otevírají v panelu.",
   "No preview available.": "Náhled není k dispozici.",
-  "settings_keywords.preview-destination": "procházení náhled panel samostatné plovoucí okno"
+  "settings_keywords.preview-destination": "procházení náhled panel samostatné plovoucí okno",
+  "Column width ratio": "Poměr šířky sloupců",
+  "Width multipliers for trailing panes in Columns view (e.g. 1, 2, 3). A single value scales all panes.": "Násobitele šířky pro poslední panely v zobrazení sloupců (např. 1, 2, 3). Jedna hodnota změní měřítko všech panelů.",
+  "Enter comma-separated numbers between 0.25 and 10 (e.g. 1, 2, 3).": "Zadejte čísla od 0.25 do 10 oddělená čárkami (např. 1, 2, 3).",
+  "settings_keywords.columns-width-ratio": "procházení sloupce miller šířka poměr proporce širší měřítko panely",
+  "Default column width": "Výchozí šířka sloupců",
+  "Default column width in pixels": "Výchozí šířka sloupců v pixelech",
+  "Base width in pixels for panes in Columns view (default 300). Dragging a column edge also updates this when the ratio is 1.": "Základní šířka panelů v zobrazení sloupců v pixelech (výchozí 300). Přetažení okraje sloupce tuto hodnotu také aktualizuje, když je poměr 1.",
+  "settings_keywords.columns-width": "procházení sloupce miller výchozí základní šířka pixely velikost širší užší"
 }

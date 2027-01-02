@@ -2019,5 +2019,13 @@
   "Window": "Fenster",
   "Available when previews open in the panel.": "Verfügbar, wenn Vorschauen im Bereich geöffnet werden.",
   "No preview available.": "Keine Vorschau verfügbar.",
-  "settings_keywords.preview-destination": "Navigation Vorschau Bereich Panel eigenes schwebendes Fenster"
+  "settings_keywords.preview-destination": "Navigation Vorschau Bereich Panel eigenes schwebendes Fenster",
+  "Column width ratio": "Spaltenbreitenverhältnis",
+  "Width multipliers for trailing panes in Columns view (e.g. 1, 2, 3). A single value scales all panes.": "Breitenmultiplikatoren für die letzten Bereiche in der Spaltenansicht (z. B. 1, 2, 3). Ein einzelner Wert skaliert alle Bereiche.",
+  "Enter comma-separated numbers between 0.25 and 10 (e.g. 1, 2, 3).": "Geben Sie kommagetrennte Zahlen zwischen 0.25 und 10 ein (z. B. 1, 2, 3).",
+  "settings_keywords.columns-width-ratio": "Navigation Spalten Miller Breite Verhältnis Proportionen breiter skalieren Bereiche",
+  "Default column width": "Standard-Spaltenbreite",
+  "Default column width in pixels": "Standard-Spaltenbreite in Pixeln",
+  "Base width in pixels for panes in Columns view (default 300). Dragging a column edge also updates this when the ratio is 1.": "Basisbreite in Pixeln für Bereiche in der Spaltenansicht (Standard: 300). Das Ziehen eines Spaltenrands aktualisiert diesen Wert ebenfalls, wenn das Verhältnis 1 ist.",
+  "settings_keywords.columns-width": "Navigation Spalten Miller Standard Basis Breite Pixel Größe breiter schmaler"
 }

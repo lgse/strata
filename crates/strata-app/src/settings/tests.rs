@@ -277,6 +277,88 @@ fn touchpad_scroll_speed_applies_at_startup_and_live_across_windows() {
 }
 
 #[test]
+fn column_width_ratio_applies_at_startup_and_live_across_windows() {
+    in_proc(
+        "column_width_ratio_applies_at_startup_and_live_across_windows",
+        || {
+            write_settings(
+                "mode = \"theme\"\ntheme = \"tokyo-night\"\nbrowser_mode = \"columns\"\ncolumns_width_ratio = \"0.5, 1, 2\"\n",
+            );
+            let folder = tempfile::tempdir().unwrap();
+            let sub = folder.path().join("alpha");
+            let deep = sub.join("beta");
+            std::fs::create_dir_all(&deep).unwrap();
+            std::fs::write(deep.join("file.txt"), "x").unwrap();
+
+            let ui = UiThread::claim().unwrap();
+            let mut first = Offscreen::new(ui, startup::load_settings());
+            let mut second = Offscreen::new(ui, shell::share_settings(first.app()));
+            let widths = |h: &Offscreen| -> Vec<f32> { h.app().columns.column_widths() };
+
+            for h in [&mut first, &mut second] {
+                h.app().open(Location::local(folder.path()));
+                wait(h, |h| !h.app().columns.column_widths().is_empty());
+                crate::test_support::view::idle(h);
+                // Opening root with mirror enabled shows [root, alpha] -> [1x, 2x] = [300, 600],
+                // or single root [2x] = [600].
+                let w = widths(h);
+                assert_eq!(*w.last().unwrap(), 600.0, "last pane starts at 2x: {w:?}");
+            }
+
+            // Descend into alpha/beta so 3 panes are open: [0.5x, 1x, 2x] = [150, 300, 600].
+            first.app().browser.descend(0, Location::local(&sub));
+            wait(&mut first, |h| h.app().columns.column_widths().len() >= 2);
+            first.app().browser.descend(1, Location::local(&deep));
+            wait(&mut first, |h| h.app().columns.column_widths().len() == 3);
+            crate::test_support::view::idle(&mut first);
+            assert_eq!(widths(&first), vec![150.0, 300.0, 600.0]);
+
+            // Updating columns_width_ratio propagates live across open windows.
+            change(&mut first, |s| {
+                s.columns_width_ratio =
+                    strata_desktop::settings::ColumnWidthRatios::parse("1, 2").unwrap();
+            });
+            assert!(reads(&mut second, |s| {
+                s.columns_width_ratio.as_slice() == [1.0, 2.0]
+            }));
+            for h in [&mut first, &mut second] {
+                while h.turn() {}
+            }
+            assert_eq!(widths(&first), vec![300.0, 300.0, 600.0]);
+            assert_eq!(*widths(&second).last().unwrap(), 600.0);
+
+            // Navigating back (closing deepest pane) resizes remaining panes to [1x, 2x] = [300, 600].
+            first.app().browser.close_column(2);
+            wait(&mut first, |h| h.app().columns.column_widths().len() == 2);
+            crate::test_support::view::idle(&mut first);
+            assert_eq!(widths(&first), vec![300.0, 600.0]);
+
+            // Updating browser_column_width alongside custom ratios scales the panes proportionally.
+            change(&mut first, |s| {
+                s.browser_column_width = Some(420);
+                s.columns_width_ratio =
+                    strata_desktop::settings::ColumnWidthRatios::parse("1, 1.5, 1").unwrap();
+            });
+            assert!(reads(&mut second, |s| {
+                s.browser_column_width == Some(420)
+                    && s.columns_width_ratio.as_slice() == [1.0, 1.5, 1.0]
+            }));
+            first.runtime().update(|a, tx| {
+                a.columns.apply_default_width(420.0, &a.look, tx);
+            });
+            for h in [&mut first, &mut second] {
+                while h.turn() {}
+            }
+            assert_eq!(widths(&first), vec![630.0, 420.0]);
+            first.app().browser.descend(1, Location::local(&deep));
+            wait(&mut first, |h| h.app().columns.column_widths().len() == 3);
+            crate::test_support::view::idle(&mut first);
+            assert_eq!(widths(&first), vec![420.0, 630.0, 420.0]);
+        },
+    );
+}
+
+#[test]
 fn arrow_navigation_scoped_applies_at_startup_and_toggles_live_across_windows() {
     in_proc(
         "arrow_navigation_scoped_applies_at_startup_and_toggles_live_across_windows",

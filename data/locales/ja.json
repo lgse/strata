@@ -2019,5 +2019,13 @@
   "Window": "ウィンドウ",
   "Available when previews open in the panel.": "プレビューをパネルで開くときに利用できます。",
   "No preview available.": "プレビューはありません。",
-  "settings_keywords.preview-destination": "閲覧 プレビュー パネル 別ウィンドウ フローティング クイックプレビュー"
+  "settings_keywords.preview-destination": "閲覧 プレビュー パネル 別ウィンドウ フローティング クイックプレビュー",
+  "Column width ratio": "カラム幅の比率",
+  "Width multipliers for trailing panes in Columns view (e.g. 1, 2, 3). A single value scales all panes.": "カラム表示の末尾ペインの幅倍率（例: 1, 2, 3）。単一の値を指定するとすべてのペインに適用されます。",
+  "Enter comma-separated numbers between 0.25 and 10 (e.g. 1, 2, 3).": "0.25 から 10 の数値をカンマ区切りで入力してください（例: 1, 2, 3）。",
+  "settings_keywords.columns-width-ratio": "閲覧 カラム 列 Miller 幅 比率 倍率 広い スケール ペイン",
+  "Default column width": "デフォルトのカラム幅",
+  "Default column width in pixels": "デフォルトのカラム幅（ピクセル）",
+  "Base width in pixels for panes in Columns view (default 300). Dragging a column edge also updates this when the ratio is 1.": "カラム表示の各ペインの基本幅（ピクセル、デフォルトは 300）。比率が 1 のときにカラムの端をドラッグしても更新されます。",
+  "settings_keywords.columns-width": "閲覧 カラム 列 Miller デフォルト 基本 幅 ピクセル サイズ 広い 狭い"
 }

@@ -168,6 +168,7 @@ impl Columns {
             state: {
                 let mut state = ColumnsState::new(VIEW, Autoscroll::new());
                 state.set_default_width(width::saved(settings));
+                state.set_width_ratios_initial(settings.columns_width_ratio.as_slice());
                 state
             },
             ids: setup.ids.clone(),
@@ -266,6 +267,29 @@ impl Columns {
 
     pub(crate) fn set_width_cap(&mut self, cap: Option<f32>) {
         self.state.set_width_cap(cap);
+    }
+
+    pub(crate) fn set_width_ratios(&mut self, ratios: &[f32], look: &Look, tx: &mut Tx) -> bool {
+        self.state.set_width_ratios(ratios, look, tx)
+    }
+
+    pub(crate) fn set_default_width(&mut self, base: f32) {
+        self.state.set_default_width(base);
+    }
+
+    pub(crate) fn apply_default_width(&mut self, base: f32, look: &Look, tx: &mut Tx) -> bool {
+        self.state.apply_default_width(base, look, tx)
+    }
+
+    pub(crate) fn has_default_ratios(&self) -> bool {
+        self.state.has_default_ratios()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn column_widths(&self) -> Vec<f32> {
+        (0..self.state.len())
+            .filter_map(|d| self.state.column(d).map(|c| c.width()))
+            .collect()
     }
 
     pub(crate) fn narrow_to_cap(&mut self, look: &Look, tx: &mut Tx) -> bool {

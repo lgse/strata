@@ -2019,5 +2019,13 @@
   "Window": "Fenêtre",
   "Available when previews open in the panel.": "Disponible lorsque les aperçus s’ouvrent dans le panneau.",
   "No preview available.": "Aucun aperçu disponible.",
-  "settings_keywords.preview-destination": "navigation aperçu panneau fenêtre séparée flottante"
+  "settings_keywords.preview-destination": "navigation aperçu panneau fenêtre séparée flottante",
+  "Column width ratio": "Rapport de largeur des colonnes",
+  "Width multipliers for trailing panes in Columns view (e.g. 1, 2, 3). A single value scales all panes.": "Multiplicateurs de largeur pour les volets finaux en vue Colonnes (par ex. 1, 2, 3). Une valeur unique met à l’échelle tous les volets.",
+  "Enter comma-separated numbers between 0.25 and 10 (e.g. 1, 2, 3).": "Saisissez des nombres entre 0.25 et 10 séparés par des virgules (par ex. 1, 2, 3).",
+  "settings_keywords.columns-width-ratio": "navigation colonnes miller largeur rapport proportions plus large échelle volets panneaux",
+  "Default column width": "Largeur de colonne par défaut",
+  "Default column width in pixels": "Largeur de colonne par défaut en pixels",
+  "Base width in pixels for panes in Columns view (default 300). Dragging a column edge also updates this when the ratio is 1.": "Largeur de base en pixels des volets en vue Colonnes (300 par défaut). Faire glisser le bord d’une colonne met aussi cette valeur à jour lorsque le rapport est de 1.",
+  "settings_keywords.columns-width": "navigation colonnes miller défaut base largeur pixels taille plus large étroit"
 }

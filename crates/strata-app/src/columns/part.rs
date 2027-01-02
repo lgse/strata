@@ -156,11 +156,22 @@ impl Part for Columns {
         let saved = shell::preferences(app);
         app.columns.refresh_mirror_preferences(saved);
         let format = saved.date_format();
-        let (sizes, width) = (saved.columns_show_sizes, super::width::saved(saved));
+        let (sizes, width, ratios) = (
+            saved.columns_show_sizes,
+            super::width::saved(saved),
+            saved.columns_width_ratio.clone(),
+        );
         let worn = shell::worn(app).clone();
         app.columns.sync_date_format(format);
         app.columns.show_sizes(sizes);
-        app.columns.state.set_default_width(width);
+        if strata_components::columns::width::is_default_ratios(ratios.as_slice()) {
+            app.columns.state.set_default_width(width);
+        } else {
+            app.columns.state.apply_default_width(width, &app.look, tx);
+        }
+        app.columns
+            .state
+            .set_width_ratios(ratios.as_slice(), &app.look, tx);
         app.columns.set_worn(&worn);
         restore_scroll(&app.columns.state, tx);
     }

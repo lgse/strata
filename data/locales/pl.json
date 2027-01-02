@@ -2019,5 +2019,13 @@
   "Window": "Oknie",
   "Available when previews open in the panel.": "Dostępne, gdy podglądy otwierają się w panelu.",
   "No preview available.": "Brak dostępnego podglądu.",
-  "settings_keywords.preview-destination": "przeglądanie podgląd panel osobne pływające okno"
+  "settings_keywords.preview-destination": "przeglądanie podgląd panel osobne pływające okno",
+  "Column width ratio": "Proporcje szerokości kolumn",
+  "Width multipliers for trailing panes in Columns view (e.g. 1, 2, 3). A single value scales all panes.": "Mnożniki szerokości dla końcowych paneli w widoku kolumn (np. 1, 2, 3). Pojedyncza wartość skaluje wszystkie panele.",
+  "Enter comma-separated numbers between 0.25 and 10 (e.g. 1, 2, 3).": "Wpisz liczby od 0.25 do 10 rozdzielone przecinkami (np. 1, 2, 3).",
+  "settings_keywords.columns-width-ratio": "przeglądanie kolumny miller szerokość proporcje stosunek szersze skala panele",
+  "Default column width": "Domyślna szerokość kolumn",
+  "Default column width in pixels": "Domyślna szerokość kolumn w pikselach",
+  "Base width in pixels for panes in Columns view (default 300). Dragging a column edge also updates this when the ratio is 1.": "Podstawowa szerokość paneli w widoku kolumn w pikselach (domyślnie 300). Przeciągnięcie krawędzi kolumny również aktualizuje tę wartość, gdy proporcja wynosi 1.",
+  "settings_keywords.columns-width": "przeglądanie kolumny miller domyślna podstawowa szerokość piksele rozmiar szersze węższe"
 }

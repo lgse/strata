@@ -1363,8 +1363,9 @@ pub(crate) fn publish(app: &mut App) {
 
 pub(crate) fn settle(app: &mut App, tx: &mut Tx) -> bool {
     publish(app);
-    let changed = apply_queued(app, tx);
+    let mut changed = apply_queued(app, tx);
     preferences::sync_touchpad_scroll_speed(app, tx);
+    changed |= preferences::sync_columns_width_ratio(app, tx);
     publish(app);
     sync_freshness_hold(app);
     view_modes::follow(app, tx) || changed

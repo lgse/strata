@@ -2019,5 +2019,13 @@
   "Window": "Pencere",
   "Available when previews open in the panel.": "Önizlemeler panelde açıldığında kullanılabilir.",
   "No preview available.": "Önizleme yok.",
-  "settings_keywords.preview-destination": "gezinme önizleme panel ayrı yüzen pencere"
+  "settings_keywords.preview-destination": "gezinme önizleme panel ayrı yüzen pencere",
+  "Column width ratio": "Sütun genişlik oranı",
+  "Width multipliers for trailing panes in Columns view (e.g. 1, 2, 3). A single value scales all panes.": "Sütun görünümündeki son bölmeler için genişlik çarpanları (örn. 1, 2, 3). Tek bir değer tüm bölmeleri ölçekler.",
+  "Enter comma-separated numbers between 0.25 and 10 (e.g. 1, 2, 3).": "Virgülle ayrılmış 0.25 ile 10 arasında sayılar girin (örn. 1, 2, 3).",
+  "settings_keywords.columns-width-ratio": "gezinme sütunlar miller genişlik oran orantı daha geniş ölçek bölmeler",
+  "Default column width": "Varsayılan sütun genişliği",
+  "Default column width in pixels": "Piksel cinsinden varsayılan sütun genişliği",
+  "Base width in pixels for panes in Columns view (default 300). Dragging a column edge also updates this when the ratio is 1.": "Sütun görünümündeki bölmeler için piksel cinsinden temel genişlik (varsayılan 300). Oran 1 iken bir sütun kenarını sürüklemek de bu değeri günceller.",
+  "settings_keywords.columns-width": "gezinme sütunlar miller varsayılan temel genişlik piksel boyut daha geniş dar"
 }
