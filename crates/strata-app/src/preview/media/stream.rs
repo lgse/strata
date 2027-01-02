@@ -24,11 +24,6 @@ use super::{
 use crate::{App, slots::Later};
 
 pub(super) const PRESENTATION_QUEUE: usize = 3;
-/// Interleaved stereo PCM emitted by the sandboxed decoder (48 kHz S16LE).
-const AUDIO_CHANNELS: u16 = 2;
-/// Lookahead buffered in the PCM sink: covers the first record's lead plus presentation slack.
-const AUDIO_LOOKAHEAD: Duration =
-    Duration::from_micros((media::AUDIO_LEAD_TICKS as u64 + 12) * 1_000_000 / media::FPS as u64);
 /// Sample-boundary tolerance when checking end-of-stream against the audio clock.
 const AUDIO_END_TOLERANCE_US: u64 = 1_000_000_u64.div_ceil(media::SAMPLE_RATE) + 1;
 const START_DWELL: f64 = 0.05;
@@ -912,13 +907,7 @@ impl Stream {
             }
             self.audio = None;
         }
-        match AudioSink::open(
-            media::SAMPLE_RATE as u32,
-            AUDIO_CHANNELS,
-            AUDIO_LOOKAHEAD,
-            volume,
-            self.muted,
-        ) {
+        match AudioSink::open(volume, self.muted) {
             Ok(output) => self.audio = Some(output),
             Err(error) => {
                 tracing::warn!(%error, "unable to open PCM audio output; using silent clock");

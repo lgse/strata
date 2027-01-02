@@ -20,23 +20,28 @@ mod imp {
         AudioEvent, AudioOutput, AudioOutputError, AudioOutputSpec, AudioOutputState,
         AudioPushError, SampleFormat,
     };
+    use strata_preview::media;
 
     use super::PushError;
+
+    /// Interleaved stereo PCM emitted by the sandboxed decoder (48 kHz S16LE).
+    const CHANNELS: u16 = 2;
+    /// Lookahead buffered in the PCM sink: covers the first record's lead plus presentation slack.
+    const LOOKAHEAD: Duration = Duration::from_micros(
+        (media::AUDIO_LEAD_TICKS as u64 + 12) * 1_000_000 / media::FPS as u64,
+    );
 
     pub(in crate::preview::media) struct AudioSink(AudioOutput);
 
     impl AudioSink {
         pub(in crate::preview::media) fn open(
-            sample_rate: u32,
-            channels: u16,
-            buffer: Duration,
             volume: f32,
             muted: bool,
         ) -> Result<Self, AudioOutputError> {
-            let spec = AudioOutputSpec::new(SampleFormat::I16, sample_rate, channels)
+            let spec = AudioOutputSpec::new(SampleFormat::I16, media::SAMPLE_RATE as u32, CHANNELS)
                 .app_name("Strata")
                 .stream_name("Media preview")
-                .buffer_duration(buffer)
+                .buffer_duration(LOOKAHEAD)
                 .volume(volume)
                 .muted(muted);
             let output = if cfg!(test) {
@@ -144,9 +149,6 @@ mod imp {
 
     impl AudioSink {
         pub(in crate::preview::media) fn open(
-            _sample_rate: u32,
-            _channels: u16,
-            _buffer: Duration,
             _volume: f32,
             _muted: bool,
         ) -> Result<Self, &'static str> {
