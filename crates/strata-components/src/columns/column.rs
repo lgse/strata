@@ -20,7 +20,7 @@ use super::view::{HeaderCx, Shared, collection, depth_of};
 use super::width::{self, AUTOFIT_WITHIN, CAPTION_DELAY, EDGE_REACH, Resize};
 use crate::contract::Rect;
 
-const MOTION: Spring = Spring::new(0.22, 0.0);
+pub(super) const MOTION: Spring = Spring::new(0.22, 0.0);
 
 /// How far a new column slides in from: Strata's `column-enter` keyframes.
 const SLIDE: f32 = -24.0;
@@ -306,10 +306,13 @@ fn resize<S: 'static>(
         Phase::Move => {
             let p = (sh.parts_mut)(s);
             let st = p.state;
-            let cap = st.cap();
+            let bounds = width::Bounds {
+                floor: st.min_base_width(),
+                cap: st.cap(),
+            };
             if let Some(r) = st.resize.as_mut().filter(|r| r.depth == depth) {
                 tx.instant();
-                r.live = width::dragged(r.start, d.dx, scale, cap);
+                r.live = width::dragged_bounded(r.start, d.dx, scale, bounds);
                 let scroll = r.scroll;
                 st.keep_resize_offset(p.look, scroll);
             }
@@ -337,25 +340,44 @@ fn release_resize<S: 'static>(
         tx.instant();
         return;
     }
-    // A click that moved nothing still settles the width under the area, and spreads.
-    let w = width::dragged(r.start, d.dx, scale, st.cap());
-    st.spread(w);
-    st.keep_resize_offset(p.look, r.scroll);
-    tx.motion(MOTION);
-    sh.emit(s, ColumnsIntent::Width(w), tx);
+    let bounds = width::Bounds {
+        floor: st.min_base_width(),
+        cap: st.cap(),
+    };
+    let w = width::dragged_bounded(r.start, d.dx, scale, bounds);
+    if st.has_default_ratios() {
+        // A click that moved nothing still settles the width under the area, and spreads.
+        st.spread(w);
+        st.keep_resize_offset(p.look, r.scroll);
+        tx.motion(MOTION);
+        sh.emit(s, ColumnsIntent::Width(w), tx);
+    } else {
+        // Under custom ratios, dragging temporarily overrides only this column until navigation
+        // or a ratio change re-applies the configured proportions.
+        st.set_column_width(depth, w);
+        st.keep_resize_offset(p.look, r.scroll);
+        tx.motion(MOTION);
+    }
 }
 
 fn autofit<S: 'static>(sh: &Rc<Shared<S>>, s: &mut S, depth: usize, scale: f32, tx: &mut Tx) {
     let w = {
         let p = (sh.parts)(s);
         let drawn = fit::content_width(&p, depth, sh.row_size(s).icon);
-        width::fitted(drawn, scale, p.state.cap())
+        let bounds = width::Bounds {
+            floor: p.state.min_base_width(),
+            cap: p.state.cap(),
+        };
+        width::fitted_bounded(drawn, scale, bounds)
     };
     let p = (sh.parts_mut)(s);
+    let default_ratios = p.state.has_default_ratios();
     p.state.set_column_width(depth, w);
     p.state.reveal_active(p.look, tx);
     tx.motion(MOTION);
-    sh.emit(s, ColumnsIntent::Width(w), tx);
+    if default_ratios {
+        sh.emit(s, ColumnsIntent::Width(w), tx);
+    }
 }
 
 fn title_label(
