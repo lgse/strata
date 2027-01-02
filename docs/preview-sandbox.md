@@ -149,7 +149,8 @@ the call fails, the preview fails; there is no fallback without a sandbox.
 ## Providers
 
 - GDK Pixbuf/camera RAW, PDF (`reader-core`), ImageMagick, and dcraw fallbacks normalize
-  images to dimension- and size-bounded PNG images. WebP is decoded first by the
+  images to dimension- and size-bounded PNG images. Pictures are turned the way their
+  EXIF or TIFF orientation says, and their dimensions give the upright size. WebP is decoded first by the
   built-in decoder, so it needs no system pixbuf loader or ImageMagick. A WebP
   whose header declares an animation (the `VP8X` animation flag) plays in the
   media sandbox instead; static WebP files keep the still-image preview.
@@ -477,7 +478,10 @@ executors; decoder waits never occupy GIO's listing threads. Thumbnail admission
 does not wait for a GIO metadata fill. Lookup resolves local size/mtime off the
 UI thread, then rechecks the RAM cache before decoding a disk hit.
 All views reuse the canonical 256-pixel RAM rendition irrespective of icon size;
-the Freedesktop `large` disk cache remains unchanged. Files anywhere under
+the Freedesktop `large` disk cache remains unchanged. Entries Strata stores name it in
+the specification's `Software` key. A JPEG or TIFF entry without that key is rendered
+again: earlier releases wrote none and cached those pictures as stored, not upright.
+Files anywhere under
 `$XDG_CACHE_HOME/thumbnails` are never looked up or stored there, so browsing the
 cache itself renders its entries in memory only instead of thumbnailing them
 recursively. These thumbnail caches do not
