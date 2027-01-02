@@ -98,11 +98,13 @@ strata-test-support = { version = "0.0.0", path = "crates/strata-test-support" }
 # The Rune side.
 # Rune is pre-release and not on crates.io. Every Rune crate pins the same `dev` rev; move
 # them together, on purpose (AGENTS.md, "Rune").
-# Keep CPU fallback, native windowing and the full text and effects pipelines.
+# Keep native windowing and the full text and effects pipelines.
 # Strata supplies its own fonts and window chrome. Tests enable Rune's embedded fonts.
-# Font hinting, AAT shaping and `kde-blur` (frosted glass on Plasma up to 6.6) are named because
-# no other feature implies them.
+# Font hinting and AAT shaping are named because no other feature implies them.
 # Noto Color Emoji stores its glyphs as embedded PNGs; Rune skips them without `png`.
+# A feature named here is on in every build. `x11`, `cpu-boot` (CPU fallback), `kde-blur`
+# (frosted glass on Plasma up to 6.6) and `media` are optional, so strata-app's features name
+# them, as do the gallery and strata-platform's tests, which the `strata` binary never links.
 rune = { version = "0.0.1", git = "https://github.com/anomalyco/rune", rev = "1f039a0d9864e2afe0b480357307cdf927da5e82", default-features = false, features = ["aat", "accessibility", "autohint", "dbus", "desktop-shell", "layer-effects", "partial-damage", "png", "retained-paint", "svg", "svg-raster", "text-edit", "tt-hinting", "virtual-list", "wgsl-compiler"] }
 # Rune Kit's default `studio` bundle compiles every authoring widget. Strata names the three it
 # uses: `menu`, `shell-layout` (`PaneState`) and `table` (`SortDir`). `syntax` is named because

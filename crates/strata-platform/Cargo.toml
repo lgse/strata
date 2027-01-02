@@ -25,8 +25,9 @@ default = []
 # Test-only constructors, route overrides, and fault-injection hooks for tests and probe examples.
 test-support = []
 
-# X11 backend support for transfer, dnd, clipboard, and foreign-parent shims.
-x11 = ["dep:x11rb", "x11rb/xfixes"]
+# X11 backend support for transfer, dnd, clipboard, and foreign-parent shims. It acts on Rune's
+# X11 windows, so it turns that backend on too.
+x11 = ["dep:x11rb", "rune/x11", "x11rb/xfixes"]
 
 # P1 drag and drop: src/dnd/
 dnd = ["_transfer", "x11rb?/shape", "x11rb?/xinput"]

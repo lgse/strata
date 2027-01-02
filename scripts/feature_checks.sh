@@ -47,8 +47,11 @@ cargo test --locked -p strata-app --no-default-features --features free,test-sup
   launch::tests settings_dialog::diagnostics::tests
 
 # Portable minimal (`platform-all`) and bare minimal build checks and tests;
-# STRATA_UPDATER=disabled goes last so it adds no rebuilds.
+# STRATA_UPDATER=disabled goes last so it adds no rebuilds. The gallery and strata-platform's
+# tests turn Rune's optional backends on for a `--workspace` build, so only `-p strata` checks
+# the binary without them.
 cargo check --locked -p strata --no-default-features --features platform-all
+cargo check --locked -p strata --no-default-features
 cargo check --locked --workspace --all-targets --no-default-features --features strata/test-support,strata/qa
 cargo test --locked -p strata-app --lib --no-default-features --features test-support,qa -- \
   launch::tests settings_dialog::diagnostics::tests settings_dialog::search_index::tests thumbnails::kind::tests
