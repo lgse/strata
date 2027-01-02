@@ -18,6 +18,7 @@ impl Default for Preferences {
             single_click_previews: true,
             columns_mirror_selection: true,
             columns_show_sizes: true,
+            columns_width_ratio: ColumnWidthRatios::default(),
             render_documents_by_default: true,
             hardware_accelerated_video_previews: None,
             video_preview_backend: default_video_preview_backend(),
